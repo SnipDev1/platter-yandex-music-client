@@ -1,0 +1,132 @@
+package com.platter.music.ui.player
+
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.hypot
+import kotlin.math.roundToLong
+import kotlin.math.sin
+
+data class NormPoint(
+    val x: Float,
+    val y: Float,
+)
+
+data class ScrubCoastStep(
+    val deltaDeg: Float,
+    val nextVelocityDegPerSec: Float,
+    val stopped: Boolean,
+)
+
+/**
+ * Pure geometry and physics constants for the interactive vinyl turntable and tonearm.
+ * Coordinates are normalized to the square turntable canvas (`0f..1f`).
+ * Tonearm rotation angles are measured clockwise-inward from straight down at the pivot.
+ */
+object TonearmGeometry {
+    const val PLATTER_CENTER_X = 0.43f
+    const val PLATTER_CENTER_Y = 0.52f
+    const val PLATTER_RADIUS = 0.38f
+
+    const val LABEL_RADIUS_FRAC = 0.36f
+    const val INNER_GROOVE_RADIUS_FRAC = 0.45f
+    const val OUTER_GROOVE_RADIUS_FRAC = 0.955f
+
+    const val PIVOT_X = 0.875f
+    const val PIVOT_Y = 0.185f
+
+    // Stylus tip offset relative to pivot at 0° rotation
+    const val STYLUS_LOCAL_X = -0.042f
+    const val STYLUS_LOCAL_Y = 0.505f
+
+    val STYLUS_INTRINSIC_BEND_DEG: Float =
+        (atan2(-STYLUS_LOCAL_X.toDouble(), STYLUS_LOCAL_Y.toDouble()) * 180.0 / PI).toFloat()
+
+    const val PARKED_ANGLE_DEG = -2f
+    const val PARK_SNAP_THRESHOLD_DEG = 5f
+    const val OUTER_GROOVE_ANGLE_DEG = 9f
+    const val INNER_GROOVE_ANGLE_DEG = 30.5f
+
+    const val MS_PER_FULL_ROTATION = 20_000L
+    const val RPM_33_DEG_PER_SEC = 200f
+
+    const val SCRUB_FRICTION_PER_SEC = 4.2f
+    const val SCRUB_COAST_STOP_DEG_PER_SEC = 26f
+    const val MAX_SCRUB_VEL_DEG_PER_SEC = 1800f
+
+    fun progressToTonearmAngle(progress: Float, isParked: Boolean): Float {
+        if (isParked) return PARKED_ANGLE_DEG
+        val clamped = progress.coerceIn(0f, 1f)
+        return OUTER_GROOVE_ANGLE_DEG + (INNER_GROOVE_ANGLE_DEG - OUTER_GROOVE_ANGLE_DEG) * clamped
+    }
+
+    /**
+     * Converts a tonearm drag angle back to track progress 0..1, or `null` when parked on the rest post.
+     */
+    fun tonearmAngleToProgress(angleDeg: Float): Float? {
+        if (angleDeg <= PARK_SNAP_THRESHOLD_DEG) return null
+        val span = INNER_GROOVE_ANGLE_DEG - OUTER_GROOVE_ANGLE_DEG
+        return ((angleDeg - OUTER_GROOVE_ANGLE_DEG) / span).coerceIn(0f, 1f)
+    }
+
+    fun stylusPositionNormalized(angleDeg: Float): NormPoint {
+        val rad = Math.toRadians(angleDeg.toDouble())
+        val cosA = cos(rad).toFloat()
+        val sinA = sin(rad).toFloat()
+        return NormPoint(
+            x = PIVOT_X + STYLUS_LOCAL_X * cosA - STYLUS_LOCAL_Y * sinA,
+            y = PIVOT_Y + STYLUS_LOCAL_X * sinA + STYLUS_LOCAL_Y * cosA,
+        )
+    }
+
+    fun stylusRadiusFraction(angleDeg: Float): Float {
+        val stylus = stylusPositionNormalized(angleDeg)
+        return hypot(stylus.x - PLATTER_CENTER_X, stylus.y - PLATTER_CENTER_Y) / PLATTER_RADIUS
+    }
+
+    fun computePivotAngleDeg(
+        pivotX: Float,
+        pivotY: Float,
+        touchX: Float,
+        touchY: Float,
+    ): Float {
+        val dx = touchX - pivotX
+        val dy = (touchY - pivotY).coerceAtLeast(8f)
+        val raw = (atan2(-dx.toDouble(), dy.toDouble()) * 180.0 / PI).toFloat()
+        return raw - STYLUS_INTRINSIC_BEND_DEG
+    }
+
+    fun normalizeAngleDelta(deltaDeg: Float): Float {
+        var d = deltaDeg % 360f
+        if (d > 180f) d -= 360f
+        if (d < -180f) d += 360f
+        return d
+    }
+
+    fun applyPlatterRotationDelta(
+        currentMs: Long,
+        durationMs: Long,
+        rawDeltaDeg: Float,
+    ): Long {
+        if (durationMs <= 0L) return 0L
+        val normalizedDelta = normalizeAngleDelta(rawDeltaDeg)
+        val deltaMs = (normalizedDelta / 360f * MS_PER_FULL_ROTATION.toFloat()).roundToLong()
+        return (currentMs + deltaMs).coerceIn(0L, durationMs)
+    }
+
+    fun stepInertialScrub(
+        velocityDegPerSec: Float,
+        dtSec: Float,
+    ): ScrubCoastStep {
+        val dt = dtSec.coerceIn(0f, 0.05f)
+        val nextVel = velocityDegPerSec * exp((-SCRUB_FRICTION_PER_SEC * dt).toDouble()).toFloat()
+        val deltaDeg = (velocityDegPerSec + nextVel) * 0.5f * dt
+        return ScrubCoastStep(
+            deltaDeg = deltaDeg,
+            nextVelocityDegPerSec = nextVel,
+            stopped = abs(nextVel) < SCRUB_COAST_STOP_DEG_PER_SEC,
+        )
+    }
+}

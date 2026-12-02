@@ -1,0 +1,364 @@
+package com.platter.music.ui.artist
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Radio
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.platter.music.data.api.ArtistPageData
+import com.platter.music.domain.model.Crate
+import com.platter.music.domain.model.Track
+import com.platter.music.ui.collection.CollectionCard
+import com.platter.music.ui.components.VinylTrackCover
+import com.platter.music.ui.theme.formatDurationMs
+
+@Composable
+fun ArtistScreen(
+    artistName: String,
+    pageData: ArtistPageData?,
+    tracks: List<Track>,
+    isLoading: Boolean,
+    isLoadingMore: Boolean,
+    hasMoreTracks: Boolean,
+    activeTrackId: String?,
+    onBack: () -> Unit,
+    onPlayTrack: (Int, List<Track>) -> Unit,
+    onStartWaveByArtist: (Long, String) -> Unit,
+    onOpenAlbum: (Crate) -> Unit,
+    onOpenArtist: (Long, String) -> Unit,
+    onDownloadTrack: (Track) -> Unit,
+    onLoadMoreTracks: () -> Unit,
+) {
+    BackHandler(onBack = onBack)
+
+    val colorScheme = MaterialTheme.colorScheme
+    val displayTitle = pageData?.name ?: artistName
+    val avatarUrl = pageData?.coverUri?.let { raw ->
+        val sized = raw.replace("%%", "400x400")
+        if (sized.startsWith("http")) sized else "https://$sized"
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colorScheme.background)
+            .systemBarsPadding(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Назад",
+                    tint = colorScheme.onBackground,
+                )
+            }
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = displayTitle,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        if (isLoading && pageData == null && tracks.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = colorScheme.primary)
+            }
+            return@Column
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            // Artist Hero
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(86.dp)
+                            .clip(CircleShape)
+                            .background(colorScheme.surfaceVariant),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (avatarUrl != null) {
+                            AsyncImage(
+                                model = avatarUrl,
+                                contentDescription = displayTitle,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Icon(
+                                Icons.Rounded.Person,
+                                contentDescription = null,
+                                tint = colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(40.dp),
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.width(16.dp))
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "ИСПОЛНИТЕЛЬ",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colorScheme.primary,
+                        )
+                        Text(
+                            text = displayTitle,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colorScheme.onBackground,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        val artistId = pageData?.artistId ?: 0L
+                        Button(
+                            onClick = { onStartWaveByArtist(artistId, displayTitle) },
+                            enabled = artistId > 0L,
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colorScheme.primary,
+                                contentColor = colorScheme.onPrimary,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        ) {
+                            Icon(Icons.Rounded.Radio, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Волна по артисту", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+
+            // Albums & Singles
+            val albums = pageData?.albums.orEmpty()
+            if (albums.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "Альбомы и синглы (${albums.size})",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colorScheme.onBackground,
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(albums, key = { it.id }) { album ->
+                            CollectionCard(
+                                crate = album,
+                                onClick = { onOpenAlbum(album) },
+                                modifier = Modifier.width(150.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Tracks
+            if (tracks.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "Треки",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colorScheme.onBackground,
+                    )
+                }
+
+                itemsIndexed(tracks, key = { idx, t -> "${t.id}_$idx" }) { idx, track ->
+                    val isCurrent = track.id == activeTrackId
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onPlayTrack(idx, tracks) },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isCurrent) colorScheme.surfaceVariant else colorScheme.surface,
+                        border = BorderStroke(
+                            1.dp,
+                            if (isCurrent) colorScheme.primary else colorScheme.outline,
+                        ),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            VinylTrackCover(
+                                coverUrl = track.coverUrl(200),
+                                size = 50.dp,
+                                isActive = isCurrent,
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = track.title,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (isCurrent) colorScheme.primary else colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${track.artists} · ${formatDurationMs(track.durationMs)}",
+                                    fontSize = 12.sp,
+                                    color = colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            IconButton(onClick = { onDownloadTrack(track) }) {
+                                Icon(
+                                    Icons.Rounded.Download,
+                                    contentDescription = "Скачать",
+                                    tint = colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (hasMoreTracks) {
+                    item {
+                        OutlinedButton(
+                            onClick = onLoadMoreTracks,
+                            enabled = !isLoadingMore,
+                            modifier = Modifier.fillMaxWidth(),
+                            border = BorderStroke(1.dp, colorScheme.outline),
+                        ) {
+                            if (isLoadingMore) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = colorScheme.primary,
+                                )
+                            } else {
+                                Text("Загрузить ещё треки", color = colorScheme.onSurface)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Similar Artists
+            val similar = pageData?.similarArtists.orEmpty()
+            if (similar.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "Похожие исполнители",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colorScheme.onBackground,
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(similar, key = { it.id }) { art ->
+                            Surface(
+                                modifier = Modifier
+                                    .width(116.dp)
+                                    .clickable {
+                                        val id = art.ownerUid ?: return@clickable
+                                        onOpenArtist(id, art.title)
+                                    },
+                                shape = RoundedCornerShape(14.dp),
+                                color = colorScheme.surface,
+                                border = BorderStroke(1.dp, colorScheme.outline),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(64.dp)
+                                            .clip(CircleShape)
+                                            .background(colorScheme.surfaceVariant),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        val url = art.coverUrl(200)
+                                        if (url != null) {
+                                            AsyncImage(
+                                                model = url,
+                                                contentDescription = art.title,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        } else {
+                                            Icon(Icons.Rounded.Person, contentDescription = null, tint = colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = art.title,
+                                        fontSize = 12.sp,
+                                        color = colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item { Spacer(modifier = Modifier.height(24.dp)) }
+        }
+    }
+}

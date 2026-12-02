@@ -1,0 +1,581 @@
+package com.platter.music.ui.collection
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.platter.music.domain.model.Crate
+import com.platter.music.domain.model.CrateType
+import com.platter.music.ui.theme.formatTrackCount
+
+@Composable
+fun CollectionScreen(
+    crates: List<Crate>,
+    isSyncing: Boolean,
+    offlineCount: Int,
+    onRefreshSync: () -> Unit,
+    onOpenCrate: (Crate) -> Unit,
+    onPlayMyWave: () -> Unit,
+    onCreatePlaylist: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    var showCreateDialog by remember { mutableStateOf(false) }
+    var newPlaylistTitle by remember { mutableStateOf("") }
+
+    val myWaveCrate = crates.firstOrNull { it.type == CrateType.MY_WAVE }
+    val likesCrate = crates.firstOrNull { it.type == CrateType.LIKES }
+    val offlineCrate = crates.firstOrNull { it.type == CrateType.OFFLINE }
+    val smartPlaylists = crates.filter { it.type == CrateType.SMART_PLAYLIST }
+    val userPlaylists = crates.filter { it.type == CrateType.USER_PLAYLIST }
+    val albums = crates.filter { it.type == CrateType.ALBUM }
+    val artists = crates.filter { it.type == CrateType.ARTIST }
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column {
+                    Text(
+                        text = "МЕДИАТЕКА",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colorScheme.primary,
+                    )
+                    Text(
+                        text = "Коллекция",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colorScheme.onBackground,
+                    )
+                }
+                IconButton(onClick = onRefreshSync, enabled = !isSyncing) {
+                    if (isSyncing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                            color = colorScheme.primary,
+                        )
+                    } else {
+                        Icon(
+                            Icons.Rounded.Refresh,
+                            contentDescription = "Синхронизировать",
+                            tint = colorScheme.onBackground,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Hero: Моя волна
+        item {
+            HeroWaveCard(
+                subtitle = myWaveCrate?.subtitle ?: "Бесконечный поток под ваш вкус",
+                onClick = onPlayMyWave,
+            )
+        }
+
+        // Quick Shelf: Мне нравится + Скачанные
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (likesCrate != null) {
+                    QuickCollectionTile(
+                        title = likesCrate.title,
+                        subtitle = formatTrackCount(likesCrate.trackCount),
+                        accent = colorScheme.primary,
+                        icon = { Icon(Icons.Rounded.Favorite, contentDescription = null, tint = colorScheme.primary) },
+                        onClick = { onOpenCrate(likesCrate) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (offlineCrate != null) {
+                    QuickCollectionTile(
+                        title = offlineCrate.title,
+                        subtitle = "$offlineCount на устройстве",
+                        accent = colorScheme.primary,
+                        icon = { Icon(Icons.Rounded.CloudOff, contentDescription = null, tint = colorScheme.primary) },
+                        onClick = { onOpenCrate(offlineCrate) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
+        // Smart Playlists
+        if (smartPlaylists.isNotEmpty()) {
+            item {
+                SectionTitle("Для вас")
+                Spacer(modifier = Modifier.height(10.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(smartPlaylists, key = { it.id }) { crate ->
+                        CollectionCard(
+                            crate = crate,
+                            onClick = { onOpenCrate(crate) },
+                            modifier = Modifier.width(156.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        // User Playlists + Create
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                SectionTitle("Плейлисты (${userPlaylists.size})")
+                Surface(
+                    onClick = { showCreateDialog = true },
+                    shape = RoundedCornerShape(10.dp),
+                    color = colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, colorScheme.outline),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Add,
+                            contentDescription = null,
+                            tint = colorScheme.primary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Создать", fontSize = 12.sp, color = colorScheme.onSurface)
+                    }
+                }
+            }
+        }
+
+        if (userPlaylists.isNotEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    userPlaylists.chunked(2).forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            pair.forEach { crate ->
+                                CollectionCard(
+                                    crate = crate,
+                                    onClick = { onOpenCrate(crate) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+
+        // Saved Albums
+        if (albums.isNotEmpty()) {
+            item {
+                SectionTitle("Альбомы (${albums.size})")
+                Spacer(modifier = Modifier.height(10.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(albums, key = { it.id }) { crate ->
+                        CollectionCard(
+                            crate = crate,
+                            onClick = { onOpenCrate(crate) },
+                            modifier = Modifier.width(156.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Favorite Artists
+        if (artists.isNotEmpty()) {
+            item {
+                SectionTitle("Исполнители (${artists.size})")
+                Spacer(modifier = Modifier.height(10.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(artists, key = { it.id }) { crate ->
+                        ArtistTile(crate = crate, onClick = { onOpenCrate(crate) })
+                    }
+                }
+            }
+        }
+
+        item { Spacer(modifier = Modifier.height(24.dp)) }
+    }
+
+    if (showCreateDialog) {
+        AlertDialog(
+            onDismissRequest = { showCreateDialog = false },
+            containerColor = colorScheme.surface,
+            title = { Text("Новый плейлист", color = colorScheme.onSurface) },
+            text = {
+                OutlinedTextField(
+                    value = newPlaylistTitle,
+                    onValueChange = { newPlaylistTitle = it },
+                    label = { Text("Название плейлиста") },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = colorScheme.primary,
+                        unfocusedBorderColor = colorScheme.outline,
+                        focusedTextColor = colorScheme.onSurface,
+                        unfocusedTextColor = colorScheme.onSurface,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val title = newPlaylistTitle.trim()
+                        if (title.isNotEmpty()) {
+                            onCreatePlaylist(title)
+                            newPlaylistTitle = ""
+                            showCreateDialog = false
+                        }
+                    },
+                ) {
+                    Text("Создать", color = colorScheme.primary)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreateDialog = false }) {
+                    Text("Отмена", color = colorScheme.onSurfaceVariant)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun HeroWaveCard(
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() },
+        shape = RoundedCornerShape(20.dp),
+        color = colorScheme.surface,
+        border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.55f)),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            colorScheme.primary.copy(alpha = 0.18f),
+                            colorScheme.surface,
+                        ),
+                    ),
+                )
+                .padding(18.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(colorScheme.primary),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.GraphicEq,
+                            contentDescription = null,
+                            tint = colorScheme.onPrimary,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column {
+                        Text(
+                            text = "ПЕРСОНАЛЬНЫЙ ПОТОК",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colorScheme.primary,
+                        )
+                        Text(
+                            text = "Моя волна",
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colorScheme.onSurface,
+                        )
+                        Text(
+                            text = subtitle,
+                            fontSize = 12.sp,
+                            color = colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Icon(
+                    Icons.Rounded.PlayArrow,
+                    contentDescription = "Запустить Мою волну",
+                    tint = colorScheme.primary,
+                    modifier = Modifier.size(30.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickCollectionTile(
+    title: String,
+    subtitle: String,
+    accent: Color,
+    icon: @Composable () -> Unit,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier.clickable { onClick() },
+        shape = RoundedCornerShape(16.dp),
+        color = colorScheme.surface,
+        border = BorderStroke(1.dp, colorScheme.outline),
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                icon()
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(accent.copy(alpha = 0.75f)),
+                )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = title,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                fontSize = 12.sp,
+                color = colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+fun CollectionCard(
+    crate: Crate,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Column(
+        modifier = modifier.clickable { onClick() },
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(132.dp),
+            shape = RoundedCornerShape(14.dp),
+            color = colorScheme.surface,
+            border = BorderStroke(1.dp, colorScheme.outline),
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                val coverUrl = crate.coverUrl(400)
+                if (coverUrl != null) {
+                    AsyncImage(
+                        model = coverUrl,
+                        contentDescription = crate.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(colorScheme.surfaceVariant),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Album,
+                            contentDescription = null,
+                            tint = colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(38.dp),
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f)),
+                            ),
+                        )
+                        .padding(8.dp),
+                ) {
+                    Text(
+                        text = formatTrackCount(crate.trackCount),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = crate.title,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = colorScheme.onBackground,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (crate.subtitle.isNotBlank()) {
+            Text(
+                text = crate.subtitle,
+                fontSize = 11.sp,
+                color = colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ArtistTile(
+    crate: Crate,
+    onClick: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier
+            .width(120.dp)
+            .clickable { onClick() },
+        shape = RoundedCornerShape(16.dp),
+        color = colorScheme.surface,
+        border = BorderStroke(1.dp, colorScheme.outline),
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .clip(RoundedCornerShape(36.dp))
+                    .background(colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center,
+            ) {
+                val url = crate.coverUrl(200)
+                if (url != null) {
+                    AsyncImage(
+                        model = url,
+                        contentDescription = crate.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Icon(Icons.Rounded.Person, contentDescription = null, tint = colorScheme.onSurfaceVariant)
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = crate.title,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(
+        text = text,
+        fontSize = 16.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onBackground,
+    )
+}
