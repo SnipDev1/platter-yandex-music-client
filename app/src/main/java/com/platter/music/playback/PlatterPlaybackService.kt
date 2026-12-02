@@ -1,0 +1,284 @@
+package com.platter.music.playback
+
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.CommandButton
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import com.platter.music.MainActivity
+import com.platter.music.PlatterApp
+import com.platter.music.R
+import okhttp3.OkHttpClient
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+@OptIn(UnstableApi::class)
+class PlatterPlaybackService : MediaSessionService() {
+
+    private var mediaSession: MediaSession? = null
+    private var simpleCache: SimpleCache? = null
+    private var scrubProcessor: ScrubAudioBufferProcessor? = null
+    private var forwardingPlayer: PlatterForwardingPlayer? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        val app = application as PlatterApp
+
+        val processor = ScrubAudioBufferProcessor(app.scrubAudioBuffer)
+        scrubProcessor = processor
+
+        val renderersFactory = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean,
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(processor))
+                    .build()
+            }
+        }
+
+        val cacheDir = File(cacheDir, "media_cache")
+        val evictor = LeastRecentlyUsedCacheEvictor(256L * 1024L * 1024L)
+        val cache = SimpleCache(cacheDir, evictor, StandaloneDatabaseProvider(this))
+        simpleCache = cache
+
+        val streamClient = OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .build()
+
+        val httpFactory = OkHttpDataSource.Factory(streamClient)
+        val upstreamFactory = DefaultDataSource.Factory(this, httpFactory)
+        val cacheFactory = CacheDataSource.Factory()
+            .setCache(cache)
+            .setUpstreamDataSourceFactory(upstreamFactory)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+
+        val exoPlayer = ExoPlayer.Builder(this, renderersFactory)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(cacheFactory))
+            .setHandleAudioBecomingNoisy(true)
+            .build()
+            .apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(C.USAGE_MEDIA)
+                        .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                        .build(),
+                    true,
+                )
+                repeatMode = Player.REPEAT_MODE_OFF
+                addListener(object : Player.Listener {
+                    override fun onPositionDiscontinuity(
+                        oldPosition: Player.PositionInfo,
+                        newPosition: Player.PositionInfo,
+                        reason: Int,
+                    ) {
+                        processor.syncTimelineMs(newPosition.positionMs)
+                    }
+                })
+            }
+
+        val playerWrapper = PlatterForwardingPlayer(exoPlayer, app, processor)
+        forwardingPlayer = playerWrapper
+
+        val launchIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            this,
+            0,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val sessionCallback = object : MediaSession.Callback {
+            override fun onConnect(
+                session: MediaSession,
+                controller: MediaSession.ControllerInfo,
+            ): MediaSession.ConnectionResult {
+                val base = super.onConnect(session, controller)
+                val sessionCommands = base.availableSessionCommands.buildUpon()
+                    .add(CMD_TOGGLE_LIKE)
+                    .add(CMD_TOGGLE_DISLIKE)
+                    .build()
+                val playerCommands = base.availablePlayerCommands.buildUpon()
+                    .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+                    .add(Player.COMMAND_SEEK_TO_NEXT)
+                    .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                    .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                    .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                    .build()
+                return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                    .setAvailableSessionCommands(sessionCommands)
+                    .setAvailablePlayerCommands(playerCommands)
+                    .build()
+            }
+
+            override fun onCustomCommand(
+                session: MediaSession,
+                controller: MediaSession.ControllerInfo,
+                customCommand: SessionCommand,
+                args: Bundle,
+            ): ListenableFuture<SessionResult> {
+                when (customCommand.customAction) {
+                    ACTION_TOGGLE_LIKE -> app.playbackController.toggleLikeCurrent()
+                    ACTION_TOGGLE_DISLIKE -> app.playbackController.toggleDislikeCurrent()
+                }
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
+        }
+
+        val session = MediaSession.Builder(this, playerWrapper)
+            .setSessionActivity(pendingIntent)
+            .setCallback(sessionCallback)
+            .build()
+        mediaSession = session
+
+        app.onServiceSyncTrackState = { isLiked, isDisliked, hasNext, hasPrev ->
+            playerWrapper.queueHasNext = hasNext
+            playerWrapper.queueHasPrev = hasPrev
+            session.setCustomLayout(buildCustomButtons(isLiked, isDisliked))
+        }
+        app.onServiceTimelineReset = { posMs ->
+            processor.syncTimelineMs(posMs)
+        }
+
+        val state = app.playbackController.state.value
+        val track = state.currentTrack
+        playerWrapper.queueHasNext = state.currentIndex + 1 < state.queue.size
+        playerWrapper.queueHasPrev = state.queue.isNotEmpty()
+        session.setCustomLayout(buildCustomButtons(track?.isLiked == true, track?.isDisliked == true))
+    }
+
+    private fun buildCustomButtons(isLiked: Boolean, isDisliked: Boolean): List<CommandButton> {
+        val likeBtn = CommandButton.Builder()
+            .setDisplayName(if (isLiked) "Убрать лайк" else "Мне нравится")
+            .setIconResId(if (isLiked) R.drawable.ic_media_heart_filled else R.drawable.ic_media_heart_outline)
+            .setSessionCommand(CMD_TOGGLE_LIKE)
+            .build()
+        val dislikeBtn = CommandButton.Builder()
+            .setDisplayName(if (isDisliked) "Убрать дизлайк" else "Не нравится")
+            .setIconResId(if (isDisliked) R.drawable.ic_media_dislike_filled else R.drawable.ic_media_dislike_outline)
+            .setSessionCommand(CMD_TOGGLE_DISLIKE)
+            .build()
+        return listOf(likeBtn, dislikeBtn)
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val player = mediaSession?.player
+        if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
+            stopSelf()
+        }
+    }
+
+    override fun onDestroy() {
+        val app = application as PlatterApp
+        app.onServiceSyncTrackState = null
+        app.onServiceTimelineReset = null
+        mediaSession?.run {
+            player.release()
+            release()
+        }
+        mediaSession = null
+        forwardingPlayer = null
+        scrubProcessor = null
+        runCatching { simpleCache?.release() }
+        simpleCache = null
+        super.onDestroy()
+    }
+
+    private class PlatterForwardingPlayer(
+        exoPlayer: ExoPlayer,
+        private val app: PlatterApp,
+        private val processor: ScrubAudioBufferProcessor,
+    ) : ForwardingPlayer(exoPlayer) {
+
+        @Volatile
+        var queueHasNext: Boolean = false
+
+        @Volatile
+        var queueHasPrev: Boolean = false
+
+        override fun getAvailableCommands(): Player.Commands {
+            return super.getAvailableCommands().buildUpon()
+                .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+                .add(Player.COMMAND_SEEK_TO_NEXT)
+                .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                .build()
+        }
+
+        override fun isCommandAvailable(command: Int): Boolean {
+            return when (command) {
+                Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
+                Player.COMMAND_SEEK_TO_NEXT,
+                Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                Player.COMMAND_SEEK_TO_PREVIOUS,
+                Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> true
+                else -> super.isCommandAvailable(command)
+            }
+        }
+
+        override fun hasNextMediaItem(): Boolean = queueHasNext
+
+        override fun hasPreviousMediaItem(): Boolean = queueHasPrev
+
+        override fun seekTo(positionMs: Long) {
+            processor.syncTimelineMs(positionMs)
+            super.seekTo(positionMs)
+        }
+
+        override fun seekToNext() {
+            app.playbackController.skipNext()
+        }
+
+        override fun seekToNextMediaItem() {
+            app.playbackController.skipNext()
+        }
+
+        override fun seekToPrevious() {
+            app.playbackController.skipPrevious()
+        }
+
+        override fun seekToPreviousMediaItem() {
+            app.playbackController.skipPrevious()
+        }
+    }
+
+    companion object {
+        const val ACTION_TOGGLE_LIKE = "com.platter.music.ACTION_TOGGLE_LIKE"
+        const val ACTION_TOGGLE_DISLIKE = "com.platter.music.ACTION_TOGGLE_DISLIKE"
+        val CMD_TOGGLE_LIKE = SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY)
+        val CMD_TOGGLE_DISLIKE = SessionCommand(ACTION_TOGGLE_DISLIKE, Bundle.EMPTY)
+    }
+}
