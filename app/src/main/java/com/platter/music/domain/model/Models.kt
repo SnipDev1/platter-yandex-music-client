@@ -1,0 +1,151 @@
+package com.platter.music.domain.model
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class ArtistRef(
+    val id: Long,
+    val name: String,
+)
+
+/**
+ * Core audio track model mapped to a single playable vinyl record.
+ */
+@Serializable
+data class Track(
+    val id: String,
+    val albumId: String? = null,
+    val title: String,
+    val artists: String,
+    val artistRefs: List<ArtistRef> = emptyList(),
+    val albumTitle: String? = null,
+    val durationMs: Long = 0L,
+    val coverUri: String? = null,
+    val isLiked: Boolean = false,
+    val isDisliked: Boolean = false,
+    val available: Boolean = true,
+) {
+    val compositeId: String
+        get() = if (!albumId.isNullOrBlank()) "$id:$albumId" else id
+
+    fun coverUrl(size: Int = 600): String? {
+        val raw = coverUri?.takeIf { it.isNotBlank() } ?: return null
+        val sized = raw.replace("%%", "${size}x${size}")
+        return if (sized.startsWith("http://") || sized.startsWith("https://")) {
+            sized
+        } else {
+            "https://$sized"
+        }
+    }
+}
+
+enum class CrateType {
+    MY_WAVE,
+    LIKES,
+    SMART_PLAYLIST,
+    USER_PLAYLIST,
+    ALBUM,
+    ARTIST,
+    OFFLINE,
+    SEARCH,
+    CUSTOM_WAVE,
+}
+
+/**
+ * A record crate representing a playlist, album, artist catalog, offline box, or radio wave.
+ */
+@Serializable
+data class Crate(
+    val id: String,
+    val type: CrateType,
+    val title: String,
+    val subtitle: String = "",
+    val coverUri: String? = null,
+    val trackCount: Int = 0,
+    val ownerUid: Long? = null,
+    val kind: Int? = null,
+    val revision: Int = 1,
+    val seeds: List<String> = emptyList(),
+) {
+    fun coverUrl(size: Int = 600): String? {
+        val raw = coverUri?.takeIf { it.isNotBlank() } ?: return null
+        val sized = raw.replace("%%", "${size}x${size}")
+        return if (sized.startsWith("http://") || sized.startsWith("https://")) {
+            sized
+        } else {
+            "https://$sized"
+        }
+    }
+}
+
+@Serializable
+data class WaveTuning(
+    val moodEnergy: String? = null,
+    val diversity: String? = null,
+    val language: String? = null,
+) {
+    fun toSeeds(baseSeed: String = "user:onyourwave"): List<String> {
+        val result = mutableListOf(baseSeed)
+        moodEnergy?.takeIf { it.isNotBlank() }?.let { result += "settingMoodEnergy:$it" }
+        diversity?.takeIf { it.isNotBlank() }?.let { result += "settingDiversity:$it" }
+        language?.takeIf { it.isNotBlank() }?.let { result += "settingLanguage:$it" }
+        return result
+    }
+}
+
+enum class ThemeMode(val label: String) {
+    SYSTEM("Системная"),
+    LIGHT("Светлая"),
+    DARK("Тёмная"),
+}
+
+enum class AudioQuality(
+    val apiValue: String,
+    val label: String,
+    val codecs: List<String>,
+) {
+    LOSSLESS(
+        apiValue = "lossless",
+        label = "Lossless (FLAC)",
+        codecs = listOf("flac", "flac-mp4", "aac-mp4", "he-aac-mp4", "aac", "he-aac", "mp3"),
+    ),
+    HIGH(
+        apiValue = "hq",
+        label = "Высокое (HQ)",
+        codecs = listOf("aac-mp4", "mp3", "aac", "he-aac-mp4"),
+    ),
+    NORMAL(
+        apiValue = "nq",
+        label = "Обычное (NQ)",
+        codecs = listOf("aac-mp4", "he-aac-mp4", "mp3"),
+    ),
+}
+
+@Serializable
+data class AccountInfo(
+    val uid: Long,
+    val login: String,
+    val displayName: String,
+    val hasPlus: Boolean = false,
+)
+
+@Serializable
+data class LrcLine(
+    val timeMs: Long,
+    val text: String,
+)
+
+sealed interface LyricsResult {
+    data class Synced(val lines: List<LrcLine>) : LyricsResult
+    data class Plain(val text: String) : LyricsResult
+    data object Unavailable : LyricsResult
+}
+
+data class StreamSource(
+    val url: String,
+    val codec: String,
+    val bitrate: Int,
+    val quality: String,
+    val isOffline: Boolean = false,
+    val encryptionKeyHex: String? = null,
+)

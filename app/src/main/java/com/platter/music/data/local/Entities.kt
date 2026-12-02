@@ -1,0 +1,123 @@
+package com.platter.music.data.local
+
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+import com.platter.music.domain.model.ArtistRef
+import com.platter.music.domain.model.Crate
+import com.platter.music.domain.model.CrateType
+import com.platter.music.domain.model.Track
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+private val entityJson = Json { ignoreUnknownKeys = true }
+
+@Entity(tableName = "tracks")
+data class TrackEntity(
+    @PrimaryKey val id: String,
+    val albumId: String?,
+    val title: String,
+    val artists: String,
+    val artistsJson: String = "[]",
+    val albumTitle: String?,
+    val durationMs: Long,
+    val coverUri: String?,
+    val isLiked: Boolean,
+    val isDisliked: Boolean,
+    val available: Boolean,
+    val updatedAtMs: Long,
+) {
+    fun toDomain(): Track {
+        val refs = runCatching {
+            entityJson.decodeFromString<List<ArtistRef>>(artistsJson)
+        }.getOrDefault(emptyList())
+        return Track(
+            id = id,
+            albumId = albumId,
+            title = title,
+            artists = artists,
+            artistRefs = refs,
+            albumTitle = albumTitle,
+            durationMs = durationMs,
+            coverUri = coverUri,
+            isLiked = isLiked,
+            isDisliked = isDisliked,
+            available = available,
+        )
+    }
+}
+
+fun Track.toEntity(nowMs: Long = System.currentTimeMillis()): TrackEntity = TrackEntity(
+    id = id,
+    albumId = albumId,
+    title = title,
+    artists = artists,
+    artistsJson = entityJson.encodeToString(artistRefs),
+    albumTitle = albumTitle,
+    durationMs = durationMs,
+    coverUri = coverUri,
+    isLiked = isLiked,
+    isDisliked = isDisliked,
+    available = available,
+    updatedAtMs = nowMs,
+)
+
+@Entity(tableName = "crates")
+data class CrateEntity(
+    @PrimaryKey val id: String,
+    val type: String,
+    val title: String,
+    val subtitle: String,
+    val coverUri: String?,
+    val trackCount: Int,
+    val ownerUid: Long?,
+    val kind: Int?,
+    val revision: Int,
+    val seedsCsv: String,
+    val sortOrder: Int,
+) {
+    fun toDomain(): Crate = Crate(
+        id = id,
+        type = CrateType.entries.firstOrNull { it.name == type } ?: CrateType.USER_PLAYLIST,
+        title = title,
+        subtitle = subtitle,
+        coverUri = coverUri,
+        trackCount = trackCount,
+        ownerUid = ownerUid,
+        kind = kind,
+        revision = revision,
+        seeds = seedsCsv.split("|").filter { it.isNotBlank() },
+    )
+}
+
+fun Crate.toEntity(sortOrder: Int = 0): CrateEntity = CrateEntity(
+    id = id,
+    type = type.name,
+    title = title,
+    subtitle = subtitle,
+    coverUri = coverUri,
+    trackCount = trackCount,
+    ownerUid = ownerUid,
+    kind = kind,
+    revision = revision,
+    seedsCsv = seeds.joinToString("|"),
+    sortOrder = sortOrder,
+)
+
+@Entity(
+    tableName = "crate_tracks",
+    primaryKeys = ["crateId", "position"],
+)
+data class CrateTrackCrossRef(
+    val crateId: String,
+    val trackId: String,
+    val position: Int,
+)
+
+@Entity(tableName = "offline_files")
+data class OfflineFileEntity(
+    @PrimaryKey val trackId: String,
+    val localPath: String,
+    val codec: String,
+    val sizeBytes: Long,
+    val downloadedAtMs: Long,
+)

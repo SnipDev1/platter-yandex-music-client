@@ -1,0 +1,110 @@
+package com.platter.music.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface PlatterDao {
+    @Query("SELECT * FROM crates ORDER BY sortOrder ASC, title ASC")
+    fun observeCrates(): Flow<List<CrateEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCrates(crates: List<CrateEntity>)
+
+    @Query("DELETE FROM crates WHERE type NOT IN ('MY_WAVE', 'OFFLINE')")
+    suspend fun clearSyncedCrates()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTracks(tracks: List<TrackEntity>)
+
+    @Query("SELECT * FROM tracks WHERE id IN (:ids)")
+    suspend fun getTracksByIds(ids: List<String>): List<TrackEntity>
+
+    @Query(
+        """
+        SELECT t.* FROM tracks t
+        INNER JOIN crate_tracks ct ON t.id = ct.trackId
+        WHERE ct.crateId = :crateId
+        ORDER BY ct.position ASC
+        """,
+    )
+    suspend fun getTracksForCrate(crateId: String): List<TrackEntity>
+
+    @Query(
+        """
+        SELECT t.* FROM tracks t
+        INNER JOIN crate_tracks ct ON t.id = ct.trackId
+        WHERE ct.crateId = :crateId
+        ORDER BY ct.position ASC
+        """,
+    )
+    fun observeTracksForCrate(crateId: String): Flow<List<TrackEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertCrateRefs(refs: List<CrateTrackCrossRef>)
+
+    @Query("DELETE FROM crate_tracks WHERE crateId = :crateId")
+    suspend fun clearCrateRefs(crateId: String)
+
+    @Transaction
+    suspend fun replaceCrateTracks(crateId: String, tracks: List<TrackEntity>) {
+        upsertTracks(tracks)
+        clearCrateRefs(crateId)
+        val refs = tracks.mapIndexed { idx, track ->
+            CrateTrackCrossRef(crateId = crateId, trackId = track.id, position = idx)
+        }
+        insertCrateRefs(refs)
+    }
+
+    @Query("UPDATE tracks SET isLiked = :liked WHERE id = :trackId")
+    suspend fun updateLikeState(trackId: String, liked: Boolean)
+
+    @Query("UPDATE tracks SET isDisliked = :disliked WHERE id = :trackId")
+    suspend fun updateDislikeState(trackId: String, disliked: Boolean)
+
+    @Query("SELECT id FROM tracks WHERE isLiked = 1")
+    fun observeLikedTrackIds(): Flow<List<String>>
+
+    @Query("SELECT id FROM tracks WHERE isDisliked = 1")
+    fun observeDislikedTrackIds(): Flow<List<String>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertOfflineFile(file: OfflineFileEntity)
+
+    @Query("SELECT * FROM offline_files WHERE trackId = :trackId")
+    suspend fun getOfflineFile(trackId: String): OfflineFileEntity?
+
+    @Query("SELECT trackId FROM offline_files")
+    fun observeOfflineTrackIds(): Flow<List<String>>
+
+    @Query(
+        """
+        SELECT t.* FROM tracks t
+        INNER JOIN offline_files o ON t.id = o.trackId
+        ORDER BY o.downloadedAtMs DESC
+        """,
+    )
+    fun observeOfflineTracks(): Flow<List<TrackEntity>>
+
+    @Query("SELECT COALESCE(SUM(sizeBytes), 0) FROM offline_files")
+    fun observeTotalOfflineBytes(): Flow<Long>
+
+    @Query("DELETE FROM offline_files WHERE trackId = :trackId")
+    suspend fun deleteOfflineFile(trackId: String)
+
+    @Query("DELETE FROM offline_files")
+    suspend fun clearOfflineFiles()
+
+    @Query("DELETE FROM crate_tracks")
+    suspend fun clearAllCrateRefs()
+
+    @Query("DELETE FROM crates")
+    suspend fun clearAllCrates()
+
+    @Query("DELETE FROM tracks")
+    suspend fun clearAllTracks()
+}
