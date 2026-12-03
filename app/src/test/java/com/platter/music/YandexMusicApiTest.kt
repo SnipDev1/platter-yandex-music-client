@@ -1,11 +1,13 @@
 package com.platter.music.data.api
 
 import com.platter.music.domain.model.AudioQuality
+import com.platter.music.domain.model.Track
 import kotlinx.coroutines.test.runTest
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -169,5 +171,101 @@ class YandexMusicApiTest {
         assertEquals(1, info.popularTracks.size)
         assertEquals(42L, info.popularTracks.first().artistRefs.first().id)
         assertEquals(1, info.similarArtists.size)
+    }
+
+    @Test
+    fun `getAlbumWithTracks marks best tracks and album popularity from likesCount`() = runTest {
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {
+                  "result": {
+                    "id": 500,
+                    "title": "Популярный LP",
+                    "likesCount": 12400,
+                    "bests": [102],
+                    "volumes": [[
+                      {"id": "101", "title": "Intro", "durationMs": 90000},
+                      {"id": "102", "title": "Hit Single", "durationMs": 200000}
+                    ]]
+                  }
+                }
+                """.trimIndent(),
+            ),
+        )
+
+        val (crate, tracks) = api.getAlbumWithTracks(500L)
+        assertEquals("/albums/500/with-tracks", server.takeRequest().path)
+        assertTrue(crate.isPopular)
+        assertEquals(2, tracks.size)
+        assertFalse(tracks[0].isPopular)
+        assertTrue(tracks[1].isPopular)
+    }
+
+    @Test
+    fun `getPlaylistTracks preserves per-track playCount from API`() = runTest {
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {
+                  "result": {
+                    "uid": 777,
+                    "kind": 3,
+                    "title": "Любимое",
+                    "tracks": [
+                      {
+                        "id": 11,
+                        "albumId": 22,
+                        "playCount": 42,
+                        "track": {"id": "11", "title": "Track A", "durationMs": 150000}
+                      }
+                    ]
+                  }
+                }
+                """.trimIndent(),
+            ),
+        )
+
+        val (_, tracks) = api.getPlaylistTracks(777L, 3)
+        assertEquals(1, tracks.size)
+        assertEquals(42, tracks[0].playCount)
+    }
+
+    @Test
+    fun `likeAlbum and unlikeAlbum hit expected endpoints`() = runTest {
+        server.enqueue(MockResponse().setBody("""{"result": "ok"}"""))
+        server.enqueue(MockResponse().setBody("""{"result": "ok"}"""))
+
+        api.likeAlbum(uid = 1001L, albumId = 500L)
+        api.unlikeAlbum(uid = 1001L, albumId = 500L)
+
+        val likeReq = server.takeRequest()
+        assertEquals("/users/1001/likes/albums/add-multiple", likeReq.path)
+        assertTrue(likeReq.body.readUtf8().contains("album-ids=500"))
+
+        val unlikeReq = server.takeRequest()
+        assertEquals("/users/1001/likes/albums/remove", unlikeReq.path)
+        assertTrue(unlikeReq.body.readUtf8().contains("album-ids=500"))
+    }
+
+    @Test
+    fun `reportPlayAudio sends consistent playId and played seconds`() = runTest {
+        server.enqueue(MockResponse().setBody("""{"result": "ok"}"""))
+        val track = Track(id = "555", albumId = "88", title = "Song", artists = "Artist", durationMs = 200_000L)
+
+        api.reportPlayAudio(
+            track = track,
+            uid = 1001L,
+            totalPlayedSeconds = 64.25,
+            endPositionSeconds = 64.25,
+            playId = "session-uuid-123",
+        )
+
+        val req = server.takeRequest()
+        assertEquals("/play-audio", req.path)
+        val body = req.body.readUtf8()
+        assertTrue(body.contains("play-id=session-uuid-123"))
+        assertTrue(body.contains("total-played-seconds=64.3"))
+        assertTrue(body.contains("end-position-seconds=64.3"))
     }
 }
