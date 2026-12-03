@@ -9,6 +9,7 @@ import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.LyricsResult
 import com.platter.music.domain.model.StreamSource
 import com.platter.music.domain.model.Track
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -127,21 +128,89 @@ class YandexMusicApi(
 
     suspend fun getTracksByIds(ids: List<String>): List<Track> = withContext(Dispatchers.IO) {
         if (ids.isEmpty()) return@withContext emptyList()
+        val lookup = fetchTracksLookup(ids)
+        ids.mapNotNull { raw ->
+            val clean = raw.trim()
+            lookup[clean] ?: lookup[clean.substringBefore(":")]
+        }
+    }
+
+    private suspend fun fetchTracksLookup(ids: List<String>): Map<String, Track> {
+        val distinctIds = ids.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (distinctIds.isEmpty()) return emptyMap()
         val semaphore = Semaphore(4)
-        val chunks = ids.chunked(100)
-        coroutineScope {
-            chunks.map { chunk ->
+        val firstPassDtos = coroutineScope {
+            distinctIds.chunked(100).map { chunk ->
                 async {
                     semaphore.withPermit {
-                        val form = FormBody.Builder()
-                            .add("track-ids", chunk.joinToString(","))
-                            .add("with-positions", "false")
-                            .build()
-                        postFormJson<List<TrackDto>>("/tracks", form).map { it.toDomain() }
+                        fetchTrackDtoChunkSafe(chunk)
                     }
                 }
             }.awaitAll().flatten()
         }
+
+        val lookup = LinkedHashMap<String, Track>(firstPassDtos.size * 2)
+        fun indexDtos(dtos: List<TrackDto>) {
+            for (dto in dtos) {
+                val track = dto.toDomain()
+                lookup.putIfAbsent(dto.id, track)
+                lookup.putIfAbsent(dto.id.substringBefore(":"), track)
+                dto.realId?.takeIf { it.isNotBlank() }?.let { rid ->
+                    lookup.putIfAbsent(rid, track)
+                    lookup.putIfAbsent(rid.substringBefore(":"), track)
+                }
+            }
+        }
+        indexDtos(firstPassDtos)
+
+        // If composite "trackId:albumId" failed to resolve due to a remapped/deleted album, retry bare trackId.
+        val missingBareIds = distinctIds.mapNotNull { req ->
+            if (lookup.containsKey(req) || lookup.containsKey(req.substringBefore(":"))) {
+                null
+            } else if (req.contains(":")) {
+                req.substringBefore(":").takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+        }.distinct()
+
+        if (missingBareIds.isNotEmpty()) {
+            val retryDtos = coroutineScope {
+                missingBareIds.chunked(100).map { chunk ->
+                    async {
+                        semaphore.withPermit {
+                            fetchTrackDtoChunkSafe(chunk)
+                        }
+                    }
+                }.awaitAll().flatten()
+            }
+            indexDtos(retryDtos)
+        }
+
+        return lookup
+    }
+
+    private suspend fun fetchTrackDtoChunkSafe(chunk: List<String>): List<TrackDto> {
+        if (chunk.isEmpty()) return emptyList()
+        val direct = try {
+            val form = FormBody.Builder()
+                .add("track-ids", chunk.joinToString(","))
+                .add("with-positions", "false")
+                .build()
+            postFormJson<List<TrackDto>>("/tracks", form)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            null
+        }
+        if (direct != null) return direct
+        if (chunk.size == 1) return emptyList()
+        val subChunkSize = when {
+            chunk.size > 20 -> 20
+            chunk.size > 4 -> 4
+            else -> 1
+        }
+        return chunk.chunked(subChunkSize).flatMap { sub -> fetchTrackDtoChunkSafe(sub) }
     }
 
     suspend fun likeTrack(uid: Long, compositeId: String) = withContext(Dispatchers.IO) {
@@ -170,6 +239,11 @@ class YandexMusicApi(
         list.map { it.toCrate(CrateType.USER_PLAYLIST) }
     }
 
+    suspend fun getLikedPlaylists(uid: Long): List<Crate> = withContext(Dispatchers.IO) {
+        val items = getJson<List<LikedPlaylistItemDto>>("/users/$uid/likes/playlists")
+        items.mapNotNull { it.playlist?.toCrate(CrateType.USER_PLAYLIST) }
+    }
+
     suspend fun getSmartPlaylists(): List<Crate> = withContext(Dispatchers.IO) {
         val fromLanding = runCatching {
             val landing = getJson<LandingDto>(
@@ -184,6 +258,7 @@ class YandexMusicApi(
                         PlaylistDto(
                             uid = data.uid,
                             kind = data.kind,
+                            playlistUuid = data.playlistUuid,
                             title = data.title.orEmpty(),
                             description = data.description,
                             trackCount = data.trackCount ?: 0,
@@ -206,32 +281,99 @@ class YandexMusicApi(
         }.getOrDefault(emptyList())
     }
 
-    suspend fun getPlaylistTracks(ownerUid: Long, kind: Int): Pair<Crate, List<Track>> =
-        withContext(Dispatchers.IO) {
-            val dto = getJson<PlaylistDto>("/users/$ownerUid/playlists/$kind")
-            val crate = dto.toCrate(
-                if (dto.generatedPlaylistType != null) CrateType.SMART_PLAYLIST else CrateType.USER_PLAYLIST,
-            )
-            val embeddedTracks = dto.tracks.mapNotNull { item ->
-                item.track?.toDomain(playCount = item.playCount)
+    suspend fun getPlaylistTracks(
+        ownerUid: Long,
+        kind: Int,
+        playlistUuid: String? = null,
+    ): Pair<Crate, List<Track>> = withContext(Dispatchers.IO) {
+        val dto = fetchPlaylistDtoWithFallbacks(ownerUid = ownerUid, kind = kind, playlistUuid = playlistUuid)
+        val crate = dto.toCrate(
+            if (dto.generatedPlaylistType != null) CrateType.SMART_PLAYLIST else CrateType.USER_PLAYLIST,
+        )
+        val missingQueryIds = dto.tracks.mapNotNull { item ->
+            if (item.track != null) {
+                null
+            } else {
+                val tid = item.resolvedTrackId ?: return@mapNotNull null
+                val albId = item.resolvedAlbumId
+                if (!tid.contains(":") && albId != null) "$tid:$albId" else tid
             }
-            if (embeddedTracks.size == dto.tracks.size) {
-                return@withContext crate to embeddedTracks
-            }
-            val missingIds = dto.tracks.mapNotNull { item ->
-                val t = item.track
-                if (t != null) null else item.id?.let { id ->
-                    if (item.albumId != null) "$id:${item.albumId}" else id.toString()
-                }
-            }
-            val fetched = if (missingIds.isNotEmpty()) getTracksByIds(missingIds) else emptyList()
-            val byId = fetched.associateBy { it.id }
-            val combined = dto.tracks.mapNotNull { item ->
-                item.track?.toDomain(playCount = item.playCount)
-                    ?: item.id?.toString()?.let { tid -> byId[tid]?.copy(playCount = item.playCount) }
-            }
-            crate to combined
         }
+        val lookup = if (missingQueryIds.isNotEmpty()) fetchTracksLookup(missingQueryIds) else emptyMap()
+        val combined = dto.tracks.mapNotNull { item ->
+            val embedded = item.track?.toDomain(playCount = item.playCount)
+            if (embedded != null) {
+                embedded
+            } else {
+                val tid = item.resolvedTrackId ?: return@mapNotNull null
+                val resolved = lookup[tid] ?: lookup[tid.substringBefore(":")]
+                resolved?.copy(
+                    playCount = item.playCount,
+                    albumId = resolved.albumId ?: item.resolvedAlbumId,
+                )
+            }
+        }
+        val updatedCrate = crate.copy(trackCount = maxOf(crate.trackCount, combined.size))
+        updatedCrate to combined
+    }
+
+    private suspend fun fetchPlaylistDtoWithFallbacks(
+        ownerUid: Long,
+        kind: Int,
+        playlistUuid: String?,
+    ): PlaylistDto {
+        var lastError: Throwable? = null
+        var emptyCandidate: PlaylistDto? = null
+
+        suspend fun tryEndpoint(block: suspend () -> PlaylistDto?): PlaylistDto? {
+            val res = try {
+                block()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                if (lastError == null) lastError = t
+                null
+            } ?: return null
+            if (res.tracks.isNotEmpty() || res.trackCount <= 0) {
+                return res
+            }
+            if (emptyCandidate == null) emptyCandidate = res
+            return null
+        }
+
+        if (ownerUid > 0L) {
+            tryEndpoint {
+                getJson<PlaylistDto>(
+                    path = "/users/$ownerUid/playlists/$kind",
+                    query = mapOf("rich-tracks" to "true"),
+                )
+            }?.let { return it }
+
+            // Some large / legacy / UGC-containing playlists reject rich-tracks=true on the backend;
+            // retry without rich-tracks and hydrate track stubs via POST /tracks.
+            tryEndpoint {
+                getJson<PlaylistDto>(
+                    path = "/users/$ownerUid/playlists/$kind",
+                    query = mapOf("rich-tracks" to "false"),
+                )
+            }?.let { return it }
+
+            tryEndpoint {
+                getJson<List<PlaylistDto>>(
+                    path = "/users/$ownerUid/playlists",
+                    query = mapOf("kinds" to kind.toString(), "rich-tracks" to "true"),
+                ).firstOrNull()
+            }?.let { return it }
+        }
+
+        if (!playlistUuid.isNullOrBlank()) {
+            tryEndpoint {
+                getJson<PlaylistDto>("/playlist/$playlistUuid")
+            }?.let { return it }
+        }
+
+        return emptyCandidate ?: throw (lastError ?: YandexApiException(404, "Не удалось загрузить плейлист"))
+    }
 
     suspend fun createPlaylist(uid: Long, title: String): Crate = withContext(Dispatchers.IO) {
         val form = FormBody.Builder()
@@ -938,22 +1080,32 @@ class YandexMusicApi(
 
     private fun PlaylistDto.toCrate(defaultType: CrateType): Crate {
         val resolvedType = if (generatedPlaylistType != null) CrateType.SMART_PLAYLIST else defaultType
+        val resolvedOwnerUid = uid.takeIf { it > 0L } ?: owner?.uid?.takeIf { it > 0L }
         val cover = cover?.uri ?: cover?.itemsUri?.firstOrNull() ?: ogImage
         val sub = when {
             !description.isNullOrBlank() -> description
             owner?.name?.isNotBlank() == true -> owner.name
             else -> "$trackCount треков"
         }
+        val crateId = when {
+            resolvedOwnerUid != null -> "pl_${resolvedOwnerUid}_$kind"
+            !playlistUuid.isNullOrBlank() -> "pl_uuid_$playlistUuid"
+            else -> "pl_${uid}_$kind"
+        }
+        val extraSeeds = listOfNotNull(
+            playlistUuid?.takeIf { it.isNotBlank() }?.let { "uuid:$it" },
+        )
         return Crate(
-            id = "pl_${uid}_$kind",
+            id = crateId,
             type = resolvedType,
             title = title.ifBlank { "Плейлист" },
             subtitle = sub,
             coverUri = cover,
             trackCount = trackCount.takeIf { it > 0 } ?: tracks.size,
-            ownerUid = uid,
+            ownerUid = resolvedOwnerUid ?: uid.takeIf { it > 0L },
             kind = kind,
             revision = revision,
+            seeds = extraSeeds,
         )
     }
 

@@ -371,4 +371,123 @@ class YandexMusicApiTest {
         assertEquals(2, counts["10"])
         assertEquals(1, counts["20"])
     }
+
+    @Test
+    fun `getPlaylistTracks handles string composite ids, realId mapping, and bare trackId retry`() = runTest {
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {
+                  "result": {
+                    "uid": 777,
+                    "kind": 12,
+                    "title": "Сборник",
+                    "trackCount": 3,
+                    "tracks": [
+                      {"id": "101", "albumId": "501", "playCount": 3},
+                      {"id": "102:502", "playCount": 7},
+                      {"id": 103, "albumId": 999, "playCount": 2}
+                    ]
+                  }
+                }
+                """.trimIndent(),
+            ),
+        )
+        // First /tracks request returns canonical id "888" with realId="101", track 102, and omits 103:999
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {
+                  "result": [
+                    {"id": "888", "realId": "101", "title": "First Remapped", "durationMs": 140000},
+                    {"id": "102", "title": "Composite ID Track", "durationMs": 160000}
+                  ]
+                }
+                """.trimIndent(),
+            ),
+        )
+        // Bare retry for 103 succeeds
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {
+                  "result": [
+                    {"id": "103", "title": "Bare Retry Track", "durationMs": 180000}
+                  ]
+                }
+                """.trimIndent(),
+            ),
+        )
+
+        val (crate, tracks) = api.getPlaylistTracks(777L, 12)
+        assertEquals(3, crate.trackCount)
+        assertEquals(listOf("888", "102", "103"), tracks.map { it.id })
+        assertEquals(listOf(3, 7, 2), tracks.map { it.playCount })
+    }
+
+    @Test
+    fun `getPlaylistTracks falls back from failed rich-tracks and survives poisoned track chunk`() = runTest {
+        // rich-tracks=true fails with 500
+        server.enqueue(MockResponse().setResponseCode(500).setBody("""{"error":{"name":"internal"}}"""))
+        // rich-tracks=false succeeds with 3 track stubs
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {
+                  "result": {
+                    "uid": 555,
+                    "kind": 9,
+                    "title": "Большой плейлист",
+                    "trackCount": 3,
+                    "tracks": [
+                      {"id": "1", "playCount": 1},
+                      {"id": "99999999", "playCount": 0},
+                      {"id": "2", "playCount": 4}
+                    ]
+                  }
+                }
+                """.trimIndent(),
+            ),
+        )
+        // Batch /tracks of [1, 99999999, 2] fails -> splits down to single-ID requests cleanly!
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":{"name":"validate"}}"""))
+        server.enqueue(MockResponse().setBody("""{"result": [{"id": "1", "title": "Good One", "durationMs": 120000}]}"""))
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":{"name":"not-found"}}"""))
+        server.enqueue(MockResponse().setBody("""{"result": [{"id": "2", "title": "Good Two", "durationMs": 130000}]}"""))
+
+        val (_, tracks) = api.getPlaylistTracks(555L, 9)
+        assertEquals(listOf("1", "2"), tracks.map { it.id })
+        assertEquals(listOf(1, 4), tracks.map { it.playCount })
+    }
+
+    @Test
+    fun `getLikedPlaylists parses third-party owner uid and uuid`() = runTest {
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {
+                  "result": [
+                    {
+                      "playlist": {
+                        "uid": 0,
+                        "kind": 1003,
+                        "playlistUuid": "abc-uuid-9",
+                        "title": "Редакционный микс",
+                        "trackCount": 25,
+                        "owner": {"uid": 41001234, "name": "Яндекс Музыка"}
+                      }
+                    }
+                  ]
+                }
+                """.trimIndent(),
+            ),
+        )
+
+        val liked = api.getLikedPlaylists(777L)
+        assertEquals("/users/777/likes/playlists", server.takeRequest().path)
+        assertEquals(1, liked.size)
+        assertEquals(41001234L, liked.first().ownerUid)
+        assertEquals(1003, liked.first().kind)
+        assertTrue(liked.first().seeds.contains("uuid:abc-uuid-9"))
+    }
 }

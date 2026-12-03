@@ -425,21 +425,26 @@ private fun PlatterRoot(app: PlatterApp) {
         scope.launch {
             // Fast cache-first render so large playlists appear immediately
             val cached = runCatching { app.repository.getCachedCrateTracks(crate) }.getOrDefault(emptyList())
+            if (openedCrate?.id != crate.id) return@launch
             if (cached.isNotEmpty()) {
                 openedCrateTracks = cached
                 isCrateLoading = false
             }
             runUiCatching { app.repository.loadCrateTracks(crate) }
                 .onSuccess { (updatedCrate, tracks) ->
-                    openedCrate = updatedCrate
-                    openedCrateTracks = tracks
+                    if (openedCrate?.id == crate.id) {
+                        openedCrate = updatedCrate
+                        openedCrateTracks = tracks
+                    }
                 }
                 .onFailure { err ->
                     if (cached.isEmpty()) {
                         snackbarHostState.showSnackbar(err.localizedMessage ?: "Не удалось открыть плейлист")
                     }
                 }
-            isCrateLoading = false
+            if (openedCrate?.id == crate.id) {
+                isCrateLoading = false
+            }
         }
     }
 

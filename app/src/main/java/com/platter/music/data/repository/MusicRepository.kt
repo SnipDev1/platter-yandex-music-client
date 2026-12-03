@@ -41,6 +41,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -489,6 +490,7 @@ class MusicRepository(
         val dislikedIdsDeferred = async { runCatching { api.getDislikedTrackIds(account.uid) }.getOrDefault(emptySet()) }
         val historyDeferred = async { runCatching { api.getListeningHistoryDetailed(50) }.getOrNull() }
         val userPlaylistsDeferred = async { runCatching { api.getUserPlaylists(account.uid) }.getOrDefault(emptyList()) }
+        val likedPlaylistsDeferred = async { runCatching { api.getLikedPlaylists(account.uid) }.getOrDefault(emptyList()) }
         val smartPlaylistsDeferred = async { runCatching { api.getSmartPlaylists() }.getOrDefault(emptyList()) }
         val likedAlbumsDeferred = async { runCatching { api.getLikedAlbums(account.uid) }.getOrDefault(emptyList()) }
         val likedArtistsDeferred = async { runCatching { api.getLikedArtists(account.uid) }.getOrDefault(emptyList()) }
@@ -504,7 +506,9 @@ class MusicRepository(
         val historyTracks = historyTriple?.first.orEmpty().filterNot { it.id in hiddenHistoryIds }
         val historyCounts = historyTriple?.second.orEmpty().filterKeys { it !in hiddenHistoryIds }
         val historyDated = historyTriple?.third.orEmpty().filterNot { it.trackId in hiddenHistoryIds }
-        val userPlaylists = userPlaylistsDeferred.await()
+        val ownPlaylists = userPlaylistsDeferred.await()
+        val likedPlaylists = likedPlaylistsDeferred.await()
+        val userPlaylists = (ownPlaylists + likedPlaylists).distinctBy { it.id }
         val smartPlaylists = smartPlaylistsDeferred.await()
         val likedAlbums = likedAlbumsDeferred.await()
         val likedArtists = likedArtistsDeferred.await()
@@ -724,11 +728,27 @@ class MusicRepository(
                 }
             }
             CrateType.USER_PLAYLIST, CrateType.SMART_PLAYLIST -> {
-                val ownerUid = crate.ownerUid
+                val ownerUid = crate.ownerUid?.takeIf { it > 0L }
+                    ?: prefs.settings.value.accountInfo?.uid?.takeIf { crate.type == CrateType.SMART_PLAYLIST }
                 val kind = crate.kind
-                val refreshed = if (ownerUid != null && kind != null) {
-                    runCatching { api.getPlaylistTracks(ownerUid, kind) }.getOrNull()
+                val playlistUuid = crate.seeds
+                    .firstOrNull { it.startsWith("uuid:") }
+                    ?.removePrefix("uuid:")
+                val refreshed = if ((ownerUid != null && kind != null) || !playlistUuid.isNullOrBlank()) {
+                    try {
+                        api.getPlaylistTracks(
+                            ownerUid = ownerUid ?: 0L,
+                            kind = kind ?: 0,
+                            playlistUuid = playlistUuid,
+                        )
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (t: Throwable) {
+                        if (cached.isEmpty()) throw t
+                        null
+                    }
                 } else {
+                    if (cached.isEmpty()) error("Не удалось определить идентификатор плейлиста")
                     null
                 }
                 if (refreshed != null) {

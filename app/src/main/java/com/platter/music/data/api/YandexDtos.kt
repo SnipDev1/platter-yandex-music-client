@@ -3,6 +3,7 @@ package com.platter.music.data.api
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
 
 @Serializable
 data class ApiEnvelope<T>(
@@ -106,9 +107,15 @@ data class LikedArtistItemDto(
 )
 
 @Serializable
+data class LikedPlaylistItemDto(
+    val playlist: PlaylistDto? = null,
+)
+
+@Serializable
 data class PlaylistDto(
     val uid: Long = 0L,
     val kind: Int = 0,
+    val playlistUuid: String? = null,
     val revision: Int = 1,
     val title: String = "",
     val description: String? = null,
@@ -129,11 +136,20 @@ data class PlaylistOwnerDto(
 
 @Serializable
 data class PlaylistTrackItemDto(
-    val id: Long? = null,
-    val albumId: Long? = null,
+    val id: JsonPrimitive? = null,
+    val trackId: JsonPrimitive? = null,
+    val albumId: JsonPrimitive? = null,
     val playCount: Int = 0,
     val track: TrackDto? = null,
-)
+) {
+    val resolvedTrackId: String?
+        get() = id?.content?.takeIf { it.isNotBlank() && it != "null" }
+            ?: trackId?.content?.takeIf { it.isNotBlank() && it != "null" }
+            ?: track?.id?.takeIf { it.isNotBlank() }
+
+    val resolvedAlbumId: String?
+        get() = albumId?.content?.takeIf { it.isNotBlank() && it != "null" }
+}
 
 @Serializable
 data class FileInfoResultDto(
@@ -196,6 +212,7 @@ data class LandingEntityDataDto(
     // Feed fallback sometimes returns playlist directly under data
     val uid: Long? = null,
     val kind: Int? = null,
+    val playlistUuid: String? = null,
     val title: String? = null,
     val description: String? = null,
     val trackCount: Int? = null,
