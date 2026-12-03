@@ -17,6 +17,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -86,6 +88,33 @@ fun LikeHeartButton(
 enum class FireStyle {
     POPULAR_RED,
     PERSONAL_BLUE,
+}
+
+/**
+ * Compact crisp flame badge for track lists, cards, and queue covers.
+ */
+@Composable
+fun FireBadge(
+    style: FireStyle,
+    modifier: Modifier = Modifier,
+    size: Dp = 18.dp,
+) {
+    val tint = if (style == FireStyle.PERSONAL_BLUE) Color(0xFF3FA9FF) else Color(0xFFFF5A26)
+    Surface(
+        modifier = modifier.size(size),
+        shape = CircleShape,
+        color = Color.Black.copy(alpha = 0.78f),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.75f)),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = Icons.Rounded.LocalFireDepartment,
+                contentDescription = if (style == FireStyle.PERSONAL_BLUE) "Личный топ" else "Популярный трек",
+                tint = tint,
+                modifier = Modifier.size(size * 0.68f),
+            )
+        }
+    }
 }
 
 /**
@@ -275,37 +304,37 @@ private fun FallbackCanvasFireOverlay(
         }
     }
 
-    val midColor = if (style == FireStyle.PERSONAL_BLUE) Color(0x552979FF) else Color(0x55E53935)
-    val baseColor = if (style == FireStyle.PERSONAL_BLUE) Color(0x8864D8FF) else Color(0x88FF7028)
-    val coreColor = if (style == FireStyle.PERSONAL_BLUE) Color(0x99BEEFFF) else Color(0x99FFD56A)
+    val midColor = if (style == FireStyle.PERSONAL_BLUE) Color(0x782979FF) else Color(0x78FF3D1A)
+    val baseColor = if (style == FireStyle.PERSONAL_BLUE) Color(0xAA44CCFF) else Color(0xAAFF7A18)
+    val coreColor = if (style == FireStyle.PERSONAL_BLUE) Color(0xCCE0F7FF) else Color(0xCCFFE484)
 
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val energyBoost = 0.72f + 0.35f * smoothedEnergy
-        val flicker = (0.90f + 0.10f * sin(timeSec * 3.4f)) * energyBoost
+        val energyBoost = 0.85f + 0.50f * smoothedEnergy
+        val flicker = (0.90f + 0.12f * sin(timeSec * 4.2f)) * energyBoost
         drawRect(
             brush = Brush.verticalGradient(
                 0.00f to Color.Transparent,
-                0.52f to Color.Transparent,
-                0.78f to midColor.copy(alpha = (0.36f * flicker).coerceAtMost(0.55f)),
-                1.00f to baseColor.copy(alpha = (0.58f * flicker).coerceAtMost(0.75f)),
+                0.38f to Color.Transparent,
+                0.68f to midColor.copy(alpha = (0.50f * flicker).coerceAtMost(0.72f)),
+                1.00f to baseColor.copy(alpha = (0.78f * flicker).coerceAtMost(0.90f)),
             ),
         )
-        for (i in 0..3) {
-            val phase = timeSec * (1.25f + i * 0.25f) + i * 1.57f
-            val cx = w * (0.16f + i * 0.22f) + w * 0.03f * sin(phase)
-            val tongueR = w * (0.18f + 0.03f * sin(phase * 1.1f))
+        for (i in 0..4) {
+            val phase = timeSec * (1.45f + i * 0.28f) + i * 1.25f
+            val cx = w * (0.12f + i * 0.19f) + w * 0.04f * sin(phase)
+            val tongueR = w * (0.22f + 0.045f * sin(phase * 1.15f)) * energyBoost.coerceIn(0.85f, 1.25f)
             drawCircle(
                 brush = Brush.radialGradient(
-                    0.0f to coreColor.copy(alpha = 0.55f * energyBoost.coerceAtMost(1f)),
-                    0.55f to midColor.copy(alpha = 0.38f),
+                    0.0f to coreColor.copy(alpha = 0.72f * energyBoost.coerceAtMost(1.1f)),
+                    0.50f to midColor.copy(alpha = 0.52f),
                     1.0f to Color.Transparent,
-                    center = Offset(cx, h * 0.94f),
+                    center = Offset(cx, h * 0.90f),
                     radius = tongueR,
                 ),
                 radius = tongueR,
-                center = Offset(cx, h * 0.94f),
+                center = Offset(cx, h * 0.90f),
             )
         }
     }
@@ -351,25 +380,25 @@ half4 main(float2 fragCoord) {
     float edgeDist = clamp((uv.x - 0.5) * 2.0, -1.0, 1.0);
     float edgeMask = edgeDist * edgeDist;
 
-    float energyBoost = 0.78 + 0.38 * clamp(iEnergy, 0.0, 1.0);
-    float riseBase = pow(fromBottom, 2.35) + edgeMask * pow(fromBottom, 1.55) * 0.34;
+    float energyBoost = 0.88 + 0.56 * clamp(iEnergy, 0.0, 1.0);
+    float riseBase = pow(fromBottom, 1.75) + edgeMask * pow(fromBottom, 1.35) * 0.32;
 
-    float2 q = float2(uv.x * 4.4, (1.0 - uv.y) * 3.8 - iTime * 1.15);
+    float2 q = float2(uv.x * 4.8, (1.0 - uv.y) * 4.2 - iTime * 1.48);
     float n1 = fbm(q);
-    float n2 = fbm(q * 1.75 + float2(n1 * 0.9, -iTime * 0.85));
-    float flame = riseBase * (0.48 + 0.86 * n1 * (0.68 + 0.45 * n2)) * energyBoost;
-    float centerSoft = 1.0 - smoothstep(0.24, 0.84, 1.0 - uv.y) * (1.0 - edgeMask * 0.62);
-    float intensity = clamp((flame - 0.36) * 1.45 * centerSoft, 0.0, 1.0);
+    float n2 = fbm(q * 1.85 + float2(n1 * 1.05, -iTime * 1.05));
+    float flame = riseBase * (0.58 + 1.02 * n1 * (0.72 + 0.48 * n2)) * energyBoost;
+    float centerSoft = 1.0 - smoothstep(0.18, 0.78, 1.0 - uv.y) * (1.0 - edgeMask * 0.55);
+    float intensity = clamp((flame - 0.24) * 1.65 * centerSoft, 0.0, 1.0);
 
-    // Palette 0 = Calm Crimson/Amber Popular Flame; Palette 1 = Calm Sapphire/Cyan Personal Top Flame
-    float3 lowCol = mix(float3(0.84, 0.09, 0.03), float3(0.07, 0.24, 0.88), iPalette);
-    float3 midCol = mix(float3(0.98, 0.34, 0.05), float3(0.18, 0.58, 1.00), iPalette);
-    float3 highCol = mix(float3(1.00, 0.76, 0.22), float3(0.68, 0.92, 1.00), iPalette);
+    // Palette 0 = Vivid Popular Flame (Crimson/Orange/Gold); Palette 1 = Vivid Personal Top Flame (Cobalt/Cyan/Ice)
+    float3 lowCol = mix(float3(0.92, 0.12, 0.03), float3(0.08, 0.30, 0.96), iPalette);
+    float3 midCol = mix(float3(1.00, 0.42, 0.06), float3(0.18, 0.68, 1.00), iPalette);
+    float3 highCol = mix(float3(1.00, 0.86, 0.34), float3(0.76, 0.96, 1.00), iPalette);
 
-    float3 col = mix(lowCol, midCol, smoothstep(0.06, 0.52, intensity));
-    col = mix(col, highCol, smoothstep(0.52, 1.0, intensity));
+    float3 col = mix(lowCol, midCol, smoothstep(0.05, 0.46, intensity));
+    col = mix(col, highCol, smoothstep(0.46, 0.95, intensity));
 
-    float alpha = clamp(intensity * 0.68, 0.0, 0.72);
+    float alpha = clamp(intensity * 0.86, 0.0, 0.88);
     return half4(col * alpha, alpha);
 }
 """
@@ -602,10 +631,12 @@ fun VinylTrackCover(
                 }
 
                 if (resolvedFire != null) {
-                    RealisticFireOverlay(
-                        modifier = Modifier.fillMaxSize(),
+                    FireBadge(
                         style = resolvedFire,
-                        energyProvider = if (isActive) audioEnergyProvider else { { 0f } },
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(2.dp),
+                        size = if (size >= 60.dp) 18.dp else 15.dp,
                     )
                 }
 

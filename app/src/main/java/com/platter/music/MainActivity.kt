@@ -195,6 +195,7 @@ private fun PlatterRoot(app: PlatterApp) {
     val likedTrackIds by app.repository.likedIdsFlow.collectAsStateWithLifecycle(initialValue = emptySet())
     val likedAlbumIds by app.repository.likedAlbumIdsFlow.collectAsStateWithLifecycle(initialValue = emptySet())
     val personalTopTrackIds by app.repository.personalTopIdsFlow.collectAsStateWithLifecycle(initialValue = emptySet())
+    val playScores by app.repository.playScoresFlow.collectAsStateWithLifecycle()
     val localDeviceTracks by app.repository.localDeviceTracksFlow.collectAsStateWithLifecycle()
     val offlineIds by app.repository.offlineTrackIdsFlow.collectAsStateWithLifecycle(initialValue = emptySet())
     val downloadProgress by app.offlineManager.progress.collectAsStateWithLifecycle()
@@ -241,9 +242,12 @@ private fun PlatterRoot(app: PlatterApp) {
 
     LaunchedEffect(isAuthenticated) {
         if (isAuthenticated) {
+            app.playbackController.startRemoteSync()
             isSyncing = true
             runCatching { app.repository.syncLibrary() }
             isSyncing = false
+        } else {
+            app.playbackController.stopRemoteSync()
         }
     }
 
@@ -462,6 +466,15 @@ private fun PlatterRoot(app: PlatterApp) {
             )
             .systemBarsPadding(),
     ) {
+        BackHandler(
+            enabled = !showSearch &&
+                !showSettings &&
+                openedArtistId == null &&
+                openedCrate == null &&
+                pagerState.currentPage != PlatterTab.PLAYER.ordinal,
+        ) {
+            scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
+        }
         Column(modifier = Modifier.fillMaxSize()) {
             // Compact Adaptive Top Bar: [My Wave]  [Player | Collection]  [Search]
             Row(
@@ -562,6 +575,7 @@ private fun PlatterRoot(app: PlatterApp) {
                                 likedTrackIds = likedTrackIds,
                                 likedAlbumIds = likedAlbumIds,
                                 personalTopTrackIds = personalTopTrackIds,
+                                playScores = playScores,
                                 offlineTrackIds = offlineIds,
                                 downloadProgress = downloadProgress,
                                 lastAnimatedSwapEpoch = lastAnimatedSwapEpoch,
@@ -845,6 +859,7 @@ private fun PlatterRoot(app: PlatterApp) {
             likedTrackIds = likedTrackIds,
             likedAlbumIds = likedAlbumIds,
             personalTopTrackIds = personalTopTrackIds,
+            playScores = playScores,
             offlineTrackIds = offlineIds,
             downloadProgress = downloadProgress,
             hapticsEnabled = settings.hapticsEnabled,

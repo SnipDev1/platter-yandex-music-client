@@ -108,6 +108,7 @@ fun PlayerScreen(
     likedTrackIds: Set<String>,
     likedAlbumIds: Set<String>,
     personalTopTrackIds: Set<String> = emptySet(),
+    playScores: Map<String, Int> = emptyMap(),
     offlineTrackIds: Set<String>,
     downloadProgress: Map<String, Float>,
     lastAnimatedSwapEpoch: Int,
@@ -193,21 +194,14 @@ fun PlayerScreen(
                 .padding(horizontal = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-        // Status dot centered ABOVE source / album / wave label
-        Column(
+        // Source / album / wave header
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 2.dp, bottom = 4.dp)
+                .padding(top = 4.dp, bottom = 4.dp)
                 .clickable(enabled = activeCrate != null) { showCrateDrawer = true },
-            horizontalAlignment = Alignment.CenterHorizontally,
+            contentAlignment = Alignment.Center,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(if (playerState.isPlaying) colorScheme.primary else colorScheme.onSurfaceVariant),
-            )
-            Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = sourceHeader,
                 fontSize = 16.sp,
@@ -573,6 +567,7 @@ fun PlayerScreen(
             likedTrackIds = likedTrackIds,
             likedAlbumIds = likedAlbumIds,
             personalTopTrackIds = personalTopTrackIds,
+            playScores = playScores,
             offlineTrackIds = offlineTrackIds,
             downloadProgress = downloadProgress,
             hapticsEnabled = hapticsEnabled,

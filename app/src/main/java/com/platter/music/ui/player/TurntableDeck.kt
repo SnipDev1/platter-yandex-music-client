@@ -923,7 +923,14 @@ private fun VinylDiscVisual(
                     modifier = Modifier.fillMaxSize(),
                 )
             }
-            if (fireStyle != null) {
+        }
+        if (fireStyle != null) {
+            Box(
+                modifier = Modifier
+                    .padding(start = labelOffsetX, top = labelOffsetY)
+                    .size(labelDiameterDp)
+                    .clip(CircleShape),
+            ) {
                 RealisticFireOverlay(
                     modifier = Modifier.fillMaxSize(),
                     style = fireStyle,

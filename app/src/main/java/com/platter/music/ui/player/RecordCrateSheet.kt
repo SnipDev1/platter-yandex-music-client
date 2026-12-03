@@ -60,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.platter.music.domain.PersonalTopCalculator
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.Track
@@ -85,6 +86,7 @@ fun RecordCrateSheet(
     likedTrackIds: Set<String>,
     likedAlbumIds: Set<String>,
     personalTopTrackIds: Set<String> = emptySet(),
+    playScores: Map<String, Int> = emptyMap(),
     offlineTrackIds: Set<String>,
     downloadProgress: Map<String, Float>,
     hapticsEnabled: Boolean,
@@ -105,6 +107,13 @@ fun RecordCrateSheet(
     var compactListMode by remember { mutableStateOf(false) }
 
     val isAlbumLiked = crate.type == CrateType.ALBUM && (crate.isLiked || likedAlbumIds.contains(crate.id))
+    val effectivePersonalTopIds = remember(crate.id, crate.type, tracks, personalTopTrackIds, playScores) {
+        if (crate.type == CrateType.ALBUM) {
+            PersonalTopCalculator.computeAlbumTop(tracks.map { it.id }, playScores)
+        } else {
+            personalTopTrackIds
+        }
+    }
 
     val filteredTracks = remember(tracks, searchQuery) {
         if (searchQuery.isBlank()) {
@@ -238,7 +247,7 @@ fun RecordCrateSheet(
                         tracks = filteredTracks,
                         activeTrackId = activeTrackId,
                         likedTrackIds = likedTrackIds,
-                        personalTopTrackIds = personalTopTrackIds,
+                        personalTopTrackIds = effectivePersonalTopIds,
                         hapticsEnabled = hapticsEnabled,
                         audioEnergyProvider = audioEnergyProvider,
                         beatPulseProvider = beatPulseProvider,
@@ -258,7 +267,7 @@ fun RecordCrateSheet(
                         tracks = filteredTracks,
                         activeTrackId = activeTrackId,
                         likedTrackIds = likedTrackIds,
-                        personalTopTrackIds = personalTopTrackIds,
+                        personalTopTrackIds = effectivePersonalTopIds,
                         hapticsEnabled = hapticsEnabled,
                         audioEnergyProvider = audioEnergyProvider,
                         beatPulseProvider = beatPulseProvider,
