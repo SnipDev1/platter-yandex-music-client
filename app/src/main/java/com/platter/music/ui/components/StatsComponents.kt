@@ -49,9 +49,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
@@ -91,9 +93,15 @@ private fun ribbonColorsForCount(count: Int): Triple<Color, Color, Color> = when
     else -> Triple(Color(0xFF4A4A54), Color(0xFF2D2D34), Color(0xFFD0D0DA))   // Graphite
 }
 
+enum class RibbonCorner {
+    TOP_START,
+    TOP_END,
+}
+
 /**
- * Realistic diagonal corner ribbon placed at TopEnd of a cover or turntable deck.
- * Color shifts with [count]; tapping cycles [period] and long-pressing opens full statistics.
+ * Realistic diagonal corner ribbon placed at TopStart or TopEnd of a cover or turntable deck.
+ * Renders the period label ("мес", "год", "всё") subtly as part of the ribbon background texture
+ * so the play count number gets full centered breathing room.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -105,21 +113,26 @@ fun PlayCountCornerRibbon(
     modifier: Modifier = Modifier,
     size: Dp = 54.dp,
     compact: Boolean = false,
+    corner: RibbonCorner = RibbonCorner.TOP_END,
 ) {
     val (topCol, botCol, textCol) = remember(count) { ribbonColorsForCount(count) }
     val countStr = remember(count) { formatRibbonCount(count) }
+    val periodWatermark = remember(period) { period.shortLabel.lowercase(Locale.getDefault()) }
     val countPaint = remember(textCol, compact) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             color = textCol.toArgb()
+            if (textCol == Color.White) {
+                setShadowLayer(2.5f, 0f, 1f, android.graphics.Color.argb(96, 0, 0, 0))
+            }
         }
     }
-    val periodPaint = remember(textCol) {
+    val periodBgPaint = remember(textCol) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            color = textCol.copy(alpha = 0.88f).toArgb()
+            color = textCol.copy(alpha = 0.25f).toArgb()
         }
     }
 
@@ -133,22 +146,24 @@ fun PlayCountCornerRibbon(
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = this.size.width
-            val h = this.size.height
-            val outerEdge = w * 0.24f
-            val innerEdge = w * 0.64f
+            val outerEdge = w * 0.21f
+            val innerEdge = w * 0.69f
             val fold = w * 0.055f
+
+            fun mx(xFromRightCornerSpace: Float): Float =
+                if (corner == RibbonCorner.TOP_END) xFromRightCornerSpace else w - xFromRightCornerSpace
 
             // Subtle folded underside flaps behind the ribbon corners
             val leftFold = Path().apply {
-                moveTo(w - innerEdge - fold, 0f)
-                lineTo(w - innerEdge, 0f)
-                lineTo(w - innerEdge, fold)
+                moveTo(mx(w - innerEdge - fold), 0f)
+                lineTo(mx(w - innerEdge), 0f)
+                lineTo(mx(w - innerEdge), fold)
                 close()
             }
             val rightFold = Path().apply {
-                moveTo(w, innerEdge - fold)
-                lineTo(w, innerEdge)
-                lineTo(w - fold, innerEdge - fold)
+                moveTo(mx(w), innerEdge - fold)
+                lineTo(mx(w), innerEdge)
+                lineTo(mx(w - fold), innerEdge - fold)
                 close()
             }
             val flapCol = Color.Black.copy(alpha = 0.45f)
@@ -157,67 +172,79 @@ fun PlayCountCornerRibbon(
 
             // Soft drop shadow
             val shadowPath = Path().apply {
-                moveTo(w - innerEdge, 1.5.dp.toPx())
-                lineTo(w - outerEdge, 1.5.dp.toPx())
-                lineTo(w - 1.5.dp.toPx(), outerEdge)
-                lineTo(w - 1.5.dp.toPx(), innerEdge)
+                moveTo(mx(w - innerEdge), 1.5.dp.toPx())
+                lineTo(mx(w - outerEdge), 1.5.dp.toPx())
+                lineTo(mx(w - 1.5.dp.toPx()), outerEdge)
+                lineTo(mx(w - 1.5.dp.toPx()), innerEdge)
                 close()
             }
             drawPath(shadowPath, color = Color.Black.copy(alpha = 0.34f))
 
             // Main diagonal ribbon band
             val ribbonPath = Path().apply {
-                moveTo(w - innerEdge, 0f)
-                lineTo(w - outerEdge, 0f)
-                lineTo(w, outerEdge)
-                lineTo(w, innerEdge)
+                moveTo(mx(w - innerEdge), 0f)
+                lineTo(mx(w - outerEdge), 0f)
+                lineTo(mx(w), outerEdge)
+                lineTo(mx(w), innerEdge)
                 close()
             }
-            drawPath(
-                path = ribbonPath,
-                brush = Brush.linearGradient(colors = listOf(topCol, botCol)),
-            )
+            val midOffset = (outerEdge + innerEdge) * 0.5f
+            val cx = mx(w - midOffset * 0.5f)
+            val cy = midOffset * 0.5f
+            val rotDeg = if (corner == RibbonCorner.TOP_END) 45f else -45f
+
+            clipPath(ribbonPath) {
+                drawPath(
+                    path = ribbonPath,
+                    brush = Brush.linearGradient(colors = listOf(topCol, botCol)),
+                )
+
+                // Period watermark integrated across the ribbon background (upper/lower & flanking stamps)
+                drawIntoCanvas { canvas ->
+                    canvas.nativeCanvas.save()
+                    canvas.nativeCanvas.rotate(rotDeg, cx, cy)
+                    periodBgPaint.textSize = (w * 0.135f).coerceAtLeast(3.8.dp.toPx())
+                    val pBaseline = cy - (periodBgPaint.ascent() + periodBgPaint.descent()) * 0.5f
+                    val wingX = w * 0.25f
+                    val bandY = w * 0.088f
+                    canvas.nativeCanvas.drawText(periodWatermark, cx - wingX, pBaseline - bandY, periodBgPaint)
+                    canvas.nativeCanvas.drawText(periodWatermark, cx + wingX, pBaseline - bandY, periodBgPaint)
+                    canvas.nativeCanvas.drawText(periodWatermark, cx - wingX, pBaseline + bandY, periodBgPaint)
+                    canvas.nativeCanvas.drawText(periodWatermark, cx + wingX, pBaseline + bandY, periodBgPaint)
+                    canvas.nativeCanvas.drawText(periodWatermark, cx, pBaseline - w * 0.105f, periodBgPaint)
+                    canvas.nativeCanvas.drawText(periodWatermark, cx, pBaseline + w * 0.105f, periodBgPaint)
+                    canvas.nativeCanvas.restore()
+                }
+            }
 
             // Specular seam highlights along top & bottom edges of the band
             drawLine(
                 color = Color.White.copy(alpha = 0.32f),
-                start = androidx.compose.ui.geometry.Offset(w - outerEdge, 0.7.dp.toPx()),
-                end = androidx.compose.ui.geometry.Offset(w - 0.7.dp.toPx(), outerEdge),
+                start = Offset(mx(w - outerEdge), 0.7.dp.toPx()),
+                end = Offset(mx(w - 0.7.dp.toPx()), outerEdge),
                 strokeWidth = 0.8.dp.toPx(),
             )
             drawLine(
                 color = Color.Black.copy(alpha = 0.25f),
-                start = androidx.compose.ui.geometry.Offset(w - innerEdge, 0.7.dp.toPx()),
-                end = androidx.compose.ui.geometry.Offset(w - 0.7.dp.toPx(), innerEdge),
+                start = Offset(mx(w - innerEdge), 0.7.dp.toPx()),
+                end = Offset(mx(w - 0.7.dp.toPx()), innerEdge),
                 strokeWidth = 0.8.dp.toPx(),
             )
 
-            // Center point along the +45 degree strip
-            val midOffset = (outerEdge + innerEdge) * 0.5f
-            val cx = w - midOffset * 0.5f
-            val cy = midOffset * 0.5f
-
+            // Large centered play count on top of the ribbon watermark
             drawIntoCanvas { canvas ->
                 canvas.nativeCanvas.save()
-                canvas.nativeCanvas.rotate(45f, cx, cy)
-                countPaint.textSize = if (compact) {
-                    w * if (countStr.length > 3) 0.17f else 0.20f
-                } else {
-                    w * if (countStr.length > 3) 0.185f else 0.225f
+                canvas.nativeCanvas.rotate(rotDeg, cx, cy)
+                countPaint.textSize = when {
+                    compact && countStr.length >= 4 -> w * 0.18f
+                    compact && countStr.length == 3 -> w * 0.21f
+                    compact -> w * 0.245f
+                    countStr.length >= 4 -> w * 0.20f
+                    countStr.length == 3 -> w * 0.235f
+                    else -> w * 0.27f
                 }
-                val baseline = cy - (countPaint.ascent() + countPaint.descent()) * 0.35f
-                if (compact) {
-                    canvas.nativeCanvas.drawText(countStr, cx, baseline, countPaint)
-                } else {
-                    canvas.nativeCanvas.drawText(countStr, cx, baseline - w * 0.03f, countPaint)
-                    periodPaint.textSize = w * 0.11f
-                    canvas.nativeCanvas.drawText(
-                        period.shortLabel.uppercase(Locale.getDefault()),
-                        cx,
-                        baseline + w * 0.085f,
-                        periodPaint,
-                    )
-                }
+                val baseline = cy - (countPaint.ascent() + countPaint.descent()) * 0.5f
+                canvas.nativeCanvas.drawText(countStr, cx, baseline, countPaint)
                 canvas.nativeCanvas.restore()
             }
         }

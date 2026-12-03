@@ -217,11 +217,24 @@ fun RealisticFireOverlay(
     style: FireStyle = FireStyle.POPULAR_RED,
     energyProvider: () -> Float = { 0f },
     subtle: Boolean = false,
+    featherBottom: Boolean = true,
 ) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        AgslFireOverlay(modifier = modifier, style = style, energyProvider = energyProvider, subtle = subtle)
+        AgslFireOverlay(
+            modifier = modifier,
+            style = style,
+            energyProvider = energyProvider,
+            subtle = subtle,
+            featherBottom = featherBottom,
+        )
     } else {
-        FallbackCanvasFireOverlay(modifier = modifier, style = style, energyProvider = energyProvider, subtle = subtle)
+        FallbackCanvasFireOverlay(
+            modifier = modifier,
+            style = style,
+            energyProvider = energyProvider,
+            subtle = subtle,
+            featherBottom = featherBottom,
+        )
     }
 }
 
@@ -232,6 +245,7 @@ private fun AgslFireOverlay(
     style: FireStyle,
     energyProvider: () -> Float,
     subtle: Boolean,
+    featherBottom: Boolean,
 ) {
     val shader = remember { RuntimeShader(FIRE_AGSL_SHADER) }
     var timeSec by remember { mutableFloatStateOf(0f) }
@@ -250,6 +264,7 @@ private fun AgslFireOverlay(
 
     val paletteVal = if (style == FireStyle.PERSONAL_BLUE) 1f else 0f
     val intensityVal = if (subtle) 0.48f else 1.0f
+    val featherBottomVal = if (featherBottom) 1f else 0f
     Canvas(modifier = modifier) {
         if (size.width <= 1f || size.height <= 1f) return@Canvas
         shader.setFloatUniform("iResolution", size.width, size.height)
@@ -257,6 +272,7 @@ private fun AgslFireOverlay(
         shader.setFloatUniform("iEnergy", smoothedEnergy)
         shader.setFloatUniform("iPalette", paletteVal)
         shader.setFloatUniform("iIntensity", intensityVal)
+        shader.setFloatUniform("iFeatherBottom", featherBottomVal)
         drawRect(brush = ShaderBrush(shader))
     }
 }
@@ -267,6 +283,7 @@ private fun FallbackCanvasFireOverlay(
     style: FireStyle,
     energyProvider: () -> Float,
     subtle: Boolean,
+    featherBottom: Boolean,
 ) {
     var timeSec by remember { mutableFloatStateOf(0f) }
     var smoothedEnergy by remember { mutableFloatStateOf(0f) }
@@ -292,28 +309,38 @@ private fun FallbackCanvasFireOverlay(
         val energyBoost = 0.88f + 0.52f * smoothedEnergy
         val flicker = (0.90f + 0.12f * sin(timeSec * 4.2f)) * energyBoost
         drawRect(
-            brush = Brush.verticalGradient(
-                0.00f to Color.Transparent,
-                (if (subtle) 0.42f else 0.34f) to Color.Transparent,
-                0.72f to midColor.copy(alpha = (0.54f * flicker * scale).coerceAtMost(0.76f)),
-                0.92f to baseColor.copy(alpha = (0.82f * flicker * scale).coerceAtMost(0.92f)),
-                1.00f to Color.Transparent,
-            ),
+            brush = if (featherBottom) {
+                Brush.verticalGradient(
+                    0.00f to Color.Transparent,
+                    (if (subtle) 0.42f else 0.34f) to Color.Transparent,
+                    0.72f to midColor.copy(alpha = (0.54f * flicker * scale).coerceAtMost(0.76f)),
+                    0.92f to baseColor.copy(alpha = (0.82f * flicker * scale).coerceAtMost(0.92f)),
+                    1.00f to Color.Transparent,
+                )
+            } else {
+                Brush.verticalGradient(
+                    0.00f to Color.Transparent,
+                    (if (subtle) 0.48f else 0.36f) to Color.Transparent,
+                    0.72f to midColor.copy(alpha = (0.54f * flicker * scale).coerceAtMost(0.76f)),
+                    1.00f to baseColor.copy(alpha = (0.82f * flicker * scale).coerceAtMost(0.92f)),
+                )
+            },
         )
         for (i in 0..4) {
             val phase = timeSec * (1.45f + i * 0.28f) + i * 1.25f
             val cx = w * (0.14f + i * 0.18f) + w * 0.04f * sin(phase)
             val tongueR = w * ((if (subtle) 0.20f else 0.24f) + 0.035f * sin(phase * 1.15f)) * energyBoost.coerceIn(0.85f, 1.25f)
+            val cy = if (featherBottom) h * 0.86f else h * 0.90f
             drawCircle(
                 brush = Brush.radialGradient(
                     0.0f to coreColor.copy(alpha = (0.76f * energyBoost * scale).coerceAtMost(1.0f)),
                     0.50f to midColor.copy(alpha = 0.56f * scale),
                     1.0f to Color.Transparent,
-                    center = Offset(cx, h * 0.86f),
+                    center = Offset(cx, cy),
                     radius = tongueR,
                 ),
                 radius = tongueR,
-                center = Offset(cx, h * 0.86f),
+                center = Offset(cx, cy),
             )
         }
     }
@@ -325,6 +352,7 @@ uniform float iTime;
 uniform float iEnergy;
 uniform float iPalette;
 uniform float iIntensity;
+uniform float iFeatherBottom;
 
 float hash(float2 p) {
     float3 p3 = fract(float3(p.xyx) * 0.1031);
@@ -358,7 +386,7 @@ half4 main(float2 fragCoord) {
     float2 uv = fragCoord / max(iResolution, float2(1.0, 1.0));
     float fromBottom = clamp(uv.y, 0.0, 1.0);
     float hFeather = smoothstep(0.0, 0.15, uv.x) * smoothstep(1.0, 0.85, uv.x);
-    float bFeather = smoothstep(1.0, 0.88, uv.y);
+    float bFeather = mix(1.0, smoothstep(1.0, 0.88, uv.y), clamp(iFeatherBottom, 0.0, 1.0));
     float edgeDist = clamp((uv.x - 0.5) * 2.0, -1.0, 1.0);
     float edgeMask = edgeDist * edgeDist;
 
@@ -634,7 +662,7 @@ fun VinylTrackCover(
                         onClick = { onCyclePlayStatsPeriod?.invoke() },
                         onLongClick = { onLongPressPlayStats?.invoke() },
                         modifier = Modifier.align(Alignment.TopEnd),
-                        size = if (size >= 54.dp) 38.dp else 31.dp,
+                        size = if (size >= 54.dp) 42.dp else 33.dp,
                         compact = true,
                     )
                 }

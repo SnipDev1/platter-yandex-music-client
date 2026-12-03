@@ -63,6 +63,7 @@ import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.ui.components.FireStyle
 import com.platter.music.ui.components.PlayCountCornerRibbon
 import com.platter.music.ui.components.RealisticFireOverlay
+import com.platter.music.ui.components.RibbonCorner
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.PlatterDeckColors
 import kotlinx.coroutines.launch
@@ -798,23 +799,23 @@ fun TurntableDeck(
                 )
             }
 
-            // 5. Realistic diagonal Play Count corner ribbon in TopEnd of plinth
+            // 5. Realistic diagonal Play Count corner ribbon in TopStart of plinth
             if (onCyclePlayStatsPeriod != null || playCount > 0) {
                 val plinthTopDp = with(density) { (heightPx * 0.04f).toDp() }
-                val plinthEndDp = with(density) { (widthPx * 0.02f).toDp() }
+                val plinthStartDp = with(density) { (widthPx * 0.02f).toDp() }
                 Box(
                     modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = plinthTopDp, end = plinthEndDp)
-                        .clip(RoundedCornerShape(topEnd = 26.dp)),
+                        .align(Alignment.TopStart)
+                        .padding(top = plinthTopDp, start = plinthStartDp)
+                        .clip(RoundedCornerShape(topStart = 26.dp)),
                 ) {
                     PlayCountCornerRibbon(
                         count = playCount,
                         period = playStatsPeriod,
                         onClick = { onCyclePlayStatsPeriod?.invoke() },
                         onLongClick = { onLongPressPlayStats?.invoke() },
-                        size = 58.dp,
-                        compact = false,
+                        size = 62.dp,
+                        corner = RibbonCorner.TOP_START,
                     )
                 }
             }
@@ -954,17 +955,15 @@ private fun VinylDiscVisual(
         if (fireStyle != null) {
             Box(
                 modifier = Modifier
-                    .padding(
-                        start = (labelOffsetX - 6.dp).coerceAtLeast(0.dp),
-                        top = labelOffsetY,
-                    )
-                    .size(width = labelDiameterDp + 12.dp, height = labelDiameterDp + 12.dp)
-                    .graphicsLayer { clip = false },
+                    .padding(start = labelOffsetX, top = labelOffsetY)
+                    .size(labelDiameterDp)
+                    .clip(CircleShape),
             ) {
                 RealisticFireOverlay(
                     modifier = Modifier.fillMaxSize(),
                     style = fireStyle,
                     energyProvider = audioEnergyProvider,
+                    featherBottom = false,
                 )
             }
         }

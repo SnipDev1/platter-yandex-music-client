@@ -52,6 +52,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -92,6 +93,7 @@ fun SearchScreen(
     onStartWaveByTrack: (Track) -> Unit,
     onToggleLikeTrack: (Track) -> Unit,
     onLongPressTrack: (Track) -> Unit,
+    bottomContentPadding: Dp = 0.dp,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -219,7 +221,7 @@ fun SearchScreen(
             results != null -> {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(vertical = 8.dp),
+                    contentPadding = PaddingValues(top = 8.dp, bottom = 8.dp + bottomContentPadding),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     if (results.artists.isNotEmpty()) {

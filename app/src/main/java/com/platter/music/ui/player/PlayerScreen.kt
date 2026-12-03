@@ -142,6 +142,7 @@ fun PlayerScreen(
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onSelectQueueIndex: (Int) -> Unit,
+    onOpenQueue: () -> Unit = {},
     onStartWave: (List<String>, String, WaveTuning) -> Unit,
     onAddToPlaylist: (Crate, Track) -> Unit,
     onDownloadTrack: (Track) -> Unit,
@@ -154,7 +155,6 @@ fun PlayerScreen(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     var showLyrics by remember { mutableStateOf(false) }
-    var showCrateDrawer by remember { mutableStateOf(false) }
     var showTrackActions by remember { mutableStateOf(false) }
     var showAddToPlaylistDialog by remember { mutableStateOf(false) }
     var showArtistPickerFor by remember { mutableStateOf<List<ArtistRef>?>(null) }
@@ -222,7 +222,7 @@ fun PlayerScreen(
             onSelectUpcomingIndex = onSelectQueueIndex,
             onExpand = {
                 if (activeCrate != null) {
-                    showCrateDrawer = true
+                    onOpenQueue()
                 } else {
                     onStartWave(listOf("user:onyourwave"), "Моя волна", playerState.waveTuning)
                 }
@@ -556,43 +556,6 @@ fun PlayerScreen(
                 onDownloadTrack(track)
             },
             onDismiss = { showTrackActions = false },
-        )
-    }
-
-    if (showCrateDrawer && activeCrate != null) {
-        RecordCrateSheet(
-            crate = activeCrate,
-            tracks = playerState.queue,
-            isLoading = false,
-            activeTrackId = track?.id,
-            likedTrackIds = likedTrackIds,
-            likedAlbumIds = likedAlbumIds,
-            personalTopTrackIds = personalTopTrackIds,
-            playScores = playScores,
-            playStatsPeriod = playStatsPeriod,
-            listeningStats = listeningStats,
-            offlineTrackIds = offlineTrackIds,
-            downloadProgress = downloadProgress,
-            hapticsEnabled = hapticsEnabled,
-            audioEnergyProvider = audioEnergyProvider,
-            beatPulseProvider = beatPulseProvider,
-            onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
-            onOpenTrackStats = onOpenTrackStats,
-            onSelectTrack = { idx, _ ->
-                onSelectQueueIndex(idx)
-            },
-            onDownloadCrate = onDownloadCrate,
-            onDownloadTrack = onDownloadTrack,
-            onToggleLikeTrack = onToggleLikeTrack,
-            onToggleLikeAlbum = onToggleLikeAlbum,
-            onLongPressTrack = { t ->
-                onLongPressTrack(t)
-            },
-            onStartWaveFromCrate = { crate ->
-                showCrateDrawer = false
-                onStartWaveFromCrate(crate)
-            },
-            onDismiss = { showCrateDrawer = false },
         )
     }
 

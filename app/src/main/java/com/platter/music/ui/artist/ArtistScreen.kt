@@ -54,6 +54,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -99,6 +100,7 @@ fun ArtistScreen(
     onToggleLikeTrack: (Track) -> Unit,
     onLongPressTrack: (Track) -> Unit,
     onLoadMoreTracks: () -> Unit,
+    bottomContentPadding: Dp = 0.dp,
 ) {
     BackHandler(onBack = onBack)
 
@@ -151,7 +153,12 @@ fun ArtistScreen(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                top = 12.dp,
+                end = 16.dp,
+                bottom = 12.dp + bottomContentPadding,
+            ),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             // Artist Hero
