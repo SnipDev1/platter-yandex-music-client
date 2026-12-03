@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -107,6 +108,9 @@ fun CollectionScreen(
     offlineCount: Int,
     localDeviceCount: Int,
     hasLocalPermission: Boolean,
+    isWaveActive: Boolean = false,
+    isWavePlaying: Boolean = false,
+    activeWaveTitle: String? = null,
     onRefreshSync: () -> Unit,
     onOpenCrate: (Crate) -> Unit,
     onPlayCrate: (Crate) -> Unit = {},
@@ -351,14 +355,24 @@ fun CollectionScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(modifier = Modifier.weight(0.95f)) {
-                        HeroWaveCard(onClick = onPlayMyWave)
+                        HeroWaveCard(
+                            isWaveActive = isWaveActive,
+                            isWavePlaying = isWavePlaying,
+                            activeWaveTitle = activeWaveTitle,
+                            onClick = onPlayMyWave,
+                        )
                     }
                     quickShelfBlock(Modifier.weight(1.25f))
                 }
             }
         } else {
             item {
-                HeroWaveCard(onClick = onPlayMyWave)
+                HeroWaveCard(
+                    isWaveActive = isWaveActive,
+                    isWavePlaying = isWavePlaying,
+                    activeWaveTitle = activeWaveTitle,
+                    onClick = onPlayMyWave,
+                )
             }
             item {
                 quickShelfBlock(Modifier.fillMaxWidth())
@@ -905,11 +919,22 @@ internal fun AllAlbumsSheet(
 
 @Composable
 private fun HeroWaveCard(
+    isWaveActive: Boolean = false,
+    isWavePlaying: Boolean = false,
+    activeWaveTitle: String? = null,
     onClick: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
+    val subtitleText = when {
+        isWaveActive -> {
+            val status = if (isWavePlaying) strings.wavePlayingNowLabel else strings.wavePausedLabel
+            val customTitle = activeWaveTitle?.takeIf { it.isNotBlank() && it != strings.myWaveTitle }
+            if (customTitle != null) "$status · $customTitle" else status
+        }
+        else -> strings.myWavePersonalSubtitle
+    }
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -925,6 +950,7 @@ private fun HeroWaveCard(
             .clickable { onClick() },
         shape = RoundedCornerShape(26.dp),
         color = Color.Transparent,
+        border = if (isWaveActive) BorderStroke(1.5.dp, colorScheme.primary.copy(alpha = 0.78f)) else null,
         shadowElevation = 0.dp,
     ) {
         Box(
@@ -932,9 +958,9 @@ private fun HeroWaveCard(
                 .fillMaxWidth()
                 .background(
                     Brush.horizontalGradient(
-                        0.0f to colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.24f else 0.14f),
+                        0.0f to colorScheme.primary.copy(alpha = if (isWaveActive) (if (deckColors.isDark) 0.34f else 0.22f) else (if (deckColors.isDark) 0.24f else 0.14f)),
                         0.6f to Color.Transparent,
-                        1.0f to colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.14f else 0.08f),
+                        1.0f to colorScheme.primary.copy(alpha = if (isWaveActive) (if (deckColors.isDark) 0.22f else 0.14f) else (if (deckColors.isDark) 0.14f else 0.08f)),
                     ),
                 )
                 .padding(horizontal = 18.dp, vertical = 16.dp),
@@ -971,9 +997,10 @@ private fun HeroWaveCard(
                             color = colorScheme.onSurface,
                         )
                         Text(
-                            text = strings.myWavePersonalSubtitle,
+                            text = subtitleText,
                             fontSize = 12.sp,
-                            color = colorScheme.onSurfaceVariant,
+                            color = if (isWaveActive) colorScheme.primary else colorScheme.onSurfaceVariant,
+                            fontWeight = if (isWaveActive) FontWeight.SemiBold else FontWeight.Normal,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -984,13 +1011,15 @@ private fun HeroWaveCard(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(CircleShape)
-                        .background(colorScheme.primary.copy(alpha = 0.18f)),
+                        .background(
+                            if (isWavePlaying) colorScheme.primary else colorScheme.primary.copy(alpha = 0.18f),
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        Icons.Rounded.PlayArrow,
-                        contentDescription = strings.startMyWaveDesc,
-                        tint = colorScheme.primary,
+                        imageVector = if (isWavePlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (isWavePlaying) strings.pauseDesc else strings.startMyWaveDesc,
+                        tint = if (isWavePlaying) colorScheme.onPrimary else colorScheme.primary,
                         modifier = Modifier.size(24.dp),
                     )
                 }

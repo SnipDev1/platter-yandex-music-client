@@ -64,6 +64,8 @@ interface PlatterStrings {
     val listLabel: String
     val myWaveTitle: String
     val myWavePersonalSubtitle: String
+    val wavePlayingNowLabel: String
+    val wavePausedLabel: String
     val likesTitle: String
     val historyTitle: String
     val historySubtitle: String
@@ -554,6 +556,8 @@ object EnglishStrings : PlatterStrings {
     override val listLabel = "List"
     override val myWaveTitle = "My Vibe"
     override val myWavePersonalSubtitle = "Personal recommendations"
+    override val wavePlayingNowLabel = "Playing now"
+    override val wavePausedLabel = "Paused"
     override val likesTitle = "Likes"
     override val historyTitle = "History"
     override val historySubtitle = "Recently played"
@@ -815,6 +819,8 @@ object RussianStrings : PlatterStrings {
     override val listLabel = "Список"
     override val myWaveTitle = "Моя волна"
     override val myWavePersonalSubtitle = "Персональные рекомендации"
+    override val wavePlayingNowLabel = "Сейчас играет"
+    override val wavePausedLabel = "На паузе"
     override val likesTitle = "Мне нравится"
     override val historyTitle = "История"
     override val historySubtitle = "Недавно прослушанные"

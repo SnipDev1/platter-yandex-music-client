@@ -202,7 +202,7 @@ fun RecordCrateSheet(
     val isAlbumLiked = crate.type == CrateType.ALBUM && (crate.isLiked || likedAlbumIds.contains(crate.id))
     val effectivePersonalTopIds = remember(crate.id, crate.type, tracks, personalTopTrackIds, playScores) {
         if (crate.type == CrateType.ALBUM) {
-            PersonalTopCalculator.computeAlbumTop(tracks.map { it.id }, playScores)
+            personalTopTrackIds + PersonalTopCalculator.computeAlbumTop(tracks.map { it.id }, playScores)
         } else {
             personalTopTrackIds
         }
@@ -560,6 +560,7 @@ fun RecordCrateSheet(
                                     playStatsPeriod = playStatsPeriod,
                                     listeningStats = listeningStats,
                                     hapticsEnabled = hapticsEnabled,
+                                    scrollToActiveOnOpen = fromTop,
                                     audioEnergyProvider = audioEnergyProvider,
                                     beatPulseProvider = beatPulseProvider,
                                     bottomContentPadding = listBottomPadding,
@@ -684,6 +685,7 @@ private fun TrackCardsList(
     playStatsPeriod: PlayStatsPeriod,
     listeningStats: ListeningStatsSnapshot,
     hapticsEnabled: Boolean,
+    scrollToActiveOnOpen: Boolean = false,
     audioEnergyProvider: () -> Float,
     beatPulseProvider: () -> Float,
     bottomContentPadding: Dp,
@@ -698,7 +700,15 @@ private fun TrackCardsList(
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
-    val listState = rememberLazyListState()
+    val initialIndex = remember(scrollToActiveOnOpen, activeTrackId, tracks.size) {
+        if (scrollToActiveOnOpen && activeTrackId != null) {
+            val found = tracks.indexOfFirst { it.id == activeTrackId }
+            if (found > 0) found - 1 else 0
+        } else {
+            0
+        }
+    }
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
     val itemSpacingPx = with(density) { 8.dp.toPx() }
@@ -790,6 +800,7 @@ private fun TrackCardsList(
                 SwipeToDeleteTrackWrapper(
                     itemKey = itemKey,
                     enabled = onRemove != null && draggedKey == null,
+                    excludedEndWidth = if (onMove != null) 44.dp else 0.dp,
                     hapticsEnabled = hapticsEnabled,
                     deleteContentDesc = strings.removeTrackDesc,
                     onRemove = { onRemove?.invoke(idx, track) },
@@ -804,17 +815,9 @@ private fun TrackCardsList(
                                 borderWidth = if (isCurrent) 2.dp else 1.5.dp,
                                 tintAlphaFactor = 0.06f,
                             )
-                            .combinedClickable(
-                                onClick = { if (draggedKey == null) onSelect(idx) },
-                                onLongClick = {
-                                    if (draggedKey == null) {
-                                        if (hapticsEnabled) {
-                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        }
-                                        onLongPress(idx, track)
-                                    }
-                                },
-                            ),
+                            .clickable {
+                                if (draggedKey == null) onSelect(idx)
+                            },
                         shape = RoundedCornerShape(16.dp),
                         color = cardColor,
                         border = borderStroke,
@@ -848,6 +851,14 @@ private fun TrackCardsList(
                                     onLongPressPlayStats = { onOpenTrackStats(track) },
                                     audioEnergyProvider = audioEnergyProvider,
                                     animateEffects = false,
+                                    modifier = Modifier.clickable {
+                                        if (draggedKey == null) {
+                                            if (hapticsEnabled) {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                            onLongPress(idx, track)
+                                        }
+                                    },
                                 )
 
                                 Spacer(modifier = Modifier.width(14.dp))
@@ -999,6 +1010,7 @@ private fun TrackCardsList(
 private fun SwipeToDeleteTrackWrapper(
     itemKey: String,
     enabled: Boolean,
+    excludedEndWidth: Dp = 0.dp,
     hapticsEnabled: Boolean,
     deleteContentDesc: String,
     onRemove: () -> Unit,
@@ -1013,8 +1025,10 @@ private fun SwipeToDeleteTrackWrapper(
     val scope = rememberCoroutineScope()
     val triggerThresholdPx = with(density) { 104.dp.toPx() }
     val maxSwipePx = with(density) { 260.dp.toPx() }
+    val excludedEndPx = with(density) { excludedEndWidth.toPx() }
     val offsetX = remember(itemKey) { Animatable(0f) }
     var didHaptic by remember(itemKey) { mutableStateOf(false) }
+    var allowSwipe by remember(itemKey) { mutableStateOf(false) }
     val latestOnRemove by rememberUpdatedState(onRemove)
 
     Box(
@@ -1044,10 +1058,14 @@ private fun SwipeToDeleteTrackWrapper(
             modifier = Modifier
                 .fillMaxWidth()
                 .offset { IntOffset(offsetX.value.roundToInt(), 0) }
-                .pointerInput(itemKey, enabled) {
+                .pointerInput(itemKey, enabled, excludedEndPx) {
                     detectHorizontalDragGestures(
-                        onDragStart = { didHaptic = false },
+                        onDragStart = { startOffset ->
+                            allowSwipe = excludedEndPx <= 0f || startOffset.x < size.width - excludedEndPx
+                            didHaptic = false
+                        },
                         onHorizontalDrag = { change, dragAmount ->
+                            if (!allowSwipe) return@detectHorizontalDragGestures
                             val next = (offsetX.value + dragAmount).coerceIn(-maxSwipePx, 0f)
                             if (offsetX.value < -2f || dragAmount < -1f) {
                                 change.consume()
@@ -1061,6 +1079,10 @@ private fun SwipeToDeleteTrackWrapper(
                             }
                         },
                         onDragEnd = {
+                            if (!allowSwipe) {
+                                if (offsetX.value != 0f) scope.launch { offsetX.snapTo(0f) }
+                                return@detectHorizontalDragGestures
+                            }
                             if (-offsetX.value >= triggerThresholdPx) {
                                 scope.launch {
                                     offsetX.animateTo(-maxSwipePx, tween(140))
@@ -1073,6 +1095,7 @@ private fun SwipeToDeleteTrackWrapper(
                             }
                         },
                         onDragCancel = {
+                            allowSwipe = false
                             scope.launch {
                                 offsetX.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium))
                             }

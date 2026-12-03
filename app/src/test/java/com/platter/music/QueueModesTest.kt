@@ -8,10 +8,13 @@ import com.platter.music.domain.model.formatYandexCoverUrl
 import com.platter.music.domain.model.normalizeYandexCoverSize
 import com.platter.music.playback.PlayerState
 import com.platter.music.playback.buildWavePlayedIds
+import com.platter.music.playback.buildWaveRecoveryAttempts
 import com.platter.music.playback.computeQueueWithAddToQueue
 import com.platter.music.playback.computeQueueWithMovedIndex
 import com.platter.music.playback.computeQueueWithPlayNext
 import com.platter.music.playback.filterFreshWaveTracks
+import com.platter.music.ui.components.FireStyle
+import com.platter.music.ui.components.resolveFireStyle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -124,5 +127,33 @@ class QueueModesTest {
         val (q3, idx3) = computeQueueWithMovedIndex(q2, currentIndex = 2, fromIndex = 3, toIndex = 1)
         assertEquals(listOf("3", "1", "4", "2"), q3.map { it.id })
         assertEquals(3, idx3)
+    }
+
+    @Test
+    fun `buildWaveRecoveryAttempts cascades through clean queue, track seed, and default wave`() {
+        val attempts = buildWaveRecoveryAttempts(
+            primarySeeds = listOf("album:555"),
+            playedIds = listOf("1:555", "2:555"),
+            currentTrackCompositeId = "99:777",
+            fallbackWaveSeeds = listOf("user:onyourwave"),
+        )
+        assertEquals(
+            listOf(
+                listOf("album:555") to listOf("1:555", "2:555"),
+                listOf("album:555") to emptyList(),
+                listOf("track:99:777") to listOf("1:555", "2:555"),
+                listOf("user:onyourwave") to listOf("1:555", "2:555"),
+                listOf("user:onyourwave") to emptyList(),
+            ),
+            attempts,
+        )
+    }
+
+    @Test
+    fun `resolveFireStyle distinguishes red, blue, and mixed styles`() {
+        assertEquals(FireStyle.POPULAR_RED, resolveFireStyle(isPopular = true, isPersonalTop = false))
+        assertEquals(FireStyle.PERSONAL_BLUE, resolveFireStyle(isPopular = false, isPersonalTop = true))
+        assertEquals(FireStyle.BOTH_MIXED, resolveFireStyle(isPopular = true, isPersonalTop = true))
+        assertEquals(null, resolveFireStyle(isPopular = false, isPersonalTop = false))
     }
 }

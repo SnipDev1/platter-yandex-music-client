@@ -108,6 +108,17 @@ fun LikeHeartButton(
 enum class FireStyle {
     POPULAR_RED,
     PERSONAL_BLUE,
+    BOTH_MIXED,
+}
+
+fun resolveFireStyle(
+    isPopular: Boolean,
+    isPersonalTop: Boolean,
+): FireStyle? = when {
+    isPopular && isPersonalTop -> FireStyle.BOTH_MIXED
+    isPersonalTop -> FireStyle.PERSONAL_BLUE
+    isPopular -> FireStyle.POPULAR_RED
+    else -> null
 }
 
 private val ZeroPulseAlphaState: State<Float> = mutableFloatStateOf(0f)
@@ -323,9 +334,30 @@ private fun StaticFireGlowOverlay(
     subtle: Boolean,
     featherBottom: Boolean,
 ) {
+    val scale = if (subtle) 0.72f else 1.0f
+    if (style == FireStyle.BOTH_MIXED) {
+        Canvas(modifier = modifier) {
+            drawRect(
+                brush = Brush.verticalGradient(
+                    0.00f to Color.Transparent,
+                    0.44f to Color.Transparent,
+                    0.78f to Color(0x66FF4D2A).copy(alpha = 0.44f * scale),
+                    0.93f to Color(0x9938B6FF).copy(alpha = 0.72f * scale),
+                    1.00f to if (featherBottom) Color.Transparent else Color(0x8838B6FF).copy(alpha = 0.68f * scale),
+                ),
+            )
+            drawRect(
+                brush = Brush.horizontalGradient(
+                    0.00f to Color(0x88FF4518).copy(alpha = 0.42f * scale),
+                    0.50f to Color.Transparent,
+                    1.00f to Color(0x8829A8FF).copy(alpha = 0.42f * scale),
+                ),
+            )
+        }
+        return
+    }
     val midColor = if (style == FireStyle.PERSONAL_BLUE) Color(0x702979FF) else Color(0x70FF3D1A)
     val baseColor = if (style == FireStyle.PERSONAL_BLUE) Color(0xAA44CCFF) else Color(0xAAFF7A18)
-    val scale = if (subtle) 0.72f else 1.0f
     Canvas(modifier = modifier) {
         drawRect(
             brush = if (featherBottom) {
@@ -360,25 +392,29 @@ private fun AgslFireOverlay(
     circularOverflow: Boolean,
 ) {
     val shader = remember { RuntimeShader(FIRE_AGSL_SHADER) }
-    val shaderBrush = remember(shader) { ShaderBrush(shader) }
+    val nativePaint = remember { Paint() }
     var timeSec by remember { mutableFloatStateOf(0f) }
     var smoothedEnergy by remember { mutableFloatStateOf(0f) }
+    val latestEnergyProvider by rememberUpdatedState(energyProvider)
 
     LaunchedEffect(Unit) {
-        val startNanos = System.nanoTime()
         var lastNanos = 0L
         while (true) {
             withFrameNanos { nanos ->
-                val dt = if (lastNanos == 0L) 0.016f else ((nanos - lastNanos) / 1_000_000_000.0f).coerceIn(0f, 0.05f)
+                val dt = if (lastNanos == 0L) 0.016f else ((nanos - lastNanos) / 1_000_000_000.0f).coerceIn(0.001f, 0.05f)
                 lastNanos = nanos
-                timeSec = ((nanos - startNanos) / 1_000_000_000.0).toFloat()
-                val raw = energyProvider().coerceIn(0f, 1f)
+                timeSec += dt
+                val raw = latestEnergyProvider().coerceIn(0f, 1f)
                 smoothedEnergy = smoothExp(smoothedEnergy, raw, ratePerSec = 9.0f, dtSec = dt)
             }
         }
     }
 
-    val paletteVal = if (style == FireStyle.PERSONAL_BLUE) 1f else 0f
+    val paletteVal = when (style) {
+        FireStyle.POPULAR_RED -> 0f
+        FireStyle.PERSONAL_BLUE -> 1f
+        FireStyle.BOTH_MIXED -> 2f
+    }
     val intensityVal = if (subtle) 0.48f else 1.0f
     val featherBottomVal = if (featherBottom) 1f else 0f
     val edgeFeatherVal = if (edgeToEdge) 0.0f else 0.032f
@@ -393,7 +429,12 @@ private fun AgslFireOverlay(
         shader.setFloatUniform("iFeatherBottom", featherBottomVal)
         shader.setFloatUniform("iEdgeFeather", edgeFeatherVal)
         shader.setFloatUniform("iCircularOverflow", circularVal)
-        drawRect(brush = shaderBrush)
+        // Re-assign shader so HWUI snapshots updated RuntimeShader uniforms every frame
+        nativePaint.shader = null
+        nativePaint.shader = shader
+        drawIntoCanvas { canvas ->
+            canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, nativePaint)
+        }
     }
 }
 
@@ -450,6 +491,13 @@ private fun FallbackCanvasFireOverlay(
             )
             val arcCount = 7
             for (i in 0 until arcCount) {
+                val useBlue = when (style) {
+                    FireStyle.PERSONAL_BLUE -> true
+                    FireStyle.POPULAR_RED -> false
+                    FireStyle.BOTH_MIXED -> i % 2 == 1
+                }
+                val tMid = if (useBlue) Color(0x882979FF) else Color(0x88FF3D1A)
+                val tCore = if (useBlue) Color(0xDDE0F7FF) else Color(0xDDFFE484)
                 val frac = i.toFloat() / (arcCount - 1)
                 val angleDeg = 52f + frac * 76f
                 val rad = Math.toRadians(angleDeg.toDouble())
@@ -459,8 +507,8 @@ private fun FallbackCanvasFireOverlay(
                 val cy = centerPt.y + sin(rad).toFloat() * radius * 0.90f
                 drawCircle(
                     brush = Brush.radialGradient(
-                        0.0f to coreColor.copy(alpha = (0.74f * energyBoost * scale).coerceAtMost(1.0f)),
-                        0.50f to midColor.copy(alpha = 0.54f * scale),
+                        0.0f to tCore.copy(alpha = (0.74f * energyBoost * scale).coerceAtMost(1.0f)),
+                        0.50f to tMid.copy(alpha = 0.54f * scale),
                         1.0f to Color.Transparent,
                         center = Offset(cx, cy),
                         radius = tongueR,
@@ -491,6 +539,13 @@ private fun FallbackCanvasFireOverlay(
         )
         val count = 6
         for (i in 0 until count) {
+            val useBlue = when (style) {
+                FireStyle.PERSONAL_BLUE -> true
+                FireStyle.POPULAR_RED -> false
+                FireStyle.BOTH_MIXED -> i % 2 == 1
+            }
+            val tMid = if (useBlue) Color(0x882979FF) else Color(0x88FF3D1A)
+            val tCore = if (useBlue) Color(0xDDE0F7FF) else Color(0xDDFFE484)
             val phase = timeSec * (1.45f + i * 0.24f) + i * 1.15f
             val baseX = if (edgeToEdge) i.toFloat() / (count - 1) else 0.04f + 0.92f * i.toFloat() / (count - 1)
             val cx = w * baseX + w * 0.025f * sin(phase)
@@ -498,8 +553,8 @@ private fun FallbackCanvasFireOverlay(
             val cy = if (featherBottom) h * 0.86f else h * 0.90f
             drawCircle(
                 brush = Brush.radialGradient(
-                    0.0f to coreColor.copy(alpha = (0.76f * energyBoost * scale).coerceAtMost(1.0f)),
-                    0.50f to midColor.copy(alpha = 0.56f * scale),
+                    0.0f to tCore.copy(alpha = (0.76f * energyBoost * scale).coerceAtMost(1.0f)),
+                    0.50f to tMid.copy(alpha = 0.56f * scale),
                     1.0f to Color.Transparent,
                     center = Offset(cx, cy),
                     radius = tongueR,
@@ -588,9 +643,12 @@ half4 main(float2 fragCoord) {
         float rawFlame = shapeMask * turbulence * energyBoost * mix(0.86, 1.0, inten);
         float intensity = clamp(smoothstep(0.24, 0.92, rawFlame), 0.0, 1.0);
 
-        float3 lowCol = mix(float3(0.94, 0.12, 0.02), float3(0.08, 0.32, 0.98), iPalette);
-        float3 midCol = mix(float3(1.00, 0.44, 0.06), float3(0.20, 0.70, 1.00), iPalette);
-        float3 highCol = mix(float3(1.00, 0.92, 0.48), float3(0.84, 0.98, 1.00), iPalette);
+        float3 lowCol = mix(float3(0.94, 0.12, 0.02), float3(0.08, 0.32, 0.98),
+            iPalette > 1.5 ? smoothstep(0.26, 0.74, 0.5 + 0.5 * sin(p.x * 4.5 - iTime * 1.4 + n1 * 2.6)) : clamp(iPalette, 0.0, 1.0));
+        float3 midCol = mix(float3(1.00, 0.44, 0.06), float3(0.20, 0.70, 1.00),
+            iPalette > 1.5 ? smoothstep(0.26, 0.74, 0.5 + 0.5 * sin(p.x * 4.5 - iTime * 1.4 + n1 * 2.6)) : clamp(iPalette, 0.0, 1.0));
+        float3 highCol = mix(float3(1.00, 0.92, 0.48), float3(0.84, 0.98, 1.00),
+            iPalette > 1.5 ? smoothstep(0.26, 0.74, 0.5 + 0.5 * sin(p.x * 4.5 - iTime * 1.4 + n1 * 2.6)) : clamp(iPalette, 0.0, 1.0));
         float coreMask = smoothstep(0.54, 0.96, intensity) * smoothstep(0.22, 0.0, abs(riseAboveRim));
         float3 col = mix(lowCol, midCol, smoothstep(0.08, 0.48, intensity));
         col = mix(col, highCol, clamp(smoothstep(0.48, 0.92, intensity) + coreMask * 0.45, 0.0, 1.0));
@@ -609,10 +667,13 @@ half4 main(float2 fragCoord) {
     float centerSoft = 1.0 - smoothstep(0.18, 0.84, 1.0 - uv.y) * (1.0 - edgeMask * 0.56);
     float intensity = clamp((flame - 0.18) * 1.74 * centerSoft * hFeather, 0.0, 1.0);
 
-    // Palette 0 = Vivid Crimson/Orange/Gold; Palette 1 = Vivid Cobalt/Cyan/Ice
-    float3 lowCol = mix(float3(0.96, 0.14, 0.03), float3(0.10, 0.34, 1.00), iPalette);
-    float3 midCol = mix(float3(1.00, 0.46, 0.08), float3(0.22, 0.72, 1.00), iPalette);
-    float3 highCol = mix(float3(1.00, 0.90, 0.40), float3(0.82, 0.98, 1.00), iPalette);
+    // Palette 0 = Vivid Crimson/Orange/Gold; Palette 1 = Vivid Cobalt/Cyan/Ice; Palette 2 = Swirling Mix
+    float dualMix = iPalette > 1.5
+        ? smoothstep(0.26, 0.74, 0.5 + 0.5 * sin(uv.x * 7.5 - iTime * 1.4 + n1 * 2.6))
+        : clamp(iPalette, 0.0, 1.0);
+    float3 lowCol = mix(float3(0.96, 0.14, 0.03), float3(0.10, 0.34, 1.00), dualMix);
+    float3 midCol = mix(float3(1.00, 0.46, 0.08), float3(0.22, 0.72, 1.00), dualMix);
+    float3 highCol = mix(float3(1.00, 0.90, 0.40), float3(0.82, 0.98, 1.00), dualMix);
 
     float3 col = mix(lowCol, midCol, smoothstep(0.05, 0.44, intensity));
     col = mix(col, highCol, smoothstep(0.44, 0.92, intensity));
@@ -693,9 +754,12 @@ half4 main(float2 fragCoord) {
     float raw = outerEnv * innerEnv * turb * energyBoost;
     float intensity = clamp(smoothstep(0.20, 0.94, raw), 0.0, 1.0);
 
-    float3 lowCol = mix(float3(0.95, 0.13, 0.02), float3(0.08, 0.34, 0.98), iPalette);
-    float3 midCol = mix(float3(1.00, 0.48, 0.07), float3(0.22, 0.74, 1.00), iPalette);
-    float3 highCol = mix(float3(1.00, 0.92, 0.50), float3(0.84, 0.98, 1.00), iPalette);
+    float dualMix = iPalette > 1.5
+        ? smoothstep(0.26, 0.74, 0.5 + 0.5 * sin(driftAngle * 3.0 - iTime * 1.45 + n1 * 2.8))
+        : clamp(iPalette, 0.0, 1.0);
+    float3 lowCol = mix(float3(0.95, 0.13, 0.02), float3(0.08, 0.34, 0.98), dualMix);
+    float3 midCol = mix(float3(1.00, 0.48, 0.07), float3(0.22, 0.74, 1.00), dualMix);
+    float3 highCol = mix(float3(1.00, 0.92, 0.50), float3(0.84, 0.98, 1.00), dualMix);
 
     float3 col = mix(lowCol, midCol, smoothstep(0.06, 0.48, intensity));
     col = mix(col, highCol, smoothstep(0.50, 0.94, intensity));
@@ -746,13 +810,15 @@ fun VinylRimFireRing(
         }
     }
 
-    val paletteVal = if (style == FireStyle.PERSONAL_BLUE) 1f else 0f
-    val coreCol = if (style == FireStyle.PERSONAL_BLUE) Color(0xFFE0F7FF) else Color(0xFFFFEA8A)
-    val glowCol = if (style == FireStyle.PERSONAL_BLUE) Color(0xFF29A8FF) else Color(0xFFFF5A1F)
+    val paletteVal = when (style) {
+        FireStyle.POPULAR_RED -> 0f
+        FireStyle.PERSONAL_BLUE -> 1f
+        FireStyle.BOTH_MIXED -> 2f
+    }
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         val shader = remember { RuntimeShader(DISC_RIM_FIRE_AGSL_SHADER) }
-        val shaderBrush = remember(shader) { ShaderBrush(shader) }
+        val nativePaint = remember { Paint() }
         Canvas(modifier = modifier) {
             if (size.width <= 1f || size.height <= 1f || platterRadius <= 1f) return@Canvas
             val bleed = platterRadius * 0.25f
@@ -766,12 +832,13 @@ fun VinylRimFireRing(
             shader.setFloatUniform("iSpinVel", smoothedSpinVel)
             shader.setFloatUniform("iEnergy", smoothedEnergy)
             shader.setFloatUniform("iPalette", paletteVal)
+            // Re-assign shader so HWUI snapshots updated RuntimeShader uniforms every frame
+            nativePaint.shader = null
+            nativePaint.shader = shader
             translate(left = -bleed, top = -bleed) {
-                drawRect(
-                    brush = shaderBrush,
-                    topLeft = Offset.Zero,
-                    size = Size(totalW, totalH),
-                )
+                drawIntoCanvas { canvas ->
+                    canvas.nativeCanvas.drawRect(0f, 0f, totalW, totalH, nativePaint)
+                }
             }
         }
     } else {
@@ -780,6 +847,13 @@ fun VinylRimFireRing(
             val tongueCount = 20
             val energyBoost = 0.86f + 0.45f * smoothedEnergy
             for (i in 0 until tongueCount) {
+                val useBlue = when (style) {
+                    FireStyle.PERSONAL_BLUE -> true
+                    FireStyle.POPULAR_RED -> false
+                    FireStyle.BOTH_MIXED -> i % 2 == 1
+                }
+                val tCore = if (useBlue) Color(0xFFE0F7FF) else Color(0xFFFFEA8A)
+                val tGlow = if (useBlue) Color(0xFF29A8FF) else Color(0xFFFF5A1F)
                 val theta = (i.toFloat() / tongueCount) * (2f * PI.toFloat())
                 val sway = smoothedSpinVel * 0.04f + 0.08f * sin(timeSec * 3.4f + i * 1.1f)
                 val upBias = (-sin(theta) * 0.5f + 0.5f)
@@ -789,8 +863,8 @@ fun VinylRimFireRing(
                 val tongueR = platterRadius * (0.095f + 0.025f * upBias) * energyBoost
                 drawCircle(
                     brush = Brush.radialGradient(
-                        0.0f to coreCol.copy(alpha = 0.72f),
-                        0.5f to glowCol.copy(alpha = 0.48f),
+                        0.0f to tCore.copy(alpha = 0.72f),
+                        0.5f to tGlow.copy(alpha = 0.48f),
                         1.0f to Color.Transparent,
                         center = Offset(cx, cy),
                         radius = tongueR,
@@ -904,11 +978,7 @@ fun VinylTrackCover(
     animateEffects: Boolean = isActive,
     modifier: Modifier = Modifier,
 ) {
-    val resolvedFire = when {
-        isPersonalTop -> FireStyle.PERSONAL_BLUE
-        isPopular -> FireStyle.POPULAR_RED
-        else -> null
-    }
+    val resolvedFire = resolveFireStyle(isPopular = isPopular, isPersonalTop = isPersonalTop)
     val context = LocalContext.current
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current

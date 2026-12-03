@@ -5,6 +5,7 @@ import android.content.ContentResolver
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -199,20 +200,33 @@ private fun decodeCenteredSquareJpeg(
     uri: Uri,
     maxSizePx: Int = 800,
 ): ByteArray {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    resolver.openInputStream(uri)?.use { stream ->
-        BitmapFactory.decodeStream(stream, null, bounds)
-    } ?: error("Unable to read image")
-
-    var sampleSize = 1
-    val minSide = minOf(bounds.outWidth, bounds.outHeight)
-    while (minSide / sampleSize > maxSizePx * 2) {
-        sampleSize *= 2
+    val decoded = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        val source = ImageDecoder.createSource(resolver, uri)
+        ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            val minDim = minOf(info.size.width, info.size.height)
+            if (minDim > maxSizePx * 2 && minDim > 0) {
+                val scale = (maxSizePx * 2f) / minDim.toFloat()
+                decoder.setTargetSize(
+                    (info.size.width * scale).toInt().coerceAtLeast(1),
+                    (info.size.height * scale).toInt().coerceAtLeast(1),
+                )
+            }
+        }
+    } else {
+        val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: error("Unable to read image")
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        var sampleSize = 1
+        val minSide = minOf(bounds.outWidth, bounds.outHeight)
+        while (minSide > 0 && minSide / sampleSize > maxSizePx * 2) {
+            sampleSize *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+            ?: error("Unable to decode image")
     }
-    val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-    val decoded = resolver.openInputStream(uri)?.use { stream ->
-        BitmapFactory.decodeStream(stream, null, decodeOpts)
-    } ?: error("Unable to decode image")
 
     val side = minOf(decoded.width, decoded.height).coerceAtLeast(1)
     val cropped = Bitmap.createBitmap(
@@ -957,6 +971,9 @@ private fun PlatterRoot(
                                 offlineCount = offlineIds.size,
                                 localDeviceCount = localDeviceTracks.size,
                                 hasLocalPermission = hasAudioPermission,
+                                isWaveActive = playerState.isWaveMode,
+                                isWavePlaying = playerState.isWaveMode && playerState.isPlaying,
+                                activeWaveTitle = playerState.activeCrate?.title,
                                 onRefreshSync = {
                                     scope.launch {
                                         isSyncing = true
@@ -978,8 +995,12 @@ private fun PlatterRoot(
                                 onOpenRecap = { openRecap() },
                                 onOpenArtist = ::openArtist,
                                 onPlayMyWave = {
-                                    app.playbackController.playWave()
-                                    scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
+                                    if (playerState.activeCrate?.type == CrateType.MY_WAVE) {
+                                        app.playbackController.togglePlayPause()
+                                    } else {
+                                        app.playbackController.playWave()
+                                        scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
+                                    }
                                 },
                                 onCreatePlaylist = { title ->
                                     scope.launch {

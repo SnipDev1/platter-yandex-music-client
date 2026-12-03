@@ -243,6 +243,36 @@ internal fun filterFreshWaveTracks(
     }
 }
 
+internal fun buildWaveRecoveryAttempts(
+    primarySeeds: List<String>,
+    playedIds: List<String>,
+    currentTrackCompositeId: String?,
+    fallbackWaveSeeds: List<String>,
+): List<Pair<List<String>, List<String>>> {
+    val cleanPrimary = primarySeeds.ifEmpty { listOf("user:onyourwave") }
+    val cleanFallback = fallbackWaveSeeds.ifEmpty { listOf("user:onyourwave") }
+    val attempts = ArrayList<Pair<List<String>, List<String>>>(5)
+    fun addUnique(seeds: List<String>, queue: List<String>) {
+        val pair = seeds to queue
+        if (pair !in attempts) attempts += pair
+    }
+    addUnique(cleanPrimary, playedIds)
+    if (playedIds.isNotEmpty()) {
+        addUnique(cleanPrimary, emptyList())
+    }
+    if (!currentTrackCompositeId.isNullOrBlank()) {
+        val trackSeeds = listOf("track:$currentTrackCompositeId")
+        if (trackSeeds != cleanPrimary) {
+            addUnique(trackSeeds, playedIds)
+        }
+    }
+    if (cleanFallback != cleanPrimary) {
+        addUnique(cleanFallback, playedIds)
+    }
+    addUnique(cleanFallback, emptyList())
+    return attempts
+}
+
 class PlaybackController(
     private val app: PlatterApp,
     private val repository: MusicRepository,
@@ -277,6 +307,7 @@ class PlaybackController(
     private var paletteJob: Job? = null
     private var prefetchJob: Job? = null
     private var prefetchNextJob: Job? = null
+    private var waveAdvanceJob: Job? = null
     private var retryPlaybackJob: Job? = null
     private var autoRetryCount: Int = 0
     private val prefetchedSources = LinkedHashMap<String, StreamSource>()
@@ -839,6 +870,7 @@ class PlaybackController(
             seeds
         }
         loadJob?.cancel()
+        waveAdvanceJob?.cancel()
         loadJob = scope.launch {
             _state.update { it.copy(isBuffering = true, errorMessage = null, waveTuning = tuning) }
             runPlaybackCatching {
@@ -1324,6 +1356,7 @@ class PlaybackController(
         }
         _state.update { cur -> cur.copy(queue = updatedQueue, currentIndex = idx) }
         syncServiceTrackState()
+        maybePrefetchWave(idx)
         syncUpcomingExoPlayerItem()
         persistPlaybackSnapshot(pushRemote = true)
         s.activeCrate?.let { crate ->
@@ -1369,6 +1402,7 @@ class PlaybackController(
             }
         }
         syncServiceTrackState()
+        maybePrefetchWave(_state.value.currentIndex)
         syncUpcomingExoPlayerItem()
         val updatedState = _state.value
         persistPlaybackSnapshot(pushRemote = true)
@@ -1827,7 +1861,8 @@ class PlaybackController(
     }
 
     private fun advanceOrFetchWaveNext(playNeedleDrop: Boolean, animateSwap: Boolean) {
-        scope.launch {
+        if (waveAdvanceJob?.isActive == true) return
+        waveAdvanceJob = scope.launch {
             _state.update { it.copy(isBuffering = true, errorMessage = null) }
             prefetchJob?.join()
             if (_state.value.nextTrackIndex() == null) {
@@ -1878,18 +1913,43 @@ class PlaybackController(
         }.orEmpty()
 
         val finalBatch = if (
-            initialBatch == null ||
-            initialBatch.unknownSession ||
-            initialBatch.terminated ||
-            initialFresh.isEmpty()
+            initialBatch != null &&
+            !initialBatch.unknownSession &&
+            !initialBatch.terminated &&
+            initialFresh.isNotEmpty()
         ) {
-            startWaveBatchWithRetry(seeds, playedIds).also { recovered ->
-                runPlaybackCatching {
-                    repository.sendWaveFeedback(recovered.sessionId, "radioStarted", batchId = recovered.batchId)
+            initialBatch
+        } else {
+            val attempts = buildWaveRecoveryAttempts(
+                primarySeeds = seeds,
+                playedIds = playedIds,
+                currentTrackCompositeId = snapshot.currentTrack?.compositeId,
+                fallbackWaveSeeds = snapshot.waveTuning.toSeeds("user:onyourwave"),
+            )
+            var recoveredBatch: com.platter.music.data.api.RotorBatch? = null
+            var lastThrowable: Throwable? = null
+            for ((attemptSeeds, attemptQueue) in attempts) {
+                val candidate = try {
+                    startWaveBatchWithRetry(attemptSeeds, attemptQueue)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    lastThrowable = t
+                    continue
+                }
+                recoveredBatch = candidate
+                val candidateFresh = filterFreshWaveTracks(candidate.tracks, _state.value.queue, excludedWaveIds)
+                    .ifEmpty {
+                        candidate.tracks.filterNot { excludedWaveIds.contains(it.compositeId) }.distinctBy { it.id }
+                    }
+                if (candidateFresh.isNotEmpty()) {
+                    runPlaybackCatching {
+                        repository.sendWaveFeedback(candidate.sessionId, "radioStarted", batchId = candidate.batchId)
+                    }
+                    break
                 }
             }
-        } else {
-            initialBatch
+            recoveredBatch ?: throw (lastThrowable ?: IllegalStateException("Wave recovery failed"))
         }
 
         val liveState = _state.value

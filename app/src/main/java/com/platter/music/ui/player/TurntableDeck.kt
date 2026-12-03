@@ -119,6 +119,9 @@ fun TurntableDeck(
     onScrubVelocity: (Float) -> Unit,
     onCommitLiveSwipeNext: () -> Unit,
     onCommitLiveSwipePrev: () -> Unit,
+    hasNextTrack: Boolean = nextCoverUrl != null,
+    hasPrevTrack: Boolean = prevQueueCoverUrl != null,
+    onCenterCoverClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalHapticFeedback.current
@@ -135,6 +138,9 @@ fun TurntableDeck(
     val latestHapticsEnabled by rememberUpdatedState(hapticsEnabled)
     val latestNextCoverUrl by rememberUpdatedState(nextCoverUrl)
     val latestPrevQueueCoverUrl by rememberUpdatedState(prevQueueCoverUrl)
+    val latestHasNextTrack by rememberUpdatedState(hasNextTrack)
+    val latestHasPrevTrack by rememberUpdatedState(hasPrevTrack)
+    val latestOnCenterCoverClick by rememberUpdatedState(onCenterCoverClick)
 
     var platterAngleDeg by remember { mutableFloatStateOf(0f) }
     var angularVelocityDegPerSec by remember { mutableFloatStateOf(0f) }
@@ -385,6 +391,16 @@ fun TurntableDeck(
                                 }
                             }
 
+                            if (!caughtCoasting && !enteredSwipe && !enteredScrub) {
+                                if (distToPlatter <= platterRadius * TonearmGeometry.LABEL_RADIUS_FRAC * 1.15f) {
+                                    if (latestHapticsEnabled) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                    latestOnCenterCoverClick?.invoke()
+                                }
+                                return@awaitEachGesture
+                            }
+
                             if (enteredSwipe) {
                                 dragMode = DragMode.TRACK_SWIPE
                                 var lastX = initialMoveChange.position.x
@@ -394,8 +410,8 @@ fun TurntableDeck(
                                 val initDx = initialMoveChange.position.x - down.position.x
                                 val clampedInit = clampLiveSwipe(
                                     dx = initDx,
-                                    hasNext = latestNextCoverUrl != null,
-                                    hasPrev = latestPrevQueueCoverUrl != null,
+                                    hasNext = latestHasNextTrack,
+                                    hasPrev = latestHasPrevTrack,
                                     slideStepPx = slideStepPx,
                                 )
                                 scope.launch { liveSwipeOffset.snapTo(clampedInit) }
@@ -406,9 +422,9 @@ fun TurntableDeck(
                                     if (!change.pressed) {
                                         val currentOffset = liveSwipeOffset.value
                                         val commitNext = (currentOffset < -slideStepPx * 0.22f || vxPxPerSec < -650f) &&
-                                            latestNextCoverUrl != null
+                                            latestHasNextTrack
                                         val commitPrev = (currentOffset > slideStepPx * 0.22f || vxPxPerSec > 650f) &&
-                                            latestPrevQueueCoverUrl != null
+                                            latestHasPrevTrack
 
                                         dragMode = DragMode.NONE
                                         scope.launch {
@@ -452,8 +468,8 @@ fun TurntableDeck(
                                     val rawDx = change.position.x - down.position.x
                                     val clampedDx = clampLiveSwipe(
                                         dx = rawDx,
-                                        hasNext = latestNextCoverUrl != null,
-                                        hasPrev = latestPrevQueueCoverUrl != null,
+                                        hasNext = latestHasNextTrack,
+                                        hasPrev = latestHasPrevTrack,
                                         slideStepPx = slideStepPx,
                                     )
                                     scope.launch { liveSwipeOffset.snapTo(clampedDx) }

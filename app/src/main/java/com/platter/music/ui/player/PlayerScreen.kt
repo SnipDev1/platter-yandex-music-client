@@ -86,6 +86,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.platter.music.domain.ListeningStatsSnapshot
+import com.platter.music.domain.PersonalTopCalculator
 import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.domain.model.ArtistRef
 import com.platter.music.domain.model.Crate
@@ -100,6 +101,7 @@ import com.platter.music.ui.components.FireStyle
 import com.platter.music.ui.components.FloatingHeartsOverlay
 import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.VinylTrackCover
+import com.platter.music.ui.components.resolveFireStyle
 import com.platter.music.ui.theme.GlassCircleButton
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
@@ -198,10 +200,20 @@ fun PlayerScreen(
     val track = playerState.currentTrack
     val activeCrate = playerState.activeCrate
     val isTrackLiked = track != null && likedTrackIds.contains(track.id)
-    val currentFireStyle = when {
-        track != null && personalTopTrackIds.contains(track.id) -> FireStyle.PERSONAL_BLUE
-        track?.isPopular == true -> FireStyle.POPULAR_RED
-        else -> null
+    val effectivePersonalTopIds = remember(activeCrate?.id, activeCrate?.type, playerState.queue, personalTopTrackIds, playScores) {
+        if (activeCrate?.type == CrateType.ALBUM) {
+            personalTopTrackIds + PersonalTopCalculator.computeAlbumTop(playerState.queue.map { it.id }, playScores)
+        } else {
+            personalTopTrackIds
+        }
+    }
+    val currentFireStyle = if (track != null) {
+        resolveFireStyle(
+            isPopular = track.isPopular,
+            isPersonalTop = effectivePersonalTopIds.contains(track.id),
+        )
+    } else {
+        null
     }
 
     val sourceHeader = strings.playerSourceHeader(track?.albumTitle, activeCrate)
@@ -349,6 +361,7 @@ fun PlayerScreen(
                     onSeekToMs = onSeekToMs,
                     onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                     onOpenTrackStats = onOpenTrackStats,
+                    onCenterCoverClick = { track?.let(onOpenTrackMenu) },
                     modifier = Modifier
                         .weight(leftWeight)
                         .fillMaxHeight(),
@@ -483,6 +496,7 @@ fun PlayerScreen(
                     onSeekToMs = onSeekToMs,
                     onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                     onOpenTrackStats = onOpenTrackStats,
+                    onCenterCoverClick = { track?.let(onOpenTrackMenu) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
@@ -561,6 +575,7 @@ private fun PlayerDeckStage(
     onSeekToMs: (Long) -> Unit,
     onCyclePlayStatsPeriod: () -> Unit,
     onOpenTrackStats: (Track) -> Unit,
+    onCenterCoverClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -610,6 +625,9 @@ private fun PlayerDeckStage(
                 onScrubVelocity = onScrubVelocity,
                 onCommitLiveSwipeNext = onCommitLiveSwipeNext,
                 onCommitLiveSwipePrev = onCommitLiveSwipePrev,
+                hasNextTrack = playerState.hasNextTrack,
+                hasPrevTrack = playerState.hasPrevTrack,
+                onCenterCoverClick = onCenterCoverClick,
                 modifier = Modifier
                     .fillMaxSize()
                     .then(
