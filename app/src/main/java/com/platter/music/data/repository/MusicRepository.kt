@@ -104,6 +104,9 @@ class MusicRepository(
     @Volatile
     private var lastArtistAvatars: Map<Long, String> = emptyMap()
 
+    private val attemptedAvatarHydrationIds: MutableSet<Long> =
+        java.util.concurrent.ConcurrentHashMap.newKeySet()
+
     @Volatile
     private var cachedCloudSummary: CloudStatsSummaryDto? = null
 
@@ -192,7 +195,8 @@ class MusicRepository(
                     playedAtMs = ev.playedAtMs,
                     listenedMs = ev.listenedMs,
                     artists = refs.map { CloudArtistRefDto(it.id, it.name) },
-                    coverUri = ev.coverUri,
+                    // Never forward track album covers here; artist portraits are synced via artistAvatars
+                    coverUri = null,
                 )
             }
             val ack = withStatsJwt { jwt, _ -> statsApi.ingestEvents(jwt, payload) } ?: return false
@@ -226,7 +230,7 @@ class MusicRepository(
                 ordinal = ord,
                 playedAtMs = rec.playedAtMs,
                 artists = rec.artists.map { CloudArtistRefDto(it.id, it.name) },
-                coverUri = rec.coverUri,
+                coverUri = null,
             )
         }
 
@@ -308,17 +312,11 @@ class MusicRepository(
         val cloud = cachedCloudSummary
         val unsynced = runCatching { dao.getUnsyncedPlayEvents(500) }.getOrDefault(emptyList())
         if (cloud != null && unsynced.isEmpty()) {
-            _playScores.value = cloud.playScores
-            _personalTopTrackIds.value = cloud.personalTopTrackIds.toSet()
-            _listeningStats.value = cloud.toListeningStatsSnapshot()
-            return
-        }
-
-        if (cloud != null && unsynced.isEmpty()) {
             val baseSnap = cloud.toListeningStatsSnapshot()
             _playScores.value = cloud.playScores
             _personalTopTrackIds.value = cloud.personalTopTrackIds.toSet()
             _listeningStats.value = applyKnownArtistAvatars(baseSnap, lastArtistAvatars)
+            scheduleMissingArtistAvatarHydration()
             return
         }
 
@@ -387,13 +385,15 @@ class MusicRepository(
             }
             _playScores.value = mergedScores
             _personalTopTrackIds.value = PersonalTopCalculator.computeGlobalTop(mergedScores)
-            _listeningStats.value = ListeningStatsSnapshot(
+            val combinedSnap = ListeningStatsSnapshot(
                 periodRangeLabel = baseSnap.periodRangeLabel.ifBlank { delta.periodRangeLabel },
                 trackStats = mergedTrackStats,
                 topArtists = artistMap.values
                     .sortedWith(compareByDescending<ArtistListeningStats> { it.weightedStreams }.thenBy { it.name })
                     .take(50),
             )
+            _listeningStats.value = applyKnownArtistAvatars(combinedSnap, lastArtistAvatars)
+            scheduleMissingArtistAvatarHydration()
             return
         }
 
@@ -433,24 +433,49 @@ class MusicRepository(
                 trackArtistLookup = artistLookup,
                 artistCoverLookup = lastArtistAvatars,
             )
+            scheduleMissingArtistAvatarHydration()
         }
     }
 
     private fun applyKnownArtistAvatars(
         snapshot: ListeningStatsSnapshot,
         avatars: Map<Long, String>,
-    ): ListeningStatsSnapshot {
-        if (avatars.isEmpty() || snapshot.topArtists.isEmpty()) return snapshot
-        return snapshot.copy(
-            topArtists = snapshot.topArtists.map { artist ->
-                val resolved = avatars[artist.artistId]?.takeIf { it.isNotBlank() }
-                if (resolved != null && resolved != artist.coverUri) {
-                    artist.copy(coverUri = resolved)
-                } else {
-                    artist
-                }
-            },
-        )
+    ): ListeningStatsSnapshot = sanitizeTopArtistAvatars(snapshot, avatars)
+
+    private fun scheduleMissingArtistAvatarHydration() {
+        val uid = prefs.settings.value.accountInfo?.uid ?: return
+        val known = lastArtistAvatars
+        val missingIds = _listeningStats.value.topArtists
+            .take(50)
+            .map { it.artistId }
+            .filter { it > 0L && known[it].isNullOrBlank() && attemptedAvatarHydrationIds.add(it) }
+            .distinct()
+        if (missingIds.isEmpty()) return
+
+        repoScope.launch {
+            val fetched = runCatching { api.getArtistAvatars(missingIds) }.getOrDefault(emptyMap())
+            if (fetched.isEmpty()) return@launch
+            val newUris = fetched.mapValues { it.value.second }
+            lastArtistAvatars = lastArtistAvatars + newUris
+            prefs.saveCachedArtistAvatars(uid, lastArtistAvatars)
+            _listeningStats.update { cur -> applyKnownArtistAvatars(cur, lastArtistAvatars) }
+
+            val tzId = ZoneId.systemDefault().id
+            val payloads = fetched.entries.map { (aid, pair) ->
+                CloudArtistAvatarDto(
+                    artistId = aid,
+                    name = pair.first.ifBlank { "Исполнитель" },
+                    coverUri = pair.second,
+                )
+            }
+            withStatsJwt { jwt, _ ->
+                statsApi.syncSnapshot(
+                    jwt = jwt,
+                    tzId = tzId,
+                    payload = CloudSyncSnapshotRequest(artistAvatars = payloads),
+                )
+            }
+        }
     }
 
     private suspend fun hydrateMissingArtistAvatars(
@@ -458,7 +483,7 @@ class MusicRepository(
         verifiedAvatars: Map<Long, String>,
         artistNames: Map<Long, String>,
     ) {
-        val currentArtists = _listeningStats.value.topArtists.take(25)
+        val currentArtists = _listeningStats.value.topArtists.take(50)
         val unverifiedIds = currentArtists
             .map { it.artistId }
             .filter { it > 0L && it !in verifiedAvatars }
@@ -522,6 +547,7 @@ class MusicRepository(
         lastLikesPlayCounts = emptyMap()
         lastRemoteDatedRecords = emptyList()
         lastArtistAvatars = emptyMap()
+        attemptedAvatarHydrationIds.clear()
         cachedCloudSummary = null
         _localDeviceTracks.value = emptyList()
         prefs.clearHiddenHistoryTracks()
@@ -1081,6 +1107,7 @@ class MusicRepository(
         lastRemoteHistoryCounts = emptyMap()
         lastLikesPlayCounts = emptyMap()
         lastRemoteDatedRecords = emptyList()
+        attemptedAvatarHydrationIds.clear()
         recomputePersonalTop()
     }
 
@@ -1382,4 +1409,21 @@ class MusicRepository(
         const val OFFLINE_CRATE_ID = "crate_offline"
         const val LOCAL_DEVICE_CRATE_ID = "crate_local_device"
     }
+}
+
+/**
+ * Ensures top-artist entries only display verified artist portraits from [verifiedAvatars]
+ * and never leak stale track/album cover URIs returned by remote history/play ingestion.
+ */
+internal fun sanitizeTopArtistAvatars(
+    snapshot: ListeningStatsSnapshot,
+    verifiedAvatars: Map<Long, String>,
+): ListeningStatsSnapshot {
+    if (snapshot.topArtists.isEmpty()) return snapshot
+    return snapshot.copy(
+        topArtists = snapshot.topArtists.map { artist ->
+            val verified = verifiedAvatars[artist.artistId]?.takeIf { it.isNotBlank() }
+            if (artist.coverUri != verified) artist.copy(coverUri = verified) else artist
+        },
+    )
 }

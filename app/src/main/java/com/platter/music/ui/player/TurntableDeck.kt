@@ -66,8 +66,8 @@ import coil.compose.AsyncImage
 import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.ui.components.FireStyle
 import com.platter.music.ui.components.PlayCountCornerRibbon
-import com.platter.music.ui.components.RealisticFireOverlay
 import com.platter.music.ui.components.RibbonCorner
+import com.platter.music.ui.components.VinylRimFireRing
 import com.platter.music.ui.components.smoothExp
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.PlatterDeckColors
@@ -309,10 +309,9 @@ fun TurntableDeck(
                     isDark = deckColors.isDark,
                     tint = glowColor,
                     useContentBackdrop = false,
-                    blurRadius = 6.dp,
-                    refractionThickness = 24.dp,
-                    dispersion = 9.5f,
-                    glareFactor = 0.92f,
+                    blurRadius = 0.dp,
+                    refractionThickness = 18.dp,
+                    dispersion = 4.4f,
                 ),
         )
 
@@ -1040,26 +1039,14 @@ private fun VinylDiscVisual(
             }
         }
         if (fireStyle != null) {
-            // Centered overscan square prevents any hard Canvas rect edge clipping along bottom/sides
-            val overscan = 1.24f
-            val fireDiameter = labelDiameterDp * overscan
-            val fireOffsetX = with(density) { (platterCenter.x - platterRadius * TonearmGeometry.LABEL_RADIUS_FRAC * overscan).toDp() }
-            val fireOffsetY = with(density) { (platterCenter.y - platterRadius * TonearmGeometry.LABEL_RADIUS_FRAC * overscan).toDp() }
-            Box(
-                modifier = Modifier
-                    .offset(x = fireOffsetX, y = fireOffsetY)
-                    .size(fireDiameter)
-                    .graphicsLayer { clip = false },
-            ) {
-                RealisticFireOverlay(
-                    modifier = Modifier.fillMaxSize(),
-                    style = fireStyle,
-                    energyProvider = audioEnergyProvider,
-                    featherBottom = false,
-                    edgeToEdge = true,
-                    circularOverflow = true,
-                )
-            }
+            VinylRimFireRing(
+                platterCenter = platterCenter,
+                platterRadius = platterRadius,
+                platterAngleProvider = platterAngleProvider,
+                style = fireStyle,
+                energyProvider = audioEnergyProvider,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
     }
 }

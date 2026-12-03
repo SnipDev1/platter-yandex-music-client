@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.AddToQueue
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -128,6 +129,8 @@ fun TrackMenuSheet(
     onOpenDetails: () -> Unit,
     onToggleDislike: () -> Unit,
     onFetchLyrics: suspend (String) -> LyricsResult,
+    removeActionLabel: String? = null,
+    onRemoveAction: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -469,6 +472,17 @@ fun TrackMenuSheet(
                         onOpenDetails()
                     },
                 )
+                if (removeActionLabel != null && onRemoveAction != null) {
+                    MenuSheetRow(
+                        icon = Icons.Rounded.DeleteOutline,
+                        title = removeActionLabel,
+                        titleColor = colorScheme.error,
+                        onClick = {
+                            onRemoveAction()
+                            onDismiss()
+                        },
+                    )
+                }
                 MenuSheetRow(
                     icon = null,
                     customLeading = {

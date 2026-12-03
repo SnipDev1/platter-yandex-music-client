@@ -117,7 +117,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -155,6 +158,7 @@ import com.platter.music.ui.player.RecordCrateSheet
 import com.platter.music.ui.player.WaveTunerSheet
 import com.platter.music.ui.search.SearchScreen
 import com.platter.music.ui.settings.SettingsScreen
+import com.platter.music.ui.theme.GlassCircleButton
 import com.platter.music.ui.theme.LocalGlassBgBackdrop
 import com.platter.music.ui.theme.LocalGlassContentBackdrop
 import com.platter.music.ui.theme.LocalPlatterDeckColors
@@ -289,6 +293,7 @@ private fun PlatterRoot(
     var recapPlayEvents by remember { mutableStateOf<List<PlayEventEntity>>(emptyList()) }
     var isRecapLoading by remember { mutableStateOf(false) }
     var activeMenuTrack by remember { mutableStateOf<Track?>(null) }
+    var activeMenuRemoveAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
     var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
     var statsTrack by remember { mutableStateOf<Track?>(null) }
     var playStatsPeriod by remember { mutableStateOf(PlayStatsPeriod.MONTH) }
@@ -310,6 +315,14 @@ private fun PlatterRoot(
 
     // Artist Page state
     var openedArtistId by remember { mutableStateOf<Long?>(null) }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    LaunchedEffect(openedArtistId, openedCrate, showSearch) {
+        if (openedArtistId != null || openedCrate != null || !showSearch) {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+        }
+    }
     var openedArtistName by remember { mutableStateOf("") }
     var artistPageData by remember { mutableStateOf<ArtistPageData?>(null) }
     var artistTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
@@ -635,6 +648,7 @@ private fun PlatterRoot(
     }
 
     fun handleLongPressTrack(track: Track) {
+        activeMenuRemoveAction = null
         activeMenuTrack = track
     }
 
@@ -778,9 +792,7 @@ private fun PlatterRoot(
                     state = pagerState,
                     beyondViewportPageCount = 1,
                     userScrollEnabled = !showSearch && !isLandscape,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .alpha(if (showSearch) 0f else 1f),
+                    modifier = Modifier.fillMaxSize(),
                 ) { page ->
                     when (PlatterTab.entries[page]) {
                         PlatterTab.PLAYER -> {
@@ -910,66 +922,6 @@ private fun PlatterRoot(
                         }
                     }
                 }
-
-                if (showSearch) {
-                    BackHandler { showSearch = false }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = {},
-                            ),
-                    ) {
-                        SearchScreen(
-                            results = searchResults,
-                            isSearching = isSearching,
-                            likedTrackIds = likedTrackIds,
-                            likedAlbumIds = likedAlbumIds,
-                            personalTopTrackIds = personalTopTrackIds,
-                            playStatsPeriod = playStatsPeriod,
-                            listeningStats = listeningStats,
-                            hapticsEnabled = settings.hapticsEnabled,
-                            audioEnergyProvider = energyProvider,
-                            onCyclePlayStatsPeriod = cycleStatsPeriod,
-                            onOpenTrackStats = { statsTrack = it },
-                            onClose = { showSearch = false },
-                            onSearch = { q, type ->
-                                scope.launch {
-                                    isSearching = true
-                                    runUiCatching { app.repository.search(q, type) }
-                                        .onSuccess { searchResults = it }
-                                        .onFailure { err ->
-                                            snackbarHostState.showSnackbar(err.localizedMessage ?: strings.searchFailedMsg)
-                                        }
-                                    isSearching = false
-                                }
-                            },
-                            onPlayTrack = { track, all ->
-                                val idx = all.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
-                                val searchCrate = Crate(
-                                    id = "crate_search",
-                                    type = CrateType.SEARCH,
-                                    title = strings.crateTypeLabel(CrateType.SEARCH),
-                                    trackCount = all.size,
-                                )
-                                app.playbackController.playCrate(searchCrate, all, idx)
-                            },
-                            onOpenCrate = ::openCrate,
-                            onOpenArtist = ::openArtist,
-                            onStartWaveByTrack = { track ->
-                                app.playbackController.playWave(
-                                    seeds = listOf("track:${track.id}"),
-                                    title = "${strings.vibeWavePrefix}${track.title}",
-                                )
-                            },
-                            onToggleLikeTrack = { track -> app.playbackController.toggleLikeTrack(track) },
-                            onLongPressTrack = ::handleLongPressTrack,
-                            bottomContentPadding = scrollBottomClearance,
-                        )
-                    }
-                }
             }
         }
 
@@ -1042,7 +994,7 @@ private fun PlatterRoot(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .alpha(if (openedArtistId != null || showSettings) 0f else 1f),
+                    .alpha(if (showSearch || openedArtistId != null || showSettings) 0f else 1f),
             ) {
                 if (isLandscape) {
                     Row(modifier = Modifier.fillMaxSize()) {
@@ -1063,6 +1015,66 @@ private fun PlatterRoot(
                     }
                 } else {
                     mainPagerArea(Modifier.fillMaxSize())
+                }
+            }
+
+            if (showSearch) {
+                BackHandler { showSearch = false }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        ),
+                ) {
+                    SearchScreen(
+                        results = searchResults,
+                        isSearching = isSearching,
+                        likedTrackIds = likedTrackIds,
+                        likedAlbumIds = likedAlbumIds,
+                        personalTopTrackIds = personalTopTrackIds,
+                        playStatsPeriod = playStatsPeriod,
+                        listeningStats = listeningStats,
+                        hapticsEnabled = settings.hapticsEnabled,
+                        audioEnergyProvider = energyProvider,
+                        onCyclePlayStatsPeriod = cycleStatsPeriod,
+                        onOpenTrackStats = { statsTrack = it },
+                        onClose = { showSearch = false },
+                        onSearch = { q, type ->
+                            scope.launch {
+                                isSearching = true
+                                runUiCatching { app.repository.search(q, type) }
+                                    .onSuccess { searchResults = it }
+                                    .onFailure { err ->
+                                        snackbarHostState.showSnackbar(err.localizedMessage ?: strings.searchFailedMsg)
+                                    }
+                                isSearching = false
+                            }
+                        },
+                        onPlayTrack = { track, all ->
+                            val idx = all.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+                            val searchCrate = Crate(
+                                id = "crate_search",
+                                type = CrateType.SEARCH,
+                                title = strings.crateTypeLabel(CrateType.SEARCH),
+                                trackCount = all.size,
+                            )
+                            app.playbackController.playCrate(searchCrate, all, idx)
+                        },
+                        onOpenCrate = ::openCrate,
+                        onOpenArtist = ::openArtist,
+                        onStartWaveByTrack = { track ->
+                            app.playbackController.playWave(
+                                seeds = listOf("track:${track.id}"),
+                                title = "${strings.vibeWavePrefix}${track.title}",
+                            )
+                        },
+                        onToggleLikeTrack = { track -> app.playbackController.toggleLikeTrack(track) },
+                        onLongPressTrack = ::handleLongPressTrack,
+                        bottomContentPadding = scrollBottomClearance,
+                    )
                 }
             }
 
@@ -1160,25 +1172,19 @@ private fun PlatterRoot(
                             .displayCutoutPadding()
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                     ) {
-                        IconButton(
+                        GlassCircleButton(
                             onClick = { showSettings = false },
-                            modifier = Modifier
-                                .align(Alignment.CenterStart)
-                                .size(40.dp)
-                                .liquidGlass(
-                                    cornerRadius = 20.dp,
-                                    isDark = deckColors.isDark,
-                                    strong = true,
-                                    blurRadius = 12.dp,
-                                    refractionThickness = 12.dp,
-                                    shapeOverride = CircleShape,
-                                    explicitBackdrop = settingsScrollBackdrop,
-                                ),
+                            size = 40.dp,
+                            strong = true,
+                            blurRadius = 12.dp,
+                            explicitBackdrop = settingsScrollBackdrop,
+                            modifier = Modifier.align(Alignment.CenterStart),
                         ) {
                             Icon(
                                 Icons.AutoMirrored.Rounded.ArrowBack,
                                 contentDescription = strings.back,
                                 tint = colorScheme.onBackground,
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                         Surface(
@@ -1193,7 +1199,8 @@ private fun PlatterRoot(
                                     isDark = deckColors.isDark,
                                     strong = true,
                                     blurRadius = 12.dp,
-                                    refractionThickness = 14.dp,
+                                    refractionThickness = 16.dp,
+                                    dispersion = 4.4f,
                                     shapeOverride = CircleShape,
                                     explicitBackdrop = settingsScrollBackdrop,
                                 ),
@@ -1347,44 +1354,46 @@ private fun PlatterRoot(
                 },
                 onToggleLikeTrack = { track -> app.playbackController.toggleLikeTrack(track) },
                 onToggleLikeAlbum = ::toggleLikeAlbum,
-                onLongPressTrack = ::handleLongPressTrack,
+                onLongPressTrack = { index, track ->
+                    activeMenuRemoveAction = when {
+                        showingQueueSheet -> strings.removeFromQueueAction to {
+                            app.playbackController.removeQueueIndex(index)
+                        }
+                        activeSheetCrate.type == CrateType.HISTORY -> strings.removeFromHistoryAction to {
+                            val updatedList = openedCrateTracks.filterNot { it.id == track.id }
+                            openedCrateTracks = updatedList
+                            openedCrate = openedCrate?.copy(trackCount = updatedList.size)
+                            scope.launch { app.repository.removeFromHistory(track.id) }
+                        }
+                        activeSheetCrate.type == CrateType.USER_PLAYLIST -> strings.removeFromPlaylistAction to {
+                            val prevTracks = openedCrateTracks
+                            val prevCrate = openedCrate
+                            val nextTracks = prevTracks.toMutableList().also {
+                                if (index in it.indices) it.removeAt(index)
+                            }
+                            openedCrateTracks = nextTracks
+                            openedCrate = prevCrate?.copy(trackCount = nextTracks.size)
+                            scope.launch {
+                                runUiCatching { app.repository.removeTrackFromPlaylist(activeSheetCrate, index) }
+                                    .onSuccess { updated ->
+                                        openedCrate = updated
+                                    }
+                                    .onFailure { err ->
+                                        openedCrateTracks = prevTracks
+                                        openedCrate = prevCrate
+                                        snackbarHostState.showSnackbar(err.localizedMessage ?: strings.removeTrackFailedMsg)
+                                    }
+                            }
+                        }
+                        else -> null
+                    }
+                    handleLongPressTrack(track)
+                },
                 onStartWaveFromCrate = { c ->
                     openedCrate = null
                     showQueueSheet = false
                     openedArtistId = null
                     startWaveFromCrate(c)
-                },
-                onRemoveTrack = when {
-                    showingQueueSheet -> { index, _ ->
-                        app.playbackController.removeQueueIndex(index)
-                    }
-                    activeSheetCrate.type == CrateType.HISTORY -> { _, track ->
-                        val updatedList = openedCrateTracks.filterNot { it.id == track.id }
-                        openedCrateTracks = updatedList
-                        openedCrate = openedCrate?.copy(trackCount = updatedList.size)
-                        scope.launch { app.repository.removeFromHistory(track.id) }
-                    }
-                    activeSheetCrate.type == CrateType.USER_PLAYLIST -> { index, _ ->
-                        val prevTracks = openedCrateTracks
-                        val prevCrate = openedCrate
-                        val nextTracks = prevTracks.toMutableList().also {
-                            if (index in it.indices) it.removeAt(index)
-                        }
-                        openedCrateTracks = nextTracks
-                        openedCrate = prevCrate?.copy(trackCount = nextTracks.size)
-                        scope.launch {
-                            runUiCatching { app.repository.removeTrackFromPlaylist(activeSheetCrate, index) }
-                                .onSuccess { updated ->
-                                    openedCrate = updated
-                                }
-                                .onFailure { err ->
-                                    openedCrateTracks = prevTracks
-                                    openedCrate = prevCrate
-                                    snackbarHostState.showSnackbar(err.localizedMessage ?: strings.removeTrackFailedMsg)
-                                }
-                        }
-                    }
-                    else -> null
                 },
                 onRenamePlaylist = if (!showingQueueSheet && activeSheetCrate.type == CrateType.USER_PLAYLIST) {
                     ::handleRenamePlaylist
@@ -1434,9 +1443,9 @@ private fun PlatterRoot(
                             tint = bgTopColor,
                             strong = true,
                             useContentBackdrop = true,
-                            blurRadius = 14.dp,
-                            refractionThickness = 20.dp,
-                            dispersion = 4.5f,
+                            blurRadius = 12.dp,
+                            refractionThickness = 18.dp,
+                            dispersion = 4.4f,
                             shapeOverride = CircleShape,
                         ),
                 ) {
@@ -1517,19 +1526,20 @@ private fun PlatterRoot(
                 .padding(bottom = if (showFloatingMiniPlayer) floatingBottomOffset + 72.dp else 16.dp)
                 .zIndex(40f),
         )
-            }
 
-    if (showWaveTuner) {
-        WaveTunerSheet(
-            currentTuning = playerState.waveTuning,
-            onApply = { tuning ->
-                showSearch = false
-                app.playbackController.playWave(listOf("user:onyourwave"), strings.myWaveTitle, tuning)
-                scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
-            },
-            onDismiss = { showWaveTuner = false },
-        )
-    }
+        if (showWaveTuner) {
+            WaveTunerSheet(
+                currentTuning = playerState.waveTuning,
+                onApply = { tuning ->
+                    showSearch = false
+                    app.playbackController.playWave(listOf("user:onyourwave"), strings.myWaveTitle, tuning)
+                    scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
+                },
+                onDismiss = { showWaveTuner = false },
+                modifier = Modifier.zIndex(30f),
+            )
+        }
+            }
 
     activeMenuTrack?.let { menuTrack ->
         val artistAvatar by produceState<String?>(
@@ -1642,7 +1652,12 @@ private fun PlatterRoot(
                 }
             },
             onFetchLyrics = { id -> app.repository.fetchLyrics(id) },
-            onDismiss = { activeMenuTrack = null },
+            removeActionLabel = activeMenuRemoveAction?.first,
+            onRemoveAction = activeMenuRemoveAction?.second,
+            onDismiss = {
+                activeMenuTrack = null
+                activeMenuRemoveAction = null
+            },
         )
     }
 
@@ -1774,9 +1789,9 @@ private fun LandscapeNavRail(
                     isDark = deckColors.isDark,
                     tint = glassTint,
                     useContentBackdrop = false,
-                    blurRadius = 4.dp,
+                    blurRadius = 0.dp,
                     refractionThickness = 16.dp,
-                    dispersion = 4.2f,
+                    dispersion = 4.4f,
                     shapeOverride = RoundedCornerShape(32.dp),
                 ),
         ) {
@@ -1949,9 +1964,9 @@ private fun CollectionMiniPlayerBar(
                 tint = glassTint,
                 strong = true,
                 useContentBackdrop = true,
-                blurRadius = 14.dp,
-                refractionThickness = 20.dp,
-                dispersion = 4.5f,
+                blurRadius = 12.dp,
+                refractionThickness = 18.dp,
+                dispersion = 4.4f,
                 shapeOverride = islandShape,
             )
             .clickable { onOpenMenu() },
@@ -1993,7 +2008,7 @@ private fun CollectionMiniPlayerBar(
                     }
                     .padding(start = 10.dp, end = 8.dp, top = 11.dp, bottom = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Box(
                     modifier = Modifier
@@ -2036,24 +2051,35 @@ private fun CollectionMiniPlayerBar(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                IconButton(
-                    onClick = onToggleLike,
-                    enabled = !track.id.startsWith("local_"),
-                    modifier = Modifier.size(38.dp),
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .clickable(
+                            enabled = !track.id.startsWith("local_"),
+                            onClick = onToggleLike,
+                        ),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                         contentDescription = if (isLiked) strings.unlikeDesc else strings.likeDesc,
                         tint = if (isLiked) LikedPink else colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(21.dp),
+                        modifier = Modifier.size(20.dp),
                     )
                 }
-                IconButton(onClick = onPrev, modifier = Modifier.size(40.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onPrev),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Icon(
                         Icons.Rounded.SkipPrevious,
                         contentDescription = strings.prevTrackDesc,
                         tint = colorScheme.onSurface,
-                        modifier = Modifier.size(25.dp),
+                        modifier = Modifier.size(24.dp),
                     )
                 }
                 Surface(
@@ -2071,10 +2097,15 @@ private fun CollectionMiniPlayerBar(
                         )
                     }
                 }
-                IconButton(
-                    onClick = onNext,
-                    enabled = playerState.hasNextTrack,
-                    modifier = Modifier.size(40.dp),
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .clickable(
+                            enabled = playerState.hasNextTrack,
+                            onClick = onNext,
+                        ),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         Icons.Rounded.SkipNext,
@@ -2084,7 +2115,7 @@ private fun CollectionMiniPlayerBar(
                         } else {
                             colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
                         },
-                        modifier = Modifier.size(25.dp),
+                        modifier = Modifier.size(24.dp),
                     )
                 }
             }

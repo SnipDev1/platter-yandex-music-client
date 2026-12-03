@@ -61,6 +61,7 @@ data class TrackDto(
     val id: String,
     val realId: String? = null,
     val title: String? = null,
+    val version: String? = null,
     val available: Boolean = true,
     val durationMs: Long = 0L,
     val coverUri: String? = null,
@@ -93,6 +94,7 @@ data class CoverDto(
 data class AlbumDto(
     val id: Long? = null,
     val title: String? = null,
+    val version: String? = null,
     val year: Int? = null,
     val coverUri: String? = null,
     val trackCount: Int = 0,

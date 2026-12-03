@@ -76,6 +76,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -98,6 +99,7 @@ import com.platter.music.ui.components.FireStyle
 import com.platter.music.ui.components.FloatingHeartsOverlay
 import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.VinylTrackCover
+import com.platter.music.ui.theme.GlassCircleButton
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.formatDurationMs
@@ -673,30 +675,41 @@ private fun PlayerTrackHeader(
                     .basicMarquee(iterations = Int.MAX_VALUE),
             )
 
-            val iconBtnSize = if (compact) 40.dp else 48.dp
-            IconButton(
-                onClick = onToggleDislike,
-                enabled = track != null && !track.id.startsWith("local_"),
-                modifier = Modifier.size(iconBtnSize),
+            val iconBtnSize = if (compact) 38.dp else 44.dp
+            Spacer(modifier = Modifier.width(6.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                CrossedHeartIcon(
-                    isDisliked = track?.isDisliked == true,
-                    tint = if (track?.isDisliked == true) colorScheme.error else colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(if (compact) 21.dp else 24.dp),
-                )
-            }
+                val canInteract = track != null && !track.id.startsWith("local_")
+                Box(
+                    modifier = Modifier
+                        .size(iconBtnSize)
+                        .clip(CircleShape)
+                        .clickable(enabled = canInteract, role = Role.Button, onClick = onToggleDislike),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CrossedHeartIcon(
+                        isDisliked = track?.isDisliked == true,
+                        tint = if (track?.isDisliked == true) colorScheme.error else colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(if (compact) 21.dp else 23.dp),
+                    )
+                }
 
-            IconButton(
-                onClick = onToggleLike,
-                enabled = track != null && !track.id.startsWith("local_"),
-                modifier = Modifier.size(iconBtnSize),
-            ) {
-                Icon(
-                    imageVector = if (isTrackLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                    contentDescription = strings.likeDesc,
-                    tint = if (isTrackLiked) LikedPink else colorScheme.onBackground,
-                    modifier = Modifier.size(if (compact) 21.dp else 24.dp),
-                )
+                Box(
+                    modifier = Modifier
+                        .size(iconBtnSize)
+                        .clip(CircleShape)
+                        .clickable(enabled = canInteract, role = Role.Button, onClick = onToggleLike),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (isTrackLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        contentDescription = strings.likeDesc,
+                        tint = if (isTrackLiked) LikedPink else colorScheme.onBackground,
+                        modifier = Modifier.size(if (compact) 21.dp else 23.dp),
+                    )
+                }
             }
         }
     }
@@ -820,18 +833,11 @@ private fun PlayerTransportRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        IconButton(
+        GlassCircleButton(
             onClick = onOpenActions,
             enabled = track != null,
-            modifier = Modifier
-                .size(sideBtnSize)
-                .liquidGlass(
-                    cornerRadius = sideBtnSize / 2,
-                    isDark = deckColors.isDark,
-                    useContentBackdrop = false,
-                    refractionThickness = 12.dp,
-                    shapeOverride = CircleShape,
-                ),
+            size = sideBtnSize,
+            useContentBackdrop = false,
         ) {
             Icon(
                 Icons.Rounded.MoreHoriz,
@@ -904,18 +910,11 @@ private fun PlayerTransportRow(
             }
         }
 
-        IconButton(
+        GlassCircleButton(
             onClick = onToggleLyrics,
-            modifier = Modifier
-                .size(sideBtnSize)
-                .liquidGlass(
-                    cornerRadius = sideBtnSize / 2,
-                    isDark = deckColors.isDark,
-                    tint = if (showLyrics) colorScheme.primary else Color.Transparent,
-                    useContentBackdrop = false,
-                    refractionThickness = 12.dp,
-                    shapeOverride = CircleShape,
-                ),
+            size = sideBtnSize,
+            tint = if (showLyrics) colorScheme.primary else Color.Transparent,
+            useContentBackdrop = false,
         ) {
             Icon(
                 Icons.Rounded.Lyrics,
@@ -950,6 +949,7 @@ private fun TopQueueBar(
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
+    val barHeight = if (compact) 38.dp else 44.dp
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -961,19 +961,11 @@ private fun TopQueueBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            IconButton(
+            GlassCircleButton(
                 onClick = onOpenWaveTuner,
-                modifier = Modifier
-                    .size(if (compact) 36.dp else 40.dp)
-                    .liquidGlass(
-                        cornerRadius = 20.dp,
-                        isDark = deckColors.isDark,
-                        tint = coverTint,
-                        useContentBackdrop = false,
-                        blurRadius = 2.dp,
-                        refractionThickness = 12.dp,
-                        shapeOverride = CircleShape,
-                    ),
+                size = barHeight,
+                tint = coverTint,
+                useContentBackdrop = false,
             ) {
                 Icon(
                     Icons.Rounded.Waves,
@@ -990,14 +982,15 @@ private fun TopQueueBar(
             Surface(
                 modifier = Modifier
                     .weight(1f)
+                    .height(barHeight)
                     .liquidGlass(
-                        cornerRadius = 28.dp,
+                        cornerRadius = barHeight / 2,
                         isDark = deckColors.isDark,
                         tint = coverTint,
                         useContentBackdrop = false,
-                        blurRadius = 4.dp,
+                        blurRadius = 0.dp,
                         refractionThickness = 16.dp,
-                        dispersion = 4.2f,
+                        dispersion = 4.4f,
                         shapeOverride = CircleShape,
                     )
                     .clickable { onExpand() },
@@ -1007,15 +1000,19 @@ private fun TopQueueBar(
             ) {
                 Row(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = if (compact) 5.dp else 7.dp),
+                        .fillMaxSize()
+                        .padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.Center,
+                    ) {
                         Text(
                             text = if (crate != null) "${strings.queueLabel} · $sourceHeader" else strings.startMyWaveCta,
-                            fontSize = if (compact) 11.5.sp else 12.sp,
+                            fontSize = if (compact) 11.sp else 11.5.sp,
+                            lineHeight = if (compact) 12.5.sp else 13.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = colorScheme.onSurface,
                             maxLines = 1,
@@ -1027,7 +1024,8 @@ private fun TopQueueBar(
                             } else {
                                 strings.tapToEnableRecs
                             },
-                            fontSize = if (compact) 9.5.sp else 10.sp,
+                            fontSize = if (compact) 9.sp else 9.5.sp,
+                            lineHeight = if (compact) 10.sp else 11.sp,
                             color = colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -1042,19 +1040,11 @@ private fun TopQueueBar(
                 }
             }
 
-            IconButton(
+            GlassCircleButton(
                 onClick = onOpenSearch,
-                modifier = Modifier
-                    .size(if (compact) 36.dp else 40.dp)
-                    .liquidGlass(
-                        cornerRadius = 20.dp,
-                        isDark = deckColors.isDark,
-                        tint = coverTint,
-                        useContentBackdrop = false,
-                        blurRadius = 2.dp,
-                        refractionThickness = 12.dp,
-                        shapeOverride = CircleShape,
-                    ),
+                size = barHeight,
+                tint = coverTint,
+                useContentBackdrop = false,
             ) {
                 Icon(
                     Icons.Rounded.Search,

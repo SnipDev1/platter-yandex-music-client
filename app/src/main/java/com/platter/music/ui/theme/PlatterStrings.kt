@@ -177,6 +177,10 @@ interface PlatterStrings {
     val searchTracksPlaceholder: String
     val noTracksHereYet: String
     val removeTrackDesc: String
+    val removeFromQueueAction: String
+    val removeFromPlaylistAction: String
+    val removeFromHistoryAction: String
+    val waveTunerReset: String
     val searchMusicPlaceholder: String
     val typeMinCharsSearch: String
     val filterAll: String
@@ -657,6 +661,10 @@ object EnglishStrings : PlatterStrings {
     override val searchTracksPlaceholder = "Search tracks…"
     override val noTracksHereYet = "No tracks here yet"
     override val removeTrackDesc = "Remove track"
+    override val removeFromQueueAction = "Remove from queue"
+    override val removeFromPlaylistAction = "Remove from playlist"
+    override val removeFromHistoryAction = "Remove from history"
+    override val waveTunerReset = "Reset"
     override val searchMusicPlaceholder = "Search music, artists, albums…"
     override val typeMinCharsSearch = "Type at least 2 characters to search"
     override val filterAll = "All"
@@ -912,6 +920,10 @@ object RussianStrings : PlatterStrings {
     override val searchTracksPlaceholder = "Поиск треков…"
     override val noTracksHereYet = "Здесь пока нет треков"
     override val removeTrackDesc = "Удалить трек"
+    override val removeFromQueueAction = "Убрать из очереди"
+    override val removeFromPlaylistAction = "Удалить из плейлиста"
+    override val removeFromHistoryAction = "Удалить из истории"
+    override val waveTunerReset = "Сбросить"
     override val searchMusicPlaceholder = "Поиск музыки, артистов, альбомов…"
     override val typeMinCharsSearch = "Введите минимум 2 символа для поиска"
     override val filterAll = "Всё"

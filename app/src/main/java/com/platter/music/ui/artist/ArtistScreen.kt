@@ -79,6 +79,7 @@ import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.VinylTrackCover
 import com.platter.music.ui.components.likedPulseBorderAndTint
 import com.platter.music.ui.components.rememberLikedPulseAlphaState
+import com.platter.music.ui.theme.GlassCircleButton
 import com.platter.music.ui.theme.LocalGlassBgBackdrop
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
@@ -416,6 +417,7 @@ fun ArtistScreen(
                                     onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                                     onLongPressPlayStats = { onOpenTrackStats(track) },
                                     audioEnergyProvider = audioEnergyProvider,
+                                    animateEffects = false,
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
@@ -544,20 +546,13 @@ fun ArtistScreen(
                 .padding(horizontal = 14.dp, vertical = 8.dp)
                 .height(44.dp),
         ) {
-            IconButton(
+            GlassCircleButton(
                 onClick = onBack,
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .size(40.dp)
-                    .liquidGlass(
-                        cornerRadius = 20.dp,
-                        isDark = deckColors.isDark,
-                        strong = true,
-                        blurRadius = 12.dp,
-                        refractionThickness = 12.dp,
-                        shapeOverride = CircleShape,
-                        explicitBackdrop = artistScrollBackdrop,
-                    ),
+                size = 40.dp,
+                strong = true,
+                blurRadius = 12.dp,
+                explicitBackdrop = artistScrollBackdrop,
+                modifier = Modifier.align(Alignment.CenterStart),
             ) {
                 Icon(
                     Icons.AutoMirrored.Rounded.ArrowBack,
@@ -578,7 +573,8 @@ fun ArtistScreen(
                         isDark = deckColors.isDark,
                         strong = true,
                         blurRadius = 12.dp,
-                        refractionThickness = 14.dp,
+                        refractionThickness = 16.dp,
+                        dispersion = 4.4f,
                         shapeOverride = CircleShape,
                         explicitBackdrop = artistScrollBackdrop,
                     ),

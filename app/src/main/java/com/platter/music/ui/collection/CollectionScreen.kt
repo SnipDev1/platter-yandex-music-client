@@ -266,30 +266,52 @@ fun CollectionScreen(
                             cornerRadius = 26.dp,
                             isDark = deckColors.isDark,
                             useContentBackdrop = false,
-                            refractionThickness = 14.dp,
+                            refractionThickness = 16.dp,
+                            dispersion = 4.4f,
                             shapeOverride = CircleShape,
                         )
-                        .padding(horizontal = 4.dp),
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    IconButton(onClick = onOpenRecap) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onOpenRecap),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Icon(
                             Icons.Rounded.AutoAwesome,
                             contentDescription = strings.recapTitle,
                             tint = colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
-                    IconButton(onClick = onOpenSearch) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onOpenSearch),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Icon(
                             Icons.Rounded.Search,
                             contentDescription = strings.searchDesc,
                             tint = colorScheme.onBackground,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
-                    IconButton(onClick = onRefreshSync, enabled = !isSyncing) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = !isSyncing, onClick = onRefreshSync),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         if (isSyncing) {
                             CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(18.dp),
                                 strokeWidth = 2.dp,
                                 color = colorScheme.primary,
                             )
@@ -298,14 +320,22 @@ fun CollectionScreen(
                                 Icons.Rounded.Refresh,
                                 contentDescription = strings.syncDesc,
                                 tint = colorScheme.onBackground,
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                     }
-                    IconButton(onClick = onOpenSettings) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onOpenSettings),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Icon(
                             Icons.Rounded.Settings,
                             contentDescription = strings.settingsTitle,
                             tint = colorScheme.onBackground,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }
@@ -887,9 +917,10 @@ private fun HeroWaveCard(
                 cornerRadius = 26.dp,
                 isDark = deckColors.isDark,
                 tint = colorScheme.primary,
+                strong = true,
                 useContentBackdrop = false,
-                refractionThickness = 20.dp,
-                dispersion = 4.5f,
+                refractionThickness = 18.dp,
+                dispersion = 4.4f,
             )
             .clickable { onClick() },
         shape = RoundedCornerShape(26.dp),
@@ -899,7 +930,14 @@ private fun HeroWaveCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(18.dp),
+                .background(
+                    Brush.horizontalGradient(
+                        0.0f to colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.24f else 0.14f),
+                        0.6f to Color.Transparent,
+                        1.0f to colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.14f else 0.08f),
+                    ),
+                )
+                .padding(horizontal = 18.dp, vertical = 16.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -912,32 +950,50 @@ private fun HeroWaveCard(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(52.dp)
+                            .size(50.dp)
                             .clip(CircleShape)
-                            .background(colorScheme.primary),
+                            .background(colorScheme.primary.copy(alpha = 0.92f)),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             Icons.Rounded.GraphicEq,
                             contentDescription = null,
                             tint = colorScheme.onPrimary,
-                            modifier = Modifier.size(28.dp),
+                            modifier = Modifier.size(27.dp),
                         )
                     }
                     Spacer(modifier = Modifier.width(14.dp))
-                    Text(
-                        text = strings.myWaveTitle,
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = colorScheme.onSurface,
+                    Column {
+                        Text(
+                            text = strings.myWaveTitle,
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colorScheme.onSurface,
+                        )
+                        Text(
+                            text = strings.myWavePersonalSubtitle,
+                            fontSize = 12.sp,
+                            color = colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(colorScheme.primary.copy(alpha = 0.18f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.PlayArrow,
+                        contentDescription = strings.startMyWaveDesc,
+                        tint = colorScheme.primary,
+                        modifier = Modifier.size(24.dp),
                     )
                 }
-                Icon(
-                    Icons.Rounded.PlayArrow,
-                    contentDescription = strings.startMyWaveDesc,
-                    tint = colorScheme.primary,
-                    modifier = Modifier.size(30.dp),
-                )
             }
         }
     }

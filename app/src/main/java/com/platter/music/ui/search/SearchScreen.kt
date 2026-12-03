@@ -57,7 +57,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,6 +80,7 @@ import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.VinylTrackCover
 import com.platter.music.ui.components.likedPulseBorderAndTint
 import com.platter.music.ui.components.rememberLikedPulseAlphaState
+import com.platter.music.ui.theme.GlassCircleButton
 import com.platter.music.ui.theme.LocalGlassBgBackdrop
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
@@ -115,8 +119,15 @@ fun SearchScreen(
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     val haptics = LocalHapticFeedback.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     var query by remember { mutableStateOf("") }
     var selectedType by remember { mutableStateOf("all") }
+
+    fun hideKeyboard() {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
 
     LaunchedEffect(query, selectedType) {
         val trimmed = query.trim()
@@ -197,7 +208,10 @@ fun SearchScreen(
                                         modifier = Modifier
                                             .width(86.dp)
                                             .clickable {
-                                                artist.ownerUid?.let { aid -> onOpenArtist(aid, artist.title) }
+                                                artist.ownerUid?.let { aid ->
+                                                    hideKeyboard()
+                                                    onOpenArtist(aid, artist.title)
+                                                }
                                             },
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                     ) {
@@ -262,7 +276,10 @@ fun SearchScreen(
                                         tintAlphaFactor = 0.04f,
                                     )
                                     .combinedClickable(
-                                        onClick = { onPlayTrack(track, results.tracks) },
+                                        onClick = {
+                                            hideKeyboard()
+                                            onPlayTrack(track, results.tracks)
+                                        },
                                         onLongClick = {
                                             if (hapticsEnabled) {
                                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -294,6 +311,7 @@ fun SearchScreen(
                                             onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                                             onLongPressPlayStats = { onOpenTrackStats(track) },
                                             audioEnergyProvider = audioEnergyProvider,
+                                            animateEffects = false,
                                         )
                                         Spacer(modifier = Modifier.width(12.dp))
                                         Column(modifier = Modifier.weight(1f)) {
@@ -313,22 +331,40 @@ fun SearchScreen(
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.clickable(enabled = firstArtist != null) {
-                                                    firstArtist?.let { onOpenArtist(it.id, it.name) }
+                                                    firstArtist?.let {
+                                                        hideKeyboard()
+                                                        onOpenArtist(it.id, it.name)
+                                                    }
                                                 },
                                             )
                                         }
-                                        IconButton(onClick = { onStartWaveByTrack(track) }, modifier = Modifier.size(34.dp)) {
-                                            Icon(
-                                                Icons.Rounded.Radio,
-                                                contentDescription = strings.waveByTrackDesc,
-                                                tint = colorScheme.primary,
-                                                modifier = Modifier.size(18.dp),
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(34.dp)
+                                                    .clip(CircleShape)
+                                                    .clickable(role = Role.Button) {
+                                                        hideKeyboard()
+                                                        onStartWaveByTrack(track)
+                                                    },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.Radio,
+                                                    contentDescription = strings.waveByTrackDesc,
+                                                    tint = colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                            LikeHeartButton(
+                                                isLiked = isLiked,
+                                                onClick = { onToggleLikeTrack(track) },
                                             )
                                         }
-                                        LikeHeartButton(
-                                            isLiked = isLiked,
-                                            onClick = { onToggleLikeTrack(track) },
-                                        )
                                     }
                                 }
                             }
@@ -349,7 +385,10 @@ fun SearchScreen(
                                         crate = album,
                                         isLiked = album.isLiked || likedAlbumIds.contains(album.id),
                                         isPopular = album.isPopular,
-                                        onClick = { onOpenCrate(album) },
+                                        onClick = {
+                                            hideKeyboard()
+                                            onOpenCrate(album)
+                                        },
                                         modifier = Modifier.width(148.dp),
                                     )
                                 }
@@ -371,7 +410,10 @@ fun SearchScreen(
                                         crate = pl,
                                         isLiked = false,
                                         isPopular = false,
-                                        onClick = { onOpenCrate(pl) },
+                                        onClick = {
+                                            hideKeyboard()
+                                            onOpenCrate(pl)
+                                        },
                                         modifier = Modifier.width(148.dp),
                                     )
                                 }
@@ -415,19 +457,15 @@ fun SearchScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                IconButton(
-                    onClick = onClose,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .liquidGlass(
-                            cornerRadius = 20.dp,
-                            isDark = deckColors.isDark,
-                            strong = true,
-                            blurRadius = 12.dp,
-                            refractionThickness = 12.dp,
-                            shapeOverride = CircleShape,
-                            explicitBackdrop = searchScrollBackdrop,
-                        ),
+                GlassCircleButton(
+                    onClick = {
+                        hideKeyboard()
+                        onClose()
+                    },
+                    size = 40.dp,
+                    strong = true,
+                    blurRadius = 12.dp,
+                    explicitBackdrop = searchScrollBackdrop,
                 ) {
                     Icon(
                         Icons.AutoMirrored.Rounded.ArrowBack,
@@ -484,8 +522,9 @@ fun SearchScreen(
                             isDark = deckColors.isDark,
                             tint = if (selected) colorScheme.primary else Color.Transparent,
                             strong = true,
-                            blurRadius = 10.dp,
-                            refractionThickness = 10.dp,
+                            blurRadius = 12.dp,
+                            refractionThickness = 16.dp,
+                            dispersion = 4.4f,
                             shapeOverride = CircleShape,
                             explicitBackdrop = searchScrollBackdrop,
                         ),

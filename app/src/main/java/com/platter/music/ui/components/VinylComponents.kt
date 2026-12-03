@@ -14,6 +14,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
@@ -63,6 +64,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -86,7 +88,12 @@ fun LikeHeartButton(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val strings = LocalPlatterStrings.current
-    IconButton(onClick = onClick, modifier = modifier) {
+    Box(
+        modifier = modifier
+            .clip(CircleShape)
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
         Icon(
             imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
             contentDescription = if (isLiked) strings.unlikeDesc else strings.likeDesc,
@@ -612,6 +619,247 @@ half4 main(float2 fragCoord) {
     return half4(col * alpha, alpha);
 }
 """
+
+private const val DISC_RIM_FIRE_AGSL_SHADER = """
+uniform float2 iResolution;
+uniform float2 iCenter;
+uniform float iRadius;
+uniform float iTime;
+uniform float iSpinRad;
+uniform float iSpinVel;
+uniform float iEnergy;
+uniform float iPalette;
+
+float hash(float2 p) {
+    float3 p3 = fract(float3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+float noise(float2 p) {
+    float2 i = floor(p);
+    float2 f = fract(p);
+    float2 u = f * f * (3.0 - 2.0 * f);
+    float a = hash(i);
+    float b = hash(i + float2(1.0, 0.0));
+    float c = hash(i + float2(0.0, 1.0));
+    float d = hash(i + float2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float fbm3(float2 p) {
+    float v = 0.0;
+    float amp = 0.5;
+    for (int i = 0; i < 3; i++) {
+        v += amp * noise(p);
+        p = p * 2.05 + float2(1.9, 7.3);
+        amp *= 0.5;
+    }
+    return v;
+}
+
+half4 main(float2 fragCoord) {
+    float rSafe = max(iRadius, 1.0);
+    float2 rel = fragCoord - iCenter;
+    float distFromRim = length(rel) - rSafe;
+
+    // Early-out skips ~80% of off-ring pixels to preserve GPU headroom
+    if (distFromRim < -rSafe * 0.05 || distFromRim > rSafe * 0.21) {
+        return half4(0.0);
+    }
+
+    float radialFrac = clamp(distFromRim / (rSafe * 0.18), 0.0, 1.0);
+    float upBias = clamp(-rel.y / rSafe, -1.0, 1.0);
+    float theta = atan(rel.y, rel.x);
+
+    // Physical buoyancy + rotational aerodynamic drag from spinning vinyl
+    float sway = iSpinRad * 0.16 + clamp(iSpinVel, -7.0, 7.0) * 0.055 * radialFrac;
+    float driftAngle = theta - sway;
+    float2 domeCoord = float2(
+        cos(driftAngle) * 3.1 + sin(driftAngle * 2.0) * 0.45,
+        sin(driftAngle) * 3.1 - radialFrac * 2.4 - iTime * 1.95
+    );
+    float n1 = fbm3(domeCoord);
+    float n2 = fbm3(domeCoord * 2.1 + float2(n1 * 1.15, -iTime * 1.55));
+
+    float energyBoost = 0.86 + 0.58 * clamp(iEnergy, 0.0, 1.0);
+    float heightLimit = (0.095 + 0.045 * (upBias * 0.5 + 0.5) + (n1 * 0.075 + n2 * 0.035 - 0.04)) * rSafe * energyBoost;
+    float outerEnv = 1.0 - smoothstep(heightLimit * 0.25, max(heightLimit, rSafe * 0.04), max(distFromRim, 0.0));
+    float innerEnv = smoothstep(-rSafe * 0.032, rSafe * 0.014, distFromRim);
+
+    float turb = 0.48 + 0.72 * n1 + 0.42 * n2;
+    float raw = outerEnv * innerEnv * turb * energyBoost;
+    float intensity = clamp(smoothstep(0.20, 0.94, raw), 0.0, 1.0);
+
+    float3 lowCol = mix(float3(0.95, 0.13, 0.02), float3(0.08, 0.34, 0.98), iPalette);
+    float3 midCol = mix(float3(1.00, 0.48, 0.07), float3(0.22, 0.74, 1.00), iPalette);
+    float3 highCol = mix(float3(1.00, 0.92, 0.50), float3(0.84, 0.98, 1.00), iPalette);
+
+    float3 col = mix(lowCol, midCol, smoothstep(0.06, 0.48, intensity));
+    col = mix(col, highCol, smoothstep(0.50, 0.94, intensity));
+    float alpha = clamp(intensity * 0.92, 0.0, 0.92);
+    return half4(col * alpha, alpha);
+}
+"""
+
+/**
+ * Lightweight physical flame & ember ring licking around the outer vinyl perimeter,
+ * reacting to upward thermal buoyancy, disc angular spin/scrubbing velocity, and live audio energy.
+ */
+@Composable
+fun VinylRimFireRing(
+    platterCenter: Offset,
+    platterRadius: Float,
+    platterAngleProvider: () -> Float,
+    style: FireStyle,
+    energyProvider: () -> Float = { 0f },
+    modifier: Modifier = Modifier,
+) {
+    val emberCount = 16
+    val emberX = remember(style) { FloatArray(emberCount) }
+    val emberY = remember(style) { FloatArray(emberCount) }
+    val emberVx = remember(style) { FloatArray(emberCount) }
+    val emberVy = remember(style) { FloatArray(emberCount) }
+    val emberLife = remember(style) { FloatArray(emberCount) { it.toFloat() / emberCount } }
+    val emberSize = remember(style) { FloatArray(emberCount) { 1.4f + (it % 4) * 0.45f } }
+
+    var timeSec by remember { mutableFloatStateOf(0f) }
+    var smoothedEnergy by remember { mutableFloatStateOf(0f) }
+    var smoothedSpinVel by remember { mutableFloatStateOf(0f) }
+    var initializedEmbers by remember(style) { mutableFloatStateOf(0f) }
+
+    fun respawnEmber(idx: Int, center: Offset, radius: Float, spinRadPerSec: Float, seedVal: Float) {
+        val baseAngle = ((idx * 137.5f + seedVal * 93f) % 360f) * (PI.toFloat() / 180f)
+        val r = radius * 1.005f
+        emberX[idx] = center.x + cos(baseAngle) * r
+        emberY[idx] = center.y + sin(baseAngle) * r
+        val tangentVx = -sin(baseAngle) * (spinRadPerSec * radius * 0.24f)
+        val tangentVy = cos(baseAngle) * (spinRadPerSec * radius * 0.24f)
+        val radialOut = radius * 0.16f
+        emberVx[idx] = tangentVx + cos(baseAngle) * radialOut
+        emberVy[idx] = tangentVy + sin(baseAngle) * radialOut - radius * 0.22f
+        emberLife[idx] = 0f
+    }
+
+    LaunchedEffect(platterCenter, platterRadius, style) {
+        if (platterRadius <= 1f) return@LaunchedEffect
+        if (initializedEmbers == 0f) {
+            for (i in 0 until emberCount) {
+                respawnEmber(i, platterCenter, platterRadius, 0f, i * 1.31f)
+                emberLife[i] = i.toFloat() / emberCount
+            }
+            initializedEmbers = 1f
+        }
+        val startNanos = System.nanoTime()
+        var lastNanos = 0L
+        var lastAngle = platterAngleProvider()
+        while (true) {
+            withFrameNanos { nanos ->
+                val dt = if (lastNanos == 0L) 0.016f else ((nanos - lastNanos) / 1_000_000_000.0f).coerceIn(0.001f, 0.05f)
+                lastNanos = nanos
+                timeSec = ((nanos - startNanos) / 1_000_000_000.0).toFloat()
+
+                val curAngle = platterAngleProvider()
+                val deltaDeg = ((curAngle - lastAngle + 540f) % 360f) - 180f
+                lastAngle = curAngle
+                val instRadSec = Math.toRadians(deltaDeg.toDouble()).toFloat() / dt
+                smoothedSpinVel = smoothExp(smoothedSpinVel, instRadSec.coerceIn(-10f, 10f), ratePerSec = 14f, dtSec = dt)
+                smoothedEnergy = smoothExp(smoothedEnergy, energyProvider().coerceIn(0f, 1f), ratePerSec = 9.0f, dtSec = dt)
+
+                val drag = exp((-1.9f * dt).toDouble()).toFloat()
+                val buoyancy = platterRadius * (0.38f + 0.28f * smoothedEnergy)
+                for (i in 0 until emberCount) {
+                    val speed = 0.72f + (i % 5) * 0.14f + smoothedEnergy * 0.45f
+                    emberLife[i] += dt * speed
+                    if (emberLife[i] >= 1f) {
+                        respawnEmber(i, platterCenter, platterRadius, smoothedSpinVel, timeSec + i)
+                    } else {
+                        emberVx[i] *= drag
+                        emberVy[i] = (emberVy[i] - buoyancy * dt) * drag
+                        emberX[i] += emberVx[i] * dt
+                        emberY[i] += emberVy[i] * dt
+                    }
+                }
+            }
+        }
+    }
+
+    val paletteVal = if (style == FireStyle.PERSONAL_BLUE) 1f else 0f
+    val coreCol = if (style == FireStyle.PERSONAL_BLUE) Color(0xFFE0F7FF) else Color(0xFFFFEA8A)
+    val glowCol = if (style == FireStyle.PERSONAL_BLUE) Color(0xFF29A8FF) else Color(0xFFFF5A1F)
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        val shader = remember { RuntimeShader(DISC_RIM_FIRE_AGSL_SHADER) }
+        val shaderBrush = remember(shader) { ShaderBrush(shader) }
+        Canvas(modifier = modifier) {
+            if (size.width <= 1f || size.height <= 1f || platterRadius <= 1f) return@Canvas
+            shader.setFloatUniform("iResolution", size.width, size.height)
+            shader.setFloatUniform("iCenter", platterCenter.x, platterCenter.y)
+            shader.setFloatUniform("iRadius", platterRadius)
+            shader.setFloatUniform("iTime", timeSec)
+            shader.setFloatUniform("iSpinRad", Math.toRadians(platterAngleProvider().toDouble()).toFloat())
+            shader.setFloatUniform("iSpinVel", smoothedSpinVel)
+            shader.setFloatUniform("iEnergy", smoothedEnergy)
+            shader.setFloatUniform("iPalette", paletteVal)
+            drawRect(brush = shaderBrush)
+
+            for (i in 0 until emberCount) {
+                val l = emberLife[i]
+                val a = ((1f - l) * (l / 0.16f).coerceIn(0f, 1f)).coerceIn(0f, 1f)
+                if (a > 0.02f) {
+                    val rPx = emberSize[i].dp.toPx()
+                    drawCircle(
+                        color = glowCol.copy(alpha = a * 0.45f),
+                        radius = rPx * 2.0f,
+                        center = Offset(emberX[i], emberY[i]),
+                    )
+                    drawCircle(
+                        color = coreCol.copy(alpha = a * 0.9f),
+                        radius = rPx,
+                        center = Offset(emberX[i], emberY[i]),
+                    )
+                }
+            }
+        }
+    } else {
+        Canvas(modifier = modifier) {
+            if (platterRadius <= 1f) return@Canvas
+            val tongueCount = 20
+            val energyBoost = 0.86f + 0.45f * smoothedEnergy
+            for (i in 0 until tongueCount) {
+                val theta = (i.toFloat() / tongueCount) * (2f * PI.toFloat())
+                val sway = smoothedSpinVel * 0.04f + 0.08f * sin(timeSec * 3.4f + i * 1.1f)
+                val upBias = (-sin(theta) * 0.5f + 0.5f)
+                val rOut = platterRadius * (1.03f + 0.03f * upBias)
+                val cx = platterCenter.x + cos(theta + sway) * rOut
+                val cy = platterCenter.y + sin(theta + sway) * rOut
+                val tongueR = platterRadius * (0.095f + 0.025f * upBias) * energyBoost
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        0.0f to coreCol.copy(alpha = 0.72f),
+                        0.5f to glowCol.copy(alpha = 0.48f),
+                        1.0f to Color.Transparent,
+                        center = Offset(cx, cy),
+                        radius = tongueR,
+                    ),
+                    radius = tongueR,
+                    center = Offset(cx, cy),
+                )
+            }
+            for (i in 0 until emberCount) {
+                val l = emberLife[i]
+                val a = ((1f - l) * (l / 0.16f).coerceIn(0f, 1f)).coerceIn(0f, 1f)
+                if (a > 0.02f) {
+                    drawCircle(
+                        color = coreCol.copy(alpha = a * 0.85f),
+                        radius = emberSize[i].dp.toPx(),
+                        center = Offset(emberX[i], emberY[i]),
+                    )
+                }
+            }
+        }
+    }
+}
 
 private fun formatCompactPlayCount(count: Int): String = when {
     count >= 10_000 -> "${count / 1000}K"

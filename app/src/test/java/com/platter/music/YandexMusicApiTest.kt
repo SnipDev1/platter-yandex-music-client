@@ -527,4 +527,34 @@ class YandexMusicApiTest {
         assertEquals("avatars.yandex.net/get-music-content/42/portrait/%%", avatars[42L]?.second)
         assertFalse(avatars.containsKey(43L))
     }
+
+    @Test
+    fun `formatTitleWithVersion appends version cleanly and parses album track versions`() = runTest {
+        assertEquals("petal", formatTitleWithVersion("petal", null, "Без названия"))
+        assertEquals("petal (angry live version)", formatTitleWithVersion("petal", "angry live version", "Без названия"))
+        assertEquals("petal (a cappella)", formatTitleWithVersion("petal (a cappella)", "a cappella", "Без названия"))
+
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {
+                  "result": {
+                    "id": 999,
+                    "title": "petal",
+                    "version": "Deluxe",
+                    "artists": [{"id": 1, "name": "Ariana Grande"}],
+                    "volumes": [[
+                      {"id": "10", "title": "petal", "durationMs": 184000, "artists": [{"id": 1, "name": "Ariana Grande"}], "albums": [{"id": 999, "title": "petal"}]},
+                      {"id": "11", "title": "petal", "version": "angry live version", "durationMs": 205000, "artists": [{"id": 1, "name": "Ariana Grande"}], "albums": [{"id": 999, "title": "petal"}]}
+                    ]]
+                  }
+                }
+                """.trimIndent(),
+            ),
+        )
+
+        val (crate, tracks) = api.getAlbumWithTracks(999L)
+        assertEquals("petal (Deluxe)", crate.title)
+        assertEquals(listOf("petal", "petal (angry live version)"), tracks.map { it.title })
+    }
 }

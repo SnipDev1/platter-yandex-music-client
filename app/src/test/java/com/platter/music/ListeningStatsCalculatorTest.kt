@@ -1,6 +1,7 @@
 package com.platter.music.domain
 
 import com.platter.music.data.local.PlayEventEntity
+import com.platter.music.data.repository.sanitizeTopArtistAvatars
 import com.platter.music.domain.model.ArtistRef
 import com.platter.music.domain.model.Track
 import com.platter.music.playback.computeQueueAfterRemoval
@@ -128,5 +129,23 @@ class ListeningStatsCalculatorTest {
 
         // Out-of-bounds returns null
         assertNull(computeQueueAfterRemoval(q, currentIndex = 0, removeIndex = 5))
+    }
+
+    @Test
+    fun `sanitizeTopArtistAvatars strips polluted album covers and applies only verified portraits`() {
+        val polluted = ListeningStatsSnapshot(
+            periodRangeLabel = "test",
+            trackStats = emptyMap(),
+            topArtists = listOf(
+                ArtistListeningStats(1L, "Main", "polluted.album.cover/%%", 10.0, emptyList()),
+                ArtistListeningStats(2L, "Featured", "other.album.cover/%%", 4.0, emptyList()),
+            ),
+        )
+        val sanitized = sanitizeTopArtistAvatars(
+            snapshot = polluted,
+            verifiedAvatars = mapOf(1L to "verified.artist.portrait/%%"),
+        )
+        assertEquals("verified.artist.portrait/%%", sanitized.topArtists[0].coverUri)
+        assertNull(sanitized.topArtists[1].coverUri)
     }
 }

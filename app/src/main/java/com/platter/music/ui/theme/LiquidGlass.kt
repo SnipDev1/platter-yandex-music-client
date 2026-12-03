@@ -6,6 +6,11 @@ import android.graphics.Shader
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
@@ -14,6 +19,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
@@ -28,9 +34,11 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -98,6 +106,18 @@ internal fun computeSnellRefractionFactor(
     return -tan(thetaT - thetaI)
 }
 
+private class CachedGlassEffect(
+    var w: Int = -1,
+    var h: Int = -1,
+    var cornerPx: Float = -1f,
+    var tintArgb: Int = 0,
+    var thicknessPx: Float = -1f,
+    var blurPx: Float = -1f,
+    var isDark: Boolean = true,
+    var dispersion: Float = -1f,
+    var effect: androidx.compose.ui.graphics.RenderEffect? = null,
+)
+
 /**
  * Optical Apple Liquid Glass modifier ported from iyinchao/liquid-glass-studio (MIT):
  * - Rounded-rect SDF + analytical edge normal
@@ -115,7 +135,7 @@ fun Modifier.liquidGlass(
     blurRadius: Dp = if (useContentBackdrop) 12.dp else 0.dp,
     refractionThickness: Dp = 18.dp,
     refractionFactor: Float = 1.42f,
-    dispersion: Float = 4.2f,
+    dispersion: Float = 4.4f,
     glareFactor: Float = 0.24f,
     fresnelFactor: Float = 0.08f,
     glareAngleRad: Float = -0.55f,
@@ -148,11 +168,14 @@ fun Modifier.liquidGlass(
         val density = LocalDensity.current
         val panelLayer = rememberGraphicsLayer()
         val runtimeShader = remember { RuntimeShader(LIQUID_GLASS_AGSL_SHADER) }
+        val cachedEffect = remember { CachedGlassEffect() }
         var panelPos by remember { mutableStateOf(Offset.Zero) }
 
+        val effectiveBlurDp = if (explicitBackdrop != null && blurRadius == 0.dp) 12.dp else blurRadius
         val cornerPx = with(density) { cornerRadius.toPx() }
-        val blurPx = with(density) { blurRadius.toPx() }
+        val blurPx = with(density) { effectiveBlurDp.toPx() }
         val thicknessPx = with(density) { refractionThickness.toPx() }
+        val tintArgb = effectiveTint.toArgb()
 
         this
             .onGloballyPositioned { coords ->
@@ -177,34 +200,55 @@ fun Modifier.liquidGlass(
                         }
                     }
 
-                    runtimeShader.setFloatUniform("u_resolution", size.width, size.height)
-                    runtimeShader.setFloatUniform("u_cornerRadius", cornerPx)
-                    runtimeShader.setFloatUniform(
-                        "u_tint",
-                        effectiveTint.red,
-                        effectiveTint.green,
-                        effectiveTint.blue,
-                        effectiveTint.alpha,
-                    )
-                    runtimeShader.setFloatUniform("u_refThickness", thicknessPx)
-                    runtimeShader.setFloatUniform("u_refFactor", refractionFactor)
-                    runtimeShader.setFloatUniform("u_refDispersion", dispersion)
-                    runtimeShader.setFloatUniform("u_fresnelFactor", fresnelFactor)
-                    runtimeShader.setFloatUniform("u_glareFactor", glareFactor)
-                    runtimeShader.setFloatUniform("u_glareAngle", glareAngleRad)
-                    runtimeShader.setFloatUniform("u_darkEdgeFactor", darkEdgeFactor)
-                    runtimeShader.setFloatUniform("u_isDark", if (isDark) 1f else 0f)
-
-                    val shaderEffect = RenderEffect.createRuntimeShaderEffect(runtimeShader, "u_bg")
-                    val composedEffect = if (blurPx > 0.5f) {
-                        RenderEffect.createChainEffect(
-                            shaderEffect,
-                            RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP),
+                    val paramsChanged = cachedEffect.effect == null ||
+                        cachedEffect.w != w ||
+                        cachedEffect.h != h ||
+                        cachedEffect.cornerPx != cornerPx ||
+                        cachedEffect.tintArgb != tintArgb ||
+                        cachedEffect.thicknessPx != thicknessPx ||
+                        cachedEffect.blurPx != blurPx ||
+                        cachedEffect.isDark != isDark ||
+                        cachedEffect.dispersion != dispersion
+                    if (paramsChanged) {
+                        runtimeShader.setFloatUniform("u_resolution", size.width, size.height)
+                        runtimeShader.setFloatUniform("u_cornerRadius", cornerPx)
+                        runtimeShader.setFloatUniform(
+                            "u_tint",
+                            effectiveTint.red,
+                            effectiveTint.green,
+                            effectiveTint.blue,
+                            effectiveTint.alpha,
                         )
-                    } else {
-                        shaderEffect
+                        runtimeShader.setFloatUniform("u_refThickness", thicknessPx)
+                        runtimeShader.setFloatUniform("u_refFactor", refractionFactor)
+                        runtimeShader.setFloatUniform("u_refDispersion", dispersion)
+                        runtimeShader.setFloatUniform("u_fresnelFactor", fresnelFactor)
+                        runtimeShader.setFloatUniform("u_glareFactor", glareFactor)
+                        runtimeShader.setFloatUniform("u_glareAngle", glareAngleRad)
+                        runtimeShader.setFloatUniform("u_darkEdgeFactor", darkEdgeFactor)
+                        runtimeShader.setFloatUniform("u_isDark", if (isDark) 1f else 0f)
+
+                        val shaderEffect = RenderEffect.createRuntimeShaderEffect(runtimeShader, "u_bg")
+                        val composedEffect = if (blurPx > 0.5f) {
+                            RenderEffect.createChainEffect(
+                                shaderEffect,
+                                RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP),
+                            )
+                        } else {
+                            shaderEffect
+                        }
+                        val nextComposeEffect = composedEffect.asComposeRenderEffect()
+                        cachedEffect.w = w
+                        cachedEffect.h = h
+                        cachedEffect.cornerPx = cornerPx
+                        cachedEffect.tintArgb = tintArgb
+                        cachedEffect.thicknessPx = thicknessPx
+                        cachedEffect.blurPx = blurPx
+                        cachedEffect.isDark = isDark
+                        cachedEffect.dispersion = dispersion
+                        cachedEffect.effect = nextComposeEffect
+                        panelLayer.renderEffect = nextComposeEffect
                     }
-                    panelLayer.renderEffect = composedEffect.asComposeRenderEffect()
                     drawLayer(panelLayer)
                 } else {
                     drawRect(color = effectiveTint)
@@ -220,6 +264,56 @@ fun Modifier.liquidGlass(
             strong = strong,
         )
     }
+}
+
+/**
+ * Exact-diameter circular Liquid Glass icon button avoiding Material3's 48dp minimum touch
+ * wrapper expansion so compact circular chrome never overlaps adjacent circles.
+ */
+@Composable
+fun GlassCircleButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 40.dp,
+    enabled: Boolean = true,
+    tint: Color = Color.Transparent,
+    strong: Boolean = false,
+    useContentBackdrop: Boolean = false,
+    blurRadius: Dp = if (useContentBackdrop) 12.dp else 0.dp,
+    explicitBackdrop: LiquidGlassBackdrop? = null,
+    useSurfaceFallback: Boolean = false,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val deckColors = LocalPlatterDeckColors.current
+    val effectiveBlur = if (explicitBackdrop != null && blurRadius == 0.dp) 12.dp else blurRadius
+    val glassMod = if (useSurfaceFallback) {
+        Modifier.liquidGlassSurface(
+            shape = CircleShape,
+            isDark = deckColors.isDark,
+            tint = tint,
+            strong = strong,
+        )
+    } else {
+        Modifier.liquidGlass(
+            cornerRadius = size / 2,
+            isDark = deckColors.isDark,
+            tint = tint,
+            strong = strong,
+            useContentBackdrop = useContentBackdrop,
+            blurRadius = effectiveBlur,
+            refractionThickness = (size * 0.34f).coerceIn(10.dp, 18.dp),
+            shapeOverride = CircleShape,
+            explicitBackdrop = explicitBackdrop,
+        )
+    }
+    Box(
+        modifier = modifier
+            .size(size)
+            .then(glassMod)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+        content = content,
+    )
 }
 
 /**

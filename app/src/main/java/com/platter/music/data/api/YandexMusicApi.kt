@@ -1107,10 +1107,11 @@ class YandexMusicApi(
         return Track(
             id = id,
             albumId = firstAlbum?.id?.toString(),
-            title = title?.takeIf { it.isNotBlank() } ?: "Без названия",
+            title = formatTitleWithVersion(title, version, "Без названия"),
             artists = artistNames,
             artistRefs = refs,
-            albumTitle = firstAlbum?.title,
+            albumTitle = firstAlbum?.let { formatTitleWithVersion(it.title, it.version, "") }
+                ?.takeIf { it.isNotBlank() },
             durationMs = durationMs,
             coverUri = coverUri ?: ogImage ?: firstAlbum?.coverUri,
             available = available,
@@ -1157,7 +1158,7 @@ class YandexMusicApi(
         return Crate(
             id = "alb_$albumId",
             type = CrateType.ALBUM,
-            title = title.orEmpty().ifBlank { "Альбом" },
+            title = formatTitleWithVersion(title, version, "Альбом"),
             subtitle = "$artistText$yearSuffix".trim(' ', '·'),
             coverUri = coverUri,
             trackCount = trackCount,
@@ -1186,4 +1187,14 @@ class YandexMusicApi(
         private const val DEVICE_HEADER =
             "os=Android; os_version=15; manufacturer=Platter; model=VinylDeck; clid=0; device_id=platter-android; uuid=platter-android"
     }
+}
+
+internal fun formatTitleWithVersion(
+    title: String?,
+    version: String?,
+    fallback: String,
+): String {
+    val base = title?.trim()?.takeIf { it.isNotBlank() } ?: fallback
+    val ver = version?.trim()?.takeIf { it.isNotBlank() } ?: return base
+    return if (base.contains(ver, ignoreCase = true)) base else "$base ($ver)"
 }
