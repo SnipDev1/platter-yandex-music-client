@@ -1008,11 +1008,16 @@ private fun VinylDiscVisual(
             }
         }
         if (fireStyle != null) {
+            // Flame rises into <= 33% of cover area, sits flush on bottom edge, and overflows side curve
+            val fireWidth = labelDiameterDp * 1.12f
+            val fireHeight = labelDiameterDp * 0.365f
+            val fireOffsetX = (labelOffsetX - labelDiameterDp * 0.06f).coerceAtLeast(0.dp)
+            val fireOffsetY = labelOffsetY + labelDiameterDp - fireHeight
             Box(
                 modifier = Modifier
-                    .padding(start = labelOffsetX, top = labelOffsetY)
-                    .size(labelDiameterDp)
-                    .clip(CircleShape),
+                    .padding(start = fireOffsetX, top = fireOffsetY)
+                    .size(width = fireWidth, height = fireHeight)
+                    .graphicsLayer { clip = false },
             ) {
                 RealisticFireOverlay(
                     modifier = Modifier.fillMaxSize(),
@@ -1020,6 +1025,7 @@ private fun VinylDiscVisual(
                     energyProvider = audioEnergyProvider,
                     featherBottom = false,
                     edgeToEdge = true,
+                    circularOverflow = true,
                 )
             }
         }

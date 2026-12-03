@@ -459,7 +459,7 @@ class YnisonSyncClient(
                             type = "ANDROID",
                             title = deviceTitle,
                             appName = APP_NAME,
-                            appVersion = "1.6.6",
+                            appVersion = "1.6.7",
                         ),
                         volume = 1.0,
                         volumeInfo = YnisonDeviceVolume(volume = 1.0),
@@ -623,7 +623,7 @@ private data class YnisonDeviceInfo(
     val type: String = "ANDROID",
     val title: String = "Platter",
     @SerialName("app_name") val appName: String = "Platter",
-    @SerialName("app_version") val appVersion: String = "1.6.6",
+    @SerialName("app_version") val appVersion: String = "1.6.7",
 )
 
 @Serializable

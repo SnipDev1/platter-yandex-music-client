@@ -311,19 +311,27 @@ fun CollectionScreen(
             }
         }
 
-        // Smart Playlists
+        // Smart Playlists (2-column grid on portrait phones so horizontal swipe returns cleanly to Player)
         if (smartPlaylists.isNotEmpty()) {
             item {
                 SectionTitle(strings.forYouSection)
                 Spacer(modifier = Modifier.height(10.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(smartPlaylists, key = { it.id }) { crate ->
-                        CollectionCard(
-                            crate = crate,
-                            onClick = { onOpenCrate(crate) },
-                            modifier = Modifier.width(156.dp),
-                        )
+                if (isWide) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(smartPlaylists, key = { it.id }) { crate ->
+                            CollectionCard(
+                                crate = crate,
+                                onClick = { onOpenCrate(crate) },
+                                modifier = Modifier.width(156.dp),
+                            )
+                        }
                     }
+                } else {
+                    CrateGrid(
+                        crates = smartPlaylists,
+                        columns = playlistCols,
+                        onOpenCrate = onOpenCrate,
+                    )
                 }
             }
         }
@@ -361,29 +369,15 @@ fun CollectionScreen(
 
         if (userPlaylists.isNotEmpty()) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    userPlaylists.chunked(playlistCols).forEach { rowItems ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            rowItems.forEach { crate ->
-                                CollectionCard(
-                                    crate = crate,
-                                    onClick = { onOpenCrate(crate) },
-                                    onLongClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        playlistActionTarget = crate
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                            repeat((playlistCols - rowItems.size).coerceAtLeast(0)) {
-                                Spacer(modifier = Modifier.weight(1f))
-                            }
-                        }
-                    }
-                }
+                CrateGrid(
+                    crates = userPlaylists,
+                    columns = playlistCols,
+                    onOpenCrate = onOpenCrate,
+                    onLongClickCrate = { crate ->
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        playlistActionTarget = crate
+                    },
+                )
             }
         }
 
@@ -1042,11 +1036,13 @@ fun CollectionCard(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .requiredWidth(coverWidth + 6.dp)
-                        .offset(y = 7.dp)
-                        .height(78.dp)
+                        .offset(y = 1.dp)
+                        .height(68.dp)
                         .graphicsLayer { clip = false },
                     style = FireStyle.POPULAR_RED,
                     subtle = true,
+                    featherBottom = false,
+                    edgeToEdge = true,
                     animate = false,
                 )
             }
@@ -1118,6 +1114,35 @@ private fun ArtistTile(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+    }
+}
+
+@Composable
+private fun CrateGrid(
+    crates: List<Crate>,
+    columns: Int,
+    onOpenCrate: (Crate) -> Unit,
+    onLongClickCrate: ((Crate) -> Unit)? = null,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        crates.chunked(columns).forEach { rowItems ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                rowItems.forEach { crate ->
+                    CollectionCard(
+                        crate = crate,
+                        onClick = { onOpenCrate(crate) },
+                        onLongClick = onLongClickCrate?.let { callback -> { callback(crate) } },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                repeat((columns - rowItems.size).coerceAtLeast(0)) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            }
         }
     }
 }

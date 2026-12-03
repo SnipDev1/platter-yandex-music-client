@@ -641,8 +641,9 @@ private fun PlatterRoot(app: PlatterApp) {
         animationSpec = tween(450),
         label = "playerBgIntensity",
     )
-    val topAlpha = (if (deckColors.isDark) 0.36f else 0.24f) * bgIntensity
-    val midAlpha = (if (deckColors.isDark) 0.18f else 0.12f) * bgIntensity
+    val topAlpha = (if (deckColors.isDark) 0.66f else 0.46f) * bgIntensity
+    val midAlpha = (if (deckColors.isDark) 0.42f else 0.28f) * bgIntensity
+    val lowAlpha = (if (deckColors.isDark) 0.16f else 0.10f) * bgIntensity
 
     val activeSheetCrate = openedCrate ?: if (showQueueSheet) playerState.activeCrate else null
     val showingQueueSheet = openedCrate == null && showQueueSheet && playerState.activeCrate != null
@@ -662,11 +663,10 @@ private fun PlatterRoot(app: PlatterApp) {
             .background(colorScheme.background)
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(
-                        bgTopColor.copy(alpha = topAlpha),
-                        bgMidColor.copy(alpha = midAlpha),
-                        colorScheme.background,
-                    ),
+                    0.00f to bgTopColor.copy(alpha = topAlpha),
+                    0.38f to bgMidColor.copy(alpha = midAlpha),
+                    0.76f to bgMidColor.copy(alpha = lowAlpha),
+                    1.00f to colorScheme.background,
                 ),
             )
             .systemBarsPadding()

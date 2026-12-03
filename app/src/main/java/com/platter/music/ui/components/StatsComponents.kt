@@ -3,13 +3,14 @@ package com.platter.music.ui.components
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.Typeface
+import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,6 +52,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,7 +65,9 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -80,6 +84,7 @@ import com.platter.music.domain.TrackListeningStats
 import com.platter.music.domain.model.Track
 import com.platter.music.ui.theme.LocalPlatterStrings
 import java.util.Locale
+import kotlinx.coroutines.withTimeoutOrNull
 
 private fun formatRibbonCount(count: Int): String = when {
     count >= 10_000 -> "${count / 1000}K"
@@ -102,11 +107,26 @@ enum class RibbonCorner {
 }
 
 /**
+ * Hit-test strictly inside the drawn diagonal ribbon strip (outerEdge 0.26..innerEdge 0.75 + ~2% cushion)
+ * so empty pixels inside the bounding square pass clicks through to underlying covers/rows.
+ */
+internal fun isPointInRibbonBand(
+    x: Float,
+    y: Float,
+    sizePx: Float,
+    corner: RibbonCorner,
+): Boolean {
+    if (sizePx <= 0f || x !in 0f..sizePx || y !in 0f..sizePx) return false
+    val dx = if (corner == RibbonCorner.TOP_END) sizePx - x else x
+    val diagonalOffset = dx + y
+    return diagonalOffset in (sizePx * 0.24f)..(sizePx * 0.78f)
+}
+
+/**
  * Realistic diagonal corner ribbon placed at TopStart or TopEnd of a cover or turntable deck.
  * Renders the period label ("мес", "год", "всё") subtly as part of the ribbon background texture
  * so the play count number gets full centered breathing room.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PlayCountCornerRibbon(
     count: Int,
@@ -142,14 +162,65 @@ fun PlayCountCornerRibbon(
         }
     }
     val textBounds = remember { Rect() }
+    var isPressed by remember { mutableStateOf(false) }
+    val currentOnClick by rememberUpdatedState(onClick)
+    val currentOnLongClick by rememberUpdatedState(onLongClick)
+    val viewConfiguration = LocalViewConfiguration.current
 
     Box(
         modifier = modifier
             .size(size)
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = onLongClick,
-            ),
+            .pointerInput(corner) {
+                val touchSlop = viewConfiguration.touchSlop
+                val longPressTimeoutMs = viewConfiguration.longPressTimeoutMillis
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val boxSize = this.size.width.toFloat()
+                    if (!isPointInRibbonBand(down.position.x, down.position.y, boxSize, corner)) {
+                        return@awaitEachGesture
+                    }
+                    down.consume()
+                    isPressed = true
+                    val startPos = down.position
+                    val deadline = SystemClock.uptimeMillis() + longPressTimeoutMs
+                    try {
+                        while (true) {
+                            val remaining = (deadline - SystemClock.uptimeMillis()).coerceAtLeast(1L)
+                            val event = withTimeoutOrNull(remaining) {
+                                awaitPointerEvent()
+                            }
+                            if (event == null) {
+                                isPressed = false
+                                currentOnLongClick()
+                                do {
+                                    val upEvent = awaitPointerEvent()
+                                    upEvent.changes.forEach { it.consume() }
+                                } while (upEvent.changes.any { it.pressed })
+                                break
+                            }
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                            if (change == null || change.isConsumed) {
+                                isPressed = false
+                                break
+                            }
+                            if (!change.pressed) {
+                                change.consume()
+                                isPressed = false
+                                if (isPointInRibbonBand(change.position.x, change.position.y, boxSize, corner)) {
+                                    currentOnClick()
+                                }
+                                break
+                            }
+                            if ((change.position - startPos).getDistance() > touchSlop) {
+                                isPressed = false
+                                break
+                            }
+                        }
+                    } finally {
+                        isPressed = false
+                    }
+                }
+            },
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = this.size.width
@@ -215,6 +286,12 @@ fun PlayCountCornerRibbon(
                     path = ribbonPath,
                     brush = Brush.linearGradient(colors = listOf(topCol, botCol)),
                 )
+                if (isPressed) {
+                    drawPath(
+                        path = ribbonPath,
+                        color = Color.White.copy(alpha = 0.24f),
+                    )
+                }
 
                 // Period watermark integrated across the ribbon background using true glyph bounds
                 drawIntoCanvas { canvas ->

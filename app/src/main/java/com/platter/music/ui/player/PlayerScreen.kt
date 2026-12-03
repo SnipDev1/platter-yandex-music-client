@@ -1052,7 +1052,7 @@ private fun TopQueueBar(
                             isPersonalTop = personalTopTrackIds.contains(nextTrack.id),
                             playCount = listeningStats.countFor(nextTrack.id, playStatsPeriod, nextTrack.playCount),
                             playStatsPeriod = playStatsPeriod,
-                            showCornerRibbon = true,
+                            showCornerRibbon = false,
                             onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                             onLongPressPlayStats = { onOpenTrackStats(nextTrack) },
                             audioEnergyProvider = audioEnergyProvider,
