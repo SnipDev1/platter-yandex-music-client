@@ -121,9 +121,10 @@ fun Modifier.liquidGlass(
     glareAngleRad: Float = -0.55f,
     darkEdgeFactor: Float = 0.28f,
     shapeOverride: Shape? = null,
+    explicitBackdrop: LiquidGlassBackdrop? = null,
 ): Modifier = composed {
     val shape = shapeOverride ?: RoundedCornerShape(cornerRadius)
-    val backdrop = if (useContentBackdrop) {
+    val backdrop = explicitBackdrop ?: if (useContentBackdrop) {
         LocalGlassContentBackdrop.current ?: LocalGlassBgBackdrop.current
     } else {
         LocalGlassBgBackdrop.current

@@ -1,12 +1,16 @@
 package com.platter.music
 
+import com.platter.music.domain.model.Crate
+import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.RepeatMode
 import com.platter.music.domain.model.Track
 import com.platter.music.domain.model.formatYandexCoverUrl
 import com.platter.music.domain.model.normalizeYandexCoverSize
 import com.platter.music.playback.PlayerState
+import com.platter.music.playback.buildWavePlayedIds
 import com.platter.music.playback.computeQueueWithAddToQueue
 import com.platter.music.playback.computeQueueWithPlayNext
+import com.platter.music.playback.filterFreshWaveTracks
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -77,5 +81,30 @@ class QueueModesTest {
             "content://media/external/audio/albumart/9",
             formatYandexCoverUrl("content://media/external/audio/albumart/9", 240),
         )
+    }
+
+    @Test
+    fun `wave mode always exposes hasNextTrack at end of batch and caps played ids`() {
+        val waveCrate = Crate(id = "crate_my_wave", type = CrateType.MY_WAVE, title = "My Wave")
+        val waveAtEnd = PlayerState(
+            activeCrate = waveCrate,
+            queue = sampleQueue(),
+            currentIndex = 2,
+        )
+        assertTrue(waveAtEnd.hasNextTrack)
+
+        val largeQueue = (1..45).map { idx -> Track(id = "t$idx", albumId = "a$idx", title = "T$idx", artists = "A") }
+        val playedIds = buildWavePlayedIds(largeQueue, setOf("ex1:1", "ex2:2"), maxCount = 30)
+        assertEquals(30, playedIds.size)
+        assertEquals("t45:a45", playedIds.last())
+
+        val incoming = listOf(
+            Track(id = "2", title = "DupExisting", artists = "A"),
+            Track(id = "9", albumId = "99", title = "Excluded", artists = "A"),
+            Track(id = "10", albumId = "100", title = "Fresh", artists = "A"),
+            Track(id = "10", albumId = "100", title = "FreshDup", artists = "A"),
+        )
+        val fresh = filterFreshWaveTracks(incoming, sampleQueue(), setOf("9:99"))
+        assertEquals(listOf("10"), fresh.map { it.id })
     }
 }

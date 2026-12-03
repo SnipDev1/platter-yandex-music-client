@@ -3,9 +3,13 @@ package com.platter.music.ui.player
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
@@ -22,15 +26,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -214,13 +222,14 @@ fun RecordCrateSheet(
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isLandscape = maxWidth > maxHeight && maxWidth >= 520.dp
+        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val sheetFraction = when {
             isLandscape -> 0.84f
-            fromTop && maxHeight > 0.dp -> ((maxHeight - 86.dp) / maxHeight).coerceIn(0.75f, 0.86f)
+            fromTop && maxHeight > 0.dp -> ((maxHeight - navBottom - 86.dp) / maxHeight).coerceIn(0.75f, 0.88f)
             fromTop -> 0.84f
             else -> 0.91f
         }
-        val listBottomPadding = if (fromTop && !isLandscape) 8.dp else bottomContentPadding
+        val listBottomPadding = if (fromTop && !isLandscape) 8.dp else navBottom + bottomContentPadding
         val sheetShape = when {
             isLandscape -> RoundedCornerShape(24.dp)
             fromTop -> RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
@@ -298,7 +307,13 @@ fun RecordCrateSheet(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .then(if (fromTop) Modifier else Modifier.navigationBarsPadding()),
+                        .then(
+                            when {
+                                fromTop && !isLandscape -> Modifier.statusBarsPadding()
+                                fromTop -> Modifier
+                                else -> Modifier.navigationBarsPadding()
+                            },
+                        ),
                 ) {
                     Column(
                         modifier = Modifier
@@ -351,18 +366,19 @@ fun RecordCrateSheet(
                                 )
                             }
 
-                            if (crate.type == CrateType.ALBUM && crate.ownerUid != null) {
-                                LikeHeartButton(
-                                    isLiked = isAlbumLiked,
-                                    onClick = { onToggleLikeAlbum(crate) },
-                                    modifier = Modifier.size(40.dp),
-                                )
-                            }
+                            Spacer(modifier = Modifier.width(8.dp))
 
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
+                                if (crate.type == CrateType.ALBUM && crate.ownerUid != null) {
+                                    LikeHeartButton(
+                                        isLiked = isAlbumLiked,
+                                        onClick = { onToggleLikeAlbum(crate) },
+                                        modifier = Modifier.size(36.dp),
+                                    )
+                                }
                                 if (crate.type == CrateType.ARTIST || crate.type == CrateType.USER_PLAYLIST || crate.type == CrateType.ALBUM) {
                                     IconButton(
                                         onClick = { onStartWaveFromCrate(crate) },
@@ -516,6 +532,17 @@ fun RecordCrateSheet(
                                 }
                             }
                             compactListMode -> {
+                                val safeRemove: (Int) -> Unit = { idx ->
+                                    val target = filteredTracks.getOrNull(idx)
+                                    if (target != null) {
+                                        val originalIdx = if (searchQuery.isBlank() && tracks.getOrNull(idx)?.id == target.id) {
+                                            idx
+                                        } else {
+                                            tracks.indexOfFirst { it.id == target.id }
+                                        }
+                                        if (originalIdx >= 0) onRemoveTrack?.invoke(originalIdx, target)
+                                    }
+                                }
                                 CompactTrackList(
                                     tracks = filteredTracks,
                                     activeTrackId = activeTrackId,
@@ -532,27 +559,31 @@ fun RecordCrateSheet(
                                     onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                                     onOpenTrackStats = onOpenTrackStats,
                                     onSelect = { idx ->
-                                        val originalIdx = if (searchQuery.isBlank()) {
-                                            idx
-                                        } else {
-                                            tracks.indexOfFirst { it.id == filteredTracks[idx].id }.takeIf { it >= 0 } ?: idx
-                                        }
-                                        onSelectTrack(originalIdx, tracks)
-                                    },
-                                    onToggleLike = onToggleLikeTrack,
-                                    onLongPress = onLongPressTrack,
-                                    onRemove = { idx ->
-                                        val target = filteredTracks[idx]
+                                        val target = filteredTracks.getOrNull(idx) ?: return@CompactTrackList
                                         val originalIdx = if (searchQuery.isBlank()) {
                                             idx
                                         } else {
                                             tracks.indexOfFirst { it.id == target.id }.takeIf { it >= 0 } ?: idx
                                         }
-                                        onRemoveTrack?.invoke(originalIdx, target)
+                                        onSelectTrack(originalIdx, tracks)
                                     },
+                                    onToggleLike = onToggleLikeTrack,
+                                    onLongPress = onLongPressTrack,
+                                    onRemove = safeRemove,
                                 )
                             }
                             else -> {
+                                val safeRemove: (Int) -> Unit = { idx ->
+                                    val target = filteredTracks.getOrNull(idx)
+                                    if (target != null) {
+                                        val originalIdx = if (searchQuery.isBlank() && tracks.getOrNull(idx)?.id == target.id) {
+                                            idx
+                                        } else {
+                                            tracks.indexOfFirst { it.id == target.id }
+                                        }
+                                        if (originalIdx >= 0) onRemoveTrack?.invoke(originalIdx, target)
+                                    }
+                                }
                                 TrackCardsList(
                                     tracks = filteredTracks,
                                     activeTrackId = activeTrackId,
@@ -569,24 +600,17 @@ fun RecordCrateSheet(
                                     onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                                     onOpenTrackStats = onOpenTrackStats,
                                     onSelect = { idx ->
-                                        val originalIdx = if (searchQuery.isBlank()) {
-                                            idx
-                                        } else {
-                                            tracks.indexOfFirst { it.id == filteredTracks[idx].id }.takeIf { it >= 0 } ?: idx
-                                        }
-                                        onSelectTrack(originalIdx, tracks)
-                                    },
-                                    onToggleLike = onToggleLikeTrack,
-                                    onLongPress = onLongPressTrack,
-                                    onRemove = { idx ->
-                                        val target = filteredTracks[idx]
+                                        val target = filteredTracks.getOrNull(idx) ?: return@TrackCardsList
                                         val originalIdx = if (searchQuery.isBlank()) {
                                             idx
                                         } else {
                                             tracks.indexOfFirst { it.id == target.id }.takeIf { it >= 0 } ?: idx
                                         }
-                                        onRemoveTrack?.invoke(originalIdx, target)
+                                        onSelectTrack(originalIdx, tracks)
                                     },
+                                    onToggleLike = onToggleLikeTrack,
+                                    onLongPress = onLongPressTrack,
+                                    onRemove = safeRemove,
                                 )
                             }
                         }
@@ -739,7 +763,7 @@ private fun TrackCardsList(
             end = 18.dp,
             bottom = 14.dp + bottomContentPadding,
         ),
-        verticalArrangement = Arrangement.spacedBy((-8).dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         itemsIndexed(tracks, key = { idx, _ -> itemKeys[idx] }) { idx, track ->
             val isCurrent = track.id == activeTrackId
@@ -760,6 +784,14 @@ private fun TrackCardsList(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .animateItem(
+                        fadeInSpec = tween(180),
+                        fadeOutSpec = tween(150),
+                        placementSpec = spring(
+                            dampingRatio = 0.88f,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                    )
                     .graphicsLayer {
                         val info = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == idx }
                         val itemOffset = if (info != null) {
@@ -779,9 +811,7 @@ private fun TrackCardsList(
                 SwipeToRemoveWrapper(
                     enabled = canRemove,
                     shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     onRemove = { onRemove(idx) },
                 ) {
                     Surface(
@@ -946,7 +976,16 @@ private fun CompactTrackList(
             SwipeToRemoveWrapper(
                 enabled = canRemove,
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animateItem(
+                        fadeInSpec = tween(180),
+                        fadeOutSpec = tween(150),
+                        placementSpec = spring(
+                            dampingRatio = 0.88f,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                    ),
                 onRemove = { onRemove(idx) },
             ) {
                 Surface(
@@ -1028,30 +1067,37 @@ private fun CompactTrackList(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            if (offlineTrackIds.contains(track.id)) {
-                                Icon(
-                                    imageVector = DownloadedTrayIconVector,
-                                    contentDescription = strings.downloadedBadgeDesc,
-                                    tint = colorScheme.primary,
-                                    modifier = Modifier
-                                        .padding(end = 4.dp)
-                                        .size(15.dp),
-                                )
-                            }
-                            if (!track.id.startsWith("local_")) {
-                                LikeHeartButton(
-                                    isLiked = isLiked,
-                                    onClick = { onToggleLike(track) },
-                                )
-                            }
-                            if (canRemove) {
-                                IconButton(onClick = { onRemove(idx) }, modifier = Modifier.size(34.dp)) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                if (offlineTrackIds.contains(track.id)) {
                                     Icon(
-                                        Icons.Rounded.DeleteOutline,
-                                        contentDescription = strings.removeTrackDesc,
-                                        tint = colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp),
+                                        imageVector = DownloadedTrayIconVector,
+                                        contentDescription = strings.downloadedBadgeDesc,
+                                        tint = colorScheme.primary,
+                                        modifier = Modifier
+                                            .padding(end = 2.dp)
+                                            .size(15.dp),
                                     )
+                                }
+                                if (!track.id.startsWith("local_")) {
+                                    LikeHeartButton(
+                                        isLiked = isLiked,
+                                        onClick = { onToggleLike(track) },
+                                        modifier = Modifier.size(36.dp),
+                                    )
+                                }
+                                if (canRemove) {
+                                    IconButton(onClick = { onRemove(idx) }, modifier = Modifier.size(34.dp)) {
+                                        Icon(
+                                            Icons.Rounded.DeleteOutline,
+                                            contentDescription = strings.removeTrackDesc,
+                                            tint = colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1076,53 +1122,66 @@ private fun SwipeToRemoveWrapper(
     }
     val strings = LocalPlatterStrings.current
     val currentOnRemove by rememberUpdatedState(onRemove)
+    var isRemoving by remember { mutableStateOf(false) }
     val dismissState = rememberSwipeToDismissBoxState(
+        positionalThreshold = { totalDistance -> totalDistance * 0.38f },
         confirmValueChange = { value ->
-            if (value == SwipeToDismissBoxValue.EndToStart) {
-                currentOnRemove()
+            if (value == SwipeToDismissBoxValue.EndToStart && !isRemoving) {
+                isRemoving = true
                 true
             } else {
                 false
             }
         },
     )
-    SwipeToDismissBox(
-        state = dismissState,
+    LaunchedEffect(isRemoving) {
+        if (isRemoving) {
+            delay(190L)
+            currentOnRemove()
+        }
+    }
+    AnimatedVisibility(
+        visible = !isRemoving,
         modifier = modifier,
-        enableDismissFromStartToEnd = false,
-        enableDismissFromEndToStart = true,
-        backgroundContent = {
-            if (dismissState.dismissDirection == SwipeToDismissBoxValue.EndToStart) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(shape)
-                        .background(Color(0xFFD32F2F))
-                        .padding(horizontal = 18.dp),
-                    contentAlignment = Alignment.CenterEnd,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        exit = shrinkVertically(tween(200, easing = FastOutSlowInEasing)) + fadeOut(tween(150)),
+    ) {
+        SwipeToDismissBox(
+            state = dismissState,
+            enableDismissFromStartToEnd = false,
+            enableDismissFromEndToStart = true,
+            backgroundContent = {
+                if (dismissState.dismissDirection == SwipeToDismissBoxValue.EndToStart) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(shape)
+                            .background(Color(0xFFD32F2F))
+                            .padding(horizontal = 18.dp),
+                        contentAlignment = Alignment.CenterEnd,
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = strings.delete,
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Text(
-                            text = strings.delete,
-                            color = Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = strings.delete,
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(
+                                text = strings.delete,
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
                     }
+                } else {
+                    Spacer(modifier = Modifier.fillMaxSize())
                 }
-            } else {
-                Spacer(modifier = Modifier.fillMaxSize())
-            }
-        },
-        content = { content() },
-    )
+            },
+            content = { content() },
+        )
+    }
 }

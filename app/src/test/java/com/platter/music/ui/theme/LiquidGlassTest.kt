@@ -1,6 +1,9 @@
 package com.platter.music.ui.theme
 
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.ui.graphics.Color
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -23,5 +26,26 @@ class LiquidGlassTest {
         val lowIor = computeSnellRefractionFactor(insetPx = 4f, thicknessPx = 20f, ior = 1.2f)
         val highIor = computeSnellRefractionFactor(insetPx = 4f, thicknessPx = 20f, ior = 1.6f)
         assertTrue("Expected higher IOR ($highIor) > lower IOR ($lowIor)", highIor > lowIor)
+    }
+
+    @Test
+    fun `contrast ratio matches WCAG bounds for black and white`() {
+        assertEquals(21f, computeContrastRatio(Color.White, Color.Black), 0.1f)
+        assertEquals(1f, computeContrastRatio(Color(0xFF444444), Color(0xFF444444)), 0.01f)
+    }
+
+    @Test
+    fun `adaptColorSchemeForBackdrop switches foreground polarity on bright and dark backdrops`() {
+        val base = darkColorScheme(primary = Color(0xFF102050))
+        val darkResult = adaptColorSchemeForBackdrop(base, Color(0xFF12141A))
+        assertTrue(darkResult.second)
+        assertTrue(computeContrastRatio(darkResult.first.onBackground, Color(0xFF12141A)) >= 12f)
+        assertTrue(computeContrastRatio(darkResult.first.primary, Color(0xFF12141A)) >= 3.8f)
+
+        val brightBg = Color(0xFFF3EFE6)
+        val brightResult = adaptColorSchemeForBackdrop(base.copy(primary = Color(0xFFFFEE99)), brightBg)
+        assertFalse(brightResult.second)
+        assertTrue(computeContrastRatio(brightResult.first.onBackground, brightBg) >= 12f)
+        assertTrue(computeContrastRatio(brightResult.first.primary, brightBg) >= 3.8f)
     }
 }

@@ -12,13 +12,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -50,7 +54,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -73,10 +79,13 @@ import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.VinylTrackCover
 import com.platter.music.ui.components.likedPulseBorderAndTint
 import com.platter.music.ui.components.rememberLikedPulseAlphaState
+import com.platter.music.ui.theme.LocalGlassBgBackdrop
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.formatDurationMs
 import com.platter.music.ui.theme.liquidGlass
+import com.platter.music.ui.theme.liquidGlassBackdropSource
+import com.platter.music.ui.theme.rememberLiquidGlassBackdrop
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -121,69 +130,48 @@ fun ArtistScreen(
         val sized = raw.replace("%%", "400x400")
         if (sized.startsWith("http")) sized else "https://$sized"
     }
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val bgBackdrop = LocalGlassBgBackdrop.current
+    val artistScrollBackdrop = rememberLiquidGlassBackdrop()
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .systemBarsPadding()
-            .displayCutoutPadding(),
-        horizontalAlignment = Alignment.CenterHorizontally,
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 900.dp)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier
-                    .size(40.dp)
-                    .liquidGlass(
-                        cornerRadius = 20.dp,
-                        isDark = deckColors.isDark,
-                        useContentBackdrop = false,
-                        refractionThickness = 12.dp,
-                        shapeOverride = CircleShape,
-                    ),
-            ) {
-                Icon(
-                    Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = strings.back,
-                    tint = colorScheme.onBackground,
-                )
-            }
-            Spacer(modifier = Modifier.width(10.dp))
-            Text(
-                text = displayTitle,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = colorScheme.onBackground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-
-        if (isLoading && pageData == null && tracks.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = colorScheme.primary)
-            }
-            return@Column
-        }
-
-        LazyColumn(
+        // Scrollable artist page content recorded into artistScrollBackdrop so header islands refract & blur live UI
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 900.dp),
-            contentPadding = PaddingValues(
-                start = 16.dp,
-                top = 12.dp,
-                end = 16.dp,
-                bottom = 12.dp + bottomContentPadding,
-            ),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .liquidGlassBackdropSource(artistScrollBackdrop),
+            contentAlignment = Alignment.TopCenter,
         ) {
+            Spacer(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawBehind {
+                        if (bgBackdrop?.isReady == true) {
+                            drawLayer(bgBackdrop.layer)
+                        }
+                    },
+            )
+            if (isLoading && pageData == null && tracks.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = colorScheme.primary)
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .widthIn(max = 900.dp),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        top = statusTop + 68.dp,
+                        end = 16.dp,
+                        bottom = navBottom + 20.dp + bottomContentPadding,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
             // Artist Hero
             item {
                 Row(
@@ -541,6 +529,70 @@ fun ArtistScreen(
             }
 
             item { Spacer(modifier = Modifier.height(24.dp)) }
+        }
+            }
+        }
+
+        // Floating circular Back orb + centered Artist Name capsule island over scrolling page
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .widthIn(max = 900.dp)
+                .statusBarsPadding()
+                .displayCutoutPadding()
+                .padding(horizontal = 14.dp, vertical = 8.dp)
+                .height(44.dp),
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .size(40.dp)
+                    .liquidGlass(
+                        cornerRadius = 20.dp,
+                        isDark = deckColors.isDark,
+                        strong = true,
+                        blurRadius = 12.dp,
+                        refractionThickness = 12.dp,
+                        shapeOverride = CircleShape,
+                        explicitBackdrop = artistScrollBackdrop,
+                    ),
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = strings.back,
+                    tint = colorScheme.onBackground,
+                )
+            }
+
+            Surface(
+                shape = CircleShape,
+                color = Color.Transparent,
+                shadowElevation = 0.dp,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 52.dp)
+                    .liquidGlass(
+                        cornerRadius = 24.dp,
+                        isDark = deckColors.isDark,
+                        strong = true,
+                        blurRadius = 12.dp,
+                        refractionThickness = 14.dp,
+                        shapeOverride = CircleShape,
+                        explicitBackdrop = artistScrollBackdrop,
+                    ),
+            ) {
+                Text(
+                    text = displayTitle,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
+                )
+            }
         }
     }
 

@@ -877,7 +877,29 @@ fun TurntableDeck(
                         onLongClick = { onLongPressPlayStats?.invoke() },
                         size = 62.dp,
                         corner = RibbonCorner.TOP_START,
+                        beatPulseProvider = { if (isPlaying) displayBeat else 0f },
+                        beatGlowColor = glowColor,
                     )
+                    Canvas(modifier = Modifier.matchParentSize()) {
+                        val beat = if (isPlaying) displayBeat else 0f
+                        if (beat > 0.02f) {
+                            val cornerR = CornerRadius(26.dp.toPx(), 26.dp.toPx())
+                            drawRoundRect(
+                                color = glowColor.copy(alpha = (0.32f * beat).coerceIn(0f, 0.38f)),
+                                topLeft = Offset.Zero,
+                                size = Size(this.size.width * 2f, this.size.height * 2f),
+                                cornerRadius = cornerR,
+                                style = Stroke(width = (1.5.dp + 3.2.dp * beat).toPx()),
+                            )
+                            drawRoundRect(
+                                color = glowColor.copy(alpha = (0.85f * beat).coerceIn(0f, 0.85f)),
+                                topLeft = Offset.Zero,
+                                size = Size(this.size.width * 2f, this.size.height * 2f),
+                                cornerRadius = cornerR,
+                                style = Stroke(width = (1.0.dp + 1.0.dp * beat).toPx()),
+                            )
+                        }
+                    }
                 }
             }
         }

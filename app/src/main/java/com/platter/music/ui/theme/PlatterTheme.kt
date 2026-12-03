@@ -2,6 +2,7 @@ package com.platter.music.ui.theme
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -13,12 +14,17 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.platter.music.domain.model.AppLanguage
+import kotlin.math.max
+import kotlin.math.min
 
 @Immutable
 data class PlatterDeckColors(
@@ -130,6 +136,79 @@ private val PlatterTypography = Typography(
         fontFeatureSettings = "tnum",
     ),
 )
+
+internal fun deckColorsFor(isDark: Boolean): PlatterDeckColors =
+    if (isDark) DarkDeckColors else LightDeckColors
+
+/** WCAG relative contrast ratio between two opaque/composited colors. */
+fun computeContrastRatio(fg: Color, bg: Color): Float {
+    val l1 = fg.luminance()
+    val l2 = bg.luminance()
+    return (max(l1, l2) + 0.05f) / (min(l1, l2) + 0.05f)
+}
+
+/** Approximates the weighted backdrop color across the screen after vertical cover gradients. */
+fun computeEffectiveBackdropColor(
+    baseBackground: Color,
+    topColor: Color,
+    midColor: Color,
+    topAlpha: Float,
+    midAlpha: Float,
+    lowAlpha: Float,
+): Color {
+    val top = topColor.copy(alpha = topAlpha.coerceIn(0f, 1f)).compositeOver(baseBackground)
+    val mid = midColor.copy(alpha = midAlpha.coerceIn(0f, 1f)).compositeOver(baseBackground)
+    val low = midColor.copy(alpha = lowAlpha.coerceIn(0f, 1f)).compositeOver(baseBackground)
+    return Color(
+        red = top.red * 0.35f + mid.red * 0.45f + low.red * 0.20f,
+        green = top.green * 0.35f + mid.green * 0.45f + low.green * 0.20f,
+        blue = top.blue * 0.35f + mid.blue * 0.45f + low.blue * 0.20f,
+        alpha = 1f,
+    )
+}
+
+fun isBackdropDark(effectiveBackdrop: Color): Boolean = effectiveBackdrop.luminance() < 0.42f
+
+/** Lifts or darkens an accent color along luminance until it meets [minContrast] on [background]. */
+fun ensureReadableAccent(
+    accent: Color,
+    background: Color,
+    preferLightForeground: Boolean,
+    minContrast: Float = 3.8f,
+): Color {
+    if (computeContrastRatio(accent, background) >= minContrast) return accent
+    val target = if (preferLightForeground) Color(0xFFF6F7FA) else Color(0xFF14161A)
+    for (step in 1..16) {
+        val candidate = lerp(accent, target, step / 16f)
+        if (computeContrastRatio(candidate, background) >= minContrast) return candidate
+    }
+    return target
+}
+
+/** Adapts text, secondary text, outline, and primary accent colors for contrast against [effectiveBackdrop]. */
+fun adaptColorSchemeForBackdrop(
+    base: ColorScheme,
+    effectiveBackdrop: Color,
+): Pair<ColorScheme, Boolean> {
+    val darkBackdrop = isBackdropDark(effectiveBackdrop)
+    val onBg = if (darkBackdrop) Color(0xFFF5F6FA) else Color(0xFF111318)
+    val onSurfVar = if (darkBackdrop) Color(0xFFC2C9D6) else Color(0xFF424A59)
+    val outline = if (darkBackdrop) Color(0xFF4B5263) else Color(0xFF8C94A6)
+    val readablePrimary = ensureReadableAccent(
+        accent = base.primary,
+        background = effectiveBackdrop,
+        preferLightForeground = darkBackdrop,
+    )
+    val onPrimary = if (readablePrimary.luminance() < 0.44f) Color.White else Color(0xFF111318)
+    return base.copy(
+        onBackground = onBg,
+        onSurface = onBg,
+        onSurfaceVariant = onSurfVar,
+        primary = readablePrimary,
+        onPrimary = onPrimary,
+        outline = outline,
+    ) to darkBackdrop
+}
 
 @Composable
 fun PlatterTheme(

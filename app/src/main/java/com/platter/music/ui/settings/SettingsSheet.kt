@@ -41,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.platter.music.data.local.AppSettings
@@ -68,6 +69,8 @@ fun SettingsScreen(
     onClearOffline: () -> Unit,
     onClearCloudStats: () -> Unit = {},
     onLogout: () -> Unit,
+    topContentPadding: Dp = 12.dp,
+    bottomContentPadding: Dp = 16.dp,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -85,7 +88,14 @@ fun SettingsScreen(
         modifier = Modifier
             .fillMaxWidth()
             .widthIn(max = 760.dp)
-            .padding(PaddingValues(horizontal = 16.dp, vertical = 12.dp)),
+            .padding(
+                PaddingValues(
+                    start = 16.dp,
+                    top = topContentPadding,
+                    end = 16.dp,
+                    bottom = bottomContentPadding,
+                ),
+            ),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Text(

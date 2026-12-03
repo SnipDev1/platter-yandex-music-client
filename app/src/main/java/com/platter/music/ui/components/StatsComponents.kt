@@ -61,6 +61,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -140,6 +141,8 @@ fun PlayCountCornerRibbon(
     size: Dp = 54.dp,
     compact: Boolean = false,
     corner: RibbonCorner = RibbonCorner.TOP_END,
+    beatPulseProvider: () -> Float = { 0f },
+    beatGlowColor: Color = Color.Transparent,
 ) {
     val strings = LocalPlatterStrings.current
     val (topCol, botCol, textCol) = remember(count) { ribbonColorsForCount(count) }
@@ -326,6 +329,61 @@ fun PlayCountCornerRibbon(
                 end = Offset(mx(w - 0.7.dp.toPx()), innerEdge),
                 strokeWidth = 0.8.dp.toPx(),
             )
+
+            // Beat-reactive outer edges matching turntable perimeter pulse
+            val beat = beatPulseProvider().coerceIn(0f, 1f)
+            if (beat > 0.02f && beatGlowColor.alpha > 0.01f) {
+                val halfStroke = 0.75.dp.toPx()
+                val softAlpha = (0.36f * beat).coerceIn(0f, 0.42f)
+                val softWidth = (1.6.dp + 3.2.dp * beat).toPx()
+                val coreAlpha = (0.88f * beat).coerceIn(0f, 0.90f)
+                val coreWidth = (1.0.dp + 1.0.dp * beat).toPx()
+
+                drawLine(
+                    color = beatGlowColor.copy(alpha = softAlpha),
+                    start = Offset(mx(w - innerEdge), halfStroke),
+                    end = Offset(mx(w - outerEdge), halfStroke),
+                    strokeWidth = softWidth,
+                    cap = StrokeCap.Round,
+                )
+                drawLine(
+                    color = beatGlowColor.copy(alpha = coreAlpha),
+                    start = Offset(mx(w - innerEdge), halfStroke),
+                    end = Offset(mx(w - outerEdge), halfStroke),
+                    strokeWidth = coreWidth,
+                    cap = StrokeCap.Round,
+                )
+
+                drawLine(
+                    color = beatGlowColor.copy(alpha = softAlpha),
+                    start = Offset(mx(w - halfStroke), outerEdge),
+                    end = Offset(mx(w - halfStroke), innerEdge),
+                    strokeWidth = softWidth,
+                    cap = StrokeCap.Round,
+                )
+                drawLine(
+                    color = beatGlowColor.copy(alpha = coreAlpha),
+                    start = Offset(mx(w - halfStroke), outerEdge),
+                    end = Offset(mx(w - halfStroke), innerEdge),
+                    strokeWidth = coreWidth,
+                    cap = StrokeCap.Round,
+                )
+
+                drawLine(
+                    color = beatGlowColor.copy(alpha = softAlpha * 0.85f),
+                    start = Offset(mx(w - outerEdge), halfStroke),
+                    end = Offset(mx(w - halfStroke), outerEdge),
+                    strokeWidth = softWidth * 0.85f,
+                    cap = StrokeCap.Round,
+                )
+                drawLine(
+                    color = beatGlowColor.copy(alpha = coreAlpha * 0.82f),
+                    start = Offset(mx(w - outerEdge), halfStroke),
+                    end = Offset(mx(w - halfStroke), outerEdge),
+                    strokeWidth = coreWidth * 0.85f,
+                    cap = StrokeCap.Round,
+                )
+            }
 
             // Large visually-centered play count inside the diagonal band
             drawIntoCanvas { canvas ->

@@ -40,16 +40,25 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -68,6 +77,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -93,12 +103,14 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -148,6 +160,9 @@ import com.platter.music.ui.theme.LocalGlassContentBackdrop
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.PlatterTheme
+import com.platter.music.ui.theme.adaptColorSchemeForBackdrop
+import com.platter.music.ui.theme.computeEffectiveBackdropColor
+import com.platter.music.ui.theme.deckColorsFor
 import com.platter.music.ui.theme.liquidGlass
 import com.platter.music.ui.theme.liquidGlassBackdropSource
 import com.platter.music.ui.theme.rememberLiquidGlassBackdrop
@@ -199,9 +214,13 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.DARK -> true
                 ThemeMode.LIGHT -> false
             }
-
+            var effectiveBarsDark by remember { mutableStateOf(isDarkTheme) }
             LaunchedEffect(isDarkTheme) {
-                val style = if (isDarkTheme) {
+                effectiveBarsDark = isDarkTheme
+            }
+
+            LaunchedEffect(effectiveBarsDark) {
+                val style = if (effectiveBarsDark) {
                     SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
                 } else {
                     SystemBarStyle.light(
@@ -213,7 +232,10 @@ class MainActivity : ComponentActivity() {
             }
 
             PlatterTheme(darkTheme = isDarkTheme, appLanguage = settings.appLanguage) {
-                PlatterRoot(app = app)
+                PlatterRoot(
+                    app = app,
+                    onEffectiveDarkChanged = { effectiveBarsDark = it },
+                )
             }
         }
     }
@@ -243,11 +265,14 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun PlatterRoot(app: PlatterApp) {
+private fun PlatterRoot(
+    app: PlatterApp,
+    onEffectiveDarkChanged: (Boolean) -> Unit = {},
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
-    val colorScheme = MaterialTheme.colorScheme
+    val baseColorScheme = MaterialTheme.colorScheme
     val strings = LocalPlatterStrings.current
 
     var isAuthenticated by remember { mutableStateOf(app.repository.hasToken()) }
@@ -630,9 +655,9 @@ private fun PlatterRoot(app: PlatterApp) {
         scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
     }
 
-    val deckColors = LocalPlatterDeckColors.current
-    val coverPrimaryTarget = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary
-    val coverSecondaryTarget = playerState.coverSecondaryArgb?.let(::Color) ?: colorScheme.secondaryContainer
+    val baseDeckColors = LocalPlatterDeckColors.current
+    val coverPrimaryTarget = playerState.coverPrimaryArgb?.let(::Color) ?: baseColorScheme.primary
+    val coverSecondaryTarget = playerState.coverSecondaryArgb?.let(::Color) ?: baseColorScheme.secondaryContainer
     val bgTopColor by animateColorAsState(
         targetValue = coverPrimaryTarget,
         animationSpec = tween(700),
@@ -649,10 +674,30 @@ private fun PlatterRoot(app: PlatterApp) {
         animationSpec = tween(450),
         label = "playerBgIntensity",
     )
-    val topAlpha = (if (deckColors.isDark) 0.66f else 0.46f) * bgIntensity
-    val midAlpha = (if (deckColors.isDark) 0.42f else 0.28f) * bgIntensity
-    val lowAlpha = (if (deckColors.isDark) 0.16f else 0.10f) * bgIntensity
+    val topAlpha = (if (baseDeckColors.isDark) 0.66f else 0.46f) * bgIntensity
+    val midAlpha = (if (baseDeckColors.isDark) 0.42f else 0.28f) * bgIntensity
+    val lowAlpha = (if (baseDeckColors.isDark) 0.16f else 0.10f) * bgIntensity
 
+    val effectiveBackdropColor = remember(baseColorScheme.background, bgTopColor, bgMidColor, topAlpha, midAlpha, lowAlpha) {
+        computeEffectiveBackdropColor(
+            baseBackground = baseColorScheme.background,
+            topColor = bgTopColor,
+            midColor = bgMidColor,
+            topAlpha = topAlpha,
+            midAlpha = midAlpha,
+            lowAlpha = lowAlpha,
+        )
+    }
+    val (colorScheme, effectiveIsDark) = remember(baseColorScheme, effectiveBackdropColor) {
+        adaptColorSchemeForBackdrop(baseColorScheme, effectiveBackdropColor)
+    }
+    val deckColors = deckColorsFor(effectiveIsDark)
+    LaunchedEffect(effectiveIsDark) {
+        onEffectiveDarkChanged(effectiveIsDark)
+    }
+
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val bgBackdrop = rememberLiquidGlassBackdrop()
     val contentBackdrop = rememberLiquidGlassBackdrop()
     val ambientCoverUrl = playerState.currentTrack?.coverUrl(600)
@@ -667,127 +712,65 @@ private fun PlatterRoot(app: PlatterApp) {
             showSearch ||
             openedArtistId != null ||
             activeSheetCrate != null)
-    val scrollBottomClearance = if (showFloatingMiniPlayer) 92.dp else 0.dp
 
-    CompositionLocalProvider(
-        LocalGlassBgBackdrop provides bgBackdrop,
-        LocalGlassContentBackdrop provides contentBackdrop,
-    ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            // Live full-bleed ambient artwork & cover palette gradient sampled by Liquid Glass
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .liquidGlassBackdropSource(bgBackdrop)
-                    .background(colorScheme.background),
-            ) {
-                if (hasTrackBackdrop && ambientCoverUrl != null) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        AsyncImage(
-                            model = ambientCoverUrl,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    scaleX = 1.18f
-                                    scaleY = 1.18f
-                                    alpha = (if (deckColors.isDark) 0.44f else 0.30f) * bgIntensity
-                                }
-                                .blur(34.dp),
-                        )
-                    } else {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(
-                                        bgTopColor.copy(alpha = (if (deckColors.isDark) 0.45f else 0.30f) * bgIntensity),
-                                        Color.Transparent,
-                                    ),
-                                    center = Offset(size.width * 0.25f, size.height * 0.28f),
-                                    radius = maxOf(size.width, size.height) * 0.68f,
-                                ),
-                            )
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(
-                                        bgMidColor.copy(alpha = (if (deckColors.isDark) 0.38f else 0.26f) * bgIntensity),
-                                        Color.Transparent,
-                                    ),
-                                    center = Offset(size.width * 0.78f, size.height * 0.62f),
-                                    radius = maxOf(size.width, size.height) * 0.62f,
-                                ),
-                            )
+    MaterialTheme(colorScheme = colorScheme) {
+        CompositionLocalProvider(
+            LocalContentColor provides colorScheme.onBackground,
+            LocalPlatterDeckColors provides deckColors,
+            LocalGlassBgBackdrop provides bgBackdrop,
+            LocalGlassContentBackdrop provides contentBackdrop,
+        ) {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val isLandscape = maxWidth > maxHeight && maxWidth >= 520.dp
+                val isBottomNavVisible = !isLandscape &&
+                    openedArtistId == null &&
+                    activeSheetCrate == null &&
+                    !showSettings &&
+                    !showRecap
+                val navBarClearance = if (isBottomNavVisible) 64.dp else 0.dp
+                val miniPlayerClearance = if (showFloatingMiniPlayer) 86.dp else 0.dp
+                val scrollBottomClearance = navBarClearance + miniPlayerClearance
+                val targetFloatingBottom = if (isBottomNavVisible) 66.dp else 10.dp
+                val floatingBottomOffsetAnim = remember { Animatable(targetFloatingBottom, Dp.VectorConverter) }
+                var wasFloatingVisibleForOffset by remember { mutableStateOf(showFloatingMiniPlayer) }
+                var lockedFloatingBottom by remember { mutableStateOf(targetFloatingBottom) }
+                var pendingEntrySnap by remember { mutableStateOf(false) }
+
+                if (!wasFloatingVisibleForOffset && showFloatingMiniPlayer) {
+                    lockedFloatingBottom = targetFloatingBottom
+                    pendingEntrySnap = true
+                }
+                SideEffect {
+                    wasFloatingVisibleForOffset = showFloatingMiniPlayer
+                }
+                LaunchedEffect(showFloatingMiniPlayer, targetFloatingBottom) {
+                    if (showFloatingMiniPlayer) {
+                        if (pendingEntrySnap) {
+                            floatingBottomOffsetAnim.snapTo(targetFloatingBottom)
+                            lockedFloatingBottom = targetFloatingBottom
+                            pendingEntrySnap = false
+                        } else {
+                            floatingBottomOffsetAnim.animateTo(targetFloatingBottom, tween(220))
+                            lockedFloatingBottom = targetFloatingBottom
                         }
                     }
                 }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0.00f to bgTopColor.copy(alpha = topAlpha),
-                                0.38f to bgMidColor.copy(alpha = midAlpha),
-                                0.76f to bgMidColor.copy(alpha = lowAlpha),
-                                1.00f to colorScheme.background.copy(alpha = 0.82f),
-                            ),
-                        ),
-                )
-            }
-
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .systemBarsPadding()
-                    .displayCutoutPadding(),
-            ) {
-        val isLandscape = maxWidth > maxHeight && maxWidth >= 520.dp
-        val isBottomNavVisible = !isLandscape &&
-            openedArtistId == null &&
-            activeSheetCrate == null &&
-            !showSettings &&
-            !showRecap
-        val targetFloatingBottom = if (isBottomNavVisible) 70.dp else 12.dp
-        val floatingBottomOffsetAnim = remember { Animatable(targetFloatingBottom, Dp.VectorConverter) }
-        var wasFloatingVisibleForOffset by remember { mutableStateOf(showFloatingMiniPlayer) }
-        var lockedFloatingBottom by remember { mutableStateOf(targetFloatingBottom) }
-        var pendingEntrySnap by remember { mutableStateOf(false) }
-
-        if (!wasFloatingVisibleForOffset && showFloatingMiniPlayer) {
-            lockedFloatingBottom = targetFloatingBottom
-            pendingEntrySnap = true
-        }
-        SideEffect {
-            wasFloatingVisibleForOffset = showFloatingMiniPlayer
-        }
-        LaunchedEffect(showFloatingMiniPlayer, targetFloatingBottom) {
-            if (showFloatingMiniPlayer) {
-                if (pendingEntrySnap) {
-                    floatingBottomOffsetAnim.snapTo(targetFloatingBottom)
-                    lockedFloatingBottom = targetFloatingBottom
-                    pendingEntrySnap = false
-                } else {
-                    floatingBottomOffsetAnim.animateTo(targetFloatingBottom, tween(220))
-                    lockedFloatingBottom = targetFloatingBottom
+                val floatingBottomOffset = when {
+                    !showFloatingMiniPlayer -> lockedFloatingBottom
+                    pendingEntrySnap -> lockedFloatingBottom
+                    else -> floatingBottomOffsetAnim.value.also { lockedFloatingBottom = it }
                 }
-            }
-        }
-        val floatingBottomOffset = when {
-            !showFloatingMiniPlayer -> lockedFloatingBottom
-            pendingEntrySnap -> lockedFloatingBottom
-            else -> floatingBottomOffsetAnim.value.also { lockedFloatingBottom = it }
-        }
 
-        BackHandler(
-            enabled = !showSearch &&
-                !showSettings &&
-                !showRecap &&
-                openedArtistId == null &&
-                activeSheetCrate == null &&
-                pagerState.currentPage != PlatterTab.PLAYER.ordinal,
-        ) {
-            scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
-        }
+                BackHandler(
+                    enabled = !showSearch &&
+                        !showSettings &&
+                        !showRecap &&
+                        openedArtistId == null &&
+                        activeSheetCrate == null &&
+                        pagerState.currentPage != PlatterTab.PLAYER.ordinal,
+                ) {
+                    scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
+                }
 
         val mainPagerArea: @Composable (Modifier) -> Unit = { areaModifier ->
             Box(modifier = areaModifier) {
@@ -874,6 +857,7 @@ private fun PlatterRoot(app: PlatterApp) {
                                 onOpenAlbum = ::openAlbumForTrack,
                                 onLongPressTrack = ::handleLongPressTrack,
                                 onOpenTrackMenu = { activeMenuTrack = it },
+                                bottomNavClearance = navBarClearance,
                             )
                         }
 
@@ -994,6 +978,67 @@ private fun PlatterRoot(app: PlatterApp) {
                 .fillMaxSize()
                 .liquidGlassBackdropSource(contentBackdrop),
         ) {
+            // Live full-bleed ambient artwork & cover palette gradient recorded into bgBackdrop
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .liquidGlassBackdropSource(bgBackdrop)
+                    .background(colorScheme.background),
+            ) {
+                if (hasTrackBackdrop && ambientCoverUrl != null) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        AsyncImage(
+                            model = ambientCoverUrl,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = 1.18f
+                                    scaleY = 1.18f
+                                    alpha = (if (deckColors.isDark) 0.44f else 0.30f) * bgIntensity
+                                }
+                                .blur(34.dp),
+                        )
+                    } else {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        bgTopColor.copy(alpha = (if (deckColors.isDark) 0.45f else 0.30f) * bgIntensity),
+                                        Color.Transparent,
+                                    ),
+                                    center = Offset(size.width * 0.25f, size.height * 0.28f),
+                                    radius = maxOf(size.width, size.height) * 0.68f,
+                                ),
+                            )
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        bgMidColor.copy(alpha = (if (deckColors.isDark) 0.38f else 0.26f) * bgIntensity),
+                                        Color.Transparent,
+                                    ),
+                                    center = Offset(size.width * 0.78f, size.height * 0.62f),
+                                    radius = maxOf(size.width, size.height) * 0.62f,
+                                ),
+                            )
+                        }
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.00f to bgTopColor.copy(alpha = topAlpha),
+                                0.38f to bgMidColor.copy(alpha = midAlpha),
+                                0.76f to bgMidColor.copy(alpha = lowAlpha),
+                                1.00f to colorScheme.background.copy(alpha = 0.82f),
+                            ),
+                        ),
+                )
+            }
+
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1017,71 +1062,14 @@ private fun PlatterRoot(app: PlatterApp) {
                         )
                     }
                 } else {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        mainPagerArea(Modifier.weight(1f))
-
-                        // Bottom Navigation Pill: [Player | Collection] in optical liquid glass
-                        Surface(
-                            shape = CircleShape,
-                            color = Color.Transparent,
-                            shadowElevation = 0.dp,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 6.dp)
-                                .liquidGlass(
-                                    cornerRadius = 28.dp,
-                                    isDark = deckColors.isDark,
-                                    tint = bgTopColor,
-                                    useContentBackdrop = false,
-                                    blurRadius = 4.dp,
-                                    refractionThickness = 16.dp,
-                                    dispersion = 4.2f,
-                                    shapeOverride = CircleShape,
-                                ),
-                        ) {
-                            Row(modifier = Modifier.padding(3.dp)) {
-                                PlatterTab.entries.forEachIndexed { index, tab ->
-                                    val selected = !showSearch && pagerState.currentPage == index
-                                    val tabTitle = if (tab == PlatterTab.PLAYER) strings.tabPlayer else strings.tabCollection
-                                    Row(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(CircleShape)
-                                            .background(if (selected) colorScheme.primary.copy(alpha = 0.88f) else Color.Transparent)
-                                            .clickable {
-                                                showSearch = false
-                                                scope.launch { pagerState.animateScrollToPage(index) }
-                                            }
-                                            .padding(vertical = 8.dp, horizontal = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = tab.icon,
-                                            contentDescription = tabTitle,
-                                            tint = if (selected) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(17.dp),
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = tabTitle,
-                                            fontSize = 13.sp,
-                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                            color = if (selected) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    mainPagerArea(Modifier.fillMaxSize())
                 }
             }
 
             // Fullscreen Settings Page overlay opened from Collection
             if (showSettings) {
                 BackHandler { showSettings = false }
+                val settingsScrollBackdrop = rememberLiquidGlassBackdrop()
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -1091,39 +1079,20 @@ private fun PlatterRoot(app: PlatterApp) {
                             onClick = {},
                         ),
                 ) {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        Row(
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .liquidGlassBackdropSource(settingsScrollBackdrop),
+                    ) {
+                        Spacer(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            IconButton(
-                                onClick = { showSettings = false },
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .liquidGlass(
-                                        cornerRadius = 20.dp,
-                                        isDark = deckColors.isDark,
-                                        useContentBackdrop = false,
-                                        refractionThickness = 12.dp,
-                                        shapeOverride = CircleShape,
-                                    ),
-                            ) {
-                                Icon(
-                                    Icons.AutoMirrored.Rounded.ArrowBack,
-                                    contentDescription = strings.back,
-                                    tint = colorScheme.onBackground,
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = strings.settingsTitle,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colorScheme.onBackground,
-                            )
-                        }
+                                .fillMaxSize()
+                                .drawBehind {
+                                    if (bgBackdrop.isReady) {
+                                        drawLayer(bgBackdrop.layer)
+                                    }
+                                },
+                        )
                         SettingsScreen(
                             settings = settings,
                             offlineBytes = offlineBytes,
@@ -1177,7 +1146,68 @@ private fun PlatterRoot(app: PlatterApp) {
                                     isAuthenticated = false
                                 }
                             },
+                            topContentPadding = statusTop + 62.dp,
+                            bottomContentPadding = navBottom + 20.dp,
                         )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .widthIn(max = 760.dp)
+                            .statusBarsPadding()
+                            .displayCutoutPadding()
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                    ) {
+                        IconButton(
+                            onClick = { showSettings = false },
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .size(40.dp)
+                                .liquidGlass(
+                                    cornerRadius = 20.dp,
+                                    isDark = deckColors.isDark,
+                                    strong = true,
+                                    blurRadius = 12.dp,
+                                    refractionThickness = 12.dp,
+                                    shapeOverride = CircleShape,
+                                    explicitBackdrop = settingsScrollBackdrop,
+                                ),
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = strings.back,
+                                tint = colorScheme.onBackground,
+                            )
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Transparent,
+                            shadowElevation = 0.dp,
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(horizontal = 52.dp)
+                                .liquidGlass(
+                                    cornerRadius = 24.dp,
+                                    isDark = deckColors.isDark,
+                                    strong = true,
+                                    blurRadius = 12.dp,
+                                    refractionThickness = 14.dp,
+                                    shapeOverride = CircleShape,
+                                    explicitBackdrop = settingsScrollBackdrop,
+                                ),
+                        ) {
+                            Text(
+                                text = strings.settingsTitle,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -1377,10 +1407,83 @@ private fun PlatterRoot(app: PlatterApp) {
             )
         }
 
+        // Floating Bottom Navigation Island (Portrait) with full live-backdrop liquid glass
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 8.dp)
+                .zIndex(18f),
+        ) {
+            AnimatedVisibility(
+                visible = isBottomNavVisible,
+                enter = fadeIn(tween(180)) + slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it },
+                exit = fadeOut(tween(150)) + slideOutVertically(tween(180)) { it },
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Transparent,
+                    shadowElevation = 0.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 380.dp)
+                        .padding(horizontal = 24.dp)
+                        .liquidGlass(
+                            cornerRadius = 32.dp,
+                            isDark = deckColors.isDark,
+                            tint = bgTopColor,
+                            strong = true,
+                            useContentBackdrop = true,
+                            blurRadius = 14.dp,
+                            refractionThickness = 20.dp,
+                            dispersion = 4.5f,
+                            shapeOverride = CircleShape,
+                        ),
+                ) {
+                    Row(modifier = Modifier.padding(3.dp)) {
+                        PlatterTab.entries.forEachIndexed { index, tab ->
+                            val selected = !showSearch && pagerState.currentPage == index
+                            val tabTitle = if (tab == PlatterTab.PLAYER) strings.tabPlayer else strings.tabCollection
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(CircleShape)
+                                    .background(if (selected) colorScheme.primary.copy(alpha = 0.88f) else Color.Transparent)
+                                    .clickable {
+                                        showSearch = false
+                                        scope.launch { pagerState.animateScrollToPage(index) }
+                                    }
+                                    .padding(vertical = 8.dp, horizontal = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                Icon(
+                                    imageVector = tab.icon,
+                                    contentDescription = tabTitle,
+                                    tint = if (selected) colorScheme.onPrimary else colorScheme.onSurface,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = tabTitle,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) colorScheme.onPrimary else colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Independent floating mini-player island hovering over Collection, Albums, Playlists, History, Artist, Search & Queue
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
                 .padding(bottom = floatingBottomOffset)
                 .zIndex(20f)
                 .clipToBounds(),
@@ -1410,12 +1513,11 @@ private fun PlatterRoot(app: PlatterApp) {
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
                 .padding(bottom = if (showFloatingMiniPlayer) floatingBottomOffset + 72.dp else 16.dp)
                 .zIndex(40f),
         )
             }
-        }
-    }
 
     if (showWaveTuner) {
         WaveTunerSheet(
@@ -1639,6 +1741,8 @@ private fun PlatterRoot(app: PlatterApp) {
             onDismiss = { statsTrack = null },
         )
     }
+        }
+    }
 }
 
 @Composable
@@ -1655,6 +1759,7 @@ private fun LandscapeNavRail(
     Box(
         modifier = Modifier
             .fillMaxHeight()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical))
             .padding(start = 10.dp),
         contentAlignment = Alignment.Center,
     ) {

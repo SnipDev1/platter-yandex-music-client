@@ -11,11 +11,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -46,7 +52,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -69,10 +77,13 @@ import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.VinylTrackCover
 import com.platter.music.ui.components.likedPulseBorderAndTint
 import com.platter.music.ui.components.rememberLikedPulseAlphaState
+import com.platter.music.ui.theme.LocalGlassBgBackdrop
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.formatDurationMs
 import com.platter.music.ui.theme.liquidGlass
+import com.platter.music.ui.theme.liquidGlassBackdropSource
+import com.platter.music.ui.theme.rememberLiquidGlassBackdrop
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -115,144 +126,64 @@ fun SearchScreen(
         }
     }
 
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val bgBackdrop = LocalGlassBgBackdrop.current
+    val searchScrollBackdrop = rememberLiquidGlassBackdrop()
+
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter,
     ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .widthIn(max = 860.dp)
-            .padding(horizontal = 14.dp),
-    ) {
-        Spacer(modifier = Modifier.height(6.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        // Scrollable results recorded into local searchScrollBackdrop so top controls refract & blur live results
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .liquidGlassBackdropSource(searchScrollBackdrop),
+            contentAlignment = Alignment.TopCenter,
         ) {
-            IconButton(
-                onClick = onClose,
+            Spacer(
                 modifier = Modifier
-                    .size(40.dp)
-                    .liquidGlass(
-                        cornerRadius = 20.dp,
-                        isDark = deckColors.isDark,
-                        useContentBackdrop = false,
-                        refractionThickness = 12.dp,
-                        shapeOverride = CircleShape,
-                    ),
-            ) {
-                Icon(
-                    Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = strings.close,
-                    tint = colorScheme.onBackground,
-                )
-            }
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = { Text(strings.searchMusicPlaceholder, fontSize = 14.sp) },
-                leadingIcon = {
-                    Icon(Icons.Rounded.Search, contentDescription = null, tint = colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
-                },
-                trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        IconButton(onClick = { query = "" }) {
-                            Icon(Icons.Rounded.Close, contentDescription = strings.clear, tint = colorScheme.onSurfaceVariant)
+                    .fillMaxSize()
+                    .drawBehind {
+                        if (bgBackdrop?.isReady == true) {
+                            drawLayer(bgBackdrop.layer)
+                        }
+                    },
+            )
+            when {
+                query.trim().length < 2 -> {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                Icons.Rounded.Search,
+                                contentDescription = null,
+                                tint = colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                                modifier = Modifier.size(44.dp),
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = strings.typeMinCharsSearch,
+                                color = colorScheme.onSurfaceVariant,
+                                fontSize = 13.sp,
+                            )
                         }
                     }
-                },
-                singleLine = true,
-                shape = CircleShape,
-                modifier = Modifier.weight(1f),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = Color.White.copy(alpha = if (deckColors.isDark) 0.11f else 0.58f),
-                    unfocusedContainerColor = Color.White.copy(alpha = if (deckColors.isDark) 0.08f else 0.45f),
-                    focusedBorderColor = colorScheme.primary.copy(alpha = 0.72f),
-                    unfocusedBorderColor = Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.55f),
-                    focusedTextColor = colorScheme.onSurface,
-                    unfocusedTextColor = colorScheme.onSurface,
-                ),
-            )
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val filters = listOf(
-                "all" to strings.filterAll,
-                "track" to strings.filterTracks,
-                "artist" to strings.filterArtists,
-                "album" to strings.filterAlbums,
-                "playlist" to strings.filterPlaylists,
-            )
-            items(filters) { (key, label) ->
-                val selected = selectedType == key
-                Surface(
-                    onClick = { selectedType = key },
-                    shape = CircleShape,
-                    color = Color.Transparent,
-                    shadowElevation = 0.dp,
-                    modifier = Modifier.liquidGlass(
-                        cornerRadius = 50.dp,
-                        isDark = deckColors.isDark,
-                        tint = if (selected) colorScheme.primary else Color.Transparent,
-                        useContentBackdrop = false,
-                        refractionThickness = 10.dp,
-                        shapeOverride = CircleShape,
-                    ),
-                ) {
-                    Text(
-                        text = label,
-                        fontSize = 12.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (selected) colorScheme.primary else colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                    )
                 }
-            }
-        }
-
-        if (isSearching) {
-            Spacer(modifier = Modifier.height(6.dp))
-            LinearProgressIndicator(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.dp)
-                    .clip(CircleShape),
-                color = colorScheme.primary,
-                trackColor = colorScheme.surfaceVariant,
-            )
-        } else {
-            Spacer(modifier = Modifier.height(8.dp))
-        }
-
-        when {
-            query.trim().length < 2 -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(
-                            Icons.Rounded.Search,
-                            contentDescription = null,
-                            tint = colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                            modifier = Modifier.size(44.dp),
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Text(
-                            text = strings.typeMinCharsSearch,
-                            color = colorScheme.onSurfaceVariant,
-                            fontSize = 13.sp,
-                        )
-                    }
-                }
-            }
-            results != null -> {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(top = 8.dp, bottom = 8.dp + bottomContentPadding),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    if (results.artists.isNotEmpty()) {
+                results != null -> {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .widthIn(max = 860.dp),
+                        contentPadding = PaddingValues(
+                            start = 14.dp,
+                            top = statusTop + 118.dp,
+                            end = 14.dp,
+                            bottom = navBottom + 16.dp + bottomContentPadding,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        if (results.artists.isNotEmpty()) {
                         item {
                             Text(
                                 text = strings.artistsCaps,
@@ -463,10 +394,124 @@ fun SearchScreen(
                             }
                         }
                     }
-                    item { Spacer(modifier = Modifier.height(18.dp)) }
+                        item { Spacer(modifier = Modifier.height(18.dp)) }
+                    }
                 }
             }
         }
-    }
+
+        // Floating liquid-glass Search bar & filter chips over scrolling results
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .widthIn(max = 860.dp)
+                .statusBarsPadding()
+                .displayCutoutPadding()
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .liquidGlass(
+                            cornerRadius = 20.dp,
+                            isDark = deckColors.isDark,
+                            strong = true,
+                            blurRadius = 12.dp,
+                            refractionThickness = 12.dp,
+                            shapeOverride = CircleShape,
+                            explicitBackdrop = searchScrollBackdrop,
+                        ),
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = strings.close,
+                        tint = colorScheme.onBackground,
+                    )
+                }
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text(strings.searchMusicPlaceholder, fontSize = 14.sp) },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.Search, contentDescription = null, tint = colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                    },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = { query = "" }) {
+                                Icon(Icons.Rounded.Close, contentDescription = strings.clear, tint = colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = CircleShape,
+                    modifier = Modifier.weight(1f),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.72f),
+                        unfocusedContainerColor = Color.White.copy(alpha = if (deckColors.isDark) 0.10f else 0.60f),
+                        focusedBorderColor = colorScheme.primary.copy(alpha = 0.76f),
+                        unfocusedBorderColor = Color.White.copy(alpha = if (deckColors.isDark) 0.18f else 0.58f),
+                        focusedTextColor = colorScheme.onSurface,
+                        unfocusedTextColor = colorScheme.onSurface,
+                    ),
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val filters = listOf(
+                    "all" to strings.filterAll,
+                    "track" to strings.filterTracks,
+                    "artist" to strings.filterArtists,
+                    "album" to strings.filterAlbums,
+                    "playlist" to strings.filterPlaylists,
+                )
+                items(filters) { (key, label) ->
+                    val selected = selectedType == key
+                    Surface(
+                        onClick = { selectedType = key },
+                        shape = CircleShape,
+                        color = Color.Transparent,
+                        shadowElevation = 0.dp,
+                        modifier = Modifier.liquidGlass(
+                            cornerRadius = 50.dp,
+                            isDark = deckColors.isDark,
+                            tint = if (selected) colorScheme.primary else Color.Transparent,
+                            strong = true,
+                            blurRadius = 10.dp,
+                            refractionThickness = 10.dp,
+                            shapeOverride = CircleShape,
+                            explicitBackdrop = searchScrollBackdrop,
+                        ),
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) colorScheme.primary else colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                        )
+                    }
+                }
+            }
+
+            if (isSearching) {
+                Spacer(modifier = Modifier.height(6.dp))
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp)
+                        .clip(CircleShape),
+                    color = colorScheme.primary,
+                    trackColor = colorScheme.surfaceVariant,
+                )
+            }
+        }
     }
 }
