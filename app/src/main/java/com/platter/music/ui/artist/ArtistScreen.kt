@@ -73,8 +73,10 @@ import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.VinylTrackCover
 import com.platter.music.ui.components.likedPulseBorderAndTint
 import com.platter.music.ui.components.rememberLikedPulseAlphaState
+import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.formatDurationMs
+import com.platter.music.ui.theme.liquidGlass
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -109,6 +111,7 @@ fun ArtistScreen(
     BackHandler(onBack = onBack)
 
     val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     val haptics = LocalHapticFeedback.current
     var showAllAlbumsSheet by remember { mutableStateOf(false) }
@@ -122,7 +125,6 @@ fun ArtistScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(colorScheme.background)
             .systemBarsPadding()
             .displayCutoutPadding(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -254,9 +256,15 @@ fun ArtistScreen(
                         )
                         Surface(
                             onClick = { showAllAlbumsSheet = true },
-                            shape = RoundedCornerShape(10.dp),
-                            color = colorScheme.surfaceVariant,
-                            border = BorderStroke(1.dp, colorScheme.outline),
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color.Transparent,
+                            shadowElevation = 0.dp,
+                            modifier = Modifier.liquidGlass(
+                                cornerRadius = 14.dp,
+                                isDark = deckColors.isDark,
+                                useContentBackdrop = false,
+                                refractionThickness = 12.dp,
+                            ),
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -304,9 +312,15 @@ fun ArtistScreen(
                         )
                         Surface(
                             onClick = { compactTracks = !compactTracks },
-                            shape = RoundedCornerShape(10.dp),
-                            color = colorScheme.surfaceVariant,
-                            border = BorderStroke(1.dp, colorScheme.outline),
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color.Transparent,
+                            shadowElevation = 0.dp,
+                            modifier = Modifier.liquidGlass(
+                                cornerRadius = 14.dp,
+                                isDark = deckColors.isDark,
+                                useContentBackdrop = false,
+                                refractionThickness = 12.dp,
+                            ),
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -333,11 +347,6 @@ fun ArtistScreen(
                     val isCurrent = track.id == activeTrackId
                     val isLiked = likedTrackIds.contains(track.id)
                     val pulseAlphaState = rememberLikedPulseAlphaState(enabled = isLiked)
-                    val border = when {
-                        isLiked -> null
-                        isCurrent -> BorderStroke(1.dp, colorScheme.primary)
-                        else -> BorderStroke(1.dp, colorScheme.outline)
-                    }
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -357,9 +366,21 @@ fun ArtistScreen(
                                     onLongPressTrack(track)
                                 },
                             ),
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (isCurrent) colorScheme.surfaceVariant else colorScheme.surface,
-                        border = border,
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isCurrent) {
+                            colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.22f else 0.14f)
+                        } else if (deckColors.isDark) {
+                            Color.White.copy(alpha = 0.08f)
+                        } else {
+                            Color.White.copy(alpha = 0.45f)
+                        },
+                        border = if (isLiked) {
+                            null
+                        } else if (isCurrent) {
+                            BorderStroke(1.dp, colorScheme.primary)
+                        } else {
+                            BorderStroke(1.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.56f))
+                        },
                     ) {
                         Box(modifier = Modifier.fillMaxWidth()) {
                             if (isLiked && isCurrent) {

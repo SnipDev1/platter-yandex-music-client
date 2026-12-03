@@ -82,7 +82,10 @@ import com.platter.music.domain.MonthlyBucket
 import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.domain.TrackListeningStats
 import com.platter.music.domain.model.Track
+import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
+import com.platter.music.ui.theme.liquidGlass
+import com.platter.music.ui.theme.liquidGlassSurface
 import java.util.Locale
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -440,6 +443,7 @@ fun TrackStatsSheet(
     onDismiss: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val monthCount = stats?.monthCount ?: 0
@@ -450,7 +454,11 @@ fun TrackStatsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = colorScheme.surface,
+        containerColor = if (deckColors.isDark) {
+            Color(0xFF141822).copy(alpha = 0.90f)
+        } else {
+            Color.White.copy(alpha = 0.92f)
+        },
         contentColor = colorScheme.onSurface,
     ) {
         Column(
@@ -580,11 +588,15 @@ private fun StatPeriodTile(
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
     Surface(
-        modifier = modifier,
+        modifier = modifier.liquidGlassSurface(
+            shape = RoundedCornerShape(14.dp),
+            isDark = deckColors.isDark,
+        ),
         shape = RoundedCornerShape(14.dp),
-        color = colorScheme.surfaceVariant,
-        border = BorderStroke(1.dp, colorScheme.outline),
+        color = Color.Transparent,
+        shadowElevation = 0.dp,
     ) {
         Column(
             modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
@@ -619,14 +631,23 @@ fun TopArtistsSection(
 ) {
     if (snapshot.topArtists.isEmpty()) return
     val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     var expandedArtistId by remember(snapshot) { mutableStateOf(snapshot.topArtists.firstOrNull()?.artistId) }
 
     Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        color = colorScheme.surface,
-        border = BorderStroke(1.dp, colorScheme.outline),
+        modifier = Modifier
+            .fillMaxWidth()
+            .liquidGlass(
+                cornerRadius = 22.dp,
+                isDark = deckColors.isDark,
+                strong = true,
+                useContentBackdrop = false,
+                refractionThickness = 20.dp,
+            ),
+        shape = RoundedCornerShape(22.dp),
+        color = Color.Transparent,
+        shadowElevation = 0.dp,
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -660,9 +681,16 @@ fun TopArtistsSection(
                 ) {
                     Surface(
                         onClick = onOpenRecap,
-                        shape = RoundedCornerShape(10.dp),
-                        color = colorScheme.primary.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.35f)),
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color.Transparent,
+                        shadowElevation = 0.dp,
+                        modifier = Modifier.liquidGlass(
+                            cornerRadius = 12.dp,
+                            isDark = deckColors.isDark,
+                            tint = colorScheme.primary,
+                            useContentBackdrop = false,
+                            refractionThickness = 10.dp,
+                        ),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),

@@ -1,8 +1,6 @@
 package com.platter.music.ui.theme
 
 import android.os.Build
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
@@ -14,17 +12,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.platter.music.domain.model.AppLanguage
 
@@ -186,42 +178,4 @@ fun formatTrackCount(count: Int): String {
         else -> "треков"
     }
     return "$count $word"
-}
-
-/**
- * Translucent liquid-glass surface treatment with frosted gradient body and specular rim highlight.
- */
-fun Modifier.liquidGlass(
-    shape: Shape,
-    isDark: Boolean,
-    tint: Color = Color.Transparent,
-    strong: Boolean = false,
-): Modifier {
-    val base = if (isDark) {
-        Color(0xFF13161E).copy(alpha = if (strong) 0.62f else 0.36f)
-    } else {
-        Color.White.copy(alpha = if (strong) 0.72f else 0.46f)
-    }
-    val topSheen = Color.White.copy(alpha = if (isDark) (if (strong) 0.16f else 0.14f) else 0.36f)
-    val bottomGlint = if (tint.alpha > 0.01f) {
-        tint.copy(alpha = if (isDark) 0.18f else 0.14f)
-    } else {
-        Color.White.copy(alpha = if (isDark) 0.06f else 0.22f)
-    }
-    val borderBrush = Brush.linearGradient(
-        0.0f to Color.White.copy(alpha = if (isDark) 0.38f else 0.90f),
-        0.5f to Color.White.copy(alpha = if (isDark) 0.10f else 0.38f),
-        1.0f to Color.White.copy(alpha = if (isDark) 0.24f else 0.68f),
-    )
-    return this
-        .clip(shape)
-        .background(
-            brush = Brush.verticalGradient(
-                0.00f to topSheen.compositeOver(base),
-                0.42f to base,
-                1.00f to bottomGlint.compositeOver(base),
-            ),
-            shape = shape,
-        )
-        .border(width = 1.dp, brush = borderBrush, shape = shape)
 }

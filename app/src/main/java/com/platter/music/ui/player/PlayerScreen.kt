@@ -934,7 +934,16 @@ private fun TopQueueBar(
         ) {
             IconButton(
                 onClick = onOpenWaveTuner,
-                modifier = Modifier.size(if (compact) 32.dp else 36.dp),
+                modifier = Modifier
+                    .size(if (compact) 36.dp else 40.dp)
+                    .liquidGlass(
+                        cornerRadius = 20.dp,
+                        isDark = deckColors.isDark,
+                        tint = coverTint,
+                        useContentBackdrop = false,
+                        blurRadius = 2.dp,
+                        refractionThickness = 12.dp,
+                    ),
             ) {
                 Icon(
                     Icons.Rounded.Waves,
@@ -952,12 +961,16 @@ private fun TopQueueBar(
                 modifier = Modifier
                     .weight(1f)
                     .liquidGlass(
-                        shape = RoundedCornerShape(16.dp),
+                        cornerRadius = 18.dp,
                         isDark = deckColors.isDark,
                         tint = coverTint,
+                        useContentBackdrop = false,
+                        blurRadius = 4.dp,
+                        refractionThickness = 16.dp,
+                        dispersion = 8f,
                     )
                     .clickable { onExpand() },
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(18.dp),
                 color = Color.Transparent,
                 shadowElevation = 0.dp,
             ) {
@@ -1000,7 +1013,16 @@ private fun TopQueueBar(
 
             IconButton(
                 onClick = onOpenSearch,
-                modifier = Modifier.size(if (compact) 32.dp else 36.dp),
+                modifier = Modifier
+                    .size(if (compact) 36.dp else 40.dp)
+                    .liquidGlass(
+                        cornerRadius = 20.dp,
+                        isDark = deckColors.isDark,
+                        tint = coverTint,
+                        useContentBackdrop = false,
+                        blurRadius = 2.dp,
+                        refractionThickness = 12.dp,
+                    ),
             ) {
                 Icon(
                     Icons.Rounded.Search,
@@ -1040,8 +1062,14 @@ private fun TopQueueBar(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Color.Black.copy(alpha = 0.56f))
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(
+                                    if (deckColors.isDark) {
+                                        Color.Black.copy(alpha = 0.48f)
+                                    } else {
+                                        Color.White.copy(alpha = 0.68f)
+                                    },
+                                )
                                 .padding(horizontal = 4.dp, vertical = if (compact) 1.5.dp else 2.dp),
                         ) {
                             Text(
@@ -1049,7 +1077,7 @@ private fun TopQueueBar(
                                 fontSize = if (compact) 8.sp else 9.sp,
                                 lineHeight = if (compact) 10.sp else 11.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = Color.White,
+                                color = colorScheme.onSurface,
                                 maxLines = 1,
                                 modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
                             )

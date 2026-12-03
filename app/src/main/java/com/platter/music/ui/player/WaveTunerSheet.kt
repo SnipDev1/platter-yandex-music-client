@@ -30,13 +30,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.WaveTuning
+import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
+import com.platter.music.ui.theme.liquidGlassSurface
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -46,6 +49,7 @@ fun WaveTunerSheet(
     onDismiss: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     var mood by remember { mutableStateOf(currentTuning.moodEnergy) }
     var diversity by remember { mutableStateOf(currentTuning.diversity) }
@@ -54,7 +58,11 @@ fun WaveTunerSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = colorScheme.surface,
+        containerColor = if (deckColors.isDark) {
+            Color(0xFF141822).copy(alpha = 0.90f)
+        } else {
+            Color.White.copy(alpha = 0.92f)
+        },
         contentColor = colorScheme.onSurface,
     ) {
         Column(
@@ -172,18 +180,21 @@ private fun TunerChip(
     onClick: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
     FilterChip(
         selected = selected,
         onClick = onClick,
         label = { Text(label, fontSize = 13.sp) },
-        border = BorderStroke(
-            1.dp,
-            if (selected) colorScheme.primary else colorScheme.outline,
+        modifier = Modifier.liquidGlassSurface(
+            shape = RoundedCornerShape(10.dp),
+            isDark = deckColors.isDark,
+            tint = if (selected) colorScheme.primary else Color.Transparent,
         ),
+        border = null,
         colors = FilterChipDefaults.filterChipColors(
-            selectedContainerColor = colorScheme.primary.copy(alpha = 0.20f),
-            selectedLabelColor = colorScheme.onSurface,
-            containerColor = colorScheme.surfaceVariant,
+            selectedContainerColor = Color.Transparent,
+            selectedLabelColor = colorScheme.primary,
+            containerColor = Color.Transparent,
             labelColor = colorScheme.onSurfaceVariant,
         ),
     )

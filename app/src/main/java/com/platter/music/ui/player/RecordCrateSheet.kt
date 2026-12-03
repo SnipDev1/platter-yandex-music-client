@@ -273,17 +273,16 @@ fun RecordCrateSheet(
                         val y = dragOffsetY.roundToInt()
                         IntOffset(0, if (fromTop) y.coerceAtMost(0) else y.coerceAtLeast(0))
                     }
-                    .then(
-                        if (fromTop) {
-                            Modifier.liquidGlass(
-                                shape = sheetShape,
-                                isDark = deckColors.isDark,
-                                tint = colorScheme.primary,
-                                strong = true,
-                            )
-                        } else {
-                            Modifier
-                        },
+                    .liquidGlass(
+                        cornerRadius = 24.dp,
+                        isDark = deckColors.isDark,
+                        tint = colorScheme.primary,
+                        strong = true,
+                        useContentBackdrop = true,
+                        blurRadius = 16.dp,
+                        refractionThickness = 22.dp,
+                        dispersion = 9f,
+                        shapeOverride = sheetShape,
                     )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -291,9 +290,9 @@ fun RecordCrateSheet(
                         onClick = {},
                     ),
                 shape = sheetShape,
-                color = if (fromTop) Color.Transparent else colorScheme.background,
+                color = Color.Transparent,
                 contentColor = colorScheme.onBackground,
-                shadowElevation = if (fromTop) 0.dp else 16.dp,
+                shadowElevation = 0.dp,
             ) {
                 Column(
                     modifier = Modifier
@@ -667,6 +666,7 @@ private fun TrackCardsList(
     onRemove: (Int) -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     val listState = rememberLazyListState()
     val haptics = LocalHapticFeedback.current
@@ -710,14 +710,15 @@ private fun TrackCardsList(
             val isLiked = likedTrackIds.contains(track.id)
             val pulseAlphaState = rememberLikedPulseAlphaState(enabled = isLiked)
 
+            val cardTintBorder = Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.56f)
             val borderStroke = when {
                 isLiked -> null
                 isCurrent -> BorderStroke(1.5.dp, colorScheme.primary)
-                else -> BorderStroke(1.dp, colorScheme.outline)
+                else -> BorderStroke(1.dp, cardTintBorder)
             }
             val cardColor = when {
-                isCurrent -> colorScheme.surfaceVariant
-                else -> colorScheme.surface
+                isCurrent -> colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.22f else 0.16f)
+                else -> if (deckColors.isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.45f)
             }
 
             Box(
@@ -874,6 +875,7 @@ private fun CompactTrackList(
     onRemove: (Int) -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     val haptics = LocalHapticFeedback.current
     val itemKeys = remember(tracks) {
@@ -898,10 +900,11 @@ private fun CompactTrackList(
             val isCurrent = track.id == activeTrackId
             val isLiked = likedTrackIds.contains(track.id)
             val pulseAlphaState = rememberLikedPulseAlphaState(enabled = isLiked)
+            val rowGlassBorder = Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.55f)
             val border = when {
                 isLiked -> null
                 isCurrent -> BorderStroke(1.dp, colorScheme.primary)
-                else -> BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.6f))
+                else -> BorderStroke(1.dp, rowGlassBorder)
             }
 
             SwipeToRemoveWrapper(
@@ -930,7 +933,13 @@ private fun CompactTrackList(
                             },
                         ),
                     shape = RoundedCornerShape(12.dp),
-                    color = if (isCurrent) colorScheme.surfaceVariant else colorScheme.surface,
+                    color = if (isCurrent) {
+                        colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.20f else 0.14f)
+                    } else if (deckColors.isDark) {
+                        Color.White.copy(alpha = 0.07f)
+                    } else {
+                        Color.White.copy(alpha = 0.44f)
+                    },
                     border = border,
                 ) {
                         Box(modifier = Modifier.fillMaxWidth()) {

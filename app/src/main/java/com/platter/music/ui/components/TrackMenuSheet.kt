@@ -79,6 +79,7 @@ import com.platter.music.ui.player.LyricsOverlay
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.formatDurationMs
+import com.platter.music.ui.theme.liquidGlassSurface
 
 fun buildTrackShareText(track: Track): String {
     val trackUrl = if (!track.albumId.isNullOrBlank()) {
@@ -150,7 +151,11 @@ fun TrackMenuSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = colorScheme.surface,
+        containerColor = if (deckColors.isDark) {
+            Color(0xFF141822).copy(alpha = 0.90f)
+        } else {
+            Color.White.copy(alpha = 0.92f)
+        },
         contentColor = colorScheme.onSurface,
     ) {
         Column(
@@ -310,10 +315,16 @@ fun TrackMenuSheet(
                     onDismiss()
                     onStartWave()
                 },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlassSurface(
+                        shape = RoundedCornerShape(16.dp),
+                        isDark = deckColors.isDark,
+                        tint = colorScheme.primary,
+                    ),
+                shape = RoundedCornerShape(16.dp),
                 color = Color.Transparent,
-                border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.35f)),
+                shadowElevation = 0.dp,
             ) {
                 Column(
                     modifier = Modifier
@@ -553,6 +564,7 @@ private fun QuickCircleAction(
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
@@ -562,9 +574,14 @@ private fun QuickCircleAction(
     ) {
         Surface(
             shape = CircleShape,
-            color = colorScheme.surfaceVariant,
-            border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.65f)),
-            modifier = Modifier.size(54.dp),
+            color = Color.Transparent,
+            shadowElevation = 0.dp,
+            modifier = Modifier
+                .size(54.dp)
+                .liquidGlassSurface(
+                    shape = CircleShape,
+                    isDark = deckColors.isDark,
+                ),
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
@@ -644,11 +661,16 @@ private fun TrackLyricsModal(
     onDismiss: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = colorScheme.surface,
+        containerColor = if (deckColors.isDark) {
+            Color(0xFF141822).copy(alpha = 0.90f)
+        } else {
+            Color.White.copy(alpha = 0.92f)
+        },
         contentColor = colorScheme.onSurface,
     ) {
         Column(
@@ -698,6 +720,7 @@ fun ArtistPickerDialog(
     onDismiss: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -751,6 +774,7 @@ fun AddToPlaylistDialog(
     onDismiss: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     AlertDialog(
         onDismissRequest = onDismiss,

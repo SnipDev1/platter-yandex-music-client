@@ -89,7 +89,9 @@ import com.platter.music.ui.components.RealisticFireOverlay
 import com.platter.music.ui.components.TopArtistsSection
 import com.platter.music.ui.components.likedPulseBorderAndTint
 import com.platter.music.ui.components.rememberLikedPulseAlphaState
+import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
+import com.platter.music.ui.theme.liquidGlass
 
 @Composable
 fun CollectionScreen(
@@ -247,7 +249,18 @@ fun CollectionScreen(
                         color = colorScheme.onBackground,
                     )
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                val deckColors = LocalPlatterDeckColors.current
+                Row(
+                    modifier = Modifier
+                        .liquidGlass(
+                            cornerRadius = 20.dp,
+                            isDark = deckColors.isDark,
+                            useContentBackdrop = false,
+                            refractionThickness = 14.dp,
+                        )
+                        .padding(horizontal = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     IconButton(onClick = onOpenRecap) {
                         Icon(
                             Icons.Rounded.AutoAwesome,
@@ -344,11 +357,18 @@ fun CollectionScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 SectionTitle("${strings.playlistsSection} (${userPlaylists.size})")
+                val deckColors = LocalPlatterDeckColors.current
                 Surface(
                     onClick = { showCreateDialog = true },
-                    shape = RoundedCornerShape(10.dp),
-                    color = colorScheme.surfaceVariant,
-                    border = BorderStroke(1.dp, colorScheme.outline),
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.Transparent,
+                    shadowElevation = 0.dp,
+                    modifier = Modifier.liquidGlass(
+                        cornerRadius = 14.dp,
+                        isDark = deckColors.isDark,
+                        useContentBackdrop = false,
+                        refractionThickness = 12.dp,
+                    ),
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -390,11 +410,18 @@ fun CollectionScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     SectionTitle("${strings.albumsSection} (${albums.size})")
+                    val deckColors = LocalPlatterDeckColors.current
                     Surface(
                         onClick = { showAllAlbumsSheet = true },
-                        shape = RoundedCornerShape(10.dp),
-                        color = colorScheme.surfaceVariant,
-                        border = BorderStroke(1.dp, colorScheme.outline),
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color.Transparent,
+                        shadowElevation = 0.dp,
+                        modifier = Modifier.liquidGlass(
+                            cornerRadius = 14.dp,
+                            isDark = deckColors.isDark,
+                            useContentBackdrop = false,
+                            refractionThickness = 12.dp,
+                        ),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -838,26 +865,27 @@ private fun HeroWaveCard(
     onClick: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .liquidGlass(
+                cornerRadius = 22.dp,
+                isDark = deckColors.isDark,
+                tint = colorScheme.primary,
+                useContentBackdrop = false,
+                refractionThickness = 20.dp,
+                dispersion = 8.5f,
+            )
             .clickable { onClick() },
-        shape = RoundedCornerShape(20.dp),
-        color = colorScheme.surface,
-        border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.55f)),
+        shape = RoundedCornerShape(22.dp),
+        color = Color.Transparent,
+        shadowElevation = 0.dp,
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(
-                            colorScheme.primary.copy(alpha = 0.18f),
-                            colorScheme.surface,
-                        ),
-                    ),
-                )
                 .padding(18.dp),
         ) {
             Row(
@@ -912,11 +940,20 @@ private fun QuickCollectionTile(
     alignEnd: Boolean = false,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
     Surface(
-        modifier = modifier.clickable { onClick() },
-        shape = RoundedCornerShape(16.dp),
-        color = colorScheme.surface,
-        border = BorderStroke(1.dp, colorScheme.outline),
+        modifier = modifier
+            .liquidGlass(
+                cornerRadius = 18.dp,
+                isDark = deckColors.isDark,
+                useContentBackdrop = false,
+                refractionThickness = 16.dp,
+                dispersion = 7.5f,
+            )
+            .clickable { onClick() },
+        shape = RoundedCornerShape(18.dp),
+        color = Color.Transparent,
+        shadowElevation = 0.dp,
     ) {
         Column(
             modifier = Modifier
@@ -958,10 +995,15 @@ fun CollectionCard(
     isPopular: Boolean = crate.isPopular,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     val isPulsingLiked = crate.type == CrateType.ALBUM && isLiked
     val pulseAlphaState = rememberLikedPulseAlphaState(enabled = isPulsingLiked)
-    val cardBorder = if (isPulsingLiked) null else BorderStroke(1.dp, colorScheme.outline)
+    val cardBorder = if (isPulsingLiked) {
+        null
+    } else {
+        BorderStroke(1.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.20f else 0.55f))
+    }
     val crateDisplayTitle = strings.crateTitle(crate)
 
     Column(
@@ -1041,7 +1083,7 @@ fun CollectionCard(
                         .graphicsLayer { clip = false },
                     style = FireStyle.POPULAR_RED,
                     subtle = true,
-                    featherBottom = false,
+                    featherBottom = true,
                     edgeToEdge = true,
                     animate = false,
                 )
@@ -1074,13 +1116,20 @@ private fun ArtistTile(
     onClick: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
     Surface(
         modifier = Modifier
             .width(120.dp)
+            .liquidGlass(
+                cornerRadius = 18.dp,
+                isDark = deckColors.isDark,
+                useContentBackdrop = false,
+                refractionThickness = 16.dp,
+            )
             .clickable { onClick() },
-        shape = RoundedCornerShape(16.dp),
-        color = colorScheme.surface,
-        border = BorderStroke(1.dp, colorScheme.outline),
+        shape = RoundedCornerShape(18.dp),
+        color = Color.Transparent,
+        shadowElevation = 0.dp,
     ) {
         Column(
             modifier = Modifier.padding(10.dp),

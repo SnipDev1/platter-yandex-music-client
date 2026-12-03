@@ -72,6 +72,7 @@ import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import java.util.Locale
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.sin
 
@@ -424,48 +425,67 @@ private fun FallbackCanvasFireOverlay(
         val energyBoost = 0.88f + 0.52f * smoothedEnergy
         val flicker = (0.90f + 0.12f * sin(timeSec * 4.2f)) * energyBoost
         if (circularOverflow) {
-            val glowCenter = Offset(w * 0.5f, h)
+            val radius = w / 2.48f
+            val centerPt = Offset(w * 0.5f, h * 0.5f)
+            val glowCenter = Offset(centerPt.x, centerPt.y + radius * 0.88f)
             drawCircle(
                 brush = Brush.radialGradient(
                     0.0f to baseColor.copy(alpha = (0.72f * flicker * scale).coerceAtMost(0.88f)),
                     0.55f to midColor.copy(alpha = (0.48f * flicker * scale).coerceAtMost(0.68f)),
                     1.0f to Color.Transparent,
                     center = glowCenter,
-                    radius = w * 0.52f,
+                    radius = radius * 0.72f,
                 ),
-                radius = w * 0.52f,
+                radius = radius * 0.72f,
                 center = glowCenter,
             )
-        } else {
-            drawRect(
-                brush = if (featherBottom) {
-                    Brush.verticalGradient(
-                        0.00f to Color.Transparent,
-                        (if (subtle) 0.42f else 0.34f) to Color.Transparent,
-                        0.72f to midColor.copy(alpha = (0.54f * flicker * scale).coerceAtMost(0.76f)),
-                        0.92f to baseColor.copy(alpha = (0.82f * flicker * scale).coerceAtMost(0.92f)),
-                        1.00f to Color.Transparent,
-                    )
-                } else {
-                    Brush.verticalGradient(
-                        0.00f to Color.Transparent,
-                        (if (subtle) 0.48f else 0.36f) to Color.Transparent,
-                        0.72f to midColor.copy(alpha = (0.54f * flicker * scale).coerceAtMost(0.76f)),
-                        1.00f to baseColor.copy(alpha = (0.82f * flicker * scale).coerceAtMost(0.92f)),
-                    )
-                },
-            )
+            val arcCount = 7
+            for (i in 0 until arcCount) {
+                val frac = i.toFloat() / (arcCount - 1)
+                val angleDeg = 52f + frac * 76f
+                val rad = Math.toRadians(angleDeg.toDouble())
+                val phase = timeSec * (1.45f + i * 0.24f) + i * 1.15f
+                val tongueR = radius * (0.24f + 0.04f * sin(phase * 1.15f)) * energyBoost.coerceIn(0.85f, 1.25f)
+                val cx = centerPt.x + cos(rad).toFloat() * radius * 0.90f + w * 0.015f * sin(phase)
+                val cy = centerPt.y + sin(rad).toFloat() * radius * 0.90f
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        0.0f to coreColor.copy(alpha = (0.74f * energyBoost * scale).coerceAtMost(1.0f)),
+                        0.50f to midColor.copy(alpha = 0.54f * scale),
+                        1.0f to Color.Transparent,
+                        center = Offset(cx, cy),
+                        radius = tongueR,
+                    ),
+                    radius = tongueR,
+                    center = Offset(cx, cy),
+                )
+            }
+            return@Canvas
         }
+        drawRect(
+            brush = if (featherBottom) {
+                Brush.verticalGradient(
+                    0.00f to Color.Transparent,
+                    (if (subtle) 0.42f else 0.34f) to Color.Transparent,
+                    0.72f to midColor.copy(alpha = (0.54f * flicker * scale).coerceAtMost(0.76f)),
+                    0.92f to baseColor.copy(alpha = (0.82f * flicker * scale).coerceAtMost(0.92f)),
+                    1.00f to Color.Transparent,
+                )
+            } else {
+                Brush.verticalGradient(
+                    0.00f to Color.Transparent,
+                    (if (subtle) 0.48f else 0.36f) to Color.Transparent,
+                    0.72f to midColor.copy(alpha = (0.54f * flicker * scale).coerceAtMost(0.76f)),
+                    1.00f to baseColor.copy(alpha = (0.82f * flicker * scale).coerceAtMost(0.92f)),
+                )
+            },
+        )
         val count = 6
         for (i in 0 until count) {
             val phase = timeSec * (1.45f + i * 0.24f) + i * 1.15f
-            val baseX = when {
-                circularOverflow -> 0.18f + 0.64f * i.toFloat() / (count - 1)
-                edgeToEdge -> i.toFloat() / (count - 1)
-                else -> 0.04f + 0.92f * i.toFloat() / (count - 1)
-            }
+            val baseX = if (edgeToEdge) i.toFloat() / (count - 1) else 0.04f + 0.92f * i.toFloat() / (count - 1)
             val cx = w * baseX + w * 0.025f * sin(phase)
-            val tongueR = w * ((if (subtle || circularOverflow) 0.17f else 0.23f) + 0.03f * sin(phase * 1.15f)) * energyBoost.coerceIn(0.85f, 1.25f)
+            val tongueR = w * ((if (subtle) 0.19f else 0.23f) + 0.03f * sin(phase * 1.15f)) * energyBoost.coerceIn(0.85f, 1.25f)
             val cy = if (featherBottom) h * 0.86f else h * 0.90f
             drawCircle(
                 brush = Brush.radialGradient(
@@ -529,27 +549,49 @@ half4 main(float2 fragCoord) {
     float edgeDist = clamp((uv.x - 0.5) * 2.0, -1.0, 1.0);
     float edgeMask = edgeDist * edgeDist;
 
-    float circleMask = 1.0;
     if (iCircularOverflow > 0.5) {
-        // Circle width is D = iResolution.x / 1.12; bottom tangent sits flush at uv.y == 1.0
-        float radiusPx = iResolution.x / 2.24;
-        float2 circleCenter = float2(iResolution.x * 0.5, iResolution.y - radiusPx);
-        float normDist = length(fragCoord - circleCenter) / max(radiusPx, 1.0);
-        // Allow animated flame tongues to lick up to ~12% outside the circular label perimeter
-        circleMask = smoothstep(1.13, 0.96, normDist);
+        // Centered overscan square (side = 1.24 * coverDiameter) keeps lower-rim flames unclipped
+        float radiusPx = iResolution.x / 2.48;
+        float2 p = (fragCoord - iResolution * 0.5) / max(radiusPx, 1.0);
+        float r = length(p);
+        float clampedX = clamp(p.x, -0.999, 0.999);
+        float bottomRimY = sqrt(max(0.0, 1.0 - clampedX * clampedX));
+        float riseAboveRim = bottomRimY - p.y;
+
+        float2 q = float2(p.x * 2.6, -p.y * 2.4 - iTime * 1.55);
+        float n1 = fbm(q);
+        float n2 = fbm(q * 1.85 + float2(n1 * 1.1, -iTime * 1.1));
+        float horizTaper = smoothstep(0.98, 0.72, abs(p.x));
+
+        float insideShape = smoothstep(0.74, 0.0, max(riseAboveRim, 0.0)) * smoothstep(0.14, 0.48, p.y);
+        float outerLick = r <= 1.0 ? 1.0 : smoothstep(1.13 + n1 * 0.05, 0.99, r);
+        float belowRimFade = smoothstep(-0.08 - n1 * 0.04, 0.02, riseAboveRim);
+        float baseBand = horizTaper * insideShape * outerLick * belowRimFade;
+
+        float inten = clamp(iIntensity, 0.0, 1.0);
+        float energyBoost = 0.90 + 0.58 * clamp(iEnergy, 0.0, 1.0);
+        float flame = baseBand * (0.76 + 1.12 * n1 * (0.72 + 0.48 * n2)) * energyBoost * mix(0.86, 1.0, inten);
+        float intensity = clamp((flame - 0.14) * 1.82, 0.0, 1.0);
+
+        float3 lowCol = mix(float3(0.96, 0.14, 0.03), float3(0.10, 0.34, 1.00), iPalette);
+        float3 midCol = mix(float3(1.00, 0.46, 0.08), float3(0.22, 0.72, 1.00), iPalette);
+        float3 highCol = mix(float3(1.00, 0.90, 0.40), float3(0.82, 0.98, 1.00), iPalette);
+        float3 col = mix(lowCol, midCol, smoothstep(0.05, 0.44, intensity));
+        col = mix(col, highCol, smoothstep(0.44, 0.92, intensity));
+        float alpha = clamp(intensity * mix(0.72, 0.95, inten), 0.0, 0.95);
+        return half4(col * alpha, alpha);
     }
 
     float inten = clamp(iIntensity, 0.0, 1.0);
     float energyBoost = 0.90 + 0.58 * clamp(iEnergy, 0.0, 1.0);
-    float sideSpread = mix(0.34, 0.16, step(0.5, iCircularOverflow));
-    float riseBase = (pow(fromBottom, 1.45) + edgeMask * pow(fromBottom, 1.15) * sideSpread) * smoothstep(0.0, 0.12, uv.y);
+    float riseBase = (pow(fromBottom, 1.45) + edgeMask * pow(fromBottom, 1.15) * 0.34) * smoothstep(0.0, 0.12, uv.y);
 
     float2 q = float2(uv.x * 5.0, (1.0 - uv.y) * 4.4 - iTime * 1.55);
     float n1 = fbm(q);
     float n2 = fbm(q * 1.85 + float2(n1 * 1.1, -iTime * 1.1));
     float flame = riseBase * (0.68 + 1.08 * n1 * (0.72 + 0.48 * n2)) * energyBoost * mix(0.84, 1.0, inten);
-    float centerSoft = 1.0 - smoothstep(0.18, 0.84, 1.0 - uv.y) * (1.0 - edgeMask * mix(0.56, 0.25, step(0.5, iCircularOverflow)));
-    float intensity = clamp((flame - 0.18) * 1.74 * centerSoft * hFeather * circleMask, 0.0, 1.0);
+    float centerSoft = 1.0 - smoothstep(0.18, 0.84, 1.0 - uv.y) * (1.0 - edgeMask * 0.56);
+    float intensity = clamp((flame - 0.18) * 1.74 * centerSoft * hFeather, 0.0, 1.0);
 
     // Palette 0 = Vivid Crimson/Orange/Gold; Palette 1 = Vivid Cobalt/Cyan/Ice
     float3 lowCol = mix(float3(0.96, 0.14, 0.03), float3(0.10, 0.34, 1.00), iPalette);
@@ -869,7 +911,7 @@ fun VinylTrackCover(
                     style = resolvedFire,
                     energyProvider = if (isActive) audioEnergyProvider else { { 0f } },
                     subtle = true,
-                    featherBottom = false,
+                    featherBottom = true,
                     edgeToEdge = true,
                     animate = animateEffects,
                 )

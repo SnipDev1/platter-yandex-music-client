@@ -46,7 +46,9 @@ import com.platter.music.data.local.AppSettings
 import com.platter.music.domain.model.AppLanguage
 import com.platter.music.domain.model.AudioQuality
 import com.platter.music.domain.model.ThemeMode
+import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
+import com.platter.music.ui.theme.liquidGlass
 
 @Composable
 fun SettingsScreen(
@@ -68,6 +70,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     var confirmClearCloud by remember { mutableStateOf(false) }
 
@@ -93,10 +96,17 @@ fun SettingsScreen(
         // Account card
         settings.accountInfo?.let { acc ->
             Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = colorScheme.surfaceVariant,
-                border = BorderStroke(1.dp, colorScheme.outline),
-                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = Color.Transparent,
+                shadowElevation = 0.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlass(
+                        cornerRadius = 16.dp,
+                        isDark = deckColors.isDark,
+                        useContentBackdrop = false,
+                        refractionThickness = 14.dp,
+                    ),
             ) {
                 Row(
                     modifier = Modifier.padding(14.dp),
@@ -121,10 +131,17 @@ fun SettingsScreen(
         // Theme selector
         Text(strings.themeSection, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = colorScheme.surfaceVariant,
-            border = BorderStroke(1.dp, colorScheme.outline),
-            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = Color.Transparent,
+            shadowElevation = 0.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .liquidGlass(
+                    cornerRadius = 16.dp,
+                    isDark = deckColors.isDark,
+                    useContentBackdrop = false,
+                    refractionThickness = 14.dp,
+                ),
         ) {
             Row(modifier = Modifier.padding(4.dp)) {
                 ThemeMode.entries.forEach { mode ->
@@ -132,8 +149,8 @@ fun SettingsScreen(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(if (selected) colorScheme.primary else Color.Transparent)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) colorScheme.primary.copy(alpha = 0.88f) else Color.Transparent)
                             .clickable { onSelectThemeMode(mode) }
                             .padding(vertical = 8.dp),
                         contentAlignment = Alignment.Center,
@@ -152,10 +169,17 @@ fun SettingsScreen(
         // Language selector
         Text(strings.languageSection, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = colorScheme.surfaceVariant,
-            border = BorderStroke(1.dp, colorScheme.outline),
-            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = Color.Transparent,
+            shadowElevation = 0.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .liquidGlass(
+                    cornerRadius = 16.dp,
+                    isDark = deckColors.isDark,
+                    useContentBackdrop = false,
+                    refractionThickness = 14.dp,
+                ),
         ) {
             Row(modifier = Modifier.padding(4.dp)) {
                 AppLanguage.entries.forEach { lang ->
@@ -163,8 +187,8 @@ fun SettingsScreen(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(if (selected) colorScheme.primary else Color.Transparent)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) colorScheme.primary.copy(alpha = 0.88f) else Color.Transparent)
                             .clickable { onSelectLanguage(lang) }
                             .padding(vertical = 8.dp),
                         contentAlignment = Alignment.Center,
@@ -184,16 +208,21 @@ fun SettingsScreen(
         Text(strings.audioQualitySection, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             AudioQuality.entries.forEach { quality ->
+                val selected = settings.audioQuality == quality
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .liquidGlass(
+                            cornerRadius = 16.dp,
+                            isDark = deckColors.isDark,
+                            tint = if (selected) colorScheme.primary else Color.Transparent,
+                            useContentBackdrop = false,
+                            refractionThickness = 14.dp,
+                        )
                         .clickable { onSelectQuality(quality) },
-                    shape = RoundedCornerShape(12.dp),
-                    color = colorScheme.surfaceVariant,
-                    border = BorderStroke(
-                        1.dp,
-                        if (settings.audioQuality == quality) colorScheme.primary else colorScheme.outline,
-                    ),
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color.Transparent,
+                    shadowElevation = 0.dp,
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),

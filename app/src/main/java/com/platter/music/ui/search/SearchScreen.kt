@@ -69,8 +69,10 @@ import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.VinylTrackCover
 import com.platter.music.ui.components.likedPulseBorderAndTint
 import com.platter.music.ui.components.rememberLikedPulseAlphaState
+import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.formatDurationMs
+import com.platter.music.ui.theme.liquidGlass
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -99,6 +101,7 @@ fun SearchScreen(
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     val haptics = LocalHapticFeedback.current
     var query by remember { mutableStateOf("") }
@@ -156,10 +159,10 @@ fun SearchScreen(
                 shape = RoundedCornerShape(24.dp),
                 modifier = Modifier.weight(1f),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                    unfocusedContainerColor = colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                    focusedBorderColor = colorScheme.primary.copy(alpha = 0.7f),
-                    unfocusedBorderColor = Color.Transparent,
+                    focusedContainerColor = Color.White.copy(alpha = if (deckColors.isDark) 0.11f else 0.58f),
+                    unfocusedContainerColor = Color.White.copy(alpha = if (deckColors.isDark) 0.08f else 0.45f),
+                    focusedBorderColor = colorScheme.primary.copy(alpha = 0.72f),
+                    unfocusedBorderColor = Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.55f),
                     focusedTextColor = colorScheme.onSurface,
                     unfocusedTextColor = colorScheme.onSurface,
                 ),
@@ -180,13 +183,21 @@ fun SearchScreen(
                 Surface(
                     onClick = { selectedType = key },
                     shape = CircleShape,
-                    color = if (selected) colorScheme.primary else colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    color = Color.Transparent,
+                    shadowElevation = 0.dp,
+                    modifier = Modifier.liquidGlass(
+                        cornerRadius = 18.dp,
+                        isDark = deckColors.isDark,
+                        tint = if (selected) colorScheme.primary else Color.Transparent,
+                        useContentBackdrop = false,
+                        refractionThickness = 10.dp,
+                    ),
                 ) {
                     Text(
                         text = label,
                         fontSize = 12.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (selected) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
+                        color = if (selected) colorScheme.primary else colorScheme.onSurface,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                     )
                 }
@@ -320,11 +331,11 @@ fun SearchScreen(
                                         },
                                     ),
                                 shape = RoundedCornerShape(14.dp),
-                                color = colorScheme.surfaceVariant.copy(alpha = 0.42f),
+                                color = Color.White.copy(alpha = if (deckColors.isDark) 0.08f else 0.46f),
                                 border = if (isLiked) {
                                     null
                                 } else {
-                                    BorderStroke(0.6.dp, colorScheme.outline.copy(alpha = 0.35f))
+                                    BorderStroke(0.8.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.55f))
                                 },
                             ) {
                                 Box(modifier = Modifier.fillMaxWidth()) {

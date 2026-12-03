@@ -74,6 +74,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -87,6 +88,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
@@ -98,6 +100,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -138,10 +141,14 @@ import com.platter.music.ui.player.RecordCrateSheet
 import com.platter.music.ui.player.WaveTunerSheet
 import com.platter.music.ui.search.SearchScreen
 import com.platter.music.ui.settings.SettingsScreen
+import com.platter.music.ui.theme.LocalGlassBgBackdrop
+import com.platter.music.ui.theme.LocalGlassContentBackdrop
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.PlatterTheme
 import com.platter.music.ui.theme.liquidGlass
+import com.platter.music.ui.theme.liquidGlassBackdropSource
+import com.platter.music.ui.theme.rememberLiquidGlassBackdrop
 import com.platter.music.ui.theme.applyPreferredHighRefreshRate
 import com.platter.music.ui.theme.registerHighRefreshDisplayListener
 import kotlin.math.roundToLong
@@ -634,7 +641,7 @@ private fun PlatterRoot(app: PlatterApp) {
         animationSpec = tween(700),
         label = "playerBgMid",
     )
-    val hasTrackBackdrop = !showSearch && !showRecap && !showSettings && playerState.currentTrack != null
+    val hasTrackBackdrop = !showRecap && playerState.currentTrack != null
     val bgIntensity by animateFloatAsState(
         targetValue = if (hasTrackBackdrop) 1f else 0f,
         animationSpec = tween(450),
@@ -643,6 +650,10 @@ private fun PlatterRoot(app: PlatterApp) {
     val topAlpha = (if (deckColors.isDark) 0.66f else 0.46f) * bgIntensity
     val midAlpha = (if (deckColors.isDark) 0.42f else 0.28f) * bgIntensity
     val lowAlpha = (if (deckColors.isDark) 0.16f else 0.10f) * bgIntensity
+
+    val bgBackdrop = rememberLiquidGlassBackdrop()
+    val contentBackdrop = rememberLiquidGlassBackdrop()
+    val ambientCoverUrl = playerState.currentTrack?.coverUrl(600)
 
     val activeSheetCrate = openedCrate ?: if (showQueueSheet) playerState.activeCrate else null
     val showingQueueSheet = openedCrate == null && showQueueSheet && playerState.activeCrate != null
@@ -656,21 +667,78 @@ private fun PlatterRoot(app: PlatterApp) {
             activeSheetCrate != null)
     val scrollBottomClearance = if (showFloatingMiniPlayer) 92.dp else 0.dp
 
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colorScheme.background)
-            .background(
-                Brush.verticalGradient(
-                    0.00f to bgTopColor.copy(alpha = topAlpha),
-                    0.38f to bgMidColor.copy(alpha = midAlpha),
-                    0.76f to bgMidColor.copy(alpha = lowAlpha),
-                    1.00f to colorScheme.background,
-                ),
-            )
-            .systemBarsPadding()
-            .displayCutoutPadding(),
+    CompositionLocalProvider(
+        LocalGlassBgBackdrop provides bgBackdrop,
+        LocalGlassContentBackdrop provides contentBackdrop,
     ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            // Live full-bleed ambient artwork & cover palette gradient sampled by Liquid Glass
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .liquidGlassBackdropSource(bgBackdrop)
+                    .background(colorScheme.background),
+            ) {
+                if (hasTrackBackdrop && ambientCoverUrl != null) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        AsyncImage(
+                            model = ambientCoverUrl,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = 1.18f
+                                    scaleY = 1.18f
+                                    alpha = (if (deckColors.isDark) 0.44f else 0.30f) * bgIntensity
+                                }
+                                .blur(34.dp),
+                        )
+                    } else {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        bgTopColor.copy(alpha = (if (deckColors.isDark) 0.45f else 0.30f) * bgIntensity),
+                                        Color.Transparent,
+                                    ),
+                                    center = Offset(size.width * 0.25f, size.height * 0.28f),
+                                    radius = maxOf(size.width, size.height) * 0.68f,
+                                ),
+                            )
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        bgMidColor.copy(alpha = (if (deckColors.isDark) 0.38f else 0.26f) * bgIntensity),
+                                        Color.Transparent,
+                                    ),
+                                    center = Offset(size.width * 0.78f, size.height * 0.62f),
+                                    radius = maxOf(size.width, size.height) * 0.62f,
+                                ),
+                            )
+                        }
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.00f to bgTopColor.copy(alpha = topAlpha),
+                                0.38f to bgMidColor.copy(alpha = midAlpha),
+                                0.76f to bgMidColor.copy(alpha = lowAlpha),
+                                1.00f to colorScheme.background.copy(alpha = 0.82f),
+                            ),
+                        ),
+                )
+            }
+
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .systemBarsPadding()
+                    .displayCutoutPadding(),
+            ) {
         val isLandscape = maxWidth > maxHeight && maxWidth >= 520.dp
         val isBottomNavVisible = !isLandscape &&
             openedArtistId == null &&
@@ -720,7 +788,7 @@ private fun PlatterRoot(app: PlatterApp) {
         }
 
         val mainPagerArea: @Composable (Modifier) -> Unit = { areaModifier ->
-            Box(modifier = areaModifier) {
+            Box(modifier = areaModifier.liquidGlassBackdropSource(contentBackdrop)) {
                 HorizontalPager(
                     state = pagerState,
                     beyondViewportPageCount = 1,
@@ -933,19 +1001,22 @@ private fun PlatterRoot(app: PlatterApp) {
             Column(modifier = Modifier.fillMaxSize()) {
                 mainPagerArea(Modifier.weight(1f))
 
-                // Bottom Navigation Pill: [Player | Collection] in liquid glass
-                val navShape = RoundedCornerShape(18.dp)
+                // Bottom Navigation Pill: [Player | Collection] in optical liquid glass
                 Surface(
-                    shape = navShape,
+                    shape = RoundedCornerShape(20.dp),
                     color = Color.Transparent,
                     shadowElevation = 0.dp,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 6.dp)
                         .liquidGlass(
-                            shape = navShape,
+                            cornerRadius = 20.dp,
                             isDark = deckColors.isDark,
                             tint = bgTopColor,
+                            useContentBackdrop = false,
+                            blurRadius = 4.dp,
+                            refractionThickness = 18.dp,
+                            dispersion = 8f,
                         ),
                 ) {
                     Row(modifier = Modifier.padding(3.dp)) {
@@ -1296,6 +1367,8 @@ private fun PlatterRoot(app: PlatterApp) {
                 .padding(bottom = if (showFloatingMiniPlayer) floatingBottomOffset + 72.dp else 16.dp)
                 .zIndex(40f),
         )
+            }
+        }
     }
 
     if (showWaveTuner) {
@@ -1532,7 +1605,7 @@ private fun LandscapeNavRail(
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
-    val railShape = RoundedCornerShape(20.dp)
+    val railShape = RoundedCornerShape(22.dp)
     Box(
         modifier = Modifier
             .fillMaxHeight()
@@ -1546,9 +1619,13 @@ private fun LandscapeNavRail(
             modifier = Modifier
                 .width(74.dp)
                 .liquidGlass(
-                    shape = railShape,
+                    cornerRadius = 22.dp,
                     isDark = deckColors.isDark,
                     tint = glassTint,
+                    useContentBackdrop = false,
+                    blurRadius = 4.dp,
+                    refractionThickness = 18.dp,
+                    dispersion = 8f,
                 ),
         ) {
             Column(
@@ -1702,7 +1779,7 @@ private fun CollectionMiniPlayerBar(
     val latestHasNext by rememberUpdatedState(playerState.hasNextTrack)
     val latestOnNext by rememberUpdatedState(onNext)
     val latestOnPrev by rememberUpdatedState(onPrev)
-    val islandShape = RoundedCornerShape(22.dp)
+    val islandShape = RoundedCornerShape(24.dp)
 
     Surface(
         modifier = Modifier
@@ -1714,10 +1791,14 @@ private fun CollectionMiniPlayerBar(
                 translationX = (activePx * 0.42f).coerceIn(-64f, 64f)
             }
             .liquidGlass(
-                shape = islandShape,
+                cornerRadius = 24.dp,
                 isDark = deckColors.isDark,
                 tint = glassTint,
                 strong = true,
+                useContentBackdrop = true,
+                blurRadius = 14.dp,
+                refractionThickness = 22.dp,
+                dispersion = 9.5f,
             )
             .clickable { onOpenMenu() },
         shape = islandShape,
