@@ -27,6 +27,7 @@ import org.w3c.dom.Element
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.time.Instant
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import javax.xml.parsers.DocumentBuilderFactory
@@ -96,12 +97,15 @@ class YandexMusicApi(
         )
     }
 
-    suspend fun getLikedTrackShortIds(uid: Long): List<String> = withContext(Dispatchers.IO) {
+    suspend fun getLikedTrackShortItems(uid: Long): List<ShortTrackDto> = withContext(Dispatchers.IO) {
         val dto = getJson<LikesTracksEnvelopeDto>("/users/$uid/likes/tracks")
-        dto.library?.tracks.orEmpty().map { short ->
+        dto.library?.tracks.orEmpty()
+    }
+
+    suspend fun getLikedTrackShortIds(uid: Long): List<String> =
+        getLikedTrackShortItems(uid).map { short ->
             if (!short.albumId.isNullOrBlank()) "${short.id}:${short.albumId}" else short.id
         }
-    }
 
     suspend fun getDislikedTrackIds(uid: Long): Set<String> = withContext(Dispatchers.IO) {
         val dto = getJson<LikesTracksEnvelopeDto>("/users/$uid/dislikes/tracks")
@@ -194,7 +198,9 @@ class YandexMusicApi(
             val crate = dto.toCrate(
                 if (dto.generatedPlaylistType != null) CrateType.SMART_PLAYLIST else CrateType.USER_PLAYLIST,
             )
-            val embeddedTracks = dto.tracks.mapNotNull { item -> item.track?.toDomain() }
+            val embeddedTracks = dto.tracks.mapNotNull { item ->
+                item.track?.toDomain(playCount = item.playCount)
+            }
             if (embeddedTracks.size == dto.tracks.size) {
                 return@withContext crate to embeddedTracks
             }
@@ -207,7 +213,8 @@ class YandexMusicApi(
             val fetched = if (missingIds.isNotEmpty()) getTracksByIds(missingIds) else emptyList()
             val byId = fetched.associateBy { it.id }
             val combined = dto.tracks.mapNotNull { item ->
-                item.track?.toDomain() ?: item.id?.toString()?.let { byId[it] }
+                item.track?.toDomain(playCount = item.playCount)
+                    ?: item.id?.toString()?.let { tid -> byId[tid]?.copy(playCount = item.playCount) }
             }
             crate to combined
         }
@@ -269,12 +276,32 @@ class YandexMusicApi(
             path = "/users/$uid/likes/albums",
             query = mapOf("rich" to "true"),
         )
-        items.mapNotNull { it.album?.toCrate() }
+        items.mapNotNull { it.album?.toCrate(isLiked = true) }
     }
 
-    suspend fun getAlbumTracks(albumId: Long): List<Track> = withContext(Dispatchers.IO) {
+    suspend fun getAlbumWithTracks(albumId: Long): Pair<Crate, List<Track>> = withContext(Dispatchers.IO) {
         val album = getJson<AlbumDto>("/albums/$albumId/with-tracks")
-        album.volumes.flatten().map { it.toDomain() }
+        val bestSet = album.bests.toSet()
+        val tracks = album.volumes.flatten().map { t ->
+            val isPop = t.id.toLongOrNull()?.let { it in bestSet } == true
+            t.toDomain(isPopularOverride = isPop)
+        }
+        val crate = album.toCrate().let { c ->
+            if (c.trackCount <= 0 && tracks.isNotEmpty()) c.copy(trackCount = tracks.size) else c
+        }
+        crate to tracks
+    }
+
+    suspend fun getAlbumTracks(albumId: Long): List<Track> = getAlbumWithTracks(albumId).second
+
+    suspend fun likeAlbum(uid: Long, albumId: Long) = withContext(Dispatchers.IO) {
+        val form = FormBody.Builder().add("album-ids", albumId.toString()).build()
+        postFormRaw("/users/$uid/likes/albums/add-multiple", form)
+    }
+
+    suspend fun unlikeAlbum(uid: Long, albumId: Long) = withContext(Dispatchers.IO) {
+        val form = FormBody.Builder().add("album-ids", albumId.toString()).build()
+        postFormRaw("/users/$uid/likes/albums/remove", form)
     }
 
     suspend fun getLikedArtists(uid: Long): List<Crate> = withContext(Dispatchers.IO) {
@@ -500,24 +527,27 @@ class YandexMusicApi(
         uid: Long,
         totalPlayedSeconds: Double,
         endPositionSeconds: Double,
+        playId: String = UUID.randomUUID().toString(),
         from: String = "platter-android",
         playlistId: String? = null,
         fromCache: Boolean = false,
     ) = withContext(Dispatchers.IO) {
         runCatching {
             val nowIso = Instant.now().toString()
+            val playedStr = String.format(Locale.US, "%.1f", totalPlayedSeconds.coerceAtLeast(0.0))
+            val endStr = String.format(Locale.US, "%.1f", endPositionSeconds.coerceAtLeast(0.0))
             val builder = FormBody.Builder()
                 .add("track-id", track.id)
                 .add("from", from)
                 .add("album-id", track.albumId ?: "0")
                 .add("from-cache", fromCache.toString())
-                .add("play-id", UUID.randomUUID().toString())
+                .add("play-id", playId)
                 .add("uid", uid.toString())
                 .add("timestamp", nowIso)
                 .add("client-now", nowIso)
                 .add("track-length-seconds", (track.durationMs / 1000L).toString())
-                .add("total-played-seconds", totalPlayedSeconds.toString())
-                .add("end-position-seconds", endPositionSeconds.toString())
+                .add("total-played-seconds", playedStr)
+                .add("end-position-seconds", endStr)
             if (!playlistId.isNullOrBlank()) {
                 builder.add("playlist-id", playlistId)
             }
@@ -529,8 +559,8 @@ class YandexMusicApi(
         crate: Crate,
         tracks: List<Track>,
         currentIndex: Int,
-    ) = withContext(Dispatchers.IO) {
-        if (tracks.isEmpty()) return@withContext
+    ): String? = withContext(Dispatchers.IO) {
+        if (tracks.isEmpty()) return@withContext null
         runCatching {
             val contextType = when (crate.type) {
                 CrateType.ALBUM -> "album"
@@ -549,11 +579,25 @@ class YandexMusicApi(
                 },
                 currentIndex = currentIndex.coerceIn(0, (tracks.size - 1).coerceAtLeast(0)),
             )
-            postJsonBodyRaw(
+            postJsonBody<QueueCreateResultDto>(
                 path = "/queues",
                 bodyJson = json.encodeToString(payload),
                 extraHeaders = mapOf("X-Yandex-Music-Device" to DEVICE_HEADER),
-            )
+            ).id
+        }.getOrNull()
+    }
+
+    suspend fun updateQueuePosition(queueId: String, currentIndex: Int) = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = (normalizedBaseUrl + "/queues/$queueId/update-position").toHttpUrl().newBuilder()
+                .addQueryParameter("currentIndex", currentIndex.coerceAtLeast(0).toString())
+                .addQueryParameter("isInteractive", "true")
+                .build()
+            val requestBuilder = Request.Builder()
+                .url(url)
+                .post(ByteArray(0).toRequestBody(null))
+            applyStandardHeaders(requestBuilder, mapOf("X-Yandex-Music-Device" to DEVICE_HEADER))
+            executeRaw(requestBuilder.build())
         }
     }
 
@@ -689,7 +733,10 @@ class YandexMusicApi(
         )
     }
 
-    private fun TrackDto.toDomain(): Track {
+    private fun TrackDto.toDomain(
+        playCount: Int = 0,
+        isPopularOverride: Boolean = false,
+    ): Track {
         val firstAlbum = albums.firstOrNull()
         val refs = artists.mapNotNull { a ->
             val aid = a.id
@@ -699,6 +746,9 @@ class YandexMusicApi(
         val artistNames = artists.mapNotNull { it.name?.takeIf(String::isNotBlank) }
             .joinToString(", ")
             .ifBlank { "Неизвестный исполнитель" }
+        val inBests = id.toLongOrNull()?.let { numericId ->
+            albums.any { alb -> numericId in alb.bests }
+        } == true
         return Track(
             id = id,
             albumId = firstAlbum?.id?.toString(),
@@ -709,6 +759,8 @@ class YandexMusicApi(
             durationMs = durationMs,
             coverUri = coverUri ?: ogImage ?: firstAlbum?.coverUri,
             available = available,
+            isPopular = isPopularOverride || best || inBests,
+            playCount = playCount,
         )
     }
 
@@ -733,7 +785,7 @@ class YandexMusicApi(
         )
     }
 
-    private fun AlbumDto.toCrate(): Crate {
+    private fun AlbumDto.toCrate(isLiked: Boolean = false): Crate {
         val albumId = id ?: 0L
         val artistText = artists.mapNotNull { it.name }.joinToString(", ")
         val yearSuffix = year?.let { " · $it" }.orEmpty()
@@ -745,6 +797,8 @@ class YandexMusicApi(
             coverUri = coverUri,
             trackCount = trackCount,
             ownerUid = albumId,
+            isPopular = likesCount >= 5_000,
+            isLiked = isLiked,
         )
     }
 

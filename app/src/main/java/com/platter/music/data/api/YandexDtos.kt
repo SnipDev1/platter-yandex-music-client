@@ -52,6 +52,7 @@ data class ShortTrackDto(
     val id: String,
     val albumId: String? = null,
     val timestamp: String? = null,
+    val playCount: Int = 0,
 )
 
 @Serializable
@@ -65,6 +66,7 @@ data class TrackDto(
     val ogImage: String? = null,
     val artists: List<ArtistDto> = emptyList(),
     val albums: List<AlbumDto> = emptyList(),
+    val best: Boolean = false,
 )
 
 @Serializable
@@ -89,6 +91,8 @@ data class AlbumDto(
     val trackCount: Int = 0,
     val artists: List<ArtistDto> = emptyList(),
     val volumes: List<List<TrackDto>> = emptyList(),
+    val bests: List<Long> = emptyList(),
+    val likesCount: Int = 0,
 )
 
 @Serializable
@@ -127,6 +131,7 @@ data class PlaylistOwnerDto(
 data class PlaylistTrackItemDto(
     val id: Long? = null,
     val albumId: Long? = null,
+    val playCount: Int = 0,
     val track: TrackDto? = null,
 )
 

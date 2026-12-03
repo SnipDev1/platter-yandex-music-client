@@ -24,6 +24,8 @@ data class Track(
     val isLiked: Boolean = false,
     val isDisliked: Boolean = false,
     val available: Boolean = true,
+    val isPopular: Boolean = false,
+    val playCount: Int = 0,
 ) {
     val compositeId: String
         get() = if (!albumId.isNullOrBlank()) "$id:$albumId" else id
@@ -66,6 +68,8 @@ data class Crate(
     val kind: Int? = null,
     val revision: Int = 1,
     val seeds: List<String> = emptyList(),
+    val isPopular: Boolean = false,
+    val isLiked: Boolean = false,
 ) {
     fun coverUrl(size: Int = 600): String? {
         val raw = coverUri?.takeIf { it.isNotBlank() } ?: return null
@@ -97,6 +101,12 @@ enum class ThemeMode(val label: String) {
     SYSTEM("Системная"),
     LIGHT("Светлая"),
     DARK("Тёмная"),
+}
+
+enum class RepeatMode {
+    OFF,
+    ALL,
+    ONE,
 }
 
 enum class AudioQuality(

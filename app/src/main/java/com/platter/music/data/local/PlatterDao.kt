@@ -72,6 +72,15 @@ interface PlatterDao {
     @Query("SELECT id FROM tracks WHERE isDisliked = 1")
     fun observeDislikedTrackIds(): Flow<List<String>>
 
+    @Query("UPDATE crates SET isLiked = :liked WHERE id = :crateId")
+    suspend fun updateCrateLikeState(crateId: String, liked: Boolean)
+
+    @Query("SELECT id FROM crates WHERE type = 'ALBUM' AND isLiked = 1")
+    fun observeLikedAlbumIds(): Flow<List<String>>
+
+    @Query("DELETE FROM crates WHERE id = :crateId")
+    suspend fun deleteCrateById(crateId: String)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertOfflineFile(file: OfflineFileEntity)
 

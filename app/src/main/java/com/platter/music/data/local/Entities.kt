@@ -24,6 +24,8 @@ data class TrackEntity(
     val isLiked: Boolean,
     val isDisliked: Boolean,
     val available: Boolean,
+    val isPopular: Boolean = false,
+    val playCount: Int = 0,
     val updatedAtMs: Long,
 ) {
     fun toDomain(): Track {
@@ -42,6 +44,8 @@ data class TrackEntity(
             isLiked = isLiked,
             isDisliked = isDisliked,
             available = available,
+            isPopular = isPopular,
+            playCount = playCount,
         )
     }
 }
@@ -58,6 +62,8 @@ fun Track.toEntity(nowMs: Long = System.currentTimeMillis()): TrackEntity = Trac
     isLiked = isLiked,
     isDisliked = isDisliked,
     available = available,
+    isPopular = isPopular,
+    playCount = playCount,
     updatedAtMs = nowMs,
 )
 
@@ -74,6 +80,8 @@ data class CrateEntity(
     val revision: Int,
     val seedsCsv: String,
     val sortOrder: Int,
+    val isPopular: Boolean = false,
+    val isLiked: Boolean = false,
 ) {
     fun toDomain(): Crate = Crate(
         id = id,
@@ -86,6 +94,8 @@ data class CrateEntity(
         kind = kind,
         revision = revision,
         seeds = seedsCsv.split("|").filter { it.isNotBlank() },
+        isPopular = isPopular,
+        isLiked = isLiked,
     )
 }
 
@@ -101,6 +111,8 @@ fun Crate.toEntity(sortOrder: Int = 0): CrateEntity = CrateEntity(
     revision = revision,
     seedsCsv = seeds.joinToString("|"),
     sortOrder = sortOrder,
+    isPopular = isPopular,
+    isLiked = isLiked,
 )
 
 @Entity(

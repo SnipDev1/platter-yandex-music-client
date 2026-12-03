@@ -14,7 +14,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CrateTrackCrossRef::class,
         OfflineFileEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class PlatterDatabase : RoomDatabase() {
@@ -27,12 +27,21 @@ abstract class PlatterDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE tracks ADD COLUMN isPopular INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE tracks ADD COLUMN playCount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE crates ADD COLUMN isPopular INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE crates ADD COLUMN isLiked INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun create(context: Context): PlatterDatabase = Room.databaseBuilder(
             context.applicationContext,
             PlatterDatabase::class.java,
             "platter_cache.db",
         )
-            .addMigrations(MIGRATION_1_2)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
             .build()
     }
 }

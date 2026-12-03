@@ -35,6 +35,7 @@ class MusicRepository(
 
     val likedIdsFlow: Flow<Set<String>> = dao.observeLikedTrackIds().map { it.toSet() }
     val dislikedIdsFlow: Flow<Set<String>> = dao.observeDislikedTrackIds().map { it.toSet() }
+    val likedAlbumIdsFlow: Flow<Set<String>> = dao.observeLikedAlbumIds().map { it.toSet() }
     val offlineTrackIdsFlow: Flow<Set<String>> = offlineManager.offlineTrackIds.map { it.toSet() }
     val offlineTracksFlow: Flow<List<Track>> = dao.observeOfflineTracks().map { list ->
         list.map { it.toDomain() }
@@ -69,14 +70,18 @@ class MusicRepository(
         val account = api.getAccountStatus()
         prefs.setAccountInfo(account)
 
-        val likedIdsDeferred = async { runCatching { api.getLikedTrackShortIds(account.uid) }.getOrDefault(emptyList()) }
+        val likedItemsDeferred = async { runCatching { api.getLikedTrackShortItems(account.uid) }.getOrDefault(emptyList()) }
         val dislikedIdsDeferred = async { runCatching { api.getDislikedTrackIds(account.uid) }.getOrDefault(emptySet()) }
         val userPlaylistsDeferred = async { runCatching { api.getUserPlaylists(account.uid) }.getOrDefault(emptyList()) }
         val smartPlaylistsDeferred = async { runCatching { api.getSmartPlaylists() }.getOrDefault(emptyList()) }
         val likedAlbumsDeferred = async { runCatching { api.getLikedAlbums(account.uid) }.getOrDefault(emptyList()) }
         val likedArtistsDeferred = async { runCatching { api.getLikedArtists(account.uid) }.getOrDefault(emptyList()) }
 
-        val likedShortIds = likedIdsDeferred.await()
+        val likedItems = likedItemsDeferred.await()
+        val likedShortIds = likedItems.map { short ->
+            if (!short.albumId.isNullOrBlank()) "${short.id}:${short.albumId}" else short.id
+        }
+        val playCountById = likedItems.associate { it.id to it.playCount }
         val dislikedIds = dislikedIdsDeferred.await()
         val userPlaylists = userPlaylistsDeferred.await()
         val smartPlaylists = smartPlaylistsDeferred.await()
@@ -127,6 +132,7 @@ class MusicRepository(
                     track.copy(
                         isLiked = true,
                         isDisliked = dislikedIds.contains(track.id),
+                        playCount = playCountById[track.id] ?: track.playCount,
                     )
                 }
                 dao.replaceCrateTracks(LIKES_CRATE_ID, tracks.map { it.toEntity() })
@@ -181,8 +187,14 @@ class MusicRepository(
                 val uid = prefs.settings.value.accountInfo?.uid ?: crate.ownerUid
                 val refreshed = if (uid != null) {
                     runCatching {
-                        val ids = api.getLikedTrackShortIds(uid)
-                        api.getTracksByIds(ids).map { it.copy(isLiked = true) }
+                        val items = api.getLikedTrackShortItems(uid)
+                        val ids = items.map { short ->
+                            if (!short.albumId.isNullOrBlank()) "${short.id}:${short.albumId}" else short.id
+                        }
+                        val counts = items.associate { it.id to it.playCount }
+                        api.getTracksByIds(ids).map { t ->
+                            t.copy(isLiked = true, playCount = counts[t.id] ?: t.playCount)
+                        }
                     }.getOrNull()
                 } else {
                     null
@@ -215,13 +227,19 @@ class MusicRepository(
             CrateType.ALBUM -> {
                 val albumId = crate.ownerUid
                 val refreshed = if (albumId != null) {
-                    runCatching { api.getAlbumTracks(albumId) }.getOrNull()
+                    runCatching { api.getAlbumWithTracks(albumId) }.getOrNull()
                 } else {
                     null
                 }
                 if (refreshed != null) {
-                    dao.replaceCrateTracks(crate.id, refreshed.map { it.toEntity() })
-                    crate.copy(trackCount = refreshed.size) to decorate(refreshed)
+                    val (apiAlbum, tracks) = refreshed
+                    val likedAlbums = dao.observeLikedAlbumIds().first().toSet()
+                    val mergedCrate = apiAlbum.copy(
+                        id = crate.id,
+                        isLiked = crate.isLiked || likedAlbums.contains(crate.id),
+                    )
+                    dao.replaceCrateTracks(crate.id, tracks.map { it.toEntity() })
+                    mergedCrate to decorate(tracks)
                 } else {
                     crate to decorate(cached)
                 }
@@ -271,6 +289,29 @@ class MusicRepository(
             track.copy(isLiked = targetLiked, isDisliked = if (targetLiked) false else track.isDisliked)
         } catch (t: Throwable) {
             dao.updateLikeState(track.id, track.isLiked)
+            throw t
+        }
+    }
+
+    suspend fun toggleLikeAlbum(crate: Crate): Crate {
+        val albumId = crate.ownerUid ?: error("No album ID")
+        val uid = prefs.settings.value.accountInfo?.uid ?: api.getAccountStatus().uid
+        val currentlyLiked = crate.isLiked || dao.observeLikedAlbumIds().first().contains(crate.id)
+        val targetLiked = !currentlyLiked
+        dao.updateCrateLikeState(crate.id, targetLiked)
+        return try {
+            if (targetLiked) {
+                api.likeAlbum(uid, albumId)
+                val updated = crate.copy(isLiked = true)
+                dao.upsertCrates(listOf(updated.toEntity(sortOrder = 30)))
+                updated
+            } else {
+                api.unlikeAlbum(uid, albumId)
+                dao.deleteCrateById(crate.id)
+                crate.copy(isLiked = false)
+            }
+        } catch (t: Throwable) {
+            dao.updateCrateLikeState(crate.id, currentlyLiked)
             throw t
         }
     }
@@ -383,6 +424,7 @@ class MusicRepository(
         endPositionSeconds: Double,
         fromCache: Boolean,
         crate: Crate?,
+        playId: String = java.util.UUID.randomUUID().toString(),
     ) {
         val uid = prefs.settings.value.accountInfo?.uid ?: return
         val playlistId = if (crate?.ownerUid != null && crate.kind != null) {
@@ -395,13 +437,17 @@ class MusicRepository(
             uid = uid,
             totalPlayedSeconds = totalPlayedSeconds,
             endPositionSeconds = endPositionSeconds,
+            playId = playId,
             playlistId = playlistId,
             fromCache = fromCache,
         )
     }
 
-    suspend fun syncQueue(crate: Crate, tracks: List<Track>, index: Int) {
+    suspend fun syncQueue(crate: Crate, tracks: List<Track>, index: Int): String? =
         api.syncQueue(crate, tracks, index)
+
+    suspend fun updateQueuePosition(queueId: String, index: Int) {
+        api.updateQueuePosition(queueId, index)
     }
 
     companion object {
