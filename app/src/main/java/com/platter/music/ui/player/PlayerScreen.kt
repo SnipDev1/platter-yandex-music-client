@@ -795,8 +795,9 @@ private fun PlayerTransportRow(
     onToggleLyrics: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
-    val sideBtnSize = if (compact) 42.dp else 48.dp
+    val sideBtnSize = if (compact) 44.dp else 48.dp
     val playSize = if (compact) 58.dp else 72.dp
     val playIconSize = if (compact) 30.dp else 36.dp
     val skipIconSize = if (compact) 28.dp else 32.dp
@@ -811,7 +812,15 @@ private fun PlayerTransportRow(
         IconButton(
             onClick = onOpenActions,
             enabled = track != null,
-            modifier = Modifier.size(sideBtnSize),
+            modifier = Modifier
+                .size(sideBtnSize)
+                .liquidGlass(
+                    cornerRadius = sideBtnSize / 2,
+                    isDark = deckColors.isDark,
+                    useContentBackdrop = false,
+                    refractionThickness = 12.dp,
+                    shapeOverride = CircleShape,
+                ),
         ) {
             Icon(
                 Icons.Rounded.MoreHoriz,
@@ -886,7 +895,16 @@ private fun PlayerTransportRow(
 
         IconButton(
             onClick = onToggleLyrics,
-            modifier = Modifier.size(sideBtnSize),
+            modifier = Modifier
+                .size(sideBtnSize)
+                .liquidGlass(
+                    cornerRadius = sideBtnSize / 2,
+                    isDark = deckColors.isDark,
+                    tint = if (showLyrics) colorScheme.primary else Color.Transparent,
+                    useContentBackdrop = false,
+                    refractionThickness = 12.dp,
+                    shapeOverride = CircleShape,
+                ),
         ) {
             Icon(
                 Icons.Rounded.Lyrics,
@@ -943,6 +961,7 @@ private fun TopQueueBar(
                         useContentBackdrop = false,
                         blurRadius = 2.dp,
                         refractionThickness = 12.dp,
+                        shapeOverride = CircleShape,
                     ),
             ) {
                 Icon(
@@ -961,16 +980,17 @@ private fun TopQueueBar(
                 modifier = Modifier
                     .weight(1f)
                     .liquidGlass(
-                        cornerRadius = 18.dp,
+                        cornerRadius = 28.dp,
                         isDark = deckColors.isDark,
                         tint = coverTint,
                         useContentBackdrop = false,
                         blurRadius = 4.dp,
                         refractionThickness = 16.dp,
-                        dispersion = 8f,
+                        dispersion = 4.2f,
+                        shapeOverride = CircleShape,
                     )
                     .clickable { onExpand() },
-                shape = RoundedCornerShape(18.dp),
+                shape = CircleShape,
                 color = Color.Transparent,
                 shadowElevation = 0.dp,
             ) {
@@ -1022,6 +1042,7 @@ private fun TopQueueBar(
                         useContentBackdrop = false,
                         blurRadius = 2.dp,
                         refractionThickness = 12.dp,
+                        shapeOverride = CircleShape,
                     ),
             ) {
                 Icon(

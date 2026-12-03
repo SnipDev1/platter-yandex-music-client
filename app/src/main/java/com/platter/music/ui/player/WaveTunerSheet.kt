@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -159,7 +160,7 @@ fun WaveTunerSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colorScheme.primary,
                         contentColor = colorScheme.onPrimary,
@@ -185,8 +186,9 @@ private fun TunerChip(
         selected = selected,
         onClick = onClick,
         label = { Text(label, fontSize = 13.sp) },
+        shape = CircleShape,
         modifier = Modifier.liquidGlassSurface(
-            shape = RoundedCornerShape(10.dp),
+            shape = CircleShape,
             isDark = deckColors.isDark,
             tint = if (selected) colorScheme.primary else Color.Transparent,
         ),

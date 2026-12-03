@@ -550,7 +550,7 @@ half4 main(float2 fragCoord) {
     float edgeMask = edgeDist * edgeDist;
 
     if (iCircularOverflow > 0.5) {
-        // Centered overscan square (side = 1.24 * coverDiameter) keeps lower-rim flames unclipped
+        // High-detail domain-warped flame filaments along the bottom circular arc (<= 33% area, no hard rect clip)
         float radiusPx = iResolution.x / 2.48;
         float2 p = (fragCoord - iResolution * 0.5) / max(radiusPx, 1.0);
         float r = length(p);
@@ -558,27 +558,34 @@ half4 main(float2 fragCoord) {
         float bottomRimY = sqrt(max(0.0, 1.0 - clampedX * clampedX));
         float riseAboveRim = bottomRimY - p.y;
 
-        float2 q = float2(p.x * 2.6, -p.y * 2.4 - iTime * 1.55);
+        float2 q = float2(p.x * 6.4, -p.y * 4.4 - iTime * 2.15);
         float n1 = fbm(q);
-        float n2 = fbm(q * 1.85 + float2(n1 * 1.1, -iTime * 1.1));
-        float horizTaper = smoothstep(0.98, 0.72, abs(p.x));
-
-        float insideShape = smoothstep(0.74, 0.0, max(riseAboveRim, 0.0)) * smoothstep(0.14, 0.48, p.y);
-        float outerLick = r <= 1.0 ? 1.0 : smoothstep(1.13 + n1 * 0.05, 0.99, r);
-        float belowRimFade = smoothstep(-0.08 - n1 * 0.04, 0.02, riseAboveRim);
-        float baseBand = horizTaper * insideShape * outerLick * belowRimFade;
+        float n2 = fbm(q * 2.15 + float2(n1 * 1.4 - 0.5, -iTime * 1.65));
+        float wisps = fbm(float2(p.x * 11.5 + n1 * 1.2, -p.y * 5.8 - iTime * 2.8));
 
         float inten = clamp(iIntensity, 0.0, 1.0);
-        float energyBoost = 0.90 + 0.58 * clamp(iEnergy, 0.0, 1.0);
-        float flame = baseBand * (0.76 + 1.12 * n1 * (0.72 + 0.48 * n2)) * energyBoost * mix(0.86, 1.0, inten);
-        float intensity = clamp((flame - 0.14) * 1.82, 0.0, 1.0);
+        float energyBoost = 0.92 + 0.55 * clamp(iEnergy, 0.0, 1.0);
+        float horizTaper = smoothstep(0.97, 0.68, abs(p.x));
 
-        float3 lowCol = mix(float3(0.96, 0.14, 0.03), float3(0.10, 0.34, 1.00), iPalette);
-        float3 midCol = mix(float3(1.00, 0.46, 0.08), float3(0.22, 0.72, 1.00), iPalette);
-        float3 highCol = mix(float3(1.00, 0.90, 0.40), float3(0.82, 0.98, 1.00), iPalette);
-        float3 col = mix(lowCol, midCol, smoothstep(0.05, 0.44, intensity));
-        col = mix(col, highCol, smoothstep(0.44, 0.92, intensity));
-        float alpha = clamp(intensity * mix(0.72, 0.95, inten), 0.0, 0.95);
+        // Sharp flame tongues with uneven flickering heights capped within the lower ~33%
+        float maxRise = (0.58 + (n1 * 0.30 + n2 * 0.18 - 0.22)) * (0.94 + 0.14 * clamp(iEnergy, 0.0, 1.0));
+        float tongueProfile = 1.0 - smoothstep(0.0, max(maxRise, 0.14), max(riseAboveRim, 0.0));
+        float capMask = smoothstep(0.20, 0.50, p.y);
+        float outerLick = r <= 1.0 ? 1.0 : smoothstep(1.09 + n1 * 0.06, 0.985, r);
+        float belowRimFade = smoothstep(-0.07 - wisps * 0.04, 0.025, riseAboveRim);
+
+        float shapeMask = horizTaper * tongueProfile * capMask * outerLick * belowRimFade;
+        float turbulence = 0.52 + 0.72 * n1 + 0.44 * n2 + 0.26 * wisps;
+        float rawFlame = shapeMask * turbulence * energyBoost * mix(0.86, 1.0, inten);
+        float intensity = clamp(smoothstep(0.24, 0.92, rawFlame), 0.0, 1.0);
+
+        float3 lowCol = mix(float3(0.94, 0.12, 0.02), float3(0.08, 0.32, 0.98), iPalette);
+        float3 midCol = mix(float3(1.00, 0.44, 0.06), float3(0.20, 0.70, 1.00), iPalette);
+        float3 highCol = mix(float3(1.00, 0.92, 0.48), float3(0.84, 0.98, 1.00), iPalette);
+        float coreMask = smoothstep(0.54, 0.96, intensity) * smoothstep(0.22, 0.0, abs(riseAboveRim));
+        float3 col = mix(lowCol, midCol, smoothstep(0.08, 0.48, intensity));
+        col = mix(col, highCol, clamp(smoothstep(0.48, 0.92, intensity) + coreMask * 0.45, 0.0, 1.0));
+        float alpha = clamp(intensity * mix(0.76, 0.96, inten), 0.0, 0.96);
         return half4(col * alpha, alpha);
     }
 

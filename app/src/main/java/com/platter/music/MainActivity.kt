@@ -32,6 +32,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -88,6 +89,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
@@ -788,12 +790,14 @@ private fun PlatterRoot(app: PlatterApp) {
         }
 
         val mainPagerArea: @Composable (Modifier) -> Unit = { areaModifier ->
-            Box(modifier = areaModifier.liquidGlassBackdropSource(contentBackdrop)) {
+            Box(modifier = areaModifier) {
                 HorizontalPager(
                     state = pagerState,
                     beyondViewportPageCount = 1,
                     userScrollEnabled = !showSearch && !isLandscape,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .alpha(if (showSearch) 0f else 1f),
                 ) { page ->
                     when (PlatterTab.entries[page]) {
                         PlatterTab.PLAYER -> {
@@ -925,9 +929,14 @@ private fun PlatterRoot(app: PlatterApp) {
 
                 if (showSearch) {
                     BackHandler { showSearch = false }
-                    Surface(
-                        modifier = Modifier.fillMaxSize(),
-                        color = colorScheme.background,
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {},
+                            ),
                     ) {
                         SearchScreen(
                             results = searchResults,
@@ -980,80 +989,255 @@ private fun PlatterRoot(app: PlatterApp) {
             }
         }
 
-        if (isLandscape) {
-            Row(modifier = Modifier.fillMaxSize()) {
-                LandscapeNavRail(
-                    selectedTabIndex = pagerState.currentPage,
-                    isSearchActive = showSearch,
-                    glassTint = bgTopColor,
-                    onSelectTab = { index ->
-                        showSearch = false
-                        scope.launch { pagerState.animateScrollToPage(index) }
-                    },
-                )
-                mainPagerArea(
-                    Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                )
-            }
-        } else {
-            Column(modifier = Modifier.fillMaxSize()) {
-                mainPagerArea(Modifier.weight(1f))
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .liquidGlassBackdropSource(contentBackdrop),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .alpha(if (openedArtistId != null || showSettings) 0f else 1f),
+            ) {
+                if (isLandscape) {
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        LandscapeNavRail(
+                            selectedTabIndex = pagerState.currentPage,
+                            isSearchActive = showSearch,
+                            glassTint = bgTopColor,
+                            onSelectTab = { index ->
+                                showSearch = false
+                                scope.launch { pagerState.animateScrollToPage(index) }
+                            },
+                        )
+                        mainPagerArea(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
+                        )
+                    }
+                } else {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        mainPagerArea(Modifier.weight(1f))
 
-                // Bottom Navigation Pill: [Player | Collection] in optical liquid glass
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = Color.Transparent,
-                    shadowElevation = 0.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
-                        .liquidGlass(
-                            cornerRadius = 20.dp,
-                            isDark = deckColors.isDark,
-                            tint = bgTopColor,
-                            useContentBackdrop = false,
-                            blurRadius = 4.dp,
-                            refractionThickness = 18.dp,
-                            dispersion = 8f,
-                        ),
-                ) {
-                    Row(modifier = Modifier.padding(3.dp)) {
-                        PlatterTab.entries.forEachIndexed { index, tab ->
-                            val selected = !showSearch && pagerState.currentPage == index
-                            val tabTitle = if (tab == PlatterTab.PLAYER) strings.tabPlayer else strings.tabCollection
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(if (selected) colorScheme.primary.copy(alpha = 0.88f) else Color.Transparent)
-                                    .clickable {
-                                        showSearch = false
-                                        scope.launch { pagerState.animateScrollToPage(index) }
+                        // Bottom Navigation Pill: [Player | Collection] in optical liquid glass
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Transparent,
+                            shadowElevation = 0.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp)
+                                .liquidGlass(
+                                    cornerRadius = 28.dp,
+                                    isDark = deckColors.isDark,
+                                    tint = bgTopColor,
+                                    useContentBackdrop = false,
+                                    blurRadius = 4.dp,
+                                    refractionThickness = 16.dp,
+                                    dispersion = 4.2f,
+                                    shapeOverride = CircleShape,
+                                ),
+                        ) {
+                            Row(modifier = Modifier.padding(3.dp)) {
+                                PlatterTab.entries.forEachIndexed { index, tab ->
+                                    val selected = !showSearch && pagerState.currentPage == index
+                                    val tabTitle = if (tab == PlatterTab.PLAYER) strings.tabPlayer else strings.tabCollection
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(CircleShape)
+                                            .background(if (selected) colorScheme.primary.copy(alpha = 0.88f) else Color.Transparent)
+                                            .clickable {
+                                                showSearch = false
+                                                scope.launch { pagerState.animateScrollToPage(index) }
+                                            }
+                                            .padding(vertical = 8.dp, horizontal = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = tab.icon,
+                                            contentDescription = tabTitle,
+                                            tint = if (selected) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(17.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = tabTitle,
+                                            fontSize = 13.sp,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = if (selected) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
                                     }
-                                    .padding(vertical = 8.dp, horizontal = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center,
-                            ) {
-                                Icon(
-                                    imageVector = tab.icon,
-                                    contentDescription = tabTitle,
-                                    tint = if (selected) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(17.dp),
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = tabTitle,
-                                    fontSize = 13.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (selected) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                                }
                             }
                         }
                     }
+                }
+            }
+
+            // Fullscreen Settings Page overlay opened from Collection
+            if (showSettings) {
+                BackHandler { showSettings = false }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        ),
+                ) {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconButton(
+                                onClick = { showSettings = false },
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .liquidGlass(
+                                        cornerRadius = 20.dp,
+                                        isDark = deckColors.isDark,
+                                        useContentBackdrop = false,
+                                        refractionThickness = 12.dp,
+                                        shapeOverride = CircleShape,
+                                    ),
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = strings.back,
+                                    tint = colorScheme.onBackground,
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = strings.settingsTitle,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colorScheme.onBackground,
+                            )
+                        }
+                        SettingsScreen(
+                            settings = settings,
+                            offlineBytes = offlineBytes,
+                            currentVersion = BuildConfig.VERSION_NAME,
+                            isCheckingUpdate = isCheckingUpdate,
+                            onCheckUpdates = {
+                                scope.launch {
+                                    isCheckingUpdate = true
+                                    runUiCatching { AppUpdater.checkLatestRelease(BuildConfig.VERSION_NAME) }
+                                        .onSuccess { update ->
+                                            if (update != null) {
+                                                showSettings = false
+                                                availableUpdate = update
+                                            } else {
+                                                snackbarHostState.showSnackbar("${strings.latestVersionInstalledMsg} (${BuildConfig.VERSION_NAME})")
+                                            }
+                                        }
+                                        .onFailure {
+                                            snackbarHostState.showSnackbar(strings.updateCheckFailedMsg)
+                                        }
+                                    isCheckingUpdate = false
+                                }
+                            },
+                            onOpenRecap = {
+                                showSettings = false
+                                openRecap()
+                            },
+                            onSelectThemeMode = { app.preferences.setThemeMode(it) },
+                            onSelectLanguage = { app.preferences.setAppLanguage(it) },
+                            onSelectQuality = { app.preferences.setAudioQuality(it) },
+                            onToggleHaptics = { app.preferences.setHapticsEnabled(it) },
+                            onToggleNeedleSound = { app.preferences.setNeedleSoundEnabled(it) },
+                            onToggleCrackle = { app.preferences.setVinylCrackleEnabled(it) },
+                            onClearOffline = { scope.launch { app.offlineManager.clearAll() } },
+                            onClearCloudStats = {
+                                scope.launch {
+                                    runUiCatching { app.repository.clearCloudStats() }
+                                        .onSuccess {
+                                            snackbarHostState.showSnackbar(strings.statsClearedMsg)
+                                        }
+                                        .onFailure { err ->
+                                            snackbarHostState.showSnackbar(err.localizedMessage ?: strings.statsClearFailedMsg)
+                                        }
+                                }
+                            },
+                            onLogout = {
+                                scope.launch {
+                                    showSettings = false
+                                    app.playbackController.liftTonearm()
+                                    app.repository.logout()
+                                    isAuthenticated = false
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+
+            // Fullscreen Artist Page overlay when opened
+            if (openedArtistId != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        ),
+                ) {
+                    ArtistScreen(
+                        artistName = openedArtistName,
+                        pageData = artistPageData,
+                        tracks = artistTracks,
+                        isLoading = isArtistLoading,
+                        isLoadingMore = isArtistLoadingMore,
+                        hasMoreTracks = artistHasMore,
+                        activeTrackId = playerState.currentTrack?.id,
+                        likedTrackIds = likedTrackIds,
+                        likedAlbumIds = likedAlbumIds,
+                        personalTopTrackIds = personalTopTrackIds,
+                        playStatsPeriod = playStatsPeriod,
+                        listeningStats = listeningStats,
+                        hapticsEnabled = settings.hapticsEnabled,
+                        audioEnergyProvider = energyProvider,
+                        beatPulseProvider = beatProvider,
+                        onCyclePlayStatsPeriod = cycleStatsPeriod,
+                        onOpenTrackStats = { statsTrack = it },
+                        onBack = { openedArtistId = null },
+                        onPlayTrack = { idx, list ->
+                            val artistCrate = Crate(
+                                id = "art_${openedArtistId}",
+                                type = CrateType.ARTIST,
+                                title = artistPageData?.name ?: openedArtistName,
+                                ownerUid = openedArtistId,
+                                trackCount = list.size,
+                            )
+                            app.playbackController.playCrate(artistCrate, list, idx)
+                        },
+                        onStartWaveByArtist = { aid, name ->
+                            openedArtistId = null
+                            showSearch = false
+                            app.playbackController.playWave(
+                                seeds = listOf("artist:$aid"),
+                                title = "${strings.vibeWavePrefix}$name",
+                            )
+                            scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
+                        },
+                        onOpenAlbum = { album -> openCrate(album) },
+                        onOpenArtist = ::openArtist,
+                        onToggleLikeTrack = { track -> app.playbackController.toggleLikeTrack(track) },
+                        onLongPressTrack = ::handleLongPressTrack,
+                        onLoadMoreTracks = ::loadMoreArtistTracks,
+                        bottomContentPadding = scrollBottomClearance,
+                    )
                 }
             }
         }
@@ -1092,144 +1276,6 @@ private fun PlatterRoot(app: PlatterApp) {
                 },
                 onDismiss = { showRecap = false },
                 modifier = Modifier.zIndex(35f),
-            )
-        }
-
-        // Fullscreen Settings Page overlay opened from Collection
-        if (showSettings) {
-            BackHandler { showSettings = false }
-            Surface(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .zIndex(30f),
-                color = colorScheme.background,
-            ) {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        IconButton(onClick = { showSettings = false }) {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = strings.back,
-                                tint = colorScheme.onBackground,
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = strings.settingsTitle,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colorScheme.onBackground,
-                        )
-                    }
-                    SettingsScreen(
-                        settings = settings,
-                        offlineBytes = offlineBytes,
-                        currentVersion = BuildConfig.VERSION_NAME,
-                        isCheckingUpdate = isCheckingUpdate,
-                        onCheckUpdates = {
-                            scope.launch {
-                                isCheckingUpdate = true
-                                runUiCatching { AppUpdater.checkLatestRelease(BuildConfig.VERSION_NAME) }
-                                    .onSuccess { update ->
-                                        if (update != null) {
-                                            showSettings = false
-                                            availableUpdate = update
-                                        } else {
-                                            snackbarHostState.showSnackbar("${strings.latestVersionInstalledMsg} (${BuildConfig.VERSION_NAME})")
-                                        }
-                                    }
-                                    .onFailure {
-                                        snackbarHostState.showSnackbar(strings.updateCheckFailedMsg)
-                                    }
-                                isCheckingUpdate = false
-                            }
-                        },
-                        onOpenRecap = {
-                            showSettings = false
-                            openRecap()
-                        },
-                        onSelectThemeMode = { app.preferences.setThemeMode(it) },
-                        onSelectLanguage = { app.preferences.setAppLanguage(it) },
-                        onSelectQuality = { app.preferences.setAudioQuality(it) },
-                        onToggleHaptics = { app.preferences.setHapticsEnabled(it) },
-                        onToggleNeedleSound = { app.preferences.setNeedleSoundEnabled(it) },
-                        onToggleCrackle = { app.preferences.setVinylCrackleEnabled(it) },
-                        onClearOffline = { scope.launch { app.offlineManager.clearAll() } },
-                        onClearCloudStats = {
-                            scope.launch {
-                                runUiCatching { app.repository.clearCloudStats() }
-                                    .onSuccess {
-                                        snackbarHostState.showSnackbar(strings.statsClearedMsg)
-                                    }
-                                    .onFailure { err ->
-                                        snackbarHostState.showSnackbar(err.localizedMessage ?: strings.statsClearFailedMsg)
-                                    }
-                            }
-                        },
-                        onLogout = {
-                            scope.launch {
-                                showSettings = false
-                                app.playbackController.liftTonearm()
-                                app.repository.logout()
-                                isAuthenticated = false
-                            }
-                        },
-                    )
-                }
-            }
-        }
-
-        // Fullscreen Artist Page overlay when opened
-        if (openedArtistId != null) {
-            ArtistScreen(
-                artistName = openedArtistName,
-                pageData = artistPageData,
-                tracks = artistTracks,
-                isLoading = isArtistLoading,
-                isLoadingMore = isArtistLoadingMore,
-                hasMoreTracks = artistHasMore,
-                activeTrackId = playerState.currentTrack?.id,
-                likedTrackIds = likedTrackIds,
-                likedAlbumIds = likedAlbumIds,
-                personalTopTrackIds = personalTopTrackIds,
-                playStatsPeriod = playStatsPeriod,
-                listeningStats = listeningStats,
-                hapticsEnabled = settings.hapticsEnabled,
-                audioEnergyProvider = energyProvider,
-                beatPulseProvider = beatProvider,
-                onCyclePlayStatsPeriod = cycleStatsPeriod,
-                onOpenTrackStats = { statsTrack = it },
-                onBack = { openedArtistId = null },
-                onPlayTrack = { idx, list ->
-                    val artistCrate = Crate(
-                        id = "art_${openedArtistId}",
-                        type = CrateType.ARTIST,
-                        title = artistPageData?.name ?: openedArtistName,
-                        ownerUid = openedArtistId,
-                        trackCount = list.size,
-                    )
-                    app.playbackController.playCrate(artistCrate, list, idx)
-                },
-                onStartWaveByArtist = { aid, name ->
-                    openedArtistId = null
-                    showSearch = false
-                    app.playbackController.playWave(
-                        seeds = listOf("artist:$aid"),
-                        title = "${strings.vibeWavePrefix}$name",
-                    )
-                    scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
-                },
-                onOpenAlbum = { album -> openCrate(album) },
-                onOpenArtist = ::openArtist,
-                onToggleLikeTrack = { track -> app.playbackController.toggleLikeTrack(track) },
-                onLongPressTrack = ::handleLongPressTrack,
-                onLoadMoreTracks = ::loadMoreArtistTracks,
-                bottomContentPadding = scrollBottomClearance,
             )
         }
 
@@ -1613,19 +1659,20 @@ private fun LandscapeNavRail(
         contentAlignment = Alignment.Center,
     ) {
         Surface(
-            shape = railShape,
+            shape = CircleShape,
             color = Color.Transparent,
             shadowElevation = 0.dp,
             modifier = Modifier
                 .width(74.dp)
                 .liquidGlass(
-                    cornerRadius = 22.dp,
+                    cornerRadius = 32.dp,
                     isDark = deckColors.isDark,
                     tint = glassTint,
                     useContentBackdrop = false,
                     blurRadius = 4.dp,
-                    refractionThickness = 18.dp,
-                    dispersion = 8f,
+                    refractionThickness = 16.dp,
+                    dispersion = 4.2f,
+                    shapeOverride = RoundedCornerShape(32.dp),
                 ),
         ) {
             Column(
@@ -1639,7 +1686,7 @@ private fun LandscapeNavRail(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(24.dp))
                             .background(if (selected) colorScheme.primary.copy(alpha = 0.88f) else Color.Transparent)
                             .clickable { onSelectTab(index) }
                             .padding(vertical = 10.dp, horizontal = 4.dp),
@@ -1672,6 +1719,7 @@ private fun MiniPlayerProgressTrack(
     positionMsFlow: StateFlow<Long>,
     playerState: PlayerState,
     onSeekToMs: (Long) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val livePosMs by positionMsFlow.collectAsStateWithLifecycle()
@@ -1690,9 +1738,9 @@ private fun MiniPlayerProgressTrack(
     val displayedFraction = if (isDragging) dragFraction else progress
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .height(16.dp)
+            .height(11.dp)
             .pointerInput(durationMs > 0L) {
                 if (durationMs <= 0L) return@pointerInput
                 awaitEachGesture {
@@ -1779,7 +1827,7 @@ private fun CollectionMiniPlayerBar(
     val latestHasNext by rememberUpdatedState(playerState.hasNextTrack)
     val latestOnNext by rememberUpdatedState(onNext)
     val latestOnPrev by rememberUpdatedState(onPrev)
-    val islandShape = RoundedCornerShape(24.dp)
+    val islandShape = CircleShape
 
     Surface(
         modifier = Modifier
@@ -1791,26 +1839,22 @@ private fun CollectionMiniPlayerBar(
                 translationX = (activePx * 0.42f).coerceIn(-64f, 64f)
             }
             .liquidGlass(
-                cornerRadius = 24.dp,
+                cornerRadius = 32.dp,
                 isDark = deckColors.isDark,
                 tint = glassTint,
                 strong = true,
                 useContentBackdrop = true,
                 blurRadius = 14.dp,
-                refractionThickness = 22.dp,
-                dispersion = 9.5f,
+                refractionThickness = 20.dp,
+                dispersion = 4.5f,
+                shapeOverride = islandShape,
             )
             .clickable { onOpenMenu() },
         shape = islandShape,
         color = Color.Transparent,
         shadowElevation = 0.dp,
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            MiniPlayerProgressTrack(
-                positionMsFlow = positionMsFlow,
-                playerState = playerState,
-                onSeekToMs = onSeekToMs,
-            )
+        Box(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1842,14 +1886,14 @@ private fun CollectionMiniPlayerBar(
                             },
                         )
                     }
-                    .padding(start = 10.dp, end = 6.dp, top = 0.dp, bottom = 7.dp),
+                    .padding(start = 10.dp, end = 8.dp, top = 11.dp, bottom = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Box(
                     modifier = Modifier
                         .size(42.dp)
-                        .clip(RoundedCornerShape(9.dp))
+                        .clip(CircleShape)
                         .background(colorScheme.surfaceVariant),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -1939,6 +1983,14 @@ private fun CollectionMiniPlayerBar(
                     )
                 }
             }
+            MiniPlayerProgressTrack(
+                positionMsFlow = positionMsFlow,
+                playerState = playerState,
+                onSeekToMs = onSeekToMs,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(horizontal = 24.dp),
+            )
         }
     }
 }

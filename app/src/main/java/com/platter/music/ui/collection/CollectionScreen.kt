@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
@@ -253,12 +254,13 @@ fun CollectionScreen(
                 Row(
                     modifier = Modifier
                         .liquidGlass(
-                            cornerRadius = 20.dp,
+                            cornerRadius = 26.dp,
                             isDark = deckColors.isDark,
                             useContentBackdrop = false,
                             refractionThickness = 14.dp,
+                            shapeOverride = CircleShape,
                         )
-                        .padding(horizontal = 2.dp),
+                        .padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(onClick = onOpenRecap) {
@@ -360,14 +362,15 @@ fun CollectionScreen(
                 val deckColors = LocalPlatterDeckColors.current
                 Surface(
                     onClick = { showCreateDialog = true },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = CircleShape,
                     color = Color.Transparent,
                     shadowElevation = 0.dp,
                     modifier = Modifier.liquidGlass(
-                        cornerRadius = 14.dp,
+                        cornerRadius = 50.dp,
                         isDark = deckColors.isDark,
                         useContentBackdrop = false,
                         refractionThickness = 12.dp,
+                        shapeOverride = CircleShape,
                     ),
                 ) {
                     Row(
@@ -413,14 +416,15 @@ fun CollectionScreen(
                     val deckColors = LocalPlatterDeckColors.current
                     Surface(
                         onClick = { showAllAlbumsSheet = true },
-                        shape = RoundedCornerShape(14.dp),
+                        shape = CircleShape,
                         color = Color.Transparent,
                         shadowElevation = 0.dp,
                         modifier = Modifier.liquidGlass(
-                            cornerRadius = 14.dp,
+                            cornerRadius = 50.dp,
                             isDark = deckColors.isDark,
                             useContentBackdrop = false,
                             refractionThickness = 12.dp,
+                            shapeOverride = CircleShape,
                         ),
                     ) {
                         Row(
@@ -871,15 +875,15 @@ private fun HeroWaveCard(
         modifier = Modifier
             .fillMaxWidth()
             .liquidGlass(
-                cornerRadius = 22.dp,
+                cornerRadius = 26.dp,
                 isDark = deckColors.isDark,
                 tint = colorScheme.primary,
                 useContentBackdrop = false,
                 refractionThickness = 20.dp,
-                dispersion = 8.5f,
+                dispersion = 4.5f,
             )
             .clickable { onClick() },
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(26.dp),
         color = Color.Transparent,
         shadowElevation = 0.dp,
     ) {
@@ -900,7 +904,7 @@ private fun HeroWaveCard(
                     Box(
                         modifier = Modifier
                             .size(52.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(CircleShape)
                             .background(colorScheme.primary),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -944,14 +948,14 @@ private fun QuickCollectionTile(
     Surface(
         modifier = modifier
             .liquidGlass(
-                cornerRadius = 18.dp,
+                cornerRadius = 24.dp,
                 isDark = deckColors.isDark,
                 useContentBackdrop = false,
                 refractionThickness = 16.dp,
-                dispersion = 7.5f,
+                dispersion = 4.2f,
             )
             .clickable { onClick() },
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(24.dp),
         color = Color.Transparent,
         shadowElevation = 0.dp,
     ) {
@@ -961,8 +965,16 @@ private fun QuickCollectionTile(
                 .padding(14.dp),
             horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start,
         ) {
-            icon()
-            Spacer(modifier = Modifier.height(12.dp))
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(colorScheme.primary.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                icon()
+            }
+            Spacer(modifier = Modifier.height(10.dp))
             Text(
                 text = title,
                 fontSize = 15.sp,
@@ -1121,13 +1133,13 @@ private fun ArtistTile(
         modifier = Modifier
             .width(120.dp)
             .liquidGlass(
-                cornerRadius = 18.dp,
+                cornerRadius = 24.dp,
                 isDark = deckColors.isDark,
                 useContentBackdrop = false,
                 refractionThickness = 16.dp,
             )
             .clickable { onClick() },
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(24.dp),
         color = Color.Transparent,
         shadowElevation = 0.dp,
     ) {

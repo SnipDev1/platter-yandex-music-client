@@ -115,11 +115,11 @@ fun Modifier.liquidGlass(
     blurRadius: Dp = if (useContentBackdrop) 12.dp else 0.dp,
     refractionThickness: Dp = 18.dp,
     refractionFactor: Float = 1.42f,
-    dispersion: Float = 7.5f,
-    glareFactor: Float = 0.88f,
-    fresnelFactor: Float = 0.28f,
+    dispersion: Float = 4.2f,
+    glareFactor: Float = 0.24f,
+    fresnelFactor: Float = 0.08f,
     glareAngleRad: Float = -0.55f,
-    darkEdgeFactor: Float = 0.45f,
+    darkEdgeFactor: Float = 0.28f,
     shapeOverride: Shape? = null,
 ): Modifier = composed {
     val shape = shapeOverride ?: RoundedCornerShape(cornerRadius)
@@ -131,9 +131,9 @@ fun Modifier.liquidGlass(
 
     val effectiveTint = remember(isDark, tint, strong) {
         val baseTint = if (isDark) {
-            Color(0xFF10131B).copy(alpha = if (strong) 0.44f else 0.22f)
+            Color(0xFF0E1118).copy(alpha = if (strong) 0.50f else 0.28f)
         } else {
-            Color.White.copy(alpha = if (strong) 0.56f else 0.34f)
+            Color.White.copy(alpha = if (strong) 0.58f else 0.36f)
         }
         if (tint.alpha > 0.01f) {
             tint.copy(alpha = (tint.alpha * if (isDark) 0.24f else 0.16f).coerceIn(0f, 0.26f))
@@ -232,20 +232,20 @@ fun Modifier.liquidGlassSurface(
     strong: Boolean = false,
 ): Modifier {
     val base = if (isDark) {
-        Color(0xFF13161E).copy(alpha = if (strong) 0.62f else 0.36f)
+        Color(0xFF11141C).copy(alpha = if (strong) 0.64f else 0.38f)
     } else {
         Color.White.copy(alpha = if (strong) 0.72f else 0.48f)
     }
-    val topSheen = Color.White.copy(alpha = if (isDark) (if (strong) 0.16f else 0.14f) else 0.38f)
+    val topSheen = Color.White.copy(alpha = if (isDark) 0.06f else 0.20f)
     val bottomGlint = if (tint.alpha > 0.01f) {
-        tint.copy(alpha = if (isDark) 0.22f else 0.16f)
+        tint.copy(alpha = if (isDark) 0.18f else 0.14f)
     } else {
-        Color.White.copy(alpha = if (isDark) 0.07f else 0.22f)
+        Color.White.copy(alpha = if (isDark) 0.04f else 0.14f)
     }
     val borderBrush = Brush.linearGradient(
-        0.00f to Color.White.copy(alpha = if (isDark) 0.44f else 0.92f),
-        0.48f to Color.White.copy(alpha = if (isDark) 0.10f else 0.36f),
-        1.00f to Color.White.copy(alpha = if (isDark) 0.28f else 0.72f),
+        0.00f to Color.White.copy(alpha = if (isDark) 0.18f else 0.50f),
+        0.48f to Color.White.copy(alpha = if (isDark) 0.06f else 0.18f),
+        1.00f to Color.White.copy(alpha = if (isDark) 0.12f else 0.34f),
     )
     return this
         .clip(shape)
@@ -257,7 +257,7 @@ fun Modifier.liquidGlassSurface(
             ),
             shape = shape,
         )
-        .border(width = 1.dp, brush = borderBrush, shape = shape)
+        .border(width = 0.8.dp, brush = borderBrush, shape = shape)
 }
 
 /**
@@ -344,33 +344,33 @@ half4 main(float2 fragCoord) {
         float2 safePos = clamp(fragCoord, float2(0.5), max(u_resolution - float2(0.5), float2(0.5)));
         glassRgb = u_bg.eval(safePos).rgb;
     } else {
-        float2 refrOffset = -normal * edgeFactor * thickness * 1.18;
+        float2 refrOffset = -normal * edgeFactor * thickness * 0.85;
         glassRgb = sampleDispersed(fragCoord, refrOffset, u_refDispersion);
     }
 
     // Subtle frosted tint
     glassRgb = mix(glassRgb, u_tint.rgb, clamp(u_tint.a, 0.0, 0.90));
 
-    // Fresnel edge reflection
-    float edgeProx = clamp(1.0 - nmerged / max(thickness * 1.35, 1.0), 0.0, 1.0);
-    float fresnel = pow(max(edgeProx, 0.0), 3.4) * u_fresnelFactor;
-    glassRgb = mix(glassRgb, float3(1.0), clamp(fresnel * 0.72, 0.0, 0.62));
+    // Whisper-subtle Fresnel edge sheen (no blinding white blowout)
+    float edgeProx = clamp(1.0 - nmerged / max(thickness * 0.65, 1.0), 0.0, 1.0);
+    float fresnel = pow(max(edgeProx, 0.0), 5.0) * u_fresnelFactor;
+    glassRgb = mix(glassRgb, float3(1.0), clamp(fresnel * (u_isDark > 0.5 ? 0.55 : 1.0), 0.0, u_isDark > 0.5 ? 0.08 : 0.18));
 
-    // Dual-lobe directional specular glare
-    float glareGeo = pow(max(clamp(1.0 - nmerged / max(thickness * 0.95, 1.0), 0.0, 1.0), 0.0), 4.0);
+    // Tight directional rim glare restricted to outer 4px bezel
+    float glareGeo = smoothstep(4.0, 0.0, nmerged);
     float glareAngle = (vec2ToAngle(normal) - PI * 0.25 + u_glareAngle) * 2.0;
-    float farside = ((glareAngle > PI * 1.5 && glareAngle < PI * 3.5) || glareAngle < -PI * 0.5) ? 0.80 : 1.0;
-    float glareLobe = clamp((0.5 + sin(glareAngle) * 0.5) * 1.15 * farside * u_glareFactor, 0.0, 1.0);
-    glareLobe = pow(max(glareLobe, 0.0), 1.15);
-    float glareWeight = clamp(glareLobe * glareGeo, 0.0, 0.92);
-    float3 glareBright = clamp(glassRgb + float3(0.45), float3(0.0), float3(1.0));
-    glassRgb = mix(glassRgb, mix(glareBright, float3(1.0), 0.72), glareWeight);
+    float farside = ((glareAngle > PI * 1.5 && glareAngle < PI * 3.5) || glareAngle < -PI * 0.5) ? 0.65 : 1.0;
+    float glareLobe = clamp((0.5 + sin(glareAngle) * 0.5) * 0.95 * farside * u_glareFactor, 0.0, 1.0);
+    glareLobe = pow(max(glareLobe, 0.0), 1.3);
+    float glareWeight = clamp(glareLobe * glareGeo * (u_isDark > 0.5 ? 0.18 : 0.32), 0.0, 0.32);
+    float3 glareBright = clamp(glassRgb + float3(0.32), float3(0.0), float3(1.0));
+    glassRgb = mix(glassRgb, mix(glareBright, float3(1.0), 0.52), glareWeight);
 
-    // Specular outer rim hairline + iOS 27 dark-edge depth contrast
-    float rimLine = smoothstep(2.2, 0.0, nmerged);
-    float darkBand = smoothstep(thickness * 0.55, 0.0, nmerged) * (1.0 - rimLine * 0.65) * u_darkEdgeFactor;
-    glassRgb *= (1.0 - darkBand * (u_isDark > 0.5 ? 0.22 : 0.14));
-    glassRgb = mix(glassRgb, float3(1.0), rimLine * (0.28 + 0.46 * glareLobe));
+    // Delicate 1.2px specular hairline + subtle dark-edge depth rim
+    float rimLine = smoothstep(1.3, 0.0, nmerged);
+    float darkBand = smoothstep(thickness * 0.45, 0.0, nmerged) * (1.0 - rimLine * 0.65) * u_darkEdgeFactor;
+    glassRgb *= (1.0 - darkBand * (u_isDark > 0.5 ? 0.18 : 0.12));
+    glassRgb = mix(glassRgb, float3(1.0), rimLine * (u_isDark > 0.5 ? (0.08 + 0.10 * glareLobe) : (0.20 + 0.22 * glareLobe)));
 
     return half4(clamp(glassRgb, float3(0.0), float3(1.0)) * cov, cov);
 }

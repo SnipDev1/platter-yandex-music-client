@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -96,13 +97,13 @@ fun SettingsScreen(
         // Account card
         settings.accountInfo?.let { acc ->
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(22.dp),
                 color = Color.Transparent,
                 shadowElevation = 0.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .liquidGlass(
-                        cornerRadius = 16.dp,
+                        cornerRadius = 22.dp,
                         isDark = deckColors.isDark,
                         useContentBackdrop = false,
                         refractionThickness = 14.dp,
@@ -131,16 +132,17 @@ fun SettingsScreen(
         // Theme selector
         Text(strings.themeSection, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         Surface(
-            shape = RoundedCornerShape(16.dp),
+            shape = CircleShape,
             color = Color.Transparent,
             shadowElevation = 0.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .liquidGlass(
-                    cornerRadius = 16.dp,
+                    cornerRadius = 50.dp,
                     isDark = deckColors.isDark,
                     useContentBackdrop = false,
                     refractionThickness = 14.dp,
+                    shapeOverride = CircleShape,
                 ),
         ) {
             Row(modifier = Modifier.padding(4.dp)) {
@@ -149,7 +151,7 @@ fun SettingsScreen(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(CircleShape)
                             .background(if (selected) colorScheme.primary.copy(alpha = 0.88f) else Color.Transparent)
                             .clickable { onSelectThemeMode(mode) }
                             .padding(vertical = 8.dp),
@@ -169,16 +171,17 @@ fun SettingsScreen(
         // Language selector
         Text(strings.languageSection, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         Surface(
-            shape = RoundedCornerShape(16.dp),
+            shape = CircleShape,
             color = Color.Transparent,
             shadowElevation = 0.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .liquidGlass(
-                    cornerRadius = 16.dp,
+                    cornerRadius = 50.dp,
                     isDark = deckColors.isDark,
                     useContentBackdrop = false,
                     refractionThickness = 14.dp,
+                    shapeOverride = CircleShape,
                 ),
         ) {
             Row(modifier = Modifier.padding(4.dp)) {
@@ -187,7 +190,7 @@ fun SettingsScreen(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(CircleShape)
                             .background(if (selected) colorScheme.primary.copy(alpha = 0.88f) else Color.Transparent)
                             .clickable { onSelectLanguage(lang) }
                             .padding(vertical = 8.dp),
@@ -213,14 +216,14 @@ fun SettingsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .liquidGlass(
-                            cornerRadius = 16.dp,
+                            cornerRadius = 22.dp,
                             isDark = deckColors.isDark,
                             tint = if (selected) colorScheme.primary else Color.Transparent,
                             useContentBackdrop = false,
                             refractionThickness = 14.dp,
                         )
                         .clickable { onSelectQuality(quality) },
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(22.dp),
                     color = Color.Transparent,
                     shadowElevation = 0.dp,
                 ) {
@@ -277,6 +280,7 @@ fun SettingsScreen(
             OutlinedButton(
                 onClick = onClearOffline,
                 enabled = offlineBytes > 0L,
+                shape = CircleShape,
                 border = BorderStroke(1.dp, colorScheme.outline),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.onSurface),
             ) {
@@ -300,6 +304,7 @@ fun SettingsScreen(
             }
             OutlinedButton(
                 onClick = onOpenRecap,
+                shape = CircleShape,
                 border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.65f)),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary),
             ) {
@@ -323,6 +328,7 @@ fun SettingsScreen(
             }
             OutlinedButton(
                 onClick = { confirmClearCloud = true },
+                shape = CircleShape,
                 border = BorderStroke(1.dp, colorScheme.error.copy(alpha = 0.65f)),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.error),
             ) {
@@ -347,6 +353,7 @@ fun SettingsScreen(
             OutlinedButton(
                 onClick = onCheckUpdates,
                 enabled = !isCheckingUpdate,
+                shape = CircleShape,
                 border = BorderStroke(1.dp, colorScheme.outline),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.onSurface),
             ) {

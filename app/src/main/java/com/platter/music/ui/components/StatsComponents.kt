@@ -501,9 +501,14 @@ fun TrackStatsSheet(
                         onDismiss()
                         onOpenRecap()
                     },
-                    shape = RoundedCornerShape(10.dp),
-                    color = colorScheme.primary.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.35f)),
+                    shape = CircleShape,
+                    color = Color.Transparent,
+                    shadowElevation = 0.dp,
+                    modifier = Modifier.liquidGlassSurface(
+                        shape = CircleShape,
+                        isDark = deckColors.isDark,
+                        tint = colorScheme.primary,
+                    ),
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -681,15 +686,16 @@ fun TopArtistsSection(
                 ) {
                     Surface(
                         onClick = onOpenRecap,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = CircleShape,
                         color = Color.Transparent,
                         shadowElevation = 0.dp,
                         modifier = Modifier.liquidGlass(
-                            cornerRadius = 12.dp,
+                            cornerRadius = 50.dp,
                             isDark = deckColors.isDark,
                             tint = colorScheme.primary,
                             useContentBackdrop = false,
                             refractionThickness = 10.dp,
+                            shapeOverride = CircleShape,
                         ),
                     ) {
                         Row(

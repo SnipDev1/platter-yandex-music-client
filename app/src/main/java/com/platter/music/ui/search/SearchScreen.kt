@@ -133,7 +133,15 @@ fun SearchScreen(
         ) {
             IconButton(
                 onClick = onClose,
-                modifier = Modifier.size(38.dp),
+                modifier = Modifier
+                    .size(40.dp)
+                    .liquidGlass(
+                        cornerRadius = 20.dp,
+                        isDark = deckColors.isDark,
+                        useContentBackdrop = false,
+                        refractionThickness = 12.dp,
+                        shapeOverride = CircleShape,
+                    ),
             ) {
                 Icon(
                     Icons.AutoMirrored.Rounded.ArrowBack,
@@ -156,7 +164,7 @@ fun SearchScreen(
                     }
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(24.dp),
+                shape = CircleShape,
                 modifier = Modifier.weight(1f),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = Color.White.copy(alpha = if (deckColors.isDark) 0.11f else 0.58f),
@@ -186,11 +194,12 @@ fun SearchScreen(
                     color = Color.Transparent,
                     shadowElevation = 0.dp,
                     modifier = Modifier.liquidGlass(
-                        cornerRadius = 18.dp,
+                        cornerRadius = 50.dp,
                         isDark = deckColors.isDark,
                         tint = if (selected) colorScheme.primary else Color.Transparent,
                         useContentBackdrop = false,
                         refractionThickness = 10.dp,
+                        shapeOverride = CircleShape,
                     ),
                 ) {
                     Text(
@@ -317,7 +326,7 @@ fun SearchScreen(
                                     .likedPulseBorderAndTint(
                                         enabled = isLiked,
                                         alphaState = pulseAlphaState,
-                                        cornerRadius = 14.dp,
+                                        cornerRadius = 20.dp,
                                         borderWidth = 1.2.dp,
                                         tintAlphaFactor = 0.04f,
                                     )
@@ -330,7 +339,7 @@ fun SearchScreen(
                                             onLongPressTrack(track)
                                         },
                                     ),
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(20.dp),
                                 color = Color.White.copy(alpha = if (deckColors.isDark) 0.08f else 0.46f),
                                 border = if (isLiked) {
                                     null

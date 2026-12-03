@@ -107,6 +107,7 @@ import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.formatDurationMs
 import com.platter.music.ui.theme.liquidGlass
+import com.platter.music.ui.theme.liquidGlassSurface
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -358,78 +359,113 @@ fun RecordCrateSheet(
                                 )
                             }
 
-                            if (crate.type == CrateType.ARTIST || crate.type == CrateType.USER_PLAYLIST || crate.type == CrateType.ALBUM) {
-                                IconButton(onClick = { onStartWaveFromCrate(crate) }) {
-                                    Icon(
-                                        Icons.Rounded.Radio,
-                                        contentDescription = strings.waveFromPlaylistDesc,
-                                        tint = colorScheme.primary,
-                                    )
-                                }
-                            }
-
-                            if (tracks.isNotEmpty() && crate.type != CrateType.OFFLINE) {
-                                IconButton(onClick = { onDownloadCrate(tracks) }) {
-                                    Icon(
-                                        Icons.Rounded.Download,
-                                        contentDescription = strings.downloadAllDesc,
-                                        tint = colorScheme.onBackground,
-                                    )
-                                }
-                            }
-
-                            IconButton(onClick = { compactListMode = !compactListMode }) {
-                                Icon(
-                                    imageVector = if (compactListMode) Icons.Rounded.ViewCarousel else Icons.AutoMirrored.Rounded.FormatListBulleted,
-                                    contentDescription = strings.toggleViewDesc,
-                                    tint = colorScheme.onBackground,
-                                )
-                            }
-
-                            if (!fromTop && crate.type == CrateType.USER_PLAYLIST && (onRenamePlaylist != null || onDeletePlaylist != null)) {
-                                Box {
-                                    IconButton(onClick = { showPlaylistMenu = true }) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                if (crate.type == CrateType.ARTIST || crate.type == CrateType.USER_PLAYLIST || crate.type == CrateType.ALBUM) {
+                                    IconButton(
+                                        onClick = { onStartWaveFromCrate(crate) },
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .liquidGlassSurface(shape = CircleShape, isDark = deckColors.isDark),
+                                    ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.MoreVert,
-                                            contentDescription = strings.playlistsSection,
-                                            tint = colorScheme.onBackground,
+                                            Icons.Rounded.Radio,
+                                            contentDescription = strings.waveFromPlaylistDesc,
+                                            tint = colorScheme.primary,
+                                            modifier = Modifier.size(18.dp),
                                         )
                                     }
-                                    DropdownMenu(
-                                        expanded = showPlaylistMenu,
-                                        onDismissRequest = { showPlaylistMenu = false },
+                                }
+
+                                if (tracks.isNotEmpty() && crate.type != CrateType.OFFLINE) {
+                                    IconButton(
+                                        onClick = { onDownloadCrate(tracks) },
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .liquidGlassSurface(shape = CircleShape, isDark = deckColors.isDark),
                                     ) {
-                                        if (onRenamePlaylist != null) {
-                                            DropdownMenuItem(
-                                                text = { Text(strings.renameAction) },
-                                                leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
-                                                onClick = {
-                                                    showPlaylistMenu = false
-                                                    renameDraft = crate.title
-                                                    showRenameDialog = true
-                                                },
+                                        Icon(
+                                            Icons.Rounded.Download,
+                                            contentDescription = strings.downloadAllDesc,
+                                            tint = colorScheme.onBackground,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+
+                                IconButton(
+                                    onClick = { compactListMode = !compactListMode },
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .liquidGlassSurface(shape = CircleShape, isDark = deckColors.isDark),
+                                ) {
+                                    Icon(
+                                        imageVector = if (compactListMode) Icons.Rounded.ViewCarousel else Icons.AutoMirrored.Rounded.FormatListBulleted,
+                                        contentDescription = strings.toggleViewDesc,
+                                        tint = colorScheme.onBackground,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+
+                                if (!fromTop && crate.type == CrateType.USER_PLAYLIST && (onRenamePlaylist != null || onDeletePlaylist != null)) {
+                                    Box {
+                                        IconButton(
+                                            onClick = { showPlaylistMenu = true },
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .liquidGlassSurface(shape = CircleShape, isDark = deckColors.isDark),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.MoreVert,
+                                                contentDescription = strings.playlistsSection,
+                                                tint = colorScheme.onBackground,
+                                                modifier = Modifier.size(18.dp),
                                             )
                                         }
-                                        if (onDeletePlaylist != null) {
-                                            DropdownMenuItem(
-                                                text = { Text(strings.deletePlaylistAction, color = colorScheme.error) },
-                                                leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = colorScheme.error) },
-                                                onClick = {
-                                                    showPlaylistMenu = false
-                                                    confirmDeletePlaylist = true
-                                                },
-                                            )
+                                        DropdownMenu(
+                                            expanded = showPlaylistMenu,
+                                            onDismissRequest = { showPlaylistMenu = false },
+                                        ) {
+                                            if (onRenamePlaylist != null) {
+                                                DropdownMenuItem(
+                                                    text = { Text(strings.renameAction) },
+                                                    leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                                                    onClick = {
+                                                        showPlaylistMenu = false
+                                                        renameDraft = crate.title
+                                                        showRenameDialog = true
+                                                    },
+                                                )
+                                            }
+                                            if (onDeletePlaylist != null) {
+                                                DropdownMenuItem(
+                                                    text = { Text(strings.deletePlaylistAction, color = colorScheme.error) },
+                                                    leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = colorScheme.error) },
+                                                    onClick = {
+                                                        showPlaylistMenu = false
+                                                        confirmDeletePlaylist = true
+                                                    },
+                                                )
+                                            }
                                         }
                                     }
                                 }
-                            }
 
-                            IconButton(onClick = triggerDismiss) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = strings.close,
-                                    tint = colorScheme.onBackground,
-                                )
+                                IconButton(
+                                    onClick = triggerDismiss,
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .liquidGlassSurface(shape = CircleShape, isDark = deckColors.isDark),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = strings.close,
+                                        tint = colorScheme.onBackground,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -449,15 +485,15 @@ fun RecordCrateSheet(
                             }
                         },
                         singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = CircleShape,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 18.dp, vertical = 8.dp),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = colorScheme.surface,
-                            unfocusedContainerColor = colorScheme.surface,
-                            focusedBorderColor = colorScheme.primary,
-                            unfocusedBorderColor = colorScheme.outline,
+                            focusedContainerColor = Color.White.copy(alpha = if (deckColors.isDark) 0.10f else 0.56f),
+                            unfocusedContainerColor = Color.White.copy(alpha = if (deckColors.isDark) 0.07f else 0.42f),
+                            focusedBorderColor = colorScheme.primary.copy(alpha = 0.72f),
+                            unfocusedBorderColor = Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.50f),
                             focusedTextColor = colorScheme.onSurface,
                             unfocusedTextColor = colorScheme.onSurface,
                         ),
@@ -1056,31 +1092,35 @@ private fun SwipeToRemoveWrapper(
         enableDismissFromStartToEnd = false,
         enableDismissFromEndToStart = true,
         backgroundContent = {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(shape)
-                    .background(Color(0xFFD32F2F))
-                    .padding(horizontal = 18.dp),
-                contentAlignment = Alignment.CenterEnd,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+            if (dismissState.dismissDirection == SwipeToDismissBoxValue.EndToStart) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(shape)
+                        .background(Color(0xFFD32F2F))
+                        .padding(horizontal = 18.dp),
+                    contentAlignment = Alignment.CenterEnd,
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = strings.delete,
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Text(
-                        text = strings.delete,
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = strings.delete,
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text(
+                            text = strings.delete,
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                 }
+            } else {
+                Spacer(modifier = Modifier.fillMaxSize())
             }
         },
         content = { content() },

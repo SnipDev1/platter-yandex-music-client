@@ -133,17 +133,28 @@ fun ArtistScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 900.dp)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onBack) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .size(40.dp)
+                    .liquidGlass(
+                        cornerRadius = 20.dp,
+                        isDark = deckColors.isDark,
+                        useContentBackdrop = false,
+                        refractionThickness = 12.dp,
+                        shapeOverride = CircleShape,
+                    ),
+            ) {
                 Icon(
                     Icons.AutoMirrored.Rounded.ArrowBack,
                     contentDescription = strings.back,
                     tint = colorScheme.onBackground,
                 )
             }
-            Spacer(modifier = Modifier.width(4.dp))
+            Spacer(modifier = Modifier.width(10.dp))
             Text(
                 text = displayTitle,
                 fontSize = 18.sp,
@@ -224,7 +235,7 @@ fun ArtistScreen(
                         Button(
                             onClick = { onStartWaveByArtist(artistId, displayTitle) },
                             enabled = artistId > 0L,
-                            shape = RoundedCornerShape(10.dp),
+                            shape = CircleShape,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = colorScheme.primary,
                                 contentColor = colorScheme.onPrimary,
@@ -256,14 +267,15 @@ fun ArtistScreen(
                         )
                         Surface(
                             onClick = { showAllAlbumsSheet = true },
-                            shape = RoundedCornerShape(14.dp),
+                            shape = CircleShape,
                             color = Color.Transparent,
                             shadowElevation = 0.dp,
                             modifier = Modifier.liquidGlass(
-                                cornerRadius = 14.dp,
+                                cornerRadius = 50.dp,
                                 isDark = deckColors.isDark,
                                 useContentBackdrop = false,
                                 refractionThickness = 12.dp,
+                                shapeOverride = CircleShape,
                             ),
                         ) {
                             Row(
@@ -312,14 +324,15 @@ fun ArtistScreen(
                         )
                         Surface(
                             onClick = { compactTracks = !compactTracks },
-                            shape = RoundedCornerShape(14.dp),
+                            shape = CircleShape,
                             color = Color.Transparent,
                             shadowElevation = 0.dp,
                             modifier = Modifier.liquidGlass(
-                                cornerRadius = 14.dp,
+                                cornerRadius = 50.dp,
                                 isDark = deckColors.isDark,
                                 useContentBackdrop = false,
                                 refractionThickness = 12.dp,
+                                shapeOverride = CircleShape,
                             ),
                         ) {
                             Row(
