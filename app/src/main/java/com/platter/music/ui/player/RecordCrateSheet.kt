@@ -63,6 +63,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -96,6 +97,9 @@ import com.platter.music.ui.components.rememberLikedPulseAlpha
 import com.platter.music.ui.theme.formatDurationMs
 import com.platter.music.ui.theme.formatTrackCount
 import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * In-window bottom sheet for playlists, albums, history, likes, and the active queue,
@@ -119,6 +123,8 @@ fun RecordCrateSheet(
     audioEnergyProvider: () -> Float = { 0f },
     beatPulseProvider: () -> Float = { 0f },
     bottomContentPadding: Dp = 0.dp,
+    fromTop: Boolean = false,
+    headerLabel: String? = null,
     onCyclePlayStatsPeriod: () -> Unit = {},
     onOpenTrackStats: (Track) -> Unit = {},
     onSelectTrack: (Int, List<Track>) -> Unit,
@@ -131,15 +137,39 @@ fun RecordCrateSheet(
     onRemoveTrack: ((Int, Track) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
-    BackHandler(onBack = onDismiss)
-
-    val colorScheme = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
     var searchQuery by remember { mutableStateOf("") }
     var compactListMode by remember { mutableStateOf(false) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
     var entered by remember { mutableStateOf(false) }
+    var isDismissing by remember { mutableStateOf(false) }
+    val triggerDismiss: () -> Unit = {
+        if (!isDismissing) {
+            isDismissing = true
+            entered = false
+            scope.launch {
+                delay(175L)
+                onDismiss()
+            }
+        }
+    }
+    BackHandler(onBack = triggerDismiss)
     LaunchedEffect(Unit) { entered = true }
 
+    val sheetDragModifier = Modifier.pointerInput(fromTop) {
+        detectVerticalDragGestures(
+            onDragEnd = {
+                val shouldClose = if (fromTop) dragOffsetY < -130f else dragOffsetY > 150f
+                if (shouldClose) triggerDismiss() else dragOffsetY = 0f
+            },
+            onDragCancel = { dragOffsetY = 0f },
+        ) { _, dragAmount ->
+            val next = dragOffsetY + dragAmount
+            dragOffsetY = if (fromTop) next.coerceAtMost(0f) else next.coerceAtLeast(0f)
+        }
+    }
+
+    val colorScheme = MaterialTheme.colorScheme
     val isAlbumLiked = crate.type == CrateType.ALBUM && (crate.isLiked || likedAlbumIds.contains(crate.id))
     val effectivePersonalTopIds = remember(crate.id, crate.type, tracks, personalTopTrackIds, playScores) {
         if (crate.type == CrateType.ALBUM) {
@@ -162,6 +192,17 @@ fun RecordCrateSheet(
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isLandscape = maxWidth > maxHeight && maxWidth >= 520.dp
+        val sheetFraction = when {
+            isLandscape -> 0.96f
+            fromTop -> 0.88f
+            else -> 0.91f
+        }
+        val listBottomPadding = if (fromTop) 8.dp else bottomContentPadding
+        val sheetShape = if (fromTop) {
+            RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
+        } else {
+            RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        }
 
         AnimatedVisibility(
             visible = entered,
@@ -176,30 +217,33 @@ fun RecordCrateSheet(
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = onDismiss,
+                        onClick = triggerDismiss,
                     ),
             )
         }
 
         AnimatedVisibility(
             visible = entered,
-            enter = slideInVertically(tween(240)) { it / 2 } + fadeIn(tween(180)),
-            exit = slideOutVertically(tween(180)) { it / 2 } + fadeOut(tween(150)),
-            modifier = Modifier.align(Alignment.BottomCenter),
+            enter = slideInVertically(tween(240)) { if (fromTop) -it else it / 2 } + fadeIn(tween(180)),
+            exit = slideOutVertically(tween(170)) { if (fromTop) -it else it / 2 } + fadeOut(tween(150)),
+            modifier = Modifier.align(if (fromTop) Alignment.TopCenter else Alignment.BottomCenter),
         ) {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 820.dp)
-                    .fillMaxHeight(if (isLandscape) 0.96f else 0.91f)
+                    .fillMaxHeight(sheetFraction)
                     .displayCutoutPadding()
-                    .offset { IntOffset(0, dragOffsetY.roundToInt().coerceAtLeast(0)) }
+                    .offset {
+                        val y = dragOffsetY.roundToInt()
+                        IntOffset(0, if (fromTop) y.coerceAtMost(0) else y.coerceAtLeast(0))
+                    }
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = {},
                     ),
-                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                shape = sheetShape,
                 color = colorScheme.background,
                 contentColor = colorScheme.onBackground,
                 shadowElevation = 16.dp,
@@ -207,35 +251,30 @@ fun RecordCrateSheet(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .navigationBarsPadding(),
+                        .then(if (fromTop) Modifier else Modifier.navigationBarsPadding()),
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .pointerInput(Unit) {
-                                detectVerticalDragGestures(
-                                    onDragEnd = {
-                                        if (dragOffsetY > 150f) onDismiss() else dragOffsetY = 0f
-                                    },
-                                    onDragCancel = { dragOffsetY = 0f },
-                                ) { _, dragAmount ->
-                                    dragOffsetY = (dragOffsetY + dragAmount).coerceAtLeast(0f)
-                                }
-                            },
+                            .then(sheetDragModifier),
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 10.dp, bottom = 4.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
+                        if (!fromTop) {
                             Box(
                                 modifier = Modifier
-                                    .width(36.dp)
-                                    .height(4.dp)
-                                    .clip(CircleShape)
-                                    .background(colorScheme.outline),
-                            )
+                                    .fillMaxWidth()
+                                    .padding(top = 10.dp, bottom = 4.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(36.dp)
+                                        .height(4.dp)
+                                        .clip(CircleShape)
+                                        .background(colorScheme.outline),
+                                )
+                            }
+                        } else {
+                            Spacer(modifier = Modifier.height(8.dp))
                         }
 
                         Row(
@@ -246,7 +285,7 @@ fun RecordCrateSheet(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = crateTypeLabel(crate.type),
+                                    text = headerLabel ?: crateTypeLabel(crate.type),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = colorScheme.primary,
                                 )
@@ -332,89 +371,113 @@ fun RecordCrateSheet(
                         ),
                     )
 
-                    when {
-                        isLoading && filteredTracks.isEmpty() -> {
-                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator(color = colorScheme.primary)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                    ) {
+                        when {
+                            isLoading && filteredTracks.isEmpty() -> {
+                                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(color = colorScheme.primary)
+                                }
+                            }
+                            filteredTracks.isEmpty() -> {
+                                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Text("Здесь пока нет треков", color = colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            compactListMode -> {
+                                CompactTrackList(
+                                    tracks = filteredTracks,
+                                    activeTrackId = activeTrackId,
+                                    likedTrackIds = likedTrackIds,
+                                    offlineTrackIds = offlineTrackIds,
+                                    personalTopTrackIds = effectivePersonalTopIds,
+                                    playStatsPeriod = playStatsPeriod,
+                                    listeningStats = listeningStats,
+                                    hapticsEnabled = hapticsEnabled,
+                                    audioEnergyProvider = audioEnergyProvider,
+                                    beatPulseProvider = beatPulseProvider,
+                                    bottomContentPadding = listBottomPadding,
+                                    canRemove = onRemoveTrack != null,
+                                    onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
+                                    onOpenTrackStats = onOpenTrackStats,
+                                    onSelect = { idx ->
+                                        val originalIdx = if (searchQuery.isBlank()) {
+                                            idx
+                                        } else {
+                                            tracks.indexOfFirst { it.id == filteredTracks[idx].id }.takeIf { it >= 0 } ?: idx
+                                        }
+                                        onSelectTrack(originalIdx, tracks)
+                                    },
+                                    onToggleLike = onToggleLikeTrack,
+                                    onLongPress = onLongPressTrack,
+                                    onRemove = { idx ->
+                                        val target = filteredTracks[idx]
+                                        val originalIdx = if (searchQuery.isBlank()) {
+                                            idx
+                                        } else {
+                                            tracks.indexOfFirst { it.id == target.id }.takeIf { it >= 0 } ?: idx
+                                        }
+                                        onRemoveTrack?.invoke(originalIdx, target)
+                                    },
+                                )
+                            }
+                            else -> {
+                                TrackCardsList(
+                                    tracks = filteredTracks,
+                                    activeTrackId = activeTrackId,
+                                    likedTrackIds = likedTrackIds,
+                                    offlineTrackIds = offlineTrackIds,
+                                    personalTopTrackIds = effectivePersonalTopIds,
+                                    playStatsPeriod = playStatsPeriod,
+                                    listeningStats = listeningStats,
+                                    hapticsEnabled = hapticsEnabled,
+                                    audioEnergyProvider = audioEnergyProvider,
+                                    beatPulseProvider = beatPulseProvider,
+                                    bottomContentPadding = listBottomPadding,
+                                    canRemove = onRemoveTrack != null,
+                                    onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
+                                    onOpenTrackStats = onOpenTrackStats,
+                                    onSelect = { idx ->
+                                        val originalIdx = if (searchQuery.isBlank()) {
+                                            idx
+                                        } else {
+                                            tracks.indexOfFirst { it.id == filteredTracks[idx].id }.takeIf { it >= 0 } ?: idx
+                                        }
+                                        onSelectTrack(originalIdx, tracks)
+                                    },
+                                    onToggleLike = onToggleLikeTrack,
+                                    onLongPress = onLongPressTrack,
+                                    onRemove = { idx ->
+                                        val target = filteredTracks[idx]
+                                        val originalIdx = if (searchQuery.isBlank()) {
+                                            idx
+                                        } else {
+                                            tracks.indexOfFirst { it.id == target.id }.takeIf { it >= 0 } ?: idx
+                                        }
+                                        onRemoveTrack?.invoke(originalIdx, target)
+                                    },
+                                )
                             }
                         }
-                        filteredTracks.isEmpty() -> {
-                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Text("Здесь пока нет треков", color = colorScheme.onSurfaceVariant)
-                            }
-                        }
-                        compactListMode -> {
-                            CompactTrackList(
-                                tracks = filteredTracks,
-                                activeTrackId = activeTrackId,
-                                likedTrackIds = likedTrackIds,
-                                offlineTrackIds = offlineTrackIds,
-                                personalTopTrackIds = effectivePersonalTopIds,
-                                playStatsPeriod = playStatsPeriod,
-                                listeningStats = listeningStats,
-                                hapticsEnabled = hapticsEnabled,
-                                audioEnergyProvider = audioEnergyProvider,
-                                beatPulseProvider = beatPulseProvider,
-                                bottomContentPadding = bottomContentPadding,
-                                canRemove = onRemoveTrack != null,
-                                onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
-                                onOpenTrackStats = onOpenTrackStats,
-                                onSelect = { idx ->
-                                    val originalIdx = if (searchQuery.isBlank()) {
-                                        idx
-                                    } else {
-                                        tracks.indexOfFirst { it.id == filteredTracks[idx].id }.takeIf { it >= 0 } ?: idx
-                                    }
-                                    onSelectTrack(originalIdx, tracks)
-                                },
-                                onToggleLike = onToggleLikeTrack,
-                                onLongPress = onLongPressTrack,
-                                onRemove = { idx ->
-                                    val target = filteredTracks[idx]
-                                    val originalIdx = if (searchQuery.isBlank()) {
-                                        idx
-                                    } else {
-                                        tracks.indexOfFirst { it.id == target.id }.takeIf { it >= 0 } ?: idx
-                                    }
-                                    onRemoveTrack?.invoke(originalIdx, target)
-                                },
-                            )
-                        }
-                        else -> {
-                            TrackCardsList(
-                                tracks = filteredTracks,
-                                activeTrackId = activeTrackId,
-                                likedTrackIds = likedTrackIds,
-                                offlineTrackIds = offlineTrackIds,
-                                personalTopTrackIds = effectivePersonalTopIds,
-                                playStatsPeriod = playStatsPeriod,
-                                listeningStats = listeningStats,
-                                hapticsEnabled = hapticsEnabled,
-                                audioEnergyProvider = audioEnergyProvider,
-                                beatPulseProvider = beatPulseProvider,
-                                bottomContentPadding = bottomContentPadding,
-                                canRemove = onRemoveTrack != null,
-                                onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
-                                onOpenTrackStats = onOpenTrackStats,
-                                onSelect = { idx ->
-                                    val originalIdx = if (searchQuery.isBlank()) {
-                                        idx
-                                    } else {
-                                        tracks.indexOfFirst { it.id == filteredTracks[idx].id }.takeIf { it >= 0 } ?: idx
-                                    }
-                                    onSelectTrack(originalIdx, tracks)
-                                },
-                                onToggleLike = onToggleLikeTrack,
-                                onLongPress = onLongPressTrack,
-                                onRemove = { idx ->
-                                    val target = filteredTracks[idx]
-                                    val originalIdx = if (searchQuery.isBlank()) {
-                                        idx
-                                    } else {
-                                        tracks.indexOfFirst { it.id == target.id }.takeIf { it >= 0 } ?: idx
-                                    }
-                                    onRemoveTrack?.invoke(originalIdx, target)
-                                },
+                    }
+
+                    if (fromTop) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(sheetDragModifier)
+                                .padding(top = 6.dp, bottom = 10.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(42.dp)
+                                    .height(4.dp)
+                                    .clip(CircleShape)
+                                    .background(colorScheme.outline),
                             )
                         }
                     }

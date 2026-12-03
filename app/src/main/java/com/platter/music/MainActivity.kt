@@ -1038,6 +1038,8 @@ private fun PlatterRoot(app: PlatterApp) {
                 audioEnergyProvider = energyProvider,
                 beatPulseProvider = beatProvider,
                 bottomContentPadding = scrollBottomClearance,
+                fromTop = showingQueueSheet,
+                headerLabel = if (showingQueueSheet) "ОЧЕРЕДЬ" else null,
                 onCyclePlayStatsPeriod = cycleStatsPeriod,
                 onOpenTrackStats = { statsTrack = it },
                 onSelectTrack = { index, tracks ->
