@@ -275,12 +275,14 @@ fun RecordCrateSheet(
                     .liquidGlass(
                         cornerRadius = 24.dp,
                         isDark = deckColors.isDark,
-                        tint = colorScheme.primary,
-                        strong = true,
+                        tint = if (deckColors.isDark) Color(0xFF06080D) else Color(0xFF1A202C),
+                        strong = false,
                         useContentBackdrop = true,
-                        blurRadius = 12.dp,
+                        blurRadius = 14.dp,
                         refractionThickness = 18.dp,
                         dispersion = 4.4f,
+                        glareFactor = 0.14f,
+                        fresnelFactor = 0.05f,
                         shapeOverride = sheetShape,
                     )
                     .clickable(
@@ -296,6 +298,13 @@ fun RecordCrateSheet(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
+                        .background(
+                            if (deckColors.isDark) {
+                                Color(0xFF06080D).copy(alpha = 0.30f)
+                            } else {
+                                Color(0xFF141824).copy(alpha = 0.08f)
+                            },
+                        )
                         .then(
                             when {
                                 fromTop && !isLandscape -> Modifier.statusBarsPadding()
@@ -695,7 +704,7 @@ private fun TrackCardsList(
             val isLiked = likedTrackIds.contains(track.id)
             val pulseAlphaState = rememberLikedPulseAlphaState(enabled = isLiked)
 
-            val cardTintBorder = Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.56f)
+            val cardTintBorder = Color.White.copy(alpha = if (deckColors.isDark) 0.12f else 0.34f)
             val borderStroke = when {
                 isLiked -> null
                 isCurrent -> BorderStroke(1.5.dp, colorScheme.primary)
@@ -703,7 +712,7 @@ private fun TrackCardsList(
             }
             val cardColor = when {
                 isCurrent -> colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.22f else 0.16f)
-                else -> if (deckColors.isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.45f)
+                else -> if (deckColors.isDark) Color.White.copy(alpha = 0.05f) else Color.White.copy(alpha = 0.24f)
             }
 
             Surface(

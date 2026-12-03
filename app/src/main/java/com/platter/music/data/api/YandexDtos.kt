@@ -346,14 +346,14 @@ data class RotorEventDto(
 
 @Serializable
 data class DiffInsertOp(
-    val op: String = "insert",
+    val op: String,
     val at: Int,
     val tracks: List<DiffTrackRef>,
 )
 
 @Serializable
 data class DiffDeleteOp(
-    val op: String = "delete",
+    val op: String,
     val from: Int,
     val to: Int,
 )

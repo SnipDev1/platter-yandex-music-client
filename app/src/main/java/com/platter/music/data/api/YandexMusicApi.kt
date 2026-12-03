@@ -408,6 +408,7 @@ class YandexMusicApi(
         val diffJson = json.encodeToString(
             listOf(
                 DiffInsertOp(
+                    op = "insert",
                     at = at,
                     tracks = listOf(DiffTrackRef(id = trackId, albumId = albumId)),
                 ),
@@ -429,7 +430,7 @@ class YandexMusicApi(
         index: Int,
     ): Crate = withContext(Dispatchers.IO) {
         val diffJson = json.encodeToString(
-            listOf(DiffDeleteOp(from = index, to = index + 1)),
+            listOf(DiffDeleteOp(op = "delete", from = index, to = index + 1)),
         )
         val form = FormBody.Builder()
             .add("kind", kind.toString())

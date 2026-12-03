@@ -36,6 +36,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -674,7 +675,7 @@ half4 main(float2 fragCoord) {
     float theta = atan(rel.y, rel.x);
 
     // Physical buoyancy + rotational aerodynamic drag from spinning vinyl
-    float sway = iSpinRad * 0.16 + clamp(iSpinVel, -7.0, 7.0) * 0.055 * radialFrac;
+    float sway = iSpinRad + clamp(iSpinVel, -7.0, 7.0) * 0.055 * radialFrac;
     float driftAngle = theta - sway;
     float2 domeCoord = float2(
         cos(driftAngle) * 3.1 + sin(driftAngle * 2.0) * 0.45,
@@ -719,24 +720,28 @@ fun VinylRimFireRing(
     var timeSec by remember { mutableFloatStateOf(0f) }
     var smoothedEnergy by remember { mutableFloatStateOf(0f) }
     var smoothedSpinVel by remember { mutableFloatStateOf(0f) }
+    var spinDriftRad by remember { mutableFloatStateOf(0f) }
+    val latestAngleProvider by rememberUpdatedState(platterAngleProvider)
+    val latestEnergyProvider by rememberUpdatedState(energyProvider)
 
-    LaunchedEffect(platterCenter, platterRadius, style) {
-        if (platterRadius <= 1f) return@LaunchedEffect
-        val startNanos = System.nanoTime()
+    LaunchedEffect(Unit) {
         var lastNanos = 0L
-        var lastAngle = platterAngleProvider()
+        var lastAngle = latestAngleProvider()
+        val twoPi = (2.0 * PI).toFloat()
         while (true) {
             withFrameNanos { nanos ->
                 val dt = if (lastNanos == 0L) 0.016f else ((nanos - lastNanos) / 1_000_000_000.0f).coerceIn(0.001f, 0.05f)
                 lastNanos = nanos
-                timeSec = ((nanos - startNanos) / 1_000_000_000.0).toFloat()
+                timeSec += dt
 
-                val curAngle = platterAngleProvider()
+                val curAngle = latestAngleProvider()
                 val deltaDeg = ((curAngle - lastAngle + 540f) % 360f) - 180f
                 lastAngle = curAngle
-                val instRadSec = Math.toRadians(deltaDeg.toDouble()).toFloat() / dt
+                val deltaRad = Math.toRadians(deltaDeg.toDouble()).toFloat()
+                spinDriftRad = ((spinDriftRad + deltaRad * 0.16f) % twoPi + twoPi) % twoPi
+                val instRadSec = deltaRad / dt
                 smoothedSpinVel = smoothExp(smoothedSpinVel, instRadSec.coerceIn(-10f, 10f), ratePerSec = 14f, dtSec = dt)
-                smoothedEnergy = smoothExp(smoothedEnergy, energyProvider().coerceIn(0f, 1f), ratePerSec = 9.0f, dtSec = dt)
+                smoothedEnergy = smoothExp(smoothedEnergy, latestEnergyProvider().coerceIn(0f, 1f), ratePerSec = 9.0f, dtSec = dt)
             }
         }
     }
@@ -757,7 +762,7 @@ fun VinylRimFireRing(
             shader.setFloatUniform("iCenter", platterCenter.x + bleed, platterCenter.y + bleed)
             shader.setFloatUniform("iRadius", platterRadius)
             shader.setFloatUniform("iTime", timeSec)
-            shader.setFloatUniform("iSpinRad", Math.toRadians(platterAngleProvider().toDouble()).toFloat())
+            shader.setFloatUniform("iSpinRad", spinDriftRad)
             shader.setFloatUniform("iSpinVel", smoothedSpinVel)
             shader.setFloatUniform("iEnergy", smoothedEnergy)
             shader.setFloatUniform("iPalette", paletteVal)

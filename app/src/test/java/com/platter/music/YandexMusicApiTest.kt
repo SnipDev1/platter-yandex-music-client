@@ -557,4 +557,23 @@ class YandexMusicApiTest {
         assertEquals("petal (Deluxe)", crate.title)
         assertEquals(listOf("petal", "petal (angry live version)"), tracks.map { it.title })
     }
+
+    @Test
+    fun `playlist insert and delete serialize explicit op field in diff json`() = runTest {
+        val playlistBody = """{"result":{"kind":5,"title":"My Mix","revision":3,"trackCount":1,"tracks":[]}}"""
+        server.enqueue(MockResponse().setBody(playlistBody))
+        server.enqueue(MockResponse().setBody(playlistBody))
+
+        api.insertTrackToPlaylist(uid = 100L, kind = 5, revision = 2, trackId = "38222696", albumId = "4875040", at = 0)
+        val insertBody = java.net.URLDecoder.decode(server.takeRequest().body.readUtf8(), "UTF-8")
+        assertTrue(insertBody.contains("\"op\":\"insert\""))
+        assertTrue(insertBody.contains("\"at\":0"))
+        assertTrue(insertBody.contains("\"id\":\"38222696\""))
+
+        api.removeTrackFromPlaylist(uid = 100L, kind = 5, revision = 3, index = 0)
+        val deleteBody = java.net.URLDecoder.decode(server.takeRequest().body.readUtf8(), "UTF-8")
+        assertTrue(deleteBody.contains("\"op\":\"delete\""))
+        assertTrue(deleteBody.contains("\"from\":0"))
+        assertTrue(deleteBody.contains("\"to\":1"))
+    }
 }
