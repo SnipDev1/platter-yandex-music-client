@@ -265,29 +265,31 @@ data class CloudPlaybackStateResponseDto(
 )
 
 fun Crate.toCloudPlaybackDto(): CloudPlaybackCrateDto = CloudPlaybackCrateDto(
-    id = id,
+    id = id.take(120),
     type = type.name,
-    title = title,
-    subtitle = subtitle,
-    coverUri = coverUri,
+    title = title.trim().ifEmpty { "Playlist" }.take(512),
+    subtitle = subtitle.trim().take(512),
+    coverUri = coverUri?.take(512),
     trackCount = trackCount,
     ownerUid = ownerUid,
     kind = kind,
     revision = revision,
-    seeds = seeds.take(30),
+    seeds = seeds.take(30).map { it.take(240) },
     isPopular = isPopular,
     isLiked = isLiked,
 )
 
 fun Track.toCloudPlaybackDto(): CloudPlaybackTrackDto = CloudPlaybackTrackDto(
-    id = id,
-    albumId = albumId,
-    title = title,
-    artists = artists,
-    artistRefs = artistRefs.take(25).map { CloudArtistRefDto(id = it.id, name = it.name) },
-    albumTitle = albumTitle,
+    id = id.take(64),
+    albumId = albumId?.take(64),
+    title = title.trim().ifEmpty { "Track" }.take(512),
+    artists = artists.trim().take(512),
+    artistRefs = artistRefs.take(25).map {
+        CloudArtistRefDto(id = it.id, name = it.name.trim().ifEmpty { "Artist" }.take(240))
+    },
+    albumTitle = albumTitle?.trim()?.take(512),
     durationMs = durationMs.coerceAtLeast(0L),
-    coverUri = coverUri,
+    coverUri = coverUri?.take(512),
     isLiked = isLiked,
     isDisliked = isDisliked,
     isPopular = isPopular,

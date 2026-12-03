@@ -1,9 +1,11 @@
 package com.platter.music
 
+import com.platter.music.data.api.toCloudPlaybackDto
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.RepeatMode
 import com.platter.music.domain.model.Track
+import com.platter.music.domain.model.WaveTuning
 import com.platter.music.domain.model.formatYandexCoverUrl
 import com.platter.music.domain.model.normalizeYandexCoverSize
 import com.platter.music.playback.PlayerState
@@ -13,6 +15,7 @@ import com.platter.music.playback.computeQueueWithAddToQueue
 import com.platter.music.playback.computeQueueWithMovedIndex
 import com.platter.music.playback.computeQueueWithPlayNext
 import com.platter.music.playback.filterFreshWaveTracks
+import com.platter.music.playback.resolveWaveContinuationSpec
 import com.platter.music.ui.components.FireStyle
 import com.platter.music.ui.components.resolveFireStyle
 import com.platter.music.ui.player.VisibleDragSlot
@@ -43,7 +46,8 @@ class QueueModesTest {
         assertEquals(listOf(2 to "3"), state.upcomingTracks(5).map { it.first to it.second.id })
 
         val atEnd = state.copy(currentIndex = 2)
-        assertFalse(atEnd.hasNextTrack)
+        assertTrue(atEnd.hasNextTrack)
+        assertEquals(null, atEnd.nextTrackIndex())
         assertTrue(atEnd.upcomingTracks(5).isEmpty())
     }
 
@@ -145,7 +149,8 @@ class QueueModesTest {
             listOf(
                 listOf("album:555") to listOf("1:555", "2:555"),
                 listOf("album:555") to emptyList(),
-                listOf("track:99:777") to listOf("1:555", "2:555"),
+                listOf("track:99") to listOf("1:555", "2:555"),
+                listOf("track:99") to emptyList(),
                 listOf("user:onyourwave") to listOf("1:555", "2:555"),
                 listOf("user:onyourwave") to emptyList(),
             ),
@@ -188,5 +193,62 @@ class QueueModesTest {
             sampleQueue() + Track(id = "1", title = "T1-dup", artists = "A1"),
         )
         assertEquals(listOf("1#0", "2#0", "3#0", "1#1"), entries.map { it.key })
+    }
+
+    @Test
+    fun `hasNextTrack remains enabled at end of album or single track and resolves contextual wave seeds`() {
+        val lastIdxState = PlayerState(
+            activeCrate = Crate(id = "alb_55", type = CrateType.ALBUM, title = "Dawn", ownerUid = 55L),
+            queue = sampleQueue(),
+            currentIndex = 2,
+            repeatMode = RepeatMode.OFF,
+        )
+        assertTrue(lastIdxState.hasNextTrack)
+
+        val albumSpec = resolveWaveContinuationSpec(
+            crate = lastIdxState.activeCrate,
+            queue = lastIdxState.queue,
+            currentTrack = lastIdxState.queue.last(),
+            waveTuning = WaveTuning(),
+            waveTitlePrefix = "Волна: ",
+            waveSubtitle = "Персональная подборка",
+        )!!
+        assertEquals(listOf("album:55"), albumSpec.seeds)
+        assertEquals(CrateType.CUSTOM_WAVE, albumSpec.waveCrate.type)
+        assertFalse(albumSpec.keepExistingSession)
+
+        val singleSpec = resolveWaveContinuationSpec(
+            crate = Crate(id = "crate_single_9", type = CrateType.SEARCH, title = "Solo"),
+            queue = listOf(Track(id = "9", albumId = "77", title = "Solo", artists = "Artist")),
+            currentTrack = Track(id = "9", albumId = "77", title = "Solo", artists = "Artist"),
+            waveTuning = WaveTuning(),
+            waveTitlePrefix = "Волна: ",
+            waveSubtitle = "",
+        )!!
+        assertEquals(listOf("track:9"), singleSpec.seeds)
+        assertEquals(CrateType.CUSTOM_WAVE, singleSpec.waveCrate.type)
+
+        val attempts = buildWaveRecoveryAttempts(
+            primarySeeds = listOf("album:55"),
+            playedIds = listOf("1", "local_2"),
+            currentTrackCompositeId = "9:77",
+            fallbackWaveSeeds = listOf("user:onyourwave"),
+        )
+        assertTrue(attempts.any { it.first == listOf("track:9") })
+        assertEquals(listOf("1"), buildWavePlayedIds(listOf(Track("1", title = "A", artists = "B"), Track("local_2", title = "L", artists = "B")), setOf("local_3")))
+    }
+
+    @Test
+    fun `toCloudPlaybackDto safely bounds oversized track and crate titles`() {
+        val track = Track(
+            id = "42",
+            title = "X".repeat(700),
+            artists = "Y".repeat(700),
+            albumTitle = "Z".repeat(700),
+        )
+        val dto = track.toCloudPlaybackDto()
+        assertEquals(512, dto.title.length)
+        assertEquals(512, dto.artists.length)
+        assertEquals(512, dto.albumTitle?.length)
     }
 }

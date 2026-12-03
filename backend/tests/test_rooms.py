@@ -58,6 +58,23 @@ def test_local_tracks_rejected_in_room_snapshot() -> None:
         RoomPlaybackSnapshotIn(queue=[PlaybackTrackIn(id="local_42", title="Local File")])
 
 
+def test_long_track_and_artist_metadata_accepted_without_length_error() -> None:
+    long_title = "T" * 700
+    long_artists = "A" * 700
+    tr = PlaybackTrackIn(
+        id="99999",
+        title=long_title,
+        artists=long_artists,
+        album_title="B" * 700,
+        artist_refs=[{"id": i + 1, "name": "N" * 300} for i in range(30)],  # type: ignore[arg-type]
+    )
+    assert len(tr.title) == 512
+    assert len(tr.artists) == 512
+    assert len(tr.album_title or "") == 512
+    assert len(tr.artist_refs) == 25
+    assert len(tr.artist_refs[0].name) == 240
+
+
 def test_same_uid_two_devices_barrier_and_guest_queue(room_client: TestClient) -> None:
     uid = 777123
     hdr = {"Authorization": f"Bearer {_jwt(uid)}"}

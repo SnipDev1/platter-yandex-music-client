@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 import time
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -20,9 +20,26 @@ def _check_ts_ms(value: int) -> int:
     return value
 
 
+def _clip_nonempty(v: object, limit: int, fallback: str) -> str:
+    s = str(v).strip() if v is not None else ""
+    return s[:limit] if s else fallback
+
+
+def _clip_opt(v: object, limit: int) -> str | None:
+    if v is None:
+        return None
+    s = str(v).strip()
+    return s[:limit] if s else None
+
+
 class ArtistRefIn(BaseModel):
     id: int = Field(ge=1)
-    name: str = Field(min_length=1, max_length=160)
+    name: str = Field(min_length=1, max_length=240)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def clip_name(cls, v: object) -> str:
+        return _clip_nonempty(v, 240, "Artist")
 
 
 class PlayEventIn(BaseModel):
@@ -217,9 +234,9 @@ class PlaybackCrateIn(BaseModel):
         "SEARCH",
         "CUSTOM_WAVE",
     ]
-    title: str = Field(min_length=1, max_length=240)
-    subtitle: str = Field(default="", max_length=240)
-    cover_uri: str | None = Field(default=None, max_length=320)
+    title: str = Field(min_length=1, max_length=512)
+    subtitle: str = Field(default="", max_length=512)
+    cover_uri: str | None = Field(default=None, max_length=512)
     track_count: int = Field(default=0, ge=0, le=1_000_000)
     owner_uid: int | None = None
     kind: int | None = None
@@ -228,20 +245,74 @@ class PlaybackCrateIn(BaseModel):
     is_popular: bool = False
     is_liked: bool = False
 
+    @field_validator("id", mode="before")
+    @classmethod
+    def clip_crate_id(cls, v: object) -> str:
+        return _clip_nonempty(v, 120, "crate")
+
+    @field_validator("title", mode="before")
+    @classmethod
+    def clip_crate_title(cls, v: object) -> str:
+        return _clip_nonempty(v, 512, "Playlist")
+
+    @field_validator("subtitle", mode="before")
+    @classmethod
+    def clip_crate_subtitle(cls, v: object) -> str:
+        return (str(v).strip() if v is not None else "")[:512]
+
+    @field_validator("cover_uri", mode="before")
+    @classmethod
+    def clip_crate_cover(cls, v: object) -> str | None:
+        return _clip_opt(v, 512)
+
+    @field_validator("seeds", mode="before")
+    @classmethod
+    def clip_seeds(cls, v: object) -> list[str]:
+        if not isinstance(v, list):
+            return []
+        return [str(s)[:240] for s in v[:30] if s is not None]
+
 
 class PlaybackTrackIn(BaseModel):
     id: str = Field(min_length=1, max_length=64)
     album_id: str | None = Field(default=None, max_length=64)
-    title: str = Field(min_length=1, max_length=240)
-    artists: str = Field(default="", max_length=240)
+    title: str = Field(min_length=1, max_length=512)
+    artists: str = Field(default="", max_length=512)
     artist_refs: list[ArtistRefIn] = Field(default_factory=list, max_length=25)
-    album_title: str | None = Field(default=None, max_length=240)
+    album_title: str | None = Field(default=None, max_length=512)
     duration_ms: int = Field(default=0, ge=0, le=86_400_000)
-    cover_uri: str | None = Field(default=None, max_length=320)
+    cover_uri: str | None = Field(default=None, max_length=512)
     is_liked: bool = False
     is_disliked: bool = False
     is_popular: bool = False
     play_count: int = Field(default=0, ge=0, le=10_000_000)
+
+    @field_validator("title", mode="before")
+    @classmethod
+    def clip_track_title(cls, v: object) -> str:
+        return _clip_nonempty(v, 512, "Track")
+
+    @field_validator("artists", mode="before")
+    @classmethod
+    def clip_track_artists(cls, v: object) -> str:
+        return (str(v).strip() if v is not None else "")[:512]
+
+    @field_validator("album_title", mode="before")
+    @classmethod
+    def clip_album_title(cls, v: object) -> str | None:
+        return _clip_opt(v, 512)
+
+    @field_validator("cover_uri", mode="before")
+    @classmethod
+    def clip_track_cover(cls, v: object) -> str | None:
+        return _clip_opt(v, 512)
+
+    @field_validator("artist_refs", mode="before")
+    @classmethod
+    def clip_artist_refs(cls, v: object) -> list[Any]:
+        if not isinstance(v, list):
+            return []
+        return v[:25]
 
     @field_validator("id")
     @classmethod

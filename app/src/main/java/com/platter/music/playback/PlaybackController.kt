@@ -102,11 +102,7 @@ data class PlayerState(
         get() = isWaveCrate(activeCrate)
 
     val hasNextTrack: Boolean
-        get() = queue.isNotEmpty() && (
-            currentIndex + 1 < queue.size ||
-                (repeatMode == RepeatMode.ALL && queue.size > 1) ||
-                isWaveMode
-            )
+        get() = queue.isNotEmpty()
 
     val hasPrevTrack: Boolean
         get() = queue.isNotEmpty() && (currentIndex > 0 || (repeatMode == RepeatMode.ALL && queue.size > 1))
@@ -234,11 +230,72 @@ fun computeQueueWithMovedIndex(
 internal fun isWaveCrate(crate: Crate?): Boolean =
     crate?.type == CrateType.MY_WAVE || crate?.type == CrateType.CUSTOM_WAVE
 
+internal data class WaveContinuationSpec(
+    val seeds: List<String>,
+    val waveCrate: Crate,
+    val keepExistingSession: Boolean,
+)
+
+internal fun resolveWaveContinuationSpec(
+    crate: Crate?,
+    queue: List<Track>,
+    currentTrack: Track?,
+    waveTuning: WaveTuning,
+    waveTitlePrefix: String = "",
+    waveSubtitle: String = "",
+): WaveContinuationSpec? {
+    if (queue.isEmpty() && crate == null) return null
+    if (isWaveCrate(crate)) {
+        val currentCrate = crate!!
+        val seeds = currentCrate.seeds.takeIf { it.isNotEmpty() } ?: waveTuning.toSeeds("user:onyourwave")
+        return WaveContinuationSpec(
+            seeds = seeds,
+            waveCrate = currentCrate.copy(seeds = seeds),
+            keepExistingSession = true,
+        )
+    }
+    val nonLocalAnchor = currentTrack?.takeIf { !it.id.startsWith("local_") }
+        ?: queue.lastOrNull { !it.id.startsWith("local_") }
+    val seeds: List<String> = when {
+        crate?.type == CrateType.ALBUM && (crate.ownerUid ?: 0L) > 0L ->
+            listOf("album:${crate.ownerUid}")
+        crate?.type == CrateType.ARTIST && (crate.ownerUid ?: 0L) > 0L ->
+            listOf("artist:${crate.ownerUid}")
+        (crate?.type == CrateType.USER_PLAYLIST || crate?.type == CrateType.SMART_PLAYLIST) &&
+            (crate.ownerUid ?: 0L) > 0L && crate.kind != null ->
+            listOf("playlist:${crate.ownerUid}_${crate.kind}")
+        nonLocalAnchor != null ->
+            listOf("track:${nonLocalAnchor.id}")
+        else -> waveTuning.toSeeds("user:onyourwave")
+    }
+    val rawTitle = crate?.title?.takeIf { it.isNotBlank() } ?: nonLocalAnchor?.title ?: "My Wave"
+    val waveTitle = if (waveTitlePrefix.isNotEmpty() && !rawTitle.startsWith(waveTitlePrefix)) {
+        "$waveTitlePrefix$rawTitle"
+    } else {
+        rawTitle
+    }
+    val waveCrate = Crate(
+        id = "wave_auto_${seeds.joinToString("_").hashCode()}",
+        type = CrateType.CUSTOM_WAVE,
+        title = waveTitle,
+        subtitle = waveSubtitle,
+        coverUri = crate?.coverUri ?: nonLocalAnchor?.coverUri,
+        trackCount = queue.size,
+        seeds = seeds,
+    )
+    return WaveContinuationSpec(
+        seeds = seeds,
+        waveCrate = waveCrate,
+        keepExistingSession = false,
+    )
+}
+
 internal fun buildWavePlayedIds(
     queue: List<Track>,
     excludedCompositeIds: Set<String>,
     maxCount: Int = 30,
-): List<String> = (excludedCompositeIds + queue.map { it.compositeId })
+): List<String> = (excludedCompositeIds.filterNot { it.startsWith("local_") } +
+    queue.filterNot { it.id.startsWith("local_") }.map { it.compositeId })
     .distinct()
     .takeLast(maxCount)
 
@@ -261,7 +318,10 @@ internal fun buildWaveRecoveryAttempts(
 ): List<Pair<List<String>, List<String>>> {
     val cleanPrimary = primarySeeds.ifEmpty { listOf("user:onyourwave") }
     val cleanFallback = fallbackWaveSeeds.ifEmpty { listOf("user:onyourwave") }
-    val attempts = ArrayList<Pair<List<String>, List<String>>>(5)
+    val cleanTrackId = currentTrackCompositeId
+        ?.substringBefore(":")
+        ?.takeIf { it.isNotBlank() && !it.startsWith("local_") }
+    val attempts = ArrayList<Pair<List<String>, List<String>>>(6)
     fun addUnique(seeds: List<String>, queue: List<String>) {
         val pair = seeds to queue
         if (pair !in attempts) attempts += pair
@@ -270,11 +330,12 @@ internal fun buildWaveRecoveryAttempts(
     if (playedIds.isNotEmpty()) {
         addUnique(cleanPrimary, emptyList())
     }
-    if (!currentTrackCompositeId.isNullOrBlank()) {
-        val trackSeeds = listOf("track:$currentTrackCompositeId")
+    if (cleanTrackId != null) {
+        val trackSeeds = listOf("track:$cleanTrackId")
         if (trackSeeds != cleanPrimary) {
             addUnique(trackSeeds, playedIds)
         }
+        addUnique(trackSeeds, emptyList())
     }
     if (cleanFallback != cleanPrimary) {
         addUnique(cleanFallback, playedIds)
@@ -1239,7 +1300,7 @@ class PlaybackController(
             loadAndPlayIndex(nextIdx, playNeedleDrop = true, direction = 1, animateSwap = true)
             return
         }
-        if (isWaveCrate(s.activeCrate)) {
+        if (s.queue.isNotEmpty()) {
             reportCurrentFinishedOrSkipped(skipped = true)
             advanceOrFetchWaveNext(playNeedleDrop = true, animateSwap = true)
         }
@@ -1266,7 +1327,12 @@ class PlaybackController(
             loadAndPlayIndex(nextIdx, playNeedleDrop = true, direction = 1, animateSwap = false)
             return
         }
-        if (isWaveCrate(s.activeCrate)) {
+        if (s.repeatMode == RepeatMode.ONE && s.currentIndex in s.queue.indices) {
+            reportCurrentFinishedOrSkipped(skipped = true)
+            loadAndPlayIndex(s.currentIndex, playNeedleDrop = true, direction = 1, animateSwap = false)
+            return
+        }
+        if (s.queue.isNotEmpty()) {
             reportCurrentFinishedOrSkipped(skipped = true)
             advanceOrFetchWaveNext(playNeedleDrop = true, animateSwap = false)
         }
@@ -1624,7 +1690,7 @@ class PlaybackController(
                 val nextIdx = s.nextTrackIndex()
                 if (nextIdx != null) {
                     loadAndPlayIndex(nextIdx, playNeedleDrop = false)
-                } else if (isWaveCrate(s.activeCrate)) {
+                } else if (s.queue.isNotEmpty()) {
                     advanceOrFetchWaveNext(playNeedleDrop = false, animateSwap = true)
                 } else {
                     _state.update { it.copy(isPlaying = false, isTonearmOnRecord = false) }
@@ -2065,13 +2131,24 @@ class PlaybackController(
 
     private suspend fun fetchAndAppendWaveTracks(): Int {
         val snapshot = _state.value
-        val crate = snapshot.activeCrate
-        if (!isWaveCrate(crate)) return 0
-        val seeds = crate?.seeds?.takeIf { it.isNotEmpty() } ?: snapshot.waveTuning.toSeeds("user:onyourwave")
+        val strings = currentStrings()
+        val spec = resolveWaveContinuationSpec(
+            crate = snapshot.activeCrate,
+            queue = snapshot.queue,
+            currentTrack = snapshot.currentTrack,
+            waveTuning = snapshot.waveTuning,
+            waveTitlePrefix = strings.vibeWavePrefix,
+            waveSubtitle = strings.myWavePersonalSubtitle,
+        ) ?: return 0
+        val seeds = spec.seeds
         val playedIds = buildWavePlayedIds(snapshot.queue, excludedWaveIds, maxCount = 30)
 
-        val initialBatch = snapshot.waveSessionId?.let { sid ->
-            runPlaybackCatching { repository.nextWaveTracks(sid, playedIds) }.getOrNull()
+        val initialBatch = if (spec.keepExistingSession) {
+            snapshot.waveSessionId?.let { sid ->
+                runPlaybackCatching { repository.nextWaveTracks(sid, playedIds) }.getOrNull()
+            }
+        } else {
+            null
         }
         val initialFresh = initialBatch?.let {
             filterFreshWaveTracks(it.tracks, _state.value.queue, excludedWaveIds)
@@ -2105,7 +2182,9 @@ class PlaybackController(
                 recoveredBatch = candidate
                 val candidateFresh = filterFreshWaveTracks(candidate.tracks, _state.value.queue, excludedWaveIds)
                     .ifEmpty {
-                        candidate.tracks.filterNot { excludedWaveIds.contains(it.compositeId) }.distinctBy { it.id }
+                        candidate.tracks.filterNot {
+                            excludedWaveIds.contains(it.compositeId) || it.id == _state.value.currentTrack?.id
+                        }.distinctBy { it.id }
                     }
                 if (candidateFresh.isNotEmpty()) {
                     runPlaybackCatching {
@@ -2120,7 +2199,9 @@ class PlaybackController(
         val liveState = _state.value
         val fresh = filterFreshWaveTracks(finalBatch.tracks, liveState.queue, excludedWaveIds)
             .ifEmpty {
-                finalBatch.tracks.filterNot { excludedWaveIds.contains(it.compositeId) }.distinctBy { it.id }
+                finalBatch.tracks.filterNot {
+                    excludedWaveIds.contains(it.compositeId) || it.id == liveState.currentTrack?.id
+                }.distinctBy { it.id }
             }
         if (fresh.isEmpty()) {
             _state.update {
@@ -2136,9 +2217,14 @@ class PlaybackController(
         originalQueue = originalQueue + fresh.filter { existingOrigIds.add(it.id) }
         _state.update { cur ->
             val merged = cur.queue + fresh
+            val updatedCrate = if (spec.keepExistingSession) {
+                cur.activeCrate?.copy(trackCount = merged.size)
+            } else {
+                spec.waveCrate.copy(trackCount = merged.size)
+            }
             cur.copy(
                 queue = merged,
-                activeCrate = cur.activeCrate?.copy(trackCount = merged.size),
+                activeCrate = updatedCrate,
                 waveSessionId = finalBatch.sessionId,
                 waveBatchId = finalBatch.batchId ?: cur.waveBatchId,
             )
