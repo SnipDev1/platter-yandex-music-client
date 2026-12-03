@@ -9,6 +9,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.sqrt
 
 /**
  * Pass-through ExoPlayer AudioProcessor that taps decoded PCM-16 frames into [ScrubAudioBuffer]
@@ -23,6 +24,11 @@ class ScrubAudioBufferProcessor(
     private var activeChannels = 2
     private val timelineSamples = AtomicLong(0L)
     private var monoScratch = ShortArray(2048)
+
+    private var bassLp: Float = 0f
+    private var avgBassRms: Float = 0.05f
+    private var smoothedEnergy: Float = 0f
+    private var beatLevel: Float = 0f
 
     fun syncTimelineMs(positionMs: Long) {
         val sr = activeSampleRate.get().coerceAtLeast(8_000)
@@ -55,17 +61,37 @@ class ScrubAudioBufferProcessor(
                 monoScratch = ShortArray(frameCount)
             }
             val ro = inputBuffer.asReadOnlyBuffer().order(ByteOrder.LITTLE_ENDIAN)
+            var sumSq = 0.0
+            var bassSumSq = 0.0
             for (f in 0 until frameCount) {
                 var sum = 0
                 for (ch in 0 until activeChannels) {
                     sum += ro.short.toInt()
                 }
-                monoScratch[f] = (sum / activeChannels).toShort()
+                val mono = (sum / activeChannels)
+                monoScratch[f] = mono.toShort()
+                val norm = mono / 32768f
+                sumSq += norm * norm
+                bassLp += 0.06f * (norm - bassLp)
+                bassSumSq += bassLp * bassLp
             }
             val sr = activeSampleRate.get().coerceAtLeast(8_000)
             val endSamples = timelineSamples.addAndGet(frameCount.toLong())
             val endMs = (endSamples * 1000L) / sr
             scrubBuffer.appendPcm16(monoScratch, frameCount, endMs)
+
+            val rms = sqrt(sumSq / frameCount).toFloat()
+            val bassRms = sqrt(bassSumSq / frameCount).toFloat()
+            val rawEnergy = (rms * 3.2f).coerceIn(0f, 1f)
+            smoothedEnergy = smoothedEnergy * 0.72f + rawEnergy * 0.28f
+
+            if (bassRms > avgBassRms * 1.28f && bassRms > 0.045f) {
+                beatLevel = 1f
+            } else {
+                beatLevel *= 0.84f
+            }
+            avgBassRms = avgBassRms * 0.94f + bassRms * 0.06f
+            scrubBuffer.updateAudioMetrics(smoothedEnergy, beatLevel)
         }
 
         val out = replaceOutputBuffer(remaining)

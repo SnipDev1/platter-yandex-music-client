@@ -24,6 +24,9 @@ interface PlatterDao {
     @Query("SELECT * FROM tracks WHERE id = :trackId LIMIT 1")
     suspend fun getTrackById(trackId: String): TrackEntity?
 
+    @Query("SELECT id FROM tracks WHERE playCount >= 2 ORDER BY playCount DESC LIMIT 15")
+    suspend fun getTopPlayedTrackIds(): List<String>
+
     @Query("SELECT * FROM tracks WHERE id IN (:ids)")
     suspend fun getTracksByIds(ids: List<String>): List<TrackEntity>
 

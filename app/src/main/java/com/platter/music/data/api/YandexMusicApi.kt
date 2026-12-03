@@ -310,7 +310,9 @@ class YandexMusicApi(
         items.mapNotNull { it.artist?.toCrate() }
     }
 
-    suspend fun getListeningHistory(fullModelsCount: Int = 50): List<Track> = withContext(Dispatchers.IO) {
+    suspend fun getListeningHistoryWithCounts(
+        fullModelsCount: Int = 50,
+    ): Pair<List<Track>, Map<String, Int>> = withContext(Dispatchers.IO) {
         val dto = getJson<MusicHistoryDto>(
             path = "/music-history",
             query = mapOf("fullModelsCount" to fullModelsCount.toString()),
@@ -323,10 +325,12 @@ class YandexMusicApi(
         val embeddedById = LinkedHashMap<String, Track>()
         val orderedIds = ArrayList<String>()
         val missingIds = ArrayList<String>()
+        val countsById = HashMap<String, Int>()
 
         for (item in rawItems) {
             val fullTrack = item.data?.fullModel?.toDomain()
             if (fullTrack != null) {
+                countsById[fullTrack.id] = (countsById[fullTrack.id] ?: 0) + 1
                 if (!embeddedById.containsKey(fullTrack.id)) {
                     embeddedById[fullTrack.id] = fullTrack
                     orderedIds += fullTrack.id
@@ -335,6 +339,7 @@ class YandexMusicApi(
                 val idObj = item.data?.itemId
                 val tid = idObj?.trackId?.takeIf { it.isNotBlank() } ?: continue
                 val numericId = tid.substringBefore(":")
+                countsById[numericId] = (countsById[numericId] ?: 0) + 1
                 if (!embeddedById.containsKey(numericId) && orderedIds.none { it == numericId }) {
                     orderedIds += numericId
                     val reqId = if (!idObj.albumId.isNullOrBlank()) "$numericId:${idObj.albumId}" else numericId
@@ -349,11 +354,15 @@ class YandexMusicApi(
         }
 
         val seen = HashSet<String>()
-        orderedIds.mapNotNull { id ->
+        val ordered = orderedIds.mapNotNull { id ->
             val t = embeddedById[id]
             if (t != null && seen.add(t.id)) t else null
         }
+        ordered to countsById
     }
+
+    suspend fun getListeningHistory(fullModelsCount: Int = 50): List<Track> =
+        getListeningHistoryWithCounts(fullModelsCount).first
 
     suspend fun getArtistTracks(artistId: Long): List<Track> = getArtistTracksPage(artistId, page = 0, pageSize = 50)
 
@@ -574,7 +583,7 @@ class YandexMusicApi(
         totalPlayedSeconds: Double,
         endPositionSeconds: Double,
         playId: String = UUID.randomUUID().toString(),
-        from: String = "platter-android",
+        from: String = "mobile-home",
         playlistId: String? = null,
         fromCache: Boolean = false,
     ) = withContext(Dispatchers.IO) {
@@ -585,7 +594,6 @@ class YandexMusicApi(
             val builder = FormBody.Builder()
                 .add("track-id", track.id)
                 .add("from", from)
-                .add("album-id", track.albumId ?: "0")
                 .add("from-cache", fromCache.toString())
                 .add("play-id", playId)
                 .add("uid", uid.toString())
@@ -594,6 +602,9 @@ class YandexMusicApi(
                 .add("track-length-seconds", (track.durationMs / 1000L).toString())
                 .add("total-played-seconds", playedStr)
                 .add("end-position-seconds", endStr)
+            if (!track.albumId.isNullOrBlank()) {
+                builder.add("album-id", track.albumId)
+            }
             if (!playlistId.isNullOrBlank()) {
                 builder.add("playlist-id", playlistId)
             }

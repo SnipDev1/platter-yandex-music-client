@@ -154,8 +154,10 @@ class PlaybackController(
     private var originalQueue: List<Track> = emptyList()
     private var currentPlayId: String? = null
     private var playSessionStartSent: Boolean = false
+    private var milestoneScrobbleSent: Boolean = false
     private var accumulatedPlayedMs: Long = 0L
     private var lastPlayingTickMs: Long = 0L
+    private var lastFlushedPlayedMs: Long = 0L
     private var cloudQueueId: String? = null
 
     private val playerListener = object : Player.Listener {
@@ -180,9 +182,12 @@ class PlaybackController(
                         )
                     }
                 }
-            } else if (lastPlayingTickMs > 0L) {
-                accumulatedPlayedMs += (now - lastPlayingTickMs).coerceAtLeast(0L)
-                lastPlayingTickMs = 0L
+            } else {
+                if (lastPlayingTickMs > 0L) {
+                    accumulatedPlayedMs += (now - lastPlayingTickMs).coerceAtLeast(0L)
+                    lastPlayingTickMs = 0L
+                }
+                scrubAudioBuffer.updateAudioMetrics(0f, 0f)
             }
             _state.update { current ->
                 current.copy(
@@ -279,11 +284,37 @@ class PlaybackController(
             while (isActive) {
                 val controller = mediaController
                 val s = _state.value
-                if (controller != null && !s.isScrubbing && s.currentTrack != null) {
+                val track = s.currentTrack
+                if (controller != null && !s.isScrubbing && track != null) {
                     val pos = controller.currentPosition.coerceAtLeast(0L)
-                    val dur = controller.duration.takeIf { it > 0L } ?: s.currentTrack.durationMs
+                    val dur = controller.duration.takeIf { it > 0L } ?: track.durationMs
                     if (pos != s.positionMs || dur != s.durationMs) {
                         _state.update { it.copy(positionMs = pos, durationMs = dur) }
+                    }
+                    if (s.isPlaying && !milestoneScrobbleSent && !track.id.startsWith("local_")) {
+                        val liveRun = if (lastPlayingTickMs > 0L) {
+                            (SystemClock.elapsedRealtime() - lastPlayingTickMs).coerceAtLeast(0L)
+                        } else {
+                            0L
+                        }
+                        val totalPlayedMs = accumulatedPlayedMs + liveRun
+                        if (totalPlayedMs >= 30_000L) {
+                            milestoneScrobbleSent = true
+                            lastFlushedPlayedMs = totalPlayedMs
+                            val pid = currentPlayId ?: UUID.randomUUID().toString().also { currentPlayId = it }
+                            val crate = s.activeCrate
+                            val fromCache = s.streamBadge.startsWith("Офлайн")
+                            launch {
+                                repository.reportPlayAudio(
+                                    track = track,
+                                    totalPlayedSeconds = totalPlayedMs / 1000.0,
+                                    endPositionSeconds = pos / 1000.0,
+                                    fromCache = fromCache,
+                                    crate = crate,
+                                    playId = pid,
+                                )
+                            }
+                        }
                     }
                 }
                 delay(100L)
@@ -426,6 +457,28 @@ class PlaybackController(
             val controller = mediaController ?: return@launch
             if ((s.isTonearmOnRecord || s.isPlaying) && prefs.settings.value.needleSoundEnabled) {
                 vinylSound.playNeedleLift()
+            }
+            if (lastPlayingTickMs > 0L) {
+                accumulatedPlayedMs += (SystemClock.elapsedRealtime() - lastPlayingTickMs).coerceAtLeast(0L)
+                lastPlayingTickMs = 0L
+            }
+            scrubAudioBuffer.updateAudioMetrics(0f, 0f)
+            val track = s.currentTrack
+            if (track != null && !track.id.startsWith("local_") && accumulatedPlayedMs - lastFlushedPlayedMs >= 15_000L) {
+                lastFlushedPlayedMs = accumulatedPlayedMs
+                val pid = currentPlayId ?: UUID.randomUUID().toString().also { currentPlayId = it }
+                val posSec = s.positionMs / 1000.0
+                val playedSec = accumulatedPlayedMs / 1000.0
+                launch {
+                    repository.reportPlayAudio(
+                        track = track,
+                        totalPlayedSeconds = playedSec,
+                        endPositionSeconds = posSec,
+                        fromCache = s.streamBadge.startsWith("Офлайн"),
+                        crate = s.activeCrate,
+                        playId = pid,
+                    )
+                }
             }
             controller.pause()
             _state.update { it.copy(isTonearmOnRecord = false, isPlaying = false) }
@@ -755,7 +808,9 @@ class PlaybackController(
         val pid = currentPlayId ?: UUID.randomUUID().toString()
         currentPlayId = null
         playSessionStartSent = false
+        milestoneScrobbleSent = false
         accumulatedPlayedMs = 0L
+        lastFlushedPlayedMs = 0L
 
         val sid = s.waveSessionId
         val batchId = s.waveBatchId
@@ -791,8 +846,10 @@ class PlaybackController(
         val prevCover = s.currentTrack?.coverUrl(600)
         currentPlayId = UUID.randomUUID().toString()
         playSessionStartSent = false
+        milestoneScrobbleSent = false
         accumulatedPlayedMs = 0L
         lastPlayingTickMs = 0L
+        lastFlushedPlayedMs = 0L
 
         grainBurstJob?.cancel()
         vinylSound.stopScrubAudio()

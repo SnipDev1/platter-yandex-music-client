@@ -267,8 +267,29 @@ class YandexMusicApiTest {
         assertEquals("/play-audio", req.path)
         val body = req.body.readUtf8()
         assertTrue(body.contains("play-id=session-uuid-123"))
+        assertTrue(body.contains("from=mobile-home"))
+        assertTrue(body.contains("album-id=88"))
         assertTrue(body.contains("total-played-seconds=64.3"))
         assertTrue(body.contains("end-position-seconds=64.3"))
+    }
+
+    @Test
+    fun `reportPlayAudio omits blank albumId and uses custom context`() = runTest {
+        server.enqueue(MockResponse().setBody("""{"result": "ok"}"""))
+        val track = Track(id = "777", albumId = null, title = "Single", artists = "Artist", durationMs = 120_000L)
+
+        api.reportPlayAudio(
+            track = track,
+            uid = 1001L,
+            totalPlayedSeconds = 30.0,
+            endPositionSeconds = 30.0,
+            playId = "p2",
+            from = "mobile-radio",
+        )
+
+        val body = server.takeRequest().body.readUtf8()
+        assertTrue(body.contains("from=mobile-radio"))
+        assertTrue(!body.contains("album-id="))
     }
 
     @Test
@@ -325,11 +346,13 @@ class YandexMusicApiTest {
             ),
         )
 
-        val history = api.getListeningHistory(50)
+        val (history, counts) = api.getListeningHistoryWithCounts(50)
         assertEquals("/music-history?fullModelsCount=50", server.takeRequest().path)
         val hydrateReq = server.takeRequest()
         assertEquals("/tracks", hydrateReq.path)
         assertTrue(hydrateReq.body.readUtf8().contains("20%3A200"))
         assertEquals(listOf("10", "20"), history.map { it.id })
+        assertEquals(2, counts["10"])
+        assertEquals(1, counts["20"])
     }
 }

@@ -1,5 +1,6 @@
 package com.platter.music.playback
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -36,5 +37,21 @@ class ScrubAudioBufferTest {
         val later = buffer.sampleAtTimelineMs(210.0)!!
         val earlier = buffer.sampleAtTimelineMs(190.0)!!
         assertTrue(later > earlier)
+    }
+
+    @Test
+    fun `updateAudioMetrics clamps live energy and beat and reset zeroes them`() {
+        val buffer = ScrubAudioBuffer(capacitySamples = 128)
+        buffer.updateAudioMetrics(energy = 1.4f, beat = -0.3f)
+        assertEquals(1.0f, buffer.liveAudioEnergy, 0.001f)
+        assertEquals(0.0f, buffer.liveBeatPulse, 0.001f)
+
+        buffer.updateAudioMetrics(energy = 0.42f, beat = 0.77f)
+        assertEquals(0.42f, buffer.liveAudioEnergy, 0.001f)
+        assertEquals(0.77f, buffer.liveBeatPulse, 0.001f)
+
+        buffer.reset(trackId = "t2", sampleRate = 44_100)
+        assertEquals(0.0f, buffer.liveAudioEnergy, 0.001f)
+        assertEquals(0.0f, buffer.liveBeatPulse, 0.001f)
     }
 }

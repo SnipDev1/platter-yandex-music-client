@@ -49,6 +49,9 @@ class MusicRepository(
     private val _likedTrackIds = MutableStateFlow<Set<String>>(emptySet())
     val likedIdsFlow: StateFlow<Set<String>> = _likedTrackIds.asStateFlow()
 
+    private val _personalTopTrackIds = MutableStateFlow<Set<String>>(emptySet())
+    val personalTopIdsFlow: StateFlow<Set<String>> = _personalTopTrackIds.asStateFlow()
+
     private val _localDeviceTracks = MutableStateFlow<List<Track>>(emptyList())
     val localDeviceTracksFlow: StateFlow<List<Track>> = _localDeviceTracks.asStateFlow()
 
@@ -69,6 +72,12 @@ class MusicRepository(
                 .onSuccess { cached ->
                     if (_likedTrackIds.value.isEmpty() && cached.isNotEmpty()) {
                         _likedTrackIds.value = cached
+                    }
+                }
+            runCatching { dao.getTopPlayedTrackIds().toSet() }
+                .onSuccess { topIds ->
+                    if (_personalTopTrackIds.value.isEmpty() && topIds.isNotEmpty()) {
+                        _personalTopTrackIds.value = topIds
                     }
                 }
         }
@@ -94,6 +103,7 @@ class MusicRepository(
         tokenStore.clearToken()
         prefs.setAccountInfo(null)
         _likedTrackIds.value = emptySet()
+        _personalTopTrackIds.value = emptySet()
         _localDeviceTracks.value = emptyList()
         offlineManager.clearAll()
         dao.clearAllCrateRefs()
@@ -113,7 +123,7 @@ class MusicRepository(
 
         val likedItemsDeferred = async { runCatching { api.getLikedTrackShortItems(account.uid) }.getOrDefault(emptyList()) }
         val dislikedIdsDeferred = async { runCatching { api.getDislikedTrackIds(account.uid) }.getOrDefault(emptySet()) }
-        val historyDeferred = async { runCatching { api.getListeningHistory(50) }.getOrDefault(emptyList()) }
+        val historyDeferred = async { runCatching { api.getListeningHistoryWithCounts(50) }.getOrNull() }
         val userPlaylistsDeferred = async { runCatching { api.getUserPlaylists(account.uid) }.getOrDefault(emptyList()) }
         val smartPlaylistsDeferred = async { runCatching { api.getSmartPlaylists() }.getOrDefault(emptyList()) }
         val likedAlbumsDeferred = async { runCatching { api.getLikedAlbums(account.uid) }.getOrDefault(emptyList()) }
@@ -125,7 +135,9 @@ class MusicRepository(
         }
         val playCountById = likedItems.associate { it.id to it.playCount }
         val dislikedIds = dislikedIdsDeferred.await()
-        val historyTracks = historyDeferred.await()
+        val historyPair = historyDeferred.await()
+        val historyTracks = historyPair?.first.orEmpty()
+        val historyCounts = historyPair?.second.orEmpty()
         val userPlaylists = userPlaylistsDeferred.await()
         val smartPlaylists = smartPlaylistsDeferred.await()
         val likedAlbums = likedAlbumsDeferred.await()
@@ -133,6 +145,12 @@ class MusicRepository(
 
         val likedNumericIds = likedShortIds.map { it.substringBefore(":") }.toSet()
         _likedTrackIds.value = likedNumericIds
+
+        val topIds = HashSet<String>()
+        historyCounts.forEach { (id, count) -> if (count >= 2) topIds += id }
+        playCountById.forEach { (id, count) -> if (count >= 5) topIds += id }
+        runCatching { dao.getTopPlayedTrackIds() }.getOrDefault(emptyList()).forEach { topIds += it }
+        _personalTopTrackIds.value = topIds
 
         val myWaveCrate = Crate(
             id = MY_WAVE_CRATE_ID,
@@ -256,10 +274,14 @@ class MusicRepository(
                 crate.copy(trackCount = local.size) to local
             }
             CrateType.HISTORY -> {
-                val refreshed = runCatching { api.getListeningHistory(50) }.getOrNull()
+                val refreshed = runCatching { api.getListeningHistoryWithCounts(50) }.getOrNull()
                 if (refreshed != null) {
-                    dao.replaceCrateTracks(HISTORY_CRATE_ID, decorate(refreshed).map { it.toEntity() })
-                    crate.copy(trackCount = refreshed.size) to decorate(refreshed)
+                    val (historyTracks, historyCounts) = refreshed
+                    val topIds = _personalTopTrackIds.value.toMutableSet()
+                    historyCounts.forEach { (id, count) -> if (count >= 2) topIds += id }
+                    _personalTopTrackIds.value = topIds
+                    dao.replaceCrateTracks(HISTORY_CRATE_ID, decorate(historyTracks).map { it.toEntity() })
+                    crate.copy(trackCount = historyTracks.size) to decorate(historyTracks)
                 } else {
                     crate to decorate(cached)
                 }
@@ -563,6 +585,13 @@ class MusicRepository(
     ) {
         if (track.id.startsWith("local_")) return
         val uid = prefs.settings.value.accountInfo?.uid ?: return
+        val fromContext = when (crate?.type) {
+            CrateType.MY_WAVE, CrateType.CUSTOM_WAVE -> "radio-mobile-user-onyourwave"
+            CrateType.ALBUM -> "mobile-album"
+            CrateType.USER_PLAYLIST, CrateType.SMART_PLAYLIST, CrateType.LIKES -> "mobile-playlist"
+            CrateType.SEARCH -> "mobile-search"
+            else -> "mobile-home"
+        }
         val playlistId = if (crate?.ownerUid != null && crate.kind != null) {
             "${crate.ownerUid}:${crate.kind}"
         } else {
@@ -574,6 +603,7 @@ class MusicRepository(
             totalPlayedSeconds = totalPlayedSeconds,
             endPositionSeconds = endPositionSeconds,
             playId = playId,
+            from = fromContext,
             playlistId = playlistId,
             fromCache = fromCache,
         )

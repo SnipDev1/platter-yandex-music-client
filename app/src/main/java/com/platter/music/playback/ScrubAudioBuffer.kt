@@ -20,9 +20,22 @@ class ScrubAudioBuffer(
     var trackId: String? = null
         private set
 
+    @Volatile
+    var liveAudioEnergy: Float = 0f
+        private set
+
+    @Volatile
+    var liveBeatPulse: Float = 0f
+        private set
+
     private var writeCursor: Int = 0
     private var validCount: Int = 0
     private var latestEndMs: Long = 0L
+
+    fun updateAudioMetrics(energy: Float, beat: Float) {
+        liveAudioEnergy = energy.coerceIn(0f, 1f)
+        liveBeatPulse = beat.coerceIn(0f, 1f)
+    }
 
     @Synchronized
     fun reset(trackId: String?, sampleRate: Int = 44_100) {
@@ -31,6 +44,8 @@ class ScrubAudioBuffer(
         this.writeCursor = 0
         this.validCount = 0
         this.latestEndMs = 0L
+        this.liveAudioEnergy = 0f
+        this.liveBeatPulse = 0f
     }
 
     @Synchronized
