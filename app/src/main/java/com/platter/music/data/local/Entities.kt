@@ -1,6 +1,7 @@
 package com.platter.music.data.local
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.platter.music.domain.model.ArtistRef
 import com.platter.music.domain.model.Crate
@@ -132,4 +133,15 @@ data class OfflineFileEntity(
     val codec: String,
     val sizeBytes: Long,
     val downloadedAtMs: Long,
+)
+
+@Entity(
+    tableName = "play_events",
+    indices = [Index("playedAtMs"), Index("trackId")],
+)
+data class PlayEventEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val trackId: String,
+    val albumId: String?,
+    val playedAtMs: Long,
 )

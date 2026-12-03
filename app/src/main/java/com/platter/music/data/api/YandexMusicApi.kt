@@ -27,6 +27,9 @@ import org.w3c.dom.Element
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -76,6 +79,15 @@ class YandexMusicApi(
         isLenient = true
         coerceInputValues = true
     }
+    private val playsJson = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        explicitNulls = false
+    }
+    private val isoMillisFormatter =
+        DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSX", Locale.US).withZone(ZoneOffset.UTC)
+
+    private fun nowIsoMillis(): String = isoMillisFormatter.format(Instant.now())
 
     val httpClient: OkHttpClient = client ?: OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -317,33 +329,37 @@ class YandexMusicApi(
             path = "/music-history",
             query = mapOf("fullModelsCount" to fullModelsCount.toString()),
         )
-        val rawItems = dto.historyTabs
-            .flatMap { it.items }
-            .flatMap { it.tracks }
-            .filter { it.type == null || it.type == "track" }
-
+        val windowCutoff = LocalDate.now().minusDays(90)
         val embeddedById = LinkedHashMap<String, Track>()
         val orderedIds = ArrayList<String>()
         val missingIds = ArrayList<String>()
         val countsById = HashMap<String, Int>()
 
-        for (item in rawItems) {
-            val fullTrack = item.data?.fullModel?.toDomain()
-            if (fullTrack != null) {
-                countsById[fullTrack.id] = (countsById[fullTrack.id] ?: 0) + 1
-                if (!embeddedById.containsKey(fullTrack.id)) {
-                    embeddedById[fullTrack.id] = fullTrack
-                    orderedIds += fullTrack.id
-                }
-            } else {
-                val idObj = item.data?.itemId
-                val tid = idObj?.trackId?.takeIf { it.isNotBlank() } ?: continue
-                val numericId = tid.substringBefore(":")
-                countsById[numericId] = (countsById[numericId] ?: 0) + 1
-                if (!embeddedById.containsKey(numericId) && orderedIds.none { it == numericId }) {
-                    orderedIds += numericId
-                    val reqId = if (!idObj.albumId.isNullOrBlank()) "$numericId:${idObj.albumId}" else numericId
-                    missingIds += reqId
+        for (tab in dto.historyTabs) {
+            val tabDate = tab.date?.take(10)?.let { raw -> runCatching { LocalDate.parse(raw) }.getOrNull() }
+            val inWindow = tabDate == null || !tabDate.isBefore(windowCutoff)
+            val tabItems = tab.items
+                .flatMap { it.tracks }
+                .filter { it.type == null || it.type == "track" }
+
+            for (item in tabItems) {
+                val fullTrack = item.data?.fullModel?.toDomain()
+                if (fullTrack != null) {
+                    if (inWindow) countsById[fullTrack.id] = (countsById[fullTrack.id] ?: 0) + 1
+                    if (!embeddedById.containsKey(fullTrack.id)) {
+                        embeddedById[fullTrack.id] = fullTrack
+                        orderedIds += fullTrack.id
+                    }
+                } else {
+                    val idObj = item.data?.itemId
+                    val tid = idObj?.trackId?.takeIf { it.isNotBlank() } ?: continue
+                    val numericId = tid.substringBefore(":")
+                    if (inWindow) countsById[numericId] = (countsById[numericId] ?: 0) + 1
+                    if (!embeddedById.containsKey(numericId) && orderedIds.none { it == numericId }) {
+                        orderedIds += numericId
+                        val reqId = if (!idObj.albumId.isNullOrBlank()) "$numericId:${idObj.albumId}" else numericId
+                        missingIds += reqId
+                    }
                 }
             }
         }
@@ -577,7 +593,7 @@ class YandexMusicApi(
             )
         }
 
-    suspend fun reportPlayAudio(
+    suspend fun reportPlaysBatch(
         track: Track,
         uid: Long,
         totalPlayedSeconds: Double,
@@ -588,7 +604,57 @@ class YandexMusicApi(
         fromCache: Boolean = false,
     ) = withContext(Dispatchers.IO) {
         runCatching {
-            val nowIso = Instant.now().toString()
+            val nowIso = nowIsoMillis()
+            val payload = PlayBatchRequest(
+                plays = listOf(
+                    PlayBatchItemDto(
+                        playId = playId,
+                        trackId = track.id,
+                        albumId = track.albumId?.takeIf { it.isNotBlank() },
+                        playlistId = playlistId?.takeIf { it.isNotBlank() },
+                        from = from,
+                        fromCache = fromCache,
+                        uid = uid,
+                        timestamp = nowIso,
+                        trackLengthSeconds = (track.durationMs / 1000.0).coerceAtLeast(0.0),
+                        totalPlayedSeconds = totalPlayedSeconds.coerceAtLeast(0.0),
+                        endPositionSeconds = endPositionSeconds.coerceAtLeast(0.0),
+                    ),
+                ),
+            )
+            val url = (normalizedBaseUrl + "/plays").toHttpUrl().newBuilder()
+                .addQueryParameter("clientNow", nowIso)
+                .build()
+            val reqBuilder = Request.Builder()
+                .url(url)
+                .post(playsJson.encodeToString(payload).toRequestBody(JSON_MEDIA_TYPE))
+            applyStandardHeaders(reqBuilder, mapOf("X-Yandex-Music-Device" to DEVICE_HEADER))
+            executeRaw(reqBuilder.build())
+        }
+    }
+
+    suspend fun reportPlayAudio(
+        track: Track,
+        uid: Long,
+        totalPlayedSeconds: Double,
+        endPositionSeconds: Double,
+        playId: String = UUID.randomUUID().toString(),
+        from: String = "mobile-home",
+        playlistId: String? = null,
+        fromCache: Boolean = false,
+    ) = withContext(Dispatchers.IO) {
+        reportPlaysBatch(
+            track = track,
+            uid = uid,
+            totalPlayedSeconds = totalPlayedSeconds,
+            endPositionSeconds = endPositionSeconds,
+            playId = playId,
+            from = from,
+            playlistId = playlistId,
+            fromCache = fromCache,
+        )
+        runCatching {
+            val nowIso = nowIsoMillis()
             val playedStr = String.format(Locale.US, "%.1f", totalPlayedSeconds.coerceAtLeast(0.0))
             val endStr = String.format(Locale.US, "%.1f", endPositionSeconds.coerceAtLeast(0.0))
             val builder = FormBody.Builder()
@@ -608,7 +674,7 @@ class YandexMusicApi(
             if (!playlistId.isNullOrBlank()) {
                 builder.add("playlist-id", playlistId)
             }
-            postFormRaw("/play-audio", builder.build())
+            postFormRaw("/play-audio", builder.build(), mapOf("X-Yandex-Music-Device" to DEVICE_HEADER))
         }
     }
 
@@ -682,11 +748,15 @@ class YandexMusicApi(
         return executeAndDecode(requestBuilder.build())
     }
 
-    private fun postFormRaw(path: String, form: FormBody) {
+    private fun postFormRaw(
+        path: String,
+        form: FormBody,
+        extraHeaders: Map<String, String> = emptyMap(),
+    ) {
         val requestBuilder = Request.Builder()
             .url(normalizedBaseUrl + path)
             .post(form)
-        applyStandardHeaders(requestBuilder)
+        applyStandardHeaders(requestBuilder, extraHeaders)
         executeRaw(requestBuilder.build())
     }
 

@@ -251,7 +251,8 @@ class YandexMusicApiTest {
     }
 
     @Test
-    fun `reportPlayAudio sends consistent playId and played seconds`() = runTest {
+    fun `reportPlayAudio sends POST plays batch and legacy play-audio with millis timestamp`() = runTest {
+        server.enqueue(MockResponse().setBody("""{"result": "ok"}"""))
         server.enqueue(MockResponse().setBody("""{"result": "ok"}"""))
         val track = Track(id = "555", albumId = "88", title = "Song", artists = "Artist", durationMs = 200_000L)
 
@@ -263,9 +264,19 @@ class YandexMusicApiTest {
             playId = "session-uuid-123",
         )
 
-        val req = server.takeRequest()
-        assertEquals("/play-audio", req.path)
-        val body = req.body.readUtf8()
+        val playsReq = server.takeRequest()
+        assertTrue("Expected /plays?clientNow=..., got ${playsReq.path}", playsReq.path?.startsWith("/plays?clientNow=") == true)
+        val playsBody = playsReq.body.readUtf8()
+        assertTrue(playsBody.contains(""""playId":"session-uuid-123""""))
+        assertTrue(playsBody.contains(""""trackId":"555""""))
+        assertTrue(playsBody.contains(""""albumId":"88""""))
+        assertTrue(playsBody.contains(""""from":"mobile-home""""))
+        assertTrue(playsBody.contains(""""fromCache":false"""))
+        assertTrue(Regex("""\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z""").containsMatchIn(playsBody))
+
+        val legacyReq = server.takeRequest()
+        assertEquals("/play-audio", legacyReq.path)
+        val body = legacyReq.body.readUtf8()
         assertTrue(body.contains("play-id=session-uuid-123"))
         assertTrue(body.contains("from=mobile-home"))
         assertTrue(body.contains("album-id=88"))
@@ -275,6 +286,7 @@ class YandexMusicApiTest {
 
     @Test
     fun `reportPlayAudio omits blank albumId and uses custom context`() = runTest {
+        server.enqueue(MockResponse().setBody("""{"result": "ok"}"""))
         server.enqueue(MockResponse().setBody("""{"result": "ok"}"""))
         val track = Track(id = "777", albumId = null, title = "Single", artists = "Artist", durationMs = 120_000L)
 
@@ -287,9 +299,13 @@ class YandexMusicApiTest {
             from = "mobile-radio",
         )
 
-        val body = server.takeRequest().body.readUtf8()
-        assertTrue(body.contains("from=mobile-radio"))
-        assertTrue(!body.contains("album-id="))
+        val playsBody = server.takeRequest().body.readUtf8()
+        assertTrue(playsBody.contains(""""from":"mobile-radio""""))
+        assertTrue(!playsBody.contains(""""albumId""""))
+
+        val legacyBody = server.takeRequest().body.readUtf8()
+        assertTrue(legacyBody.contains("from=mobile-radio"))
+        assertTrue(!legacyBody.contains("album-id="))
     }
 
     @Test

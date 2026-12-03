@@ -381,3 +381,25 @@ data class MusicHistoryItemIdDto(
     val trackId: String? = null,
     val albumId: String? = null,
 )
+
+@Serializable
+data class PlayBatchRequest(
+    val plays: List<PlayBatchItemDto>,
+)
+
+@Serializable
+data class PlayBatchItemDto(
+    val playId: String,
+    val trackId: String,
+    val albumId: String? = null,
+    val playlistId: String? = null,
+    @SerialName("from") val from: String,
+    val fromCache: Boolean = false,
+    val uid: Long,
+    val timestamp: String,
+    val trackLengthSeconds: Double,
+    val totalPlayedSeconds: Double,
+    val endPositionSeconds: Double,
+    val restored: Boolean = false,
+    val playbackSpeed: Double = 1.0,
+)

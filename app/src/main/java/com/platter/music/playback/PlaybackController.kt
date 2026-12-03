@@ -18,6 +18,8 @@ import coil.ImageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import com.platter.music.PlatterApp
+import com.platter.music.data.api.YnisonRemoteState
+import com.platter.music.data.api.YnisonSyncClient
 import com.platter.music.data.local.AppPreferences
 import com.platter.music.data.repository.MusicRepository
 import com.platter.music.domain.model.Crate
@@ -131,6 +133,7 @@ class PlaybackController(
     private val prefs: AppPreferences,
     private val vinylSound: VinylSoundEngine,
     private val scrubAudioBuffer: ScrubAudioBuffer,
+    private val ynisonClient: YnisonSyncClient,
 ) {
     private val context = app
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -159,6 +162,8 @@ class PlaybackController(
     private var lastPlayingTickMs: Long = 0L
     private var lastFlushedPlayedMs: Long = 0L
     private var cloudQueueId: String? = null
+    private var lastAppliedRemoteSignature: String? = null
+    private var remoteSyncJob: Job? = null
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -322,6 +327,94 @@ class PlaybackController(
         }
     }
 
+    fun startRemoteSync() {
+        ynisonClient.start { remote ->
+            scope.launch {
+                applyRemoteYnisonState(remote)
+            }
+        }
+    }
+
+    fun stopRemoteSync() {
+        remoteSyncJob?.cancel()
+        lastAppliedRemoteSignature = null
+        ynisonClient.stop()
+    }
+
+    private fun applyRemoteYnisonState(remote: YnisonRemoteState) {
+        val localDeviceId = ynisonClient.currentDeviceId()
+        if (localDeviceId != null && (remote.activeDeviceId == localDeviceId || remote.statusDeviceId == localDeviceId)) {
+            return
+        }
+        val refs = remote.playableList
+        if (refs.isEmpty()) return
+        val remoteIdx = remote.currentPlayableIndex.coerceIn(0, refs.lastIndex)
+        val remoteCurId = refs[remoteIdx].id
+
+        // If another Yandex client just started playing while Platter was active, pause locally.
+        val curState = _state.value
+        if (!remote.paused && (curState.isPlaying || curState.isTonearmOnRecord)) {
+            liftTonearm(notifyYnison = false)
+        }
+
+        val sig = "${remote.activeDeviceId}|${remote.statusDeviceId}|$remoteCurId|$remoteIdx|${remote.paused}"
+        if (sig == lastAppliedRemoteSignature) return
+        lastAppliedRemoteSignature = sig
+
+        // Don't replace Platter's current track if Platter is actively playing right now.
+        if (_state.value.isPlaying && curState.currentTrack != null) return
+
+        remoteSyncJob?.cancel()
+        remoteSyncJob = scope.launch {
+            val windowRefs = refs.take(40)
+            val idsToFetch = windowRefs.map { ref ->
+                if (!ref.albumId.isNullOrBlank()) "${ref.id}:${ref.albumId}" else ref.id
+            }
+            val hydrated = repository.hydrateTrackIds(idsToFetch)
+            if (hydrated.isEmpty()) return@launch
+
+            val safeIdx = hydrated.indexOfFirst { it.id == remoteCurId }.takeIf { it >= 0 }
+                ?: remoteIdx.coerceIn(0, hydrated.lastIndex)
+            val targetTrack = hydrated[safeIdx]
+            val targetCrate = Crate(
+                id = "ynison_${remote.entityId ?: "remote"}",
+                type = when (remote.entityType?.uppercase()) {
+                    "ALBUM" -> CrateType.ALBUM
+                    "ARTIST" -> CrateType.ARTIST
+                    "RADIO" -> CrateType.MY_WAVE
+                    else -> CrateType.USER_PLAYLIST
+                },
+                title = targetTrack.albumTitle?.takeIf { it.isNotBlank() } ?: "Яндекс Музыка",
+                subtitle = "Синхронизировано",
+                coverUri = targetTrack.coverUri,
+                trackCount = hydrated.size,
+            )
+
+            originalQueue = hydrated
+            _state.update { s ->
+                val targetPos = if (remote.progressMs > 0L) remote.progressMs.coerceAtMost(targetTrack.durationMs.coerceAtLeast(remote.progressMs)) else 0L
+                s.copy(
+                    activeCrate = targetCrate,
+                    queue = hydrated,
+                    currentIndex = safeIdx,
+                    currentTrack = targetTrack,
+                    positionMs = targetPos,
+                    durationMs = targetTrack.durationMs.takeIf { it > 0L } ?: remote.durationMs,
+                    isPlaying = false,
+                    isTonearmOnRecord = false,
+                    isBuffering = false,
+                    previousCoverUrl = null,
+                    errorMessage = null,
+                )
+            }
+            syncServiceTrackState()
+            extractCoverAccent(targetTrack.coverUrl(300))
+            if (!targetTrack.id.startsWith("local_")) {
+                fetchLyricsForTrack(targetTrack.id)
+            }
+        }
+    }
+
     fun clearError() {
         _state.update { it.copy(errorMessage = null) }
     }
@@ -433,25 +526,54 @@ class PlaybackController(
             val s = _state.value
             val track = s.currentTrack ?: return@launch
             val controller = controllerReady.await()
+            if (controller.currentMediaItem?.mediaId != track.id && s.currentIndex in s.queue.indices) {
+                val dur = s.durationMs.takeIf { it > 0L } ?: track.durationMs
+                val startMs = if (progress != null) {
+                    (dur * progress.coerceIn(0f, 1f)).toLong()
+                } else {
+                    s.positionMs
+                }
+                loadAndPlayIndex(
+                    index = s.currentIndex,
+                    playNeedleDrop = true,
+                    animateSwap = false,
+                    initialPositionMs = startMs,
+                )
+                return@launch
+            }
             val shouldClick = !s.isTonearmOnRecord || !s.isPlaying
             if (shouldClick && prefs.settings.value.needleSoundEnabled) {
                 vinylSound.playNeedleDrop()
             }
-            if (progress != null) {
+            val finalPosMs = if (progress != null) {
                 val dur = controller.duration.takeIf { it > 0L } ?: s.durationMs.takeIf { it > 0L } ?: track.durationMs
                 val targetMs = (dur * progress.coerceIn(0f, 1f)).toLong()
                 controller.seekTo(targetMs)
                 _state.update { it.copy(positionMs = targetMs) }
+                targetMs
+            } else {
+                s.positionMs
             }
             _state.update { it.copy(isTonearmOnRecord = true) }
             controller.play()
+            if (!track.id.startsWith("local_")) {
+                ynisonClient.publishFullState(
+                    crate = s.activeCrate,
+                    queue = s.queue,
+                    currentIndex = s.currentIndex,
+                    positionMs = finalPosMs,
+                    durationMs = s.durationMs.takeIf { it > 0L } ?: track.durationMs,
+                    paused = false,
+                    repeatMode = s.repeatMode,
+                )
+            }
         }
     }
 
     /**
      * Lifts the tonearm onto the rest post and pauses playback.
      */
-    fun liftTonearm() {
+    fun liftTonearm(notifyYnison: Boolean = true) {
         scope.launch {
             val s = _state.value
             val controller = mediaController ?: return@launch
@@ -483,6 +605,13 @@ class PlaybackController(
             controller.pause()
             _state.update { it.copy(isTonearmOnRecord = false, isPlaying = false) }
             updateCracklePlayback()
+            if (notifyYnison && track != null && !track.id.startsWith("local_")) {
+                ynisonClient.publishPlayingStatus(
+                    positionMs = s.positionMs,
+                    durationMs = s.durationMs.takeIf { it > 0L } ?: track.durationMs,
+                    paused = true,
+                )
+            }
         }
     }
 
@@ -506,6 +635,9 @@ class PlaybackController(
         app.onServiceTimelineReset?.invoke(clamped)
         mediaController?.seekTo(clamped)
         _state.update { it.copy(positionMs = clamped) }
+        if (s.currentTrack != null && !s.currentTrack.id.startsWith("local_")) {
+            ynisonClient.publishPlayingStatus(positionMs = clamped, durationMs = dur, paused = !s.isPlaying)
+        }
     }
 
     fun beginPlatterScrub() {
@@ -597,6 +729,13 @@ class PlaybackController(
             controller.play()
         }
         updateCracklePlayback()
+        if (s.currentTrack != null && !s.currentTrack.id.startsWith("local_")) {
+            ynisonClient.publishPlayingStatus(
+                positionMs = clamped,
+                durationMs = dur,
+                paused = !(wasPlayingBeforeScrub || s.isTonearmOnRecord),
+            )
+        }
     }
 
     fun skipNext() {
@@ -840,6 +979,7 @@ class PlaybackController(
         playNeedleDrop: Boolean,
         direction: Int = 1,
         animateSwap: Boolean = true,
+        initialPositionMs: Long = 0L,
     ) {
         val s = _state.value
         val track = s.queue.getOrNull(index) ?: return
@@ -908,12 +1048,28 @@ class PlaybackController(
 
                 controller.playbackParameters = PlaybackParameters.DEFAULT
                 controller.setMediaItem(mediaItem)
+                if (initialPositionMs > 0L) {
+                    controller.seekTo(initialPositionMs)
+                }
                 controller.prepare()
                 controller.play()
 
                 val badge = formatStreamBadge(source.codec, source.bitrate, source.isOffline)
                 _state.update { it.copy(streamBadge = badge) }
                 syncServiceTrackState()
+
+                if (!track.id.startsWith("local_")) {
+                    val curState = _state.value
+                    ynisonClient.publishFullState(
+                        crate = curState.activeCrate,
+                        queue = curState.queue,
+                        currentIndex = curState.currentIndex,
+                        positionMs = initialPositionMs,
+                        durationMs = curState.durationMs.takeIf { it > 0L } ?: track.durationMs,
+                        paused = false,
+                        repeatMode = curState.repeatMode,
+                    )
+                }
 
                 val sid = _state.value.waveSessionId
                 if (sid != null) {

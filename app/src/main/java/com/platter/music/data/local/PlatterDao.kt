@@ -27,6 +27,26 @@ interface PlatterDao {
     @Query("SELECT id FROM tracks WHERE playCount >= 2 ORDER BY playCount DESC LIMIT 15")
     suspend fun getTopPlayedTrackIds(): List<String>
 
+    @Insert
+    suspend fun insertPlayEvent(event: PlayEventEntity)
+
+    data class TrackPlayCountRow(
+        val trackId: String,
+        val count: Int,
+    )
+
+    @Query("SELECT trackId, COUNT(*) AS count FROM play_events WHERE playedAtMs >= :sinceMs GROUP BY trackId")
+    suspend fun getPlayCountsSince(sinceMs: Long): List<TrackPlayCountRow>
+
+    @Query("SELECT DISTINCT trackId FROM play_events ORDER BY playedAtMs DESC LIMIT :limit")
+    suspend fun getRecentLocalPlayedTrackIds(limit: Int = 50): List<String>
+
+    @Query("DELETE FROM play_events")
+    suspend fun clearPlayEvents()
+
+    @Query("UPDATE tracks SET playCount = playCount + 1 WHERE id = :trackId")
+    suspend fun incrementTrackPlayCount(trackId: String)
+
     @Query("SELECT * FROM tracks WHERE id IN (:ids)")
     suspend fun getTracksByIds(ids: List<String>): List<TrackEntity>
 

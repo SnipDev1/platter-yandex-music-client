@@ -2,6 +2,7 @@ package com.platter.music
 
 import android.app.Application
 import com.platter.music.data.api.YandexMusicApi
+import com.platter.music.data.api.YnisonSyncClient
 import com.platter.music.data.local.AppPreferences
 import com.platter.music.data.local.OfflineDownloadManager
 import com.platter.music.data.local.PlatterDatabase
@@ -19,6 +20,8 @@ class PlatterApp : Application() {
     lateinit var database: PlatterDatabase
         private set
     lateinit var api: YandexMusicApi
+        private set
+    lateinit var ynisonClient: YnisonSyncClient
         private set
     lateinit var offlineManager: OfflineDownloadManager
         private set
@@ -47,6 +50,10 @@ class PlatterApp : Application() {
         preferences = AppPreferences(this)
         database = PlatterDatabase.create(this)
         api = YandexMusicApi(tokenProvider = { tokenStore.getToken() })
+        ynisonClient = YnisonSyncClient(
+            httpClient = api.httpClient,
+            tokenProvider = { tokenStore.getToken() },
+        )
         offlineManager = OfflineDownloadManager(
             context = this,
             api = api,
@@ -69,6 +76,7 @@ class PlatterApp : Application() {
             prefs = preferences,
             vinylSound = vinylSound,
             scrubAudioBuffer = scrubAudioBuffer,
+            ynisonClient = ynisonClient,
         )
     }
 }

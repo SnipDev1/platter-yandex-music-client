@@ -13,8 +13,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CrateEntity::class,
         CrateTrackCrossRef::class,
         OfflineFileEntity::class,
+        PlayEventEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class PlatterDatabase : RoomDatabase() {
@@ -36,12 +37,29 @@ abstract class PlatterDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS play_events (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        trackId TEXT NOT NULL,
+                        albumId TEXT,
+                        playedAtMs INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_play_events_playedAtMs ON play_events (playedAtMs)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_play_events_trackId ON play_events (trackId)")
+            }
+        }
+
         fun create(context: Context): PlatterDatabase = Room.databaseBuilder(
             context.applicationContext,
             PlatterDatabase::class.java,
             "platter_cache.db",
         )
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
             .build()
     }
 }
