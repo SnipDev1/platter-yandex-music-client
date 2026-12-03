@@ -7,3 +7,9 @@ local.properties
 *.jks
 *.keystore
 .DS_Store
+backend/.env
+**/__pycache__/
+**/.pytest_cache/
+*.pyc
+backend/*.db
+backend/*.sqlite*

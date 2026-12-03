@@ -1,0 +1,104 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+import pytest
+from fastapi import HTTPException
+from pydantic import ValidationError
+
+from app.auth import decode_jwt, extract_yandex_oauth_token, issue_jwt
+from app.models import PlayEventIn
+from app.rate_limit import SlidingWindowLimiter
+from app.stats_service import HiddenEntry, StoredArtistRef, StoredPlayEvent, compute_stats_summary
+
+
+def _ms(year: int, month: int, day: int, hour: int = 12) -> int:
+    return int(datetime(year, month, day, hour, 0, tzinfo=timezone.utc).timestamp() * 1000)
+
+
+def test_stats_summary_dedupes_platter_and_yandex_history_same_day() -> None:
+    now = datetime(2026, 11, 15, 14, 0, tzinfo=timezone.utc)
+    solo = (StoredArtistRef(id=1, name="Ariana Grande"),)
+    events = [
+        StoredPlayEvent("t1", _ms(2026, 11, 10, 10), "platter", solo, "cov1"),
+        StoredPlayEvent("t1", _ms(2026, 11, 10, 18), "platter", solo, "cov1"),
+        StoredPlayEvent("t1", _ms(2026, 8, 5, 12), "platter", solo, "cov1"),
+        # Same day Nov 10 also synced from yandex_history (max(2, 1) = 2), plus Jun 3 history
+        StoredPlayEvent("t1", _ms(2026, 11, 10, 12), "yandex_history", solo, "cov1"),
+        StoredPlayEvent("t1", _ms(2026, 6, 3, 12), "yandex_history", solo, "cov1"),
+    ]
+    summary = compute_stats_summary(
+        uid=12345,
+        events=events,
+        baselines={"t1": 12},
+        artist_avatars={1: "art_cov"},
+        artist_names_lookup={1: "Ariana Grande"},
+        hidden_map={},
+        tz_name="UTC",
+        now_dt=now,
+    )
+    st = summary.track_stats["t1"]
+    assert st.month_count == 2
+    assert st.year_count == 4
+    assert st.all_time_count == 12
+    assert len(st.monthly_buckets) == 11
+    assert st.monthly_buckets[5].count == 1.0  # June
+    assert st.monthly_buckets[7].count == 1.0  # August
+    assert st.monthly_buckets[10].count == 2.0  # November
+    assert summary.play_scores["t1"] == 12
+    assert "t1" in summary.personal_top_track_ids
+    assert summary.period_range_label == "1 января — 15 ноября"
+
+
+def test_weighted_artist_streams_and_hidden_track_resurrection() -> None:
+    now = datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc)
+    duo = (StoredArtistRef(10, "Primary"), StoredArtistRef(20, "Featured"))
+    events = [
+        # t_del was removed at Dec 2 15:00 -> old event & Dec 2 yandex_history are masked
+        StoredPlayEvent("t_del", _ms(2026, 12, 1, 12), "platter", duo),
+        StoredPlayEvent("t_del", _ms(2026, 12, 2, 12), "yandex_history", duo),
+        # Played again legitimately Dec 3 after removal -> counted fresh!
+        StoredPlayEvent("t_del", _ms(2026, 12, 3, 10), "platter", duo),
+    ]
+    hidden_map = {"t_del": HiddenEntry(removed_at_ms=_ms(2026, 12, 2, 15), removed_date="2026-12-02")}
+    summary = compute_stats_summary(
+        uid=777,
+        events=events,
+        baselines={"t_hidden_only": 9},
+        artist_avatars={},
+        artist_names_lookup={},
+        hidden_map={**hidden_map, "t_hidden_only": HiddenEntry(removed_at_ms=_ms(2026, 12, 2, 15), removed_date="2026-12-02")},
+        tz_name="UTC",
+        now_dt=now,
+    )
+    assert "t_hidden_only" not in summary.track_stats
+    assert summary.track_stats["t_del"].all_time_count == 1
+    by_id = {a.artist_id: a for a in summary.top_artists}
+    assert by_id[10].weighted_streams == pytest.approx(0.7)
+    assert by_id[20].weighted_streams == pytest.approx(0.3)
+
+
+def test_jwt_roundtrip_and_input_validation() -> None:
+    secret = "a" * 64
+    tok, _ = issue_jwt(424242, secret=secret, now_sec=int(datetime.now(timezone.utc).timestamp()))
+    assert decode_jwt(tok, secret=secret) == 424242
+    with pytest.raises(HTTPException):
+        decode_jwt(tok, secret="b" * 64)
+    assert extract_yandex_oauth_token("OAuth valid_token_1234567890") == "valid_token_1234567890"
+    with pytest.raises(HTTPException):
+        extract_yandex_oauth_token("Basic abc")
+
+    # Future timestamp spoof rejected
+    with pytest.raises(ValidationError):
+        PlayEventIn(play_id="p1", track_id="123", played_at_ms=9_999_999_999_999)
+
+
+def test_rate_limiter_blocks_excess_requests() -> None:
+    limiter = SlidingWindowLimiter(limit=2, window_sec=60.0)
+    limiter.check("ip1")
+    limiter.check("ip1")
+    with pytest.raises(HTTPException) as exc:
+        limiter.check("ip1")
+    assert exc.value.status_code == 429
+    # Independent key unaffected
+    limiter.check("ip2")
