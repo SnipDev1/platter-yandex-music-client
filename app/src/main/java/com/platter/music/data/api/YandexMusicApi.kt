@@ -378,7 +378,7 @@ class YandexMusicApi(
         }
 
         if (missingIds.isNotEmpty()) {
-            val fetched = runCatching { getTracksByIds(missingIds.take(100)) }.getOrDefault(emptyList())
+            val fetched = runCatching { getTracksByIds(missingIds.take(500)) }.getOrDefault(emptyList())
             fetched.forEach { embeddedById[it.id] = it }
         }
 

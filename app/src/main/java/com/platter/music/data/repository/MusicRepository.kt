@@ -136,8 +136,12 @@ class MusicRepository(
             val allEvents = dao.getAllPlayEvents()
             val knownIds = (allEvents.map { it.trackId } + lastRemoteDatedRecords.map { it.trackId } + lastLikesPlayCounts.keys)
                 .distinct()
-                .take(400)
-            val cachedTracks = if (knownIds.isNotEmpty()) dao.getTracksByIds(knownIds).map { it.toDomain() } else emptyList()
+                .take(800)
+            val cachedTracks = if (knownIds.isNotEmpty()) {
+                knownIds.chunked(500).flatMap { chunk -> dao.getTracksByIds(chunk) }.map { it.toDomain() }
+            } else {
+                emptyList()
+            }
             val artistLookup = cachedTracks.associate { it.id to it.artistRefs }
             val avatars = HashMap<Long, String>(lastArtistAvatars)
             for (t in cachedTracks) {
@@ -190,6 +194,7 @@ class MusicRepository(
         lastRemoteDatedRecords = emptyList()
         lastArtistAvatars = emptyMap()
         _localDeviceTracks.value = emptyList()
+        prefs.clearHiddenHistoryTracks()
         offlineManager.clearAll()
         dao.clearPlayEvents()
         dao.clearAllCrateRefs()
@@ -221,10 +226,11 @@ class MusicRepository(
         }
         val playCountById = likedItems.associate { it.id to it.playCount }
         val dislikedIds = dislikedIdsDeferred.await()
+        val hiddenHistoryIds = prefs.getHiddenHistoryTrackIds()
         val historyTriple = historyDeferred.await()
-        val historyTracks = historyTriple?.first.orEmpty()
-        val historyCounts = historyTriple?.second.orEmpty()
-        val historyDated = historyTriple?.third.orEmpty()
+        val historyTracks = historyTriple?.first.orEmpty().filterNot { it.id in hiddenHistoryIds }
+        val historyCounts = historyTriple?.second.orEmpty().filterKeys { it !in hiddenHistoryIds }
+        val historyDated = historyTriple?.third.orEmpty().filterNot { it.trackId in hiddenHistoryIds }
         val userPlaylists = userPlaylistsDeferred.await()
         val smartPlaylists = smartPlaylistsDeferred.await()
         val likedAlbums = likedAlbumsDeferred.await()
@@ -244,6 +250,17 @@ class MusicRepository(
             remoteDatedRecords = historyDated,
             extraArtistAvatars = likedArtistAvatars,
         )
+
+        val localRecentIds = runCatching { dao.getRecentLocalPlayedTrackIds(50) }
+            .getOrDefault(emptyList())
+            .filterNot { it in hiddenHistoryIds }
+        val localRecentTracks = if (localRecentIds.isNotEmpty()) {
+            val byId = dao.getTracksByIds(localRecentIds).associate { it.id to it.toDomain() }
+            localRecentIds.mapNotNull { byId[it] }
+        } else {
+            emptyList()
+        }
+        val mergedHistory = PersonalTopCalculator.mergeHistoryOrder(localRecentTracks, historyTracks, limit = 100)
 
         val myWaveCrate = Crate(
             id = MY_WAVE_CRATE_ID,
@@ -265,7 +282,7 @@ class MusicRepository(
             type = CrateType.HISTORY,
             title = "История",
             subtitle = "Недавно прослушанные",
-            trackCount = historyTracks.size,
+            trackCount = mergedHistory.size,
             ownerUid = account.uid,
         )
         val offlineCrate = Crate(
@@ -289,14 +306,6 @@ class MusicRepository(
         dao.clearSyncedCrates()
         dao.upsertCrates(allCrates)
 
-        val localRecentIds = runCatching { dao.getRecentLocalPlayedTrackIds(50) }.getOrDefault(emptyList())
-        val localRecentTracks = if (localRecentIds.isNotEmpty()) {
-            val byId = dao.getTracksByIds(localRecentIds).associate { it.id to it.toDomain() }
-            localRecentIds.mapNotNull { byId[it] }
-        } else {
-            emptyList()
-        }
-        val mergedHistory = PersonalTopCalculator.mergeHistoryOrder(localRecentTracks, historyTracks, limit = 100)
         if (mergedHistory.isNotEmpty()) {
             dao.replaceCrateTracks(
                 HISTORY_CRATE_ID,
@@ -307,6 +316,8 @@ class MusicRepository(
                     ).toEntity()
                 },
             )
+        } else {
+            dao.clearCrateRefs(HISTORY_CRATE_ID)
         }
 
         // Hydrate initial liked tracks so the Likes list works right away offline too.
@@ -342,10 +353,12 @@ class MusicRepository(
             return _localDeviceTracks.value
         }
         val cached = dao.getTracksForCrate(crate.id).map { it.toDomain() }
-        if (cached.isEmpty()) return emptyList()
+        val hidden = if (crate.type == CrateType.HISTORY) prefs.getHiddenHistoryTrackIds() else emptySet()
+        val visible = if (hidden.isEmpty()) cached else cached.filterNot { it.id in hidden }
+        if (visible.isEmpty()) return emptyList()
         val likedIds = _likedTrackIds.value
         val dislikedIds = dao.observeDislikedTrackIds().first().toSet()
-        return cached.map { t ->
+        return visible.map { t ->
             t.copy(
                 isLiked = likedIds.contains(t.id),
                 isDisliked = t.isDisliked || dislikedIds.contains(t.id),
@@ -375,28 +388,34 @@ class MusicRepository(
                 crate.copy(trackCount = local.size) to local
             }
             CrateType.HISTORY -> {
+                val hiddenHistoryIds = prefs.getHiddenHistoryTrackIds()
                 val refreshed = runCatching { api.getListeningHistoryDetailed(50) }.getOrNull()
                 if (refreshed != null) {
                     recomputePersonalTop(
-                        remoteHistoryCounts = refreshed.second,
-                        remoteDatedRecords = refreshed.third,
+                        remoteHistoryCounts = refreshed.second.filterKeys { it !in hiddenHistoryIds },
+                        remoteDatedRecords = refreshed.third.filterNot { it.trackId in hiddenHistoryIds },
                     )
                 }
-                val localRecentIds = runCatching { dao.getRecentLocalPlayedTrackIds(50) }.getOrDefault(emptyList())
+                val localRecentIds = runCatching { dao.getRecentLocalPlayedTrackIds(50) }
+                    .getOrDefault(emptyList())
+                    .filterNot { it in hiddenHistoryIds }
                 val localRecentTracks = if (localRecentIds.isNotEmpty()) {
                     val byId = dao.getTracksByIds(localRecentIds).associate { it.id to it.toDomain() }
                     localRecentIds.mapNotNull { byId[it] }
                 } else {
                     emptyList()
                 }
+                val remoteFiltered = (refreshed?.first ?: cached).filterNot { it.id in hiddenHistoryIds }
                 val merged = PersonalTopCalculator.mergeHistoryOrder(
                     localRecentTracks = localRecentTracks,
-                    remoteHistoryTracks = refreshed?.first ?: cached,
+                    remoteHistoryTracks = remoteFiltered,
                     limit = 100,
                 )
                 val decorated = decorate(merged)
                 if (decorated.isNotEmpty()) {
                     dao.replaceCrateTracks(HISTORY_CRATE_ID, decorated.map { it.toEntity() })
+                } else {
+                    dao.clearCrateRefs(HISTORY_CRATE_ID)
                 }
                 crate.copy(trackCount = decorated.size) to decorated
             }
@@ -582,6 +601,7 @@ class MusicRepository(
     suspend fun recordPlayedInHistory(track: Track) {
         if (track.id.startsWith("local_")) return
         runCatching {
+            prefs.unhideHistoryTrack(track.id)
             val liked = _likedTrackIds.value.contains(track.id)
             val entity = track.copy(isLiked = liked).toEntity()
             dao.upsertTracks(listOf(entity))
@@ -598,7 +618,23 @@ class MusicRepository(
             val current = dao.getTracksForCrate(HISTORY_CRATE_ID).toMutableList()
             current.removeAll { it.id == track.id }
             current.add(0, entity)
-            dao.replaceCrateTracks(HISTORY_CRATE_ID, current.take(100))
+            val trimmed = current.take(100)
+            dao.replaceCrateTracks(HISTORY_CRATE_ID, trimmed)
+            dao.updateCrateTrackCount(HISTORY_CRATE_ID, trimmed.size)
+            recomputePersonalTop()
+        }
+    }
+
+    suspend fun removeFromHistory(trackId: String) {
+        runCatching {
+            prefs.hideHistoryTrack(trackId)
+            dao.removeTrackFromCrate(HISTORY_CRATE_ID, trackId)
+            val remaining = dao.getTracksForCrate(HISTORY_CRATE_ID).size
+            dao.updateCrateTrackCount(HISTORY_CRATE_ID, remaining)
+            dao.deletePlayEventsForTrack(trackId)
+            dao.resetTrackPlayCount(trackId)
+            lastRemoteHistoryCounts = lastRemoteHistoryCounts - trackId
+            lastRemoteDatedRecords = lastRemoteDatedRecords.filterNot { it.trackId == trackId }
             recomputePersonalTop()
         }
     }

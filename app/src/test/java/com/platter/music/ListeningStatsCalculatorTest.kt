@@ -2,11 +2,16 @@ package com.platter.music.domain
 
 import com.platter.music.data.local.PlayEventEntity
 import com.platter.music.domain.model.ArtistRef
+import com.platter.music.domain.model.Track
+import com.platter.music.playback.computeQueueAfterRemoval
 import java.time.LocalDate
 import java.time.ZoneOffset
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ListeningStatsCalculatorTest {
@@ -80,5 +85,48 @@ class ListeningStatsCalculatorTest {
         assertEquals(0.15, byId[30L]!!.weightedStreams, 0.001)
         assertEquals("516", ListeningStatsCalculator.formatWeightedStreams(516.0))
         assertEquals("508.5", ListeningStatsCalculator.formatWeightedStreams(508.5))
+    }
+
+    @Test
+    fun `playCountThresholdMs follows Yandex 30s or 50 percent rule`() {
+        assertEquals(30_000L, ListeningStatsCalculator.playCountThresholdMs(210_000L))
+        assertEquals(30_000L, ListeningStatsCalculator.playCountThresholdMs(60_000L))
+        assertEquals(20_000L, ListeningStatsCalculator.playCountThresholdMs(40_000L))
+        assertEquals(5_000L, ListeningStatsCalculator.playCountThresholdMs(8_000L))
+        assertEquals(3_000L, ListeningStatsCalculator.playCountThresholdMs(3_000L))
+        assertEquals(30_000L, ListeningStatsCalculator.playCountThresholdMs(0L))
+    }
+
+    @Test
+    fun `computeQueueAfterRemoval shifts active index cleanly across cases`() {
+        fun track(id: String) = Track(id = id, title = "Track $id", artists = "Artist")
+        val q = listOf(track("t0"), track("t1"), track("t2"))
+
+        // Removing upcoming track leaves current index untouched
+        val rmUpcoming = computeQueueAfterRemoval(q, currentIndex = 1, removeIndex = 2)!!
+        assertEquals(listOf("t0", "t1"), rmUpcoming.queue.map { it.id })
+        assertEquals(1, rmUpcoming.newCurrentIndex)
+        assertFalse(rmUpcoming.removedWasCurrent)
+
+        // Removing earlier track decrements current index
+        val rmEarlier = computeQueueAfterRemoval(q, currentIndex = 2, removeIndex = 0)!!
+        assertEquals(listOf("t1", "t2"), rmEarlier.queue.map { it.id })
+        assertEquals(1, rmEarlier.newCurrentIndex)
+        assertFalse(rmEarlier.removedWasCurrent)
+
+        // Removing current last track clamps index to new lastIndex and marks removedWasCurrent
+        val rmCurrentLast = computeQueueAfterRemoval(q, currentIndex = 2, removeIndex = 2)!!
+        assertEquals(listOf("t0", "t1"), rmCurrentLast.queue.map { it.id })
+        assertEquals(1, rmCurrentLast.newCurrentIndex)
+        assertTrue(rmCurrentLast.removedWasCurrent)
+
+        // Removing sole track yields empty queue with index -1
+        val rmSole = computeQueueAfterRemoval(listOf(track("only")), currentIndex = 0, removeIndex = 0)!!
+        assertTrue(rmSole.queue.isEmpty())
+        assertEquals(-1, rmSole.newCurrentIndex)
+        assertTrue(rmSole.removedWasCurrent)
+
+        // Out-of-bounds returns null
+        assertNull(computeQueueAfterRemoval(q, currentIndex = 0, removeIndex = 5))
     }
 }

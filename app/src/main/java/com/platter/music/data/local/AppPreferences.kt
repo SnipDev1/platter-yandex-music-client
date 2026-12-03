@@ -62,6 +62,24 @@ class AppPreferences(context: Context) {
         _settings.value = _settings.value.copy(accountInfo = info)
     }
 
+    fun getHiddenHistoryTrackIds(): Set<String> =
+        prefs.getStringSet(KEY_HIDDEN_HISTORY, emptySet())?.toSet().orEmpty()
+
+    fun hideHistoryTrack(trackId: String) {
+        val updated = getHiddenHistoryTrackIds().toMutableSet().apply { add(trackId) }
+        prefs.edit().putStringSet(KEY_HIDDEN_HISTORY, updated).apply()
+    }
+
+    fun unhideHistoryTrack(trackId: String) {
+        val cur = getHiddenHistoryTrackIds()
+        if (!cur.contains(trackId)) return
+        prefs.edit().putStringSet(KEY_HIDDEN_HISTORY, cur - trackId).apply()
+    }
+
+    fun clearHiddenHistoryTracks() {
+        prefs.edit().remove(KEY_HIDDEN_HISTORY).apply()
+    }
+
     private fun readSettings(): AppSettings {
         val themeMode = prefs.getString(KEY_THEME_MODE, null)?.let { name ->
             ThemeMode.entries.firstOrNull { it.name == name }
@@ -93,5 +111,6 @@ class AppPreferences(context: Context) {
         const val KEY_NEEDLE_SOUND = "needle_sound_enabled"
         const val KEY_CRACKLE = "vinyl_crackle_enabled"
         const val KEY_ACCOUNT = "account_info"
+        const val KEY_HIDDEN_HISTORY = "hidden_history_track_ids"
     }
 }

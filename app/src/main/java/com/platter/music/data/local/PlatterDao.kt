@@ -47,8 +47,20 @@ interface PlatterDao {
     @Query("DELETE FROM play_events")
     suspend fun clearPlayEvents()
 
+    @Query("DELETE FROM play_events WHERE trackId = :trackId")
+    suspend fun deletePlayEventsForTrack(trackId: String)
+
     @Query("UPDATE tracks SET playCount = playCount + 1 WHERE id = :trackId")
     suspend fun incrementTrackPlayCount(trackId: String)
+
+    @Query("UPDATE tracks SET playCount = 0 WHERE id = :trackId")
+    suspend fun resetTrackPlayCount(trackId: String)
+
+    @Query("DELETE FROM crate_tracks WHERE crateId = :crateId AND trackId = :trackId")
+    suspend fun removeTrackFromCrate(crateId: String, trackId: String)
+
+    @Query("UPDATE crates SET trackCount = :count WHERE id = :crateId")
+    suspend fun updateCrateTrackCount(crateId: String, count: Int)
 
     @Query("SELECT * FROM tracks WHERE id IN (:ids)")
     suspend fun getTracksByIds(ids: List<String>): List<TrackEntity>

@@ -134,6 +134,16 @@ object ListeningStatsCalculator {
         val artists: List<ArtistRef>,
     )
 
+    /**
+     * Yandex Music / standard streaming play threshold:
+     * 30 s for standard tracks, 50% for short tracks (< 60 s), floor 5 s (or full duration if < 5 s).
+     */
+    fun playCountThresholdMs(durationMs: Long): Long {
+        if (durationMs <= 0L) return 30_000L
+        val minFloor = minOf(5_000L, durationMs)
+        return minOf(30_000L, (durationMs / 2L).coerceAtLeast(minFloor))
+    }
+
     fun formatWeightedStreams(value: Double): String {
         val roundedInt = value.roundToLong()
         return if (abs(value - roundedInt) < 0.05) {

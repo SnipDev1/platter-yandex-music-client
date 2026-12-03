@@ -22,6 +22,7 @@ import com.platter.music.data.api.YnisonRemoteState
 import com.platter.music.data.api.YnisonSyncClient
 import com.platter.music.data.local.AppPreferences
 import com.platter.music.data.repository.MusicRepository
+import com.platter.music.domain.ListeningStatsCalculator
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.LyricsResult
@@ -128,6 +129,39 @@ data class PlayerState(
     }
 }
 
+data class QueueRemovalResult(
+    val queue: List<Track>,
+    val newCurrentIndex: Int,
+    val removedWasCurrent: Boolean,
+)
+
+fun computeQueueAfterRemoval(
+    queue: List<Track>,
+    currentIndex: Int,
+    removeIndex: Int,
+): QueueRemovalResult? {
+    if (removeIndex !in queue.indices) return null
+    val updated = queue.toMutableList().apply { removeAt(removeIndex) }
+    if (updated.isEmpty()) {
+        return QueueRemovalResult(
+            queue = emptyList(),
+            newCurrentIndex = -1,
+            removedWasCurrent = removeIndex == currentIndex,
+        )
+    }
+    val removedCurrent = removeIndex == currentIndex
+    val nextCurrent = when {
+        removeIndex < currentIndex -> currentIndex - 1
+        removedCurrent -> removeIndex.coerceAtMost(updated.lastIndex)
+        else -> currentIndex
+    }
+    return QueueRemovalResult(
+        queue = updated,
+        newCurrentIndex = nextCurrent,
+        removedWasCurrent = removedCurrent,
+    )
+}
+
 class PlaybackController(
     private val app: PlatterApp,
     private val repository: MusicRepository,
@@ -156,8 +190,8 @@ class PlaybackController(
     private var grainBurstJob: Job? = null
 
     private var originalQueue: List<Track> = emptyList()
+    private val excludedWaveIds = HashSet<String>()
     private var currentPlayId: String? = null
-    private var playSessionStartSent: Boolean = false
     private var milestoneScrobbleSent: Boolean = false
     private var accumulatedPlayedMs: Long = 0L
     private var lastPlayingTickMs: Long = 0L
@@ -182,23 +216,6 @@ class PlaybackController(
             val now = SystemClock.elapsedRealtime()
             if (isPlaying) {
                 lastPlayingTickMs = now
-                val curTrack = _state.value.currentTrack
-                if (!playSessionStartSent && curTrack != null) {
-                    val pid = currentPlayId ?: UUID.randomUUID().toString().also { currentPlayId = it }
-                    playSessionStartSent = true
-                    val crate = _state.value.activeCrate
-                    val fromCache = _state.value.streamBadge.startsWith("Офлайн")
-                    scope.launch {
-                        repository.reportPlayAudio(
-                            track = curTrack,
-                            totalPlayedSeconds = 0.0,
-                            endPositionSeconds = 0.0,
-                            fromCache = fromCache,
-                            crate = crate,
-                            playId = pid,
-                        )
-                    }
-                }
             } else {
                 if (lastPlayingTickMs > 0L) {
                     accumulatedPlayedMs += (now - lastPlayingTickMs).coerceAtLeast(0L)
@@ -315,12 +332,14 @@ class PlaybackController(
                             0L
                         }
                         val totalPlayedMs = accumulatedPlayedMs + liveRun
-                        if (totalPlayedMs >= 30_000L) {
+                        val thresholdMs = ListeningStatsCalculator.playCountThresholdMs(dur)
+                        if (totalPlayedMs >= thresholdMs) {
                             milestoneScrobbleSent = true
                             lastFlushedPlayedMs = totalPlayedMs
                             val pid = currentPlayId ?: UUID.randomUUID().toString().also { currentPlayId = it }
                             val crate = s.activeCrate
                             val fromCache = s.streamBadge.startsWith("Офлайн")
+                            launch { repository.recordPlayedInHistory(track) }
                             launch {
                                 repository.reportPlayAudio(
                                     track = track,
@@ -460,6 +479,7 @@ class PlaybackController(
             )
 
             originalQueue = hydrated
+            excludedWaveIds.clear()
             _state.update { s ->
                 val dur = targetTrack.durationMs.takeIf { it > 0L } ?: remote.durationMs
                 val targetPos = if (remote.progressMs > 0L) remote.progressMs.coerceAtMost(dur.coerceAtLeast(remote.progressMs)) else 0L
@@ -496,6 +516,7 @@ class PlaybackController(
         }
         val safeIdx = startIndex.coerceIn(0, tracks.lastIndex)
         originalQueue = tracks
+        excludedWaveIds.clear()
         val activeList = if (_state.value.isShuffleEnabled && tracks.size > 1) {
             val picked = tracks[safeIdx]
             listOf(picked) + tracks.filterIndexed { idx, _ -> idx != safeIdx }.shuffled()
@@ -560,6 +581,7 @@ class PlaybackController(
                     seeds = combinedSeeds,
                 )
                 originalQueue = batch.tracks
+                excludedWaveIds.clear()
                 _state.update {
                     it.copy(
                         activeCrate = waveCrate,
@@ -859,6 +881,78 @@ class PlaybackController(
         loadAndPlayIndex(index, playNeedleDrop = true, direction = dir)
     }
 
+    fun removeQueueIndex(index: Int) {
+        val s = _state.value
+        val res = computeQueueAfterRemoval(s.queue, s.currentIndex, index) ?: return
+        val removedTrack = s.queue[index]
+        lastLocalActionTsMs = System.currentTimeMillis()
+        excludedWaveIds.add(removedTrack.compositeId)
+        val origIdx = originalQueue.indexOfFirst { it.id == removedTrack.id }
+        if (origIdx >= 0) {
+            originalQueue = originalQueue.toMutableList().apply { removeAt(origIdx) }
+        }
+        if (res.queue.isEmpty()) {
+            reportCurrentFinishedOrSkipped(skipped = true)
+            mediaController?.pause()
+            mediaController?.stop()
+            _state.update { cur ->
+                cur.copy(
+                    queue = emptyList(),
+                    currentIndex = -1,
+                    currentTrack = null,
+                    isPlaying = false,
+                    isTonearmOnRecord = false,
+                    isBuffering = false,
+                    positionMs = 0L,
+                    durationMs = 0L,
+                )
+            }
+            syncServiceTrackState()
+            updateCracklePlayback()
+        } else if (res.removedWasCurrent) {
+            reportCurrentFinishedOrSkipped(skipped = true)
+            _state.update { cur ->
+                cur.copy(
+                    queue = res.queue,
+                    currentIndex = res.newCurrentIndex,
+                )
+            }
+            loadAndPlayIndex(
+                index = res.newCurrentIndex,
+                playNeedleDrop = true,
+                direction = 1,
+                animateSwap = true,
+            )
+            scope.launch {
+                s.activeCrate?.let { c -> cloudQueueId = repository.syncQueue(c, res.queue, res.newCurrentIndex) }
+            }
+        } else {
+            _state.update { cur ->
+                cur.copy(
+                    queue = res.queue,
+                    currentIndex = res.newCurrentIndex,
+                )
+            }
+            syncServiceTrackState()
+            maybePrefetchWave(res.newCurrentIndex)
+            val curTrack = s.currentTrack
+            if (curTrack != null && !curTrack.id.startsWith("local_")) {
+                ynisonClient.publishFullState(
+                    crate = s.activeCrate,
+                    queue = res.queue,
+                    currentIndex = res.newCurrentIndex,
+                    positionMs = s.positionMs,
+                    durationMs = s.durationMs.takeIf { it > 0L } ?: curTrack.durationMs,
+                    paused = !s.isPlaying,
+                    repeatMode = s.repeatMode,
+                )
+            }
+            scope.launch {
+                s.activeCrate?.let { c -> cloudQueueId = repository.syncQueue(c, res.queue, res.newCurrentIndex) }
+            }
+        }
+    }
+
     fun toggleShuffle() {
         val s = _state.value
         if (s.queue.size <= 1) {
@@ -1015,11 +1109,17 @@ class PlaybackController(
             accumulatedPlayedMs += (now - lastPlayingTickMs).coerceAtLeast(0L)
             lastPlayingTickMs = 0L
         }
-        val playedSec = (accumulatedPlayedMs.takeIf { it > 0L } ?: s.positionMs) / 1000.0
+        val actualPlayedMs = accumulatedPlayedMs.coerceAtLeast(0L)
+        val playedSec = actualPlayedMs / 1000.0
         val endSec = s.positionMs / 1000.0
+        val dur = s.durationMs.takeIf { it > 0L } ?: track.durationMs
+        val thresholdMs = ListeningStatsCalculator.playCountThresholdMs(dur)
+        val wasMilestoneSent = milestoneScrobbleSent
+        val qualifiesAsPlay = !track.id.startsWith("local_") &&
+            (actualPlayedMs >= thresholdMs || (!skipped && actualPlayedMs >= minOf(5_000L, dur.takeIf { it > 0L } ?: 5_000L)))
+
         val pid = currentPlayId ?: UUID.randomUUID().toString()
         currentPlayId = null
-        playSessionStartSent = false
         milestoneScrobbleSent = false
         accumulatedPlayedMs = 0L
         lastFlushedPlayedMs = 0L
@@ -1027,14 +1127,19 @@ class PlaybackController(
         val sid = s.waveSessionId
         val batchId = s.waveBatchId
         scope.launch {
-            repository.reportPlayAudio(
-                track = track,
-                totalPlayedSeconds = playedSec,
-                endPositionSeconds = endSec,
-                fromCache = s.streamBadge.startsWith("Офлайн"),
-                crate = s.activeCrate,
-                playId = pid,
-            )
+            if (!wasMilestoneSent && qualifiesAsPlay) {
+                repository.recordPlayedInHistory(track)
+            }
+            if (wasMilestoneSent || qualifiesAsPlay) {
+                repository.reportPlayAudio(
+                    track = track,
+                    totalPlayedSeconds = playedSec,
+                    endPositionSeconds = endSec,
+                    fromCache = s.streamBadge.startsWith("Офлайн"),
+                    crate = s.activeCrate,
+                    playId = pid,
+                )
+            }
             if (sid != null) {
                 repository.sendWaveFeedback(
                     sessionId = sid,
@@ -1059,7 +1164,6 @@ class PlaybackController(
         lastLocalActionTsMs = System.currentTimeMillis()
         val prevCover = s.currentTrack?.coverUrl(600)
         currentPlayId = UUID.randomUUID().toString()
-        playSessionStartSent = false
         milestoneScrobbleSent = false
         accumulatedPlayedMs = 0L
         lastPlayingTickMs = 0L
@@ -1096,7 +1200,6 @@ class PlaybackController(
             }
 
             if (!track.id.startsWith("local_")) {
-                launch { repository.recordPlayedInHistory(track) }
                 fetchLyricsForTrack(track.id)
             } else {
                 _state.update { it.copy(isLyricsLoading = false, lyricsResult = LyricsResult.Unavailable) }
@@ -1175,12 +1278,14 @@ class PlaybackController(
 
         prefetchJob = scope.launch {
             runPlaybackCatching {
-                val playedIds = _state.value.queue.map { it.compositeId }
+                val playedIds = (_state.value.queue.map { it.compositeId } + excludedWaveIds).distinct()
                 val batch = repository.nextWaveTracks(sid, playedIds)
                 if (!batch.unknownSession && batch.tracks.isNotEmpty()) {
                     _state.update { cur ->
                         val existingIds = cur.queue.mapTo(HashSet()) { it.id }
-                        val fresh = batch.tracks.filter { existingIds.add(it.id) }
+                        val fresh = batch.tracks.filter {
+                            !excludedWaveIds.contains(it.compositeId) && existingIds.add(it.id)
+                        }
                         cur.copy(
                             queue = cur.queue + fresh,
                             waveBatchId = batch.batchId ?: cur.waveBatchId,
