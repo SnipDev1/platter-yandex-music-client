@@ -1,0 +1,254 @@
+package com.platter.music.playback
+
+import android.content.ComponentName
+import android.content.Context
+import android.net.Uri
+import androidx.core.content.ContextCompat
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.platter.music.PlatterApp
+import com.platter.music.platform.PlaybackBackend
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.CompletableDeferred
+
+class AndroidMedia3PlaybackBackend(
+    private val app: PlatterApp,
+) : PlaybackBackend {
+    private val context: Context = app
+    private val listeners = CopyOnWriteArrayList<PlaybackBackend.Listener>()
+
+    @Volatile
+    private var mediaController: MediaController? = null
+
+    @Volatile
+    private var controllerReady = CompletableDeferred<MediaController>()
+
+    @Volatile
+    private var isConnectingService = false
+
+    private val playerListener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            listeners.forEach { it.onIsPlayingChanged(isPlaying) }
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            listeners.forEach {
+                it.onPlaybackStateChanged(
+                    isBuffering = playbackState == Player.STATE_BUFFERING,
+                    isReady = playbackState == Player.STATE_READY,
+                    isEnded = playbackState == Player.STATE_ENDED,
+                )
+            }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            val msg = error.localizedMessage ?: error.errorCodeName
+            listeners.forEach { it.onPlayerError(msg) }
+        }
+    }
+
+    init {
+        app.onServiceAutoTransition = { mediaId ->
+            listeners.forEach { it.onAutoTransition(mediaId) }
+        }
+        connectService()
+    }
+
+    private fun connectService() {
+        if (isConnectingService) return
+        isConnectingService = true
+        val token = SessionToken(context, ComponentName(context, PlatterPlaybackService::class.java))
+        val future = MediaController.Builder(context, token)
+            .setListener(
+                object : MediaController.Listener {
+                    override fun onDisconnected(controller: MediaController) {
+                        if (mediaController === controller) {
+                            mediaController = null
+                            if (controllerReady.isCompleted) {
+                                controllerReady = CompletableDeferred()
+                            }
+                            connectService()
+                        }
+                    }
+                },
+            )
+            .buildAsync()
+        future.addListener(
+            {
+                isConnectingService = false
+                runCatching {
+                    val controller = future.get()
+                    mediaController = controller
+                    controller.addListener(playerListener)
+                    if (!controllerReady.isCompleted) {
+                        controllerReady.complete(controller)
+                    }
+                }.onFailure {
+                    if (controllerReady.isCompleted) {
+                        controllerReady = CompletableDeferred()
+                    }
+                }
+            },
+            ContextCompat.getMainExecutor(context),
+        )
+    }
+
+    override val isConnected: Boolean
+        get() = mediaController?.isConnected == true
+
+    override val isPlaying: Boolean
+        get() = mediaController?.isPlaying == true
+
+    override val isReady: Boolean
+        get() = mediaController?.playbackState == Player.STATE_READY
+
+    override val isBuffering: Boolean
+        get() = mediaController?.playbackState == Player.STATE_BUFFERING
+
+    override val currentMediaId: String?
+        get() = mediaController?.currentMediaItem?.mediaId
+
+    override val currentPositionMs: Long
+        get() = mediaController?.currentPosition ?: 0L
+
+    override val durationMs: Long
+        get() = mediaController?.duration ?: 0L
+
+    override var volume: Float
+        get() = mediaController?.volume ?: 1f
+        set(value) {
+            mediaController?.volume = value
+        }
+
+    override var playbackSpeed: Float
+        get() = mediaController?.playbackParameters?.speed ?: 1f
+        set(value) {
+            val currentPitch = playbackPitch
+            mediaController?.playbackParameters = PlaybackParameters(value, currentPitch)
+        }
+
+    override var playbackPitch: Float
+        get() = mediaController?.playbackParameters?.pitch ?: 1f
+        set(value) {
+            val currentSpeed = playbackSpeed
+            mediaController?.playbackParameters = PlaybackParameters(currentSpeed, value)
+        }
+
+    override fun addListener(listener: PlaybackBackend.Listener) {
+        listeners.addIfAbsent(listener)
+    }
+
+    override suspend fun awaitReady() {
+        val current = mediaController
+        if (current != null && current.isConnected) return
+        if (controllerReady.isCompleted) {
+            controllerReady = CompletableDeferred()
+        }
+        connectService()
+        controllerReady.await()
+    }
+
+    override fun setMediaItem(
+        mediaId: String,
+        url: String,
+        title: String,
+        artist: String,
+        album: String?,
+        artworkUrl: String?,
+    ) {
+        val controller = mediaController ?: return
+        controller.setMediaItem(buildMediaItem(mediaId, url, title, artist, album, artworkUrl))
+    }
+
+    override fun prepare() {
+        mediaController?.prepare()
+    }
+
+    override fun play() {
+        mediaController?.play()
+    }
+
+    override fun pause() {
+        mediaController?.pause()
+    }
+
+    override fun stop() {
+        mediaController?.stop()
+    }
+
+    override fun seekTo(positionMs: Long) {
+        mediaController?.seekTo(positionMs)
+    }
+
+    override fun setPlayWhenReady(playWhenReady: Boolean) {
+        mediaController?.playWhenReady = playWhenReady
+    }
+
+    override fun clearMediaItems() {
+        mediaController?.clearMediaItems()
+    }
+
+    override fun setNextMediaItem(
+        mediaId: String,
+        url: String,
+        title: String,
+        artist: String,
+        album: String?,
+        artworkUrl: String?,
+    ) {
+        val controller = mediaController ?: return
+        clearUpcomingMediaItems()
+        controller.addMediaItem(buildMediaItem(mediaId, url, title, artist, album, artworkUrl))
+    }
+
+    override fun clearUpcomingMediaItems() {
+        val controller = mediaController ?: return
+        val curIdx = controller.currentMediaItemIndex
+        val count = controller.mediaItemCount
+        if (curIdx >= 0 && count > curIdx + 1) {
+            controller.removeMediaItems(curIdx + 1, count)
+        }
+    }
+
+    override fun syncTrackState(
+        isLiked: Boolean,
+        isDisliked: Boolean,
+        hasNext: Boolean,
+        hasPrev: Boolean,
+    ) {
+        app.onServiceSyncTrackState?.invoke(isLiked, isDisliked, hasNext, hasPrev)
+    }
+
+    override fun resetTimeline(positionMs: Long) {
+        app.onServiceTimelineReset?.invoke(positionMs)
+    }
+
+    override fun setPlaybackParams(speed: Float, pitch: Float) {
+        mediaController?.playbackParameters = PlaybackParameters(speed, pitch)
+    }
+
+    private fun buildMediaItem(
+        mediaId: String,
+        url: String,
+        title: String,
+        artist: String,
+        album: String?,
+        artworkUrl: String?,
+    ): MediaItem = MediaItem.Builder()
+        .setMediaId(mediaId)
+        .setUri(url)
+        .setMediaMetadata(
+            MediaMetadata.Builder()
+                .setTitle(title)
+                .setArtist(artist)
+                .setAlbumTitle(album)
+                .setArtworkUri(artworkUrl?.let(Uri::parse))
+                .build(),
+        )
+        .build()
+}

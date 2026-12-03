@@ -1,0 +1,598 @@
+package com.platter.music.ui.settings
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.platter.music.data.local.AppSettings
+import com.platter.music.domain.model.AppLanguage
+import com.platter.music.domain.model.AudioQuality
+import com.platter.music.domain.model.ThemeMode
+import com.platter.music.platform.LocalPlatformUiActions
+import com.platter.music.ui.theme.LocalPlatterDeckColors
+import com.platter.music.ui.theme.LocalPlatterStrings
+import com.platter.music.ui.theme.liquidGlass
+
+@Composable
+fun SettingsScreen(
+    settings: AppSettings,
+    offlineBytes: Long,
+    currentVersion: String,
+    isCheckingUpdate: Boolean,
+    onCheckUpdates: () -> Unit,
+    onOpenRecap: () -> Unit = {},
+    onSelectThemeMode: (ThemeMode) -> Unit,
+    onSelectLanguage: (AppLanguage) -> Unit = {},
+    onToggleModerateGlass: (Boolean) -> Unit = {},
+    onSelectQuality: (AudioQuality) -> Unit,
+    onToggleHaptics: (Boolean) -> Unit,
+    onToggleNeedleSound: (Boolean) -> Unit,
+    onToggleCrackle: (Boolean) -> Unit,
+    onClearOffline: () -> Unit,
+    onClearCloudStats: () -> Unit = {},
+    onRescanLocalMusic: () -> Unit = {},
+    onLogout: () -> Unit,
+    topContentPadding: Dp = 12.dp,
+    bottomContentPadding: Dp = 16.dp,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
+    val strings = LocalPlatterStrings.current
+    val uiActions = LocalPlatformUiActions.current
+    var confirmClearCloud by remember { mutableStateOf(false) }
+    var minimizeToTray by remember { mutableStateOf(uiActions.isMinimizeToTrayEnabled()) }
+    var localMusicFolders by remember { mutableStateOf(uiActions.getLocalMusicFolders()) }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 760.dp)
+            .padding(
+                PaddingValues(
+                    start = 16.dp,
+                    top = topContentPadding,
+                    end = 16.dp,
+                    bottom = bottomContentPadding,
+                ),
+            ),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Text(
+            text = strings.settingsCaps,
+            style = MaterialTheme.typography.labelSmall,
+            color = colorScheme.primary,
+        )
+
+        // Account card
+        settings.accountInfo?.let { acc ->
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = Color.Transparent,
+                shadowElevation = 0.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlass(
+                        cornerRadius = 22.dp,
+                        isDark = deckColors.isDark,
+                        useContentBackdrop = false,
+                        refractionThickness = 14.dp,
+                    ),
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(acc.displayName, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                        Text(
+                            text = if (acc.hasPlus) strings.plusActiveLossless else strings.basicAccount,
+                            fontSize = 12.sp,
+                            color = if (acc.hasPlus) colorScheme.primary else colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    TextButton(onClick = onLogout) {
+                        Text(strings.logOut, color = colorScheme.error)
+                    }
+                }
+            }
+        }
+
+        // Theme selector
+        Text(strings.themeSection, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Surface(
+            shape = CircleShape,
+            color = Color.Transparent,
+            shadowElevation = 0.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .liquidGlass(
+                    cornerRadius = 50.dp,
+                    isDark = deckColors.isDark,
+                    useContentBackdrop = false,
+                    refractionThickness = 14.dp,
+                    shapeOverride = CircleShape,
+                ),
+        ) {
+            Row(modifier = Modifier.padding(4.dp)) {
+                ThemeMode.entries.forEach { mode ->
+                    val selected = settings.themeMode == mode
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(CircleShape)
+                            .background(if (selected) colorScheme.primary.copy(alpha = 0.88f) else Color.Transparent)
+                            .clickable { onSelectThemeMode(mode) }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = strings.themeLabel(mode),
+                            fontSize = 13.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Language selector
+        Text(strings.languageSection, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Surface(
+            shape = CircleShape,
+            color = Color.Transparent,
+            shadowElevation = 0.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .liquidGlass(
+                    cornerRadius = 50.dp,
+                    isDark = deckColors.isDark,
+                    useContentBackdrop = false,
+                    refractionThickness = 14.dp,
+                    shapeOverride = CircleShape,
+                ),
+        ) {
+            Row(modifier = Modifier.padding(4.dp)) {
+                AppLanguage.entries.forEach { lang ->
+                    val selected = settings.appLanguage == lang
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(CircleShape)
+                            .background(if (selected) colorScheme.primary.copy(alpha = 0.88f) else Color.Transparent)
+                            .clickable { onSelectLanguage(lang) }
+                            .padding(horizontal = 4.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = strings.languageLabel(lang),
+                            fontSize = 11.5.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Glass transparency selector
+        Text(strings.glassStyleSection, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Surface(
+            shape = CircleShape,
+            color = Color.Transparent,
+            shadowElevation = 0.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .liquidGlass(
+                    cornerRadius = 50.dp,
+                    isDark = deckColors.isDark,
+                    useContentBackdrop = false,
+                    refractionThickness = 14.dp,
+                    shapeOverride = CircleShape,
+                ),
+        ) {
+            Row(modifier = Modifier.padding(4.dp)) {
+                listOf(false to strings.glassFull, true to strings.glassModerate).forEach { (isModerate, label) ->
+                    val selected = settings.moderateGlassEnabled == isModerate
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(CircleShape)
+                            .background(if (selected) colorScheme.primary.copy(alpha = 0.88f) else Color.Transparent)
+                            .clickable { onToggleModerateGlass(isModerate) }
+                            .padding(horizontal = 6.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = 13.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Audio Quality selector
+        Text(strings.audioQualitySection, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            AudioQuality.entries.forEach { quality ->
+                val selected = settings.audioQuality == quality
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .liquidGlass(
+                            cornerRadius = 22.dp,
+                            isDark = deckColors.isDark,
+                            tint = if (selected) colorScheme.primary else Color.Transparent,
+                            useContentBackdrop = false,
+                            refractionThickness = 14.dp,
+                        )
+                        .clickable { onSelectQuality(quality) },
+                    shape = RoundedCornerShape(22.dp),
+                    color = Color.Transparent,
+                    shadowElevation = 0.dp,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(
+                            selected = settings.audioQuality == quality,
+                            onClick = { onSelectQuality(quality) },
+                            colors = RadioButtonDefaults.colors(selectedColor = colorScheme.primary),
+                        )
+                        Text(strings.qualityLabel(quality), fontSize = 14.sp, color = colorScheme.onSurface)
+                    }
+                }
+            }
+        }
+
+        // Tactile & Sound toggles
+        SettingToggleRow(
+            title = strings.hapticsTitle,
+            subtitle = strings.hapticsSubtitle,
+            checked = settings.hapticsEnabled,
+            onCheckedChange = onToggleHaptics,
+        )
+        SettingToggleRow(
+            title = strings.deckSoundsTitle,
+            subtitle = strings.deckSoundsSubtitle,
+            checked = settings.needleSoundEnabled,
+            onCheckedChange = onToggleNeedleSound,
+        )
+        SettingToggleRow(
+            title = strings.vinylCrackleTitle,
+            subtitle = strings.vinylCrackleSubtitle,
+            checked = settings.vinylCrackleEnabled,
+            onCheckedChange = onToggleCrackle,
+        )
+
+        if (uiActions.supportsTraySetting() || uiActions.supportsCustomMusicFolders()) {
+            Text(strings.desktopSettingsSection, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            if (uiActions.supportsTraySetting()) {
+                SettingToggleRow(
+                    title = strings.minimizeToTrayTitle,
+                    subtitle = strings.minimizeToTraySubtitle,
+                    checked = minimizeToTray,
+                    onCheckedChange = { enabled ->
+                        minimizeToTray = enabled
+                        uiActions.setMinimizeToTrayEnabled(enabled)
+                    },
+                )
+            }
+            if (uiActions.supportsCustomMusicFolders()) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color.Transparent,
+                    shadowElevation = 0.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .liquidGlass(
+                            cornerRadius = 18.dp,
+                            isDark = deckColors.isDark,
+                            useContentBackdrop = false,
+                            refractionThickness = 14.dp,
+                        ),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = strings.localMusicFoldersTitle,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = colorScheme.onSurface,
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    uiActions.addLocalMusicFolder { updated ->
+                                        localMusicFolders = updated
+                                        onRescanLocalMusic()
+                                    }
+                                },
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.65f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary),
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.size(4.dp))
+                                Text(strings.addFolderAction, fontSize = 12.sp)
+                            }
+                        }
+                        localMusicFolders.forEach { folderPath ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = folderPath,
+                                    fontSize = 12.sp,
+                                    color = colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(
+                                    onClick = {
+                                        localMusicFolders = uiActions.removeLocalMusicFolder(folderPath)
+                                        onRescanLocalMusic()
+                                    },
+                                    modifier = Modifier.size(28.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Close,
+                                        contentDescription = strings.delete,
+                                        tint = colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Offline Storage
+        val mb = offlineBytes / (1024.0 * 1024.0)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column {
+                Text(strings.downloadedTracksTitle, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    text = strings.mbOnDevice.format(mb),
+                    fontSize = 12.sp,
+                    color = colorScheme.onSurfaceVariant,
+                )
+            }
+            OutlinedButton(
+                onClick = onClearOffline,
+                enabled = offlineBytes > 0L,
+                shape = CircleShape,
+                border = BorderStroke(1.dp, colorScheme.outline),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.onSurface),
+            ) {
+                Text(strings.clear)
+            }
+        }
+
+        // Listening Recap panel launcher
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(strings.listeningRecapTitle, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    text = strings.listeningRecapSubtitle,
+                    fontSize = 12.sp,
+                    color = colorScheme.onSurfaceVariant,
+                )
+            }
+            OutlinedButton(
+                onClick = onOpenRecap,
+                shape = CircleShape,
+                border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.65f)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary),
+            ) {
+                Text(strings.open)
+            }
+        }
+
+        // Cloud Listening Stats reset
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(strings.cloudStatsTitle, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    text = strings.cloudStatsSubtitle,
+                    fontSize = 12.sp,
+                    color = colorScheme.onSurfaceVariant,
+                )
+            }
+            OutlinedButton(
+                onClick = { confirmClearCloud = true },
+                shape = CircleShape,
+                border = BorderStroke(1.dp, colorScheme.error.copy(alpha = 0.65f)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.error),
+            ) {
+                Text(strings.reset)
+            }
+        }
+
+        // App Version & GitHub Releases Check
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column {
+                Text(strings.updatesTitle, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    text = "${strings.versionPrefix} $currentVersion",
+                    fontSize = 12.sp,
+                    color = colorScheme.onSurfaceVariant,
+                )
+            }
+            OutlinedButton(
+                onClick = onCheckUpdates,
+                enabled = !isCheckingUpdate,
+                shape = CircleShape,
+                border = BorderStroke(1.dp, colorScheme.outline),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.onSurface),
+            ) {
+                if (isCheckingUpdate) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = colorScheme.primary,
+                    )
+                } else {
+                    Text(strings.checkUpdates)
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+    }
+    }
+
+    if (confirmClearCloud) {
+        AlertDialog(
+            onDismissRequest = { confirmClearCloud = false },
+            containerColor = colorScheme.surface,
+            title = { Text(strings.resetStatsDialogTitle, color = colorScheme.onSurface) },
+            text = {
+                Text(
+                    strings.resetStatsDialogBody,
+                    color = colorScheme.onSurfaceVariant,
+                    fontSize = 14.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmClearCloud = false
+                        onClearCloudStats()
+                    },
+                ) {
+                    Text(strings.delete, color = colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearCloud = false }) {
+                    Text(strings.cancel, color = colorScheme.onSurfaceVariant)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun SettingToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, fontSize = 14.sp, color = colorScheme.onSurface)
+            Text(subtitle, fontSize = 12.sp, color = colorScheme.onSurfaceVariant)
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = colorScheme.onPrimary,
+                checkedTrackColor = colorScheme.primary,
+                uncheckedThumbColor = colorScheme.onSurfaceVariant,
+                uncheckedTrackColor = colorScheme.surfaceVariant,
+            ),
+        )
+    }
+}

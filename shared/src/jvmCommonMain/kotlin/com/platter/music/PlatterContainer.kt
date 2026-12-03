@@ -1,0 +1,78 @@
+package com.platter.music
+
+import com.platter.music.data.api.PlatterStatsApi
+import com.platter.music.data.api.RoomSyncClient
+import com.platter.music.data.api.YandexMusicApi
+import com.platter.music.data.api.YnisonSyncClient
+import com.platter.music.data.local.AppPreferences
+import com.platter.music.data.local.OfflineDownloadManager
+import com.platter.music.data.local.PlatterDatabase
+import com.platter.music.data.repository.MusicRepository
+import com.platter.music.playback.PlaybackController
+import com.platter.music.playback.ScrubAudioBuffer
+import com.platter.music.playback.VinylSoundEngine
+import com.platter.music.platform.CoverAccentExtractor
+import com.platter.music.platform.KeyValueStore
+import com.platter.music.platform.LocalAudioProvider
+import com.platter.music.platform.PlatformPaths
+import com.platter.music.platform.PlatformUiActions
+import com.platter.music.platform.PlaybackBackend
+import com.platter.music.platform.SecureTokenStore
+import com.platter.music.platform.VinylAudioOutput
+
+class PlatterContainer(
+    val paths: PlatformPaths,
+    val tokenStore: SecureTokenStore,
+    keyValueStore: KeyValueStore,
+    val database: PlatterDatabase,
+    localAudioProvider: LocalAudioProvider,
+    vinylAudioOutput: VinylAudioOutput,
+    playbackBackend: PlaybackBackend,
+    coverAccentExtractor: CoverAccentExtractor,
+    val uiActions: PlatformUiActions,
+    val scrubAudioBuffer: ScrubAudioBuffer = ScrubAudioBuffer(),
+) {
+    val preferences = AppPreferences(keyValueStore)
+    val api = YandexMusicApi(tokenProvider = { tokenStore.getToken() })
+    val statsApi = PlatterStatsApi(httpClient = api.httpClient)
+    val ynisonClient = YnisonSyncClient(
+        httpClient = api.httpClient,
+        tokenProvider = { tokenStore.getToken() },
+    )
+    val offlineManager = OfflineDownloadManager(
+        paths = paths,
+        api = api,
+        dao = database.dao(),
+        prefs = preferences,
+    )
+    val repository = MusicRepository(
+        paths = paths,
+        localAudioProvider = localAudioProvider,
+        api = api,
+        dao = database.dao(),
+        tokenStore = tokenStore,
+        prefs = preferences,
+        offlineManager = offlineManager,
+        statsApi = statsApi,
+    )
+    val roomClient = RoomSyncClient(
+        httpClient = api.httpClient,
+        jwtProvider = { force -> repository.getOrRefreshStatsJwt(force) },
+        deviceIdProvider = { preferences.getOrCreateDeviceId() },
+        nicknameProvider = {
+            val info = preferences.settings.value.accountInfo
+            preferences.getRoomNickname(info?.displayName ?: info?.login)
+        },
+    )
+    val vinylSound = VinylSoundEngine(vinylAudioOutput)
+    val playbackController = PlaybackController(
+        backend = playbackBackend,
+        repository = repository,
+        prefs = preferences,
+        vinylSound = vinylSound,
+        scrubAudioBuffer = scrubAudioBuffer,
+        ynisonClient = ynisonClient,
+        roomClient = roomClient,
+        coverAccentExtractor = coverAccentExtractor,
+    )
+}

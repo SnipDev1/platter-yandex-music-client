@@ -1,0 +1,503 @@
+package com.platter.music.data.api
+
+import com.platter.music.platform.AppConfig
+import com.platter.music.domain.model.RepeatMode
+import com.platter.music.playback.ClockSyncTracker
+import com.platter.music.playback.RoomConnectionState
+import com.platter.music.playback.RoomParticipantUi
+import com.platter.music.playback.RoomPlaybackStatus
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+
+@Serializable
+data class RoomPlaybackSnapshotWire(
+    val crate: CloudPlaybackCrateDto? = null,
+    val queue: List<CloudPlaybackTrackDto> = emptyList(),
+    @SerialName("current_index") val currentIndex: Int = 0,
+    @SerialName("repeat_mode") val repeatMode: String = RepeatMode.OFF.name,
+    @SerialName("is_shuffle") val isShuffle: Boolean = false,
+    @SerialName("position_ms") val positionMs: Long = 0L,
+    @SerialName("is_playing") val isPlaying: Boolean = false,
+)
+
+@Serializable
+data class RoomCreateWireRequest(
+    @SerialName("device_id") val deviceId: String,
+    val nickname: String = "",
+    @SerialName("allow_guests_queue") val allowGuestsQueue: Boolean = false,
+    @SerialName("initial_playback") val initialPlayback: RoomPlaybackSnapshotWire? = null,
+)
+
+@Serializable
+data class RoomCreateWireResponse(
+    val code: String,
+    @SerialName("share_url") val shareUrl: String,
+    @SerialName("deep_link") val deepLink: String,
+    @SerialName("host_device_id") val hostDeviceId: String,
+    @SerialName("allow_guests_queue") val allowGuestsQueue: Boolean = false,
+)
+
+@Serializable
+data class RoomInfoWireResponse(
+    val exists: Boolean,
+    val code: String,
+    @SerialName("participant_count") val participantCount: Int = 0,
+    @SerialName("host_nickname") val hostNickname: String = "",
+    @SerialName("allow_guests_queue") val allowGuestsQueue: Boolean = false,
+    @SerialName("host_offline") val hostOffline: Boolean = false,
+)
+
+@Serializable
+data class RoomParticipantWire(
+    @SerialName("device_id") val deviceId: String,
+    val uid: Long,
+    val nickname: String,
+    @SerialName("is_host") val isHost: Boolean = false,
+    @SerialName("is_online") val isOnline: Boolean = true,
+) {
+    fun toUi(): RoomParticipantUi = RoomParticipantUi(
+        deviceId = deviceId,
+        uid = uid,
+        nickname = nickname,
+        isHost = isHost,
+        isOnline = isOnline,
+    )
+}
+
+@Serializable
+data class RoomStateWireResponse(
+    val type: String = "room_state",
+    @SerialName("server_now_ms") val serverNowMs: Long = 0L,
+    val code: String = "",
+    val seq: Long = 0L,
+    @SerialName("sync_seq") val syncSeq: Long = 0L,
+    @SerialName("host_device_id") val hostDeviceId: String = "",
+    @SerialName("allow_guests_queue") val allowGuestsQueue: Boolean = false,
+    @SerialName("host_offline") val hostOffline: Boolean = false,
+    @SerialName("host_close_deadline_ms") val hostCloseDeadlineMs: Long? = null,
+    val status: String = "IDLE",
+    @SerialName("is_playing") val isPlaying: Boolean = false,
+    @SerialName("anchor_position_ms") val anchorPositionMs: Long = 0L,
+    @SerialName("anchor_server_ms") val anchorServerMs: Long = 0L,
+    @SerialName("barrier_deadline_ms") val barrierDeadlineMs: Long? = null,
+    val crate: CloudPlaybackCrateDto? = null,
+    val queue: List<CloudPlaybackTrackDto> = emptyList(),
+    @SerialName("current_index") val currentIndex: Int = 0,
+    @SerialName("repeat_mode") val repeatMode: String = RepeatMode.OFF.name,
+    @SerialName("is_shuffle") val isShuffle: Boolean = false,
+    val participants: List<RoomParticipantWire> = emptyList(),
+    val event: String? = null,
+    @SerialName("event_actor") val eventActor: String? = null,
+    @SerialName("event_detail") val eventDetail: String? = null,
+) {
+    fun playbackStatus(): RoomPlaybackStatus = when (status.uppercase()) {
+        "PREPARING" -> RoomPlaybackStatus.PREPARING
+        "PLAYING" -> RoomPlaybackStatus.PLAYING
+        "PAUSED" -> RoomPlaybackStatus.PAUSED
+        else -> RoomPlaybackStatus.IDLE
+    }
+}
+
+@Serializable
+data class HostStateWireRequest(
+    val type: String = "host_state",
+    val crate: CloudPlaybackCrateDto? = null,
+    @SerialName("include_crate") val includeCrate: Boolean = false,
+    val queue: List<CloudPlaybackTrackDto>? = null,
+    @SerialName("current_index") val currentIndex: Int? = null,
+    @SerialName("repeat_mode") val repeatMode: String? = null,
+    @SerialName("is_shuffle") val isShuffle: Boolean? = null,
+    @SerialName("position_ms") val positionMs: Long? = null,
+    @SerialName("is_playing") val isPlaying: Boolean? = null,
+    val barrier: Boolean = false,
+)
+
+@Serializable
+private data class GuestEnqueueWireRequest(
+    val type: String = "guest_enqueue",
+    val track: CloudPlaybackTrackDto,
+    val mode: String = "end",
+)
+
+@Serializable
+private data class SimpleTypeWireRequest(
+    val type: String,
+    @SerialName("sync_seq") val syncSeq: Long? = null,
+    @SerialName("target_device_id") val targetDeviceId: String? = null,
+    val enabled: Boolean? = null,
+    val nickname: String? = null,
+    @SerialName("client_send_ms") val clientSendMs: Long? = null,
+)
+
+sealed class RoomClientEvent {
+    data class ConnectionChanged(val state: RoomConnectionState) : RoomClientEvent()
+    data class StateUpdated(val wire: RoomStateWireResponse) : RoomClientEvent()
+    data class RoomClosed(val code: String, val reason: String) : RoomClientEvent()
+    data class ErrorNotice(val code: String, val message: String) : RoomClientEvent()
+    data class ClockOffsetUpdated(val offsetMs: Long) : RoomClientEvent()
+}
+
+class RoomSyncClient(
+    private val httpClient: OkHttpClient,
+    private val jwtProvider: suspend (forceRefresh: Boolean) -> String?,
+    private val deviceIdProvider: () -> String,
+    private val nicknameProvider: () -> String,
+    baseUrl: String = AppConfig.STATS_SERVER_URL,
+) {
+    private val normalizedBaseUrl = baseUrl.trimEnd('/')
+    private val wsBaseUrl = when {
+        normalizedBaseUrl.startsWith("https://", ignoreCase = true) ->
+            "wss://" + normalizedBaseUrl.removePrefix("https://")
+        normalizedBaseUrl.startsWith("http://", ignoreCase = true) ->
+            "ws://" + normalizedBaseUrl.removePrefix("http://")
+        else -> normalizedBaseUrl
+    }
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        explicitNulls = false
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val clockTracker = ClockSyncTracker()
+
+    private var connectionJob: Job? = null
+
+    @Volatile
+    private var activeSocket: WebSocket? = null
+
+    @Volatile
+    private var currentCode: String = ""
+
+    @Volatile
+    private var intentionalStop = false
+
+    @Volatile
+    private var eventListener: ((RoomClientEvent) -> Unit)? = null
+
+    fun setEventListener(listener: ((RoomClientEvent) -> Unit)?) {
+        eventListener = listener
+    }
+
+    suspend fun createRoom(
+        allowGuestsQueue: Boolean,
+        initialPlayback: RoomPlaybackSnapshotWire?,
+    ): Result<RoomCreateWireResponse> = withContext(Dispatchers.IO) {
+        val reqBody = RoomCreateWireRequest(
+            deviceId = deviceIdProvider(),
+            nickname = nicknameProvider(),
+            allowGuestsQueue = allowGuestsQueue,
+            initialPlayback = initialPlayback,
+        )
+        runCatching {
+            executeAuthedRequest { jwt ->
+                val raw = json.encodeToString(reqBody)
+                val request = Request.Builder()
+                    .url("$normalizedBaseUrl/v1/rooms")
+                    .header("Authorization", "Bearer $jwt")
+                    .post(raw.toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
+                httpClient.newCall(request).execute().use { resp ->
+                    val text = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        throw StatsApiException(resp.code, text.ifBlank { "HTTP ${resp.code}" })
+                    }
+                    json.decodeFromString<RoomCreateWireResponse>(text)
+                }
+            }
+        }
+    }
+
+    suspend fun fetchRoomInfo(code: String): Result<RoomInfoWireResponse> = withContext(Dispatchers.IO) {
+        val norm = code.trim().uppercase()
+        runCatching {
+            executeAuthedRequest { jwt ->
+                val request = Request.Builder()
+                    .url("$normalizedBaseUrl/v1/rooms/$norm")
+                    .header("Authorization", "Bearer $jwt")
+                    .get()
+                    .build()
+                httpClient.newCall(request).execute().use { resp ->
+                    val text = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        throw StatsApiException(resp.code, text.ifBlank { "HTTP ${resp.code}" })
+                    }
+                    json.decodeFromString<RoomInfoWireResponse>(text)
+                }
+            }
+        }
+    }
+
+    fun connect(code: String) {
+        val norm = code.trim().uppercase()
+        if (norm.length != 6) return
+        disconnect(sendLeave = false)
+        intentionalStop = false
+        currentCode = norm
+        clockTracker.reset()
+        eventListener?.invoke(RoomClientEvent.ConnectionChanged(RoomConnectionState.CONNECTING))
+        connectionJob = scope.launch {
+            runWsLoop(norm)
+        }
+    }
+
+    fun disconnect(sendLeave: Boolean = true) {
+        intentionalStop = true
+        connectionJob?.cancel()
+        connectionJob = null
+        val ws = activeSocket
+        activeSocket = null
+        currentCode = ""
+        if (ws != null) {
+            if (sendLeave) {
+                runCatching {
+                    ws.send(json.encodeToString(SimpleTypeWireRequest(type = "leave")))
+                }
+            }
+            runCatching { ws.close(1000, if (sendLeave) "leave" else "disconnect") }
+        }
+        clockTracker.reset()
+        eventListener?.invoke(RoomClientEvent.ConnectionChanged(RoomConnectionState.DISCONNECTED))
+    }
+
+    fun sendHostState(request: HostStateWireRequest): Boolean =
+        sendJson(json.encodeToString(request))
+
+    fun sendClientReady(syncSeq: Long): Boolean =
+        sendJson(json.encodeToString(SimpleTypeWireRequest(type = "client_ready", syncSeq = syncSeq)))
+
+    fun sendGuestEnqueue(track: CloudPlaybackTrackDto, insertNext: Boolean): Boolean =
+        sendJson(
+            json.encodeToString(
+                GuestEnqueueWireRequest(
+                    track = track,
+                    mode = if (insertNext) "next" else "end",
+                ),
+            ),
+        )
+
+    fun sendTransferHost(targetDeviceId: String): Boolean =
+        sendJson(json.encodeToString(SimpleTypeWireRequest(type = "transfer_host", targetDeviceId = targetDeviceId)))
+
+    fun sendSetAllowGuestsQueue(enabled: Boolean): Boolean =
+        sendJson(json.encodeToString(SimpleTypeWireRequest(type = "set_allow_guests_queue", enabled = enabled)))
+
+    fun sendUpdateNickname(nickname: String): Boolean =
+        sendJson(json.encodeToString(SimpleTypeWireRequest(type = "update_nickname", nickname = nickname)))
+
+    fun sendCloseRoom(): Boolean =
+        sendJson(json.encodeToString(SimpleTypeWireRequest(type = "close_room")))
+
+    private fun sendJson(payload: String): Boolean {
+        val ws = activeSocket ?: return false
+        return runCatching { ws.send(payload) }.getOrDefault(false)
+    }
+
+    private suspend fun <T> executeAuthedRequest(block: (jwt: String) -> T): T {
+        val firstJwt = jwtProvider(false) ?: throw StatsApiException(401, "Missing stats JWT")
+        return try {
+            block(firstJwt)
+        } catch (err: StatsApiException) {
+            if (err.code == 401) {
+                val refreshed = jwtProvider(true) ?: throw err
+                block(refreshed)
+            } else {
+                throw err
+            }
+        }
+    }
+
+    private suspend fun runWsLoop(code: String) {
+        val backoffs = longArrayOf(1_000L, 2_000L, 4_000L, 8_000L)
+        var attempt = 0
+        var forceRefresh = false
+        while (scope.isActive && !intentionalStop && currentCode == code) {
+            val jwt = jwtProvider(forceRefresh)
+            forceRefresh = false
+            if (jwt.isNullOrBlank()) {
+                delay(2_000L)
+                continue
+            }
+            val result = openSingleWsSession(code, jwt)
+            if (intentionalStop || currentCode != code || !result.shouldReconnect) {
+                break
+            }
+            if (result.resetBackoff) {
+                attempt = 0
+            } else {
+                attempt = (attempt + 1).coerceAtMost(backoffs.lastIndex)
+            }
+            if (result.refreshJwt) {
+                forceRefresh = true
+            }
+            eventListener?.invoke(RoomClientEvent.ConnectionChanged(RoomConnectionState.RECONNECTING))
+            delay(backoffs[attempt])
+        }
+    }
+
+    private data class WsSessionOutcome(
+        val shouldReconnect: Boolean,
+        val refreshJwt: Boolean = false,
+        val resetBackoff: Boolean = false,
+    )
+
+    private suspend fun openSingleWsSession(code: String, jwt: String): WsSessionOutcome {
+        val done = CompletableDeferred<WsSessionOutcome>()
+        val encodedDev = URLEncoder.encode(deviceIdProvider(), StandardCharsets.UTF_8.name())
+        val encodedNick = URLEncoder.encode(nicknameProvider(), StandardCharsets.UTF_8.name())
+        val url = "$wsBaseUrl/v1/rooms/$code/ws?device_id=$encodedDev&nickname=$encodedNick"
+        val request = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $jwt")
+            .build()
+
+        var pingJob: Job? = null
+        var closedNotified = false
+
+        val socket = httpClient.newWebSocket(
+            request,
+            object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    if (intentionalStop || currentCode != code) {
+                        webSocket.close(1000, "cancelled")
+                        done.complete(WsSessionOutcome(shouldReconnect = false))
+                        return
+                    }
+                    activeSocket = webSocket
+                    eventListener?.invoke(RoomClientEvent.ConnectionChanged(RoomConnectionState.CONNECTED))
+                    pingJob = scope.launch {
+                        // Burst 3 quick RTT samples for immediate sub-100ms clock alignment, then periodic.
+                        repeat(3) { idx ->
+                            if (!isActive || activeSocket !== webSocket) return@launch
+                            sendPing(webSocket)
+                            if (idx < 2) delay(220L)
+                        }
+                        while (isActive && activeSocket === webSocket) {
+                            delay(10_000L)
+                            if (activeSocket === webSocket) sendPing(webSocket)
+                        }
+                    }
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    val obj = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return
+                    when (obj["type"]?.jsonPrimitive?.content) {
+                        "pong" -> {
+                            val sendMs = obj["client_send_ms"]?.jsonPrimitive?.longOrNull ?: return
+                            val serverNowMs = obj["server_now_ms"]?.jsonPrimitive?.longOrNull ?: return
+                            val offset = clockTracker.recordSample(sendMs, System.currentTimeMillis(), serverNowMs)
+                            eventListener?.invoke(RoomClientEvent.ClockOffsetUpdated(offset))
+                        }
+
+                        "room_state" -> {
+                            val wire = runCatching { json.decodeFromString<RoomStateWireResponse>(text) }.getOrNull() ?: return
+                            eventListener?.invoke(RoomClientEvent.StateUpdated(wire))
+                        }
+
+                        "room_closed" -> {
+                            closedNotified = true
+                            val reason = obj["reason"]?.jsonPrimitive?.content ?: "closed"
+                            eventListener?.invoke(RoomClientEvent.RoomClosed(code, reason))
+                            done.complete(WsSessionOutcome(shouldReconnect = false))
+                        }
+
+                        "error" -> {
+                            val errCode = obj["code"]?.jsonPrimitive?.content ?: "error"
+                            val errMsg = obj["message"]?.jsonPrimitive?.content ?: "Room error"
+                            eventListener?.invoke(RoomClientEvent.ErrorNotice(errCode, errMsg))
+                        }
+                    }
+                }
+
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    webSocket.close(code, reason)
+                }
+
+                override fun onClosed(webSocket: WebSocket, closeCode: Int, reason: String) {
+                    if (activeSocket === webSocket) activeSocket = null
+                    pingJob?.cancel()
+                    if (intentionalStop || currentCode != code) {
+                        done.complete(WsSessionOutcome(shouldReconnect = false))
+                        return
+                    }
+                    when (closeCode) {
+                        4401 -> done.complete(WsSessionOutcome(shouldReconnect = true, refreshJwt = true, resetBackoff = true))
+                        4404 -> {
+                            if (!closedNotified) {
+                                eventListener?.invoke(RoomClientEvent.RoomClosed(code, "room_not_found"))
+                            }
+                            done.complete(WsSessionOutcome(shouldReconnect = false))
+                        }
+                        4403, 4409, 4410, 1000 -> {
+                            if (!closedNotified) {
+                                eventListener?.invoke(RoomClientEvent.RoomClosed(code, reason.ifBlank { "closed" }))
+                            }
+                            done.complete(WsSessionOutcome(shouldReconnect = false))
+                        }
+                        else -> done.complete(WsSessionOutcome(shouldReconnect = true))
+                    }
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    if (activeSocket === webSocket) activeSocket = null
+                    pingJob?.cancel()
+                    if (intentionalStop || currentCode != code) {
+                        done.complete(WsSessionOutcome(shouldReconnect = false))
+                        return
+                    }
+                    val httpCode = response?.code
+                    done.complete(
+                        WsSessionOutcome(
+                            shouldReconnect = true,
+                            refreshJwt = httpCode == 401,
+                        ),
+                    )
+                }
+            },
+        )
+        return try {
+            done.await()
+        } catch (t: Throwable) {
+            pingJob?.cancel()
+            if (activeSocket === socket) activeSocket = null
+            runCatching { socket.cancel() }
+            throw t
+        }
+    }
+
+    private fun sendPing(ws: WebSocket) {
+        val payload = json.encodeToString(
+            SimpleTypeWireRequest(type = "ping", clientSendMs = System.currentTimeMillis()),
+        )
+        runCatching { ws.send(payload) }
+    }
+
+    companion object {
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+    }
+}

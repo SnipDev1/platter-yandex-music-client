@@ -20,4 +20,6 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "Platter"
+include(":shared")
 include(":app")
+include(":desktopApp")

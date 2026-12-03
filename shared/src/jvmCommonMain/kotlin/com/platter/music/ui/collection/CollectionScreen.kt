@@ -1,0 +1,1525 @@
+package com.platter.music.ui.collection
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Radio
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import com.platter.music.domain.ListeningStatsSnapshot
+import com.platter.music.domain.model.Crate
+import com.platter.music.domain.model.CrateType
+import com.platter.music.ui.components.AllTopArtistsSheet
+import com.platter.music.ui.components.DownloadedTrayIconVector
+import com.platter.music.ui.components.FireStyle
+import com.platter.music.ui.components.LikedPink
+import com.platter.music.ui.components.RealisticFireOverlay
+import com.platter.music.ui.components.TopArtistsSection
+import com.platter.music.ui.components.likedPulseBorderAndTint
+import com.platter.music.ui.components.rememberLikedPulseAlphaState
+import com.platter.music.ui.theme.LocalPlatterDeckColors
+import com.platter.music.ui.theme.LocalPlatterStrings
+import com.platter.music.ui.theme.liquidGlass
+import com.platter.music.ui.theme.liquidGlassSurface
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CollectionScreen(
+    crates: List<Crate>,
+    likedAlbumIds: Set<String>,
+    listeningStats: ListeningStatsSnapshot = ListeningStatsSnapshot.EMPTY,
+    isSyncing: Boolean,
+    offlineCount: Int,
+    localDeviceCount: Int,
+    hasLocalPermission: Boolean,
+    isWaveActive: Boolean = false,
+    isWavePlaying: Boolean = false,
+    activeWaveTitle: String? = null,
+    onRefreshSync: () -> Unit,
+    onOpenCrate: (Crate) -> Unit,
+    onPlayCrate: (Crate) -> Unit = {},
+    onOpenLocalDevice: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenSearch: () -> Unit = {},
+    onOpenRecap: () -> Unit = {},
+    roomOnlineCount: Int = 0,
+    isRoomActive: Boolean = false,
+    onOpenRoom: () -> Unit = {},
+    onOpenArtist: (Long, String) -> Unit = { _, _ -> },
+    onPlayMyWave: () -> Unit,
+    onCreatePlaylist: (String) -> Unit,
+    onRenamePlaylist: (Crate, String) -> Unit = { _, _ -> },
+    onChangePlaylistCover: (Crate) -> Unit = {},
+    onStartWaveFromCrate: (Crate) -> Unit = {},
+    onDeletePlaylist: (Crate) -> Unit = {},
+    bottomContentPadding: Dp = 0.dp,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
+    val haptics = LocalHapticFeedback.current
+    var showCreateDialog by remember { mutableStateOf(false) }
+    var showAllAlbumsSheet by remember { mutableStateOf(false) }
+    var showAllTopArtistsSheet by remember { mutableStateOf(false) }
+    var newPlaylistTitle by remember { mutableStateOf("") }
+    var playlistActionTarget by remember { mutableStateOf<Crate?>(null) }
+    var playlistRenameTarget by remember { mutableStateOf<Crate?>(null) }
+    var renamePlaylistDraft by remember { mutableStateOf("") }
+    var playlistDeleteTarget by remember { mutableStateOf<Crate?>(null) }
+
+    val myWaveCrate = crates.firstOrNull { it.type == CrateType.MY_WAVE }
+    val likesCrate = crates.firstOrNull { it.type == CrateType.LIKES }
+    val historyCrate = crates.firstOrNull { it.type == CrateType.HISTORY }
+    val offlineCrate = crates.firstOrNull { it.type == CrateType.OFFLINE }
+    val smartPlaylists = crates.filter { it.type == CrateType.SMART_PLAYLIST }
+    val userPlaylists = crates.filter { it.type == CrateType.USER_PLAYLIST }
+    val albums = crates.filter { it.type == CrateType.ALBUM }
+    val artists = crates.filter { it.type == CrateType.ARTIST }
+
+    BoxWithConstraints(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        val isWide = maxWidth >= 600.dp
+        val playlistCols = when {
+            maxWidth >= 880.dp -> 4
+            maxWidth >= 600.dp -> 3
+            else -> 2
+        }
+
+        val quickShelfBlock: @Composable (Modifier) -> Unit = { m ->
+            Column(modifier = m, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (likesCrate != null) {
+                        QuickCollectionTile(
+                            title = strings.crateTitle(likesCrate),
+                            subtitle = strings.formatTrackCount(likesCrate.trackCount),
+                            icon = { Icon(Icons.Rounded.Favorite, contentDescription = null, tint = LikedPink) },
+                            onClick = { onOpenCrate(likesCrate) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    if (historyCrate != null) {
+                        QuickCollectionTile(
+                            title = strings.crateTitle(historyCrate),
+                            subtitle = strings.formatTrackCount(historyCrate.trackCount),
+                            icon = { Icon(Icons.Rounded.History, contentDescription = null, tint = colorScheme.primary) },
+                            onClick = { onOpenCrate(historyCrate) },
+                            alignEnd = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    } else {
+                        QuickCollectionTile(
+                            title = strings.historyTitle,
+                            subtitle = strings.historySubtitle,
+                            icon = { Icon(Icons.Rounded.History, contentDescription = null, tint = colorScheme.primary) },
+                            onClick = {
+                                onOpenCrate(
+                                    Crate(
+                                        id = "crate_history",
+                                        type = CrateType.HISTORY,
+                                        title = strings.historyTitle,
+                                        subtitle = strings.historySubtitle,
+                                    ),
+                                )
+                            },
+                            alignEnd = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (offlineCrate != null) {
+                        QuickCollectionTile(
+                            title = strings.crateTitle(offlineCrate),
+                            subtitle = "$offlineCount ${strings.savedOfflineSuffix}",
+                            icon = { Icon(DownloadedTrayIconVector, contentDescription = null, tint = colorScheme.primary) },
+                            onClick = { onOpenCrate(offlineCrate) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    QuickCollectionTile(
+                        title = strings.onDeviceTitle,
+                        subtitle = if (hasLocalPermission) strings.formatTrackCount(localDeviceCount) else strings.openFilesSubtitle,
+                        icon = { Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, tint = colorScheme.primary) },
+                        onClick = onOpenLocalDevice,
+                        alignEnd = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .widthIn(max = 1040.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            top = statusTop + 10.dp,
+            end = 16.dp,
+            bottom = navBottom + 16.dp + bottomContentPadding,
+        ),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = strings.libraryHeader,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colorScheme.primary,
+                    )
+                    Text(
+                        text = strings.collectionTitle,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                val deckColors = LocalPlatterDeckColors.current
+                Row(
+                    modifier = Modifier
+                        .liquidGlass(
+                            cornerRadius = 26.dp,
+                            isDark = deckColors.isDark,
+                            useContentBackdrop = false,
+                            refractionThickness = 16.dp,
+                            dispersion = 4.4f,
+                            shapeOverride = CircleShape,
+                        )
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onOpenRecap),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.AutoAwesome,
+                            contentDescription = strings.recapTitle,
+                            tint = colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onOpenRoom),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Groups,
+                            contentDescription = strings.roomTitle,
+                            tint = if (isRoomActive) colorScheme.primary else colorScheme.onBackground,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        if (isRoomActive) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(4.dp)
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(colorScheme.primary),
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onOpenSearch),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Search,
+                            contentDescription = strings.searchDesc,
+                            tint = colorScheme.onBackground,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = !isSyncing, onClick = onRefreshSync),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (isSyncing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = colorScheme.primary,
+                            )
+                        } else {
+                            Icon(
+                                Icons.Rounded.Refresh,
+                                contentDescription = strings.syncDesc,
+                                tint = colorScheme.onBackground,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onOpenSettings),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Settings,
+                            contentDescription = strings.settingsTitle,
+                            tint = colorScheme.onBackground,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Hero: My Vibe + Quick Shelf (side-by-side in wide/landscape, stacked in portrait)
+        if (isWide) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(modifier = Modifier.weight(0.95f)) {
+                        HeroWaveCard(
+                            isWaveActive = isWaveActive,
+                            isWavePlaying = isWavePlaying,
+                            activeWaveTitle = activeWaveTitle,
+                            onClick = onPlayMyWave,
+                        )
+                    }
+                    quickShelfBlock(Modifier.weight(1.25f))
+                }
+            }
+        } else {
+            item {
+                HeroWaveCard(
+                    isWaveActive = isWaveActive,
+                    isWavePlaying = isWavePlaying,
+                    activeWaveTitle = activeWaveTitle,
+                    onClick = onPlayMyWave,
+                )
+            }
+            item {
+                quickShelfBlock(Modifier.fillMaxWidth())
+            }
+        }
+
+        // Smart Playlists (2-column grid on portrait phones so horizontal swipe returns cleanly to Player)
+        if (smartPlaylists.isNotEmpty()) {
+            item {
+                SectionTitle(strings.forYouSection)
+                Spacer(modifier = Modifier.height(10.dp))
+                if (isWide) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(smartPlaylists, key = { it.id }) { crate ->
+                            CollectionCard(
+                                crate = crate,
+                                onClick = { onOpenCrate(crate) },
+                                modifier = Modifier.width(156.dp),
+                            )
+                        }
+                    }
+                } else {
+                    CrateGrid(
+                        crates = smartPlaylists,
+                        columns = playlistCols,
+                        onOpenCrate = onOpenCrate,
+                    )
+                }
+            }
+        }
+
+        // User Playlists + Create
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                SectionTitle("${strings.playlistsSection} (${userPlaylists.size})")
+                val deckColors = LocalPlatterDeckColors.current
+                Surface(
+                    onClick = { showCreateDialog = true },
+                    shape = CircleShape,
+                    color = Color.Transparent,
+                    shadowElevation = 0.dp,
+                    modifier = Modifier.liquidGlass(
+                        cornerRadius = 50.dp,
+                        isDark = deckColors.isDark,
+                        useContentBackdrop = false,
+                        refractionThickness = 12.dp,
+                        shapeOverride = CircleShape,
+                    ),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Add,
+                            contentDescription = null,
+                            tint = colorScheme.primary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(strings.create, fontSize = 12.sp, color = colorScheme.onSurface)
+                    }
+                }
+            }
+        }
+
+        if (userPlaylists.isNotEmpty()) {
+            item {
+                CrateGrid(
+                    crates = userPlaylists,
+                    columns = playlistCols,
+                    onOpenCrate = onOpenCrate,
+                    onLongClickCrate = { crate ->
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        playlistActionTarget = crate
+                    },
+                )
+            }
+        }
+
+        // Saved Albums
+        if (albums.isNotEmpty()) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    SectionTitle("${strings.albumsSection} (${albums.size})")
+                    val deckColors = LocalPlatterDeckColors.current
+                    Surface(
+                        onClick = { showAllAlbumsSheet = true },
+                        shape = CircleShape,
+                        color = Color.Transparent,
+                        shadowElevation = 0.dp,
+                        modifier = Modifier.liquidGlass(
+                            cornerRadius = 50.dp,
+                            isDark = deckColors.isDark,
+                            useContentBackdrop = false,
+                            refractionThickness = 12.dp,
+                            shapeOverride = CircleShape,
+                        ),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.FormatListBulleted,
+                                contentDescription = null,
+                                tint = colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(strings.listLabel, fontSize = 12.sp, color = colorScheme.onSurface)
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(albums, key = { it.id }) { crate ->
+                        CollectionCard(
+                            crate = crate,
+                            isLiked = crate.isLiked || likedAlbumIds.contains(crate.id),
+                            isPopular = crate.isPopular,
+                            onClick = { onOpenCrate(crate) },
+                            modifier = Modifier.width(156.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Top Artists analytics card
+        if (listeningStats.topArtists.isNotEmpty()) {
+            item {
+                TopArtistsSection(
+                    snapshot = listeningStats,
+                    onOpenArtist = onOpenArtist,
+                    onShowAll = { showAllTopArtistsSheet = true },
+                    onOpenRecap = onOpenRecap,
+                )
+            }
+        }
+
+        // Favorite Artists
+        if (artists.isNotEmpty()) {
+            item {
+                SectionTitle("${strings.artistsSection} (${artists.size})")
+                Spacer(modifier = Modifier.height(10.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(artists, key = { it.id }) { crate ->
+                        ArtistTile(crate = crate, onClick = { onOpenCrate(crate) })
+                    }
+                }
+            }
+        }
+
+        item { Spacer(modifier = Modifier.height(24.dp)) }
+    }
+    }
+
+    if (showAllTopArtistsSheet) {
+        AllTopArtistsSheet(
+            snapshot = listeningStats,
+            onOpenArtist = onOpenArtist,
+            onDismiss = { showAllTopArtistsSheet = false },
+        )
+    }
+
+    if (showCreateDialog) {
+        AlertDialog(
+            onDismissRequest = { showCreateDialog = false },
+            containerColor = colorScheme.surface,
+            title = { Text(strings.newPlaylistTitle, color = colorScheme.onSurface) },
+            text = {
+                OutlinedTextField(
+                    value = newPlaylistTitle,
+                    onValueChange = { newPlaylistTitle = it },
+                    label = { Text(strings.playlistNameLabel) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = colorScheme.primary,
+                        unfocusedBorderColor = colorScheme.outline,
+                        focusedTextColor = colorScheme.onSurface,
+                        unfocusedTextColor = colorScheme.onSurface,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val title = newPlaylistTitle.trim()
+                        if (title.isNotEmpty()) {
+                            onCreatePlaylist(title)
+                            newPlaylistTitle = ""
+                            showCreateDialog = false
+                        }
+                    },
+                ) {
+                    Text(strings.create, color = colorScheme.primary)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreateDialog = false }) {
+                    Text(strings.cancel, color = colorScheme.onSurfaceVariant)
+                }
+            },
+        )
+    }
+
+    playlistActionTarget?.let { target ->
+        val deckColors = LocalPlatterDeckColors.current
+        ModalBottomSheet(
+            onDismissRequest = { playlistActionTarget = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = if (deckColors.isDark) {
+                Color(0xFF141822).copy(alpha = 0.92f)
+            } else {
+                Color.White.copy(alpha = 0.94f)
+            },
+            contentColor = colorScheme.onSurface,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 18.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                // Playlist Header -> opens playlist
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            playlistActionTarget = null
+                            onOpenCrate(target)
+                        }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colorScheme.surfaceVariant),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val coverUrl = target.coverUrl(300)
+                        if (coverUrl != null) {
+                            AsyncImage(
+                                model = coverUrl,
+                                contentDescription = target.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Album,
+                                contentDescription = null,
+                                tint = colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(26.dp),
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = strings.crateTypeLabel(target.type),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colorScheme.primary,
+                        )
+                        Text(
+                            text = target.title,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = strings.formatTrackCount(target.trackCount),
+                            fontSize = 12.5.sp,
+                            color = colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                // Quick Primary Pills: Play & Wave
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Surface(
+                        onClick = {
+                            playlistActionTarget = null
+                            onPlayCrate(target)
+                        },
+                        shape = CircleShape,
+                        color = colorScheme.primary,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = colorScheme.onPrimary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = strings.playPlaylistAction,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colorScheme.onPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = {
+                            playlistActionTarget = null
+                            onStartWaveFromCrate(target)
+                        },
+                        shape = CircleShape,
+                        color = Color.Transparent,
+                        shadowElevation = 0.dp,
+                        modifier = Modifier
+                            .weight(1f)
+                            .liquidGlassSurface(
+                                shape = CircleShape,
+                                isDark = deckColors.isDark,
+                                tint = colorScheme.primary,
+                            ),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Radio,
+                                contentDescription = null,
+                                tint = colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = strings.recapWaveShort,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+
+                // Action Cards
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PlaylistMenuActionRow(
+                        icon = Icons.Rounded.Image,
+                        label = strings.changeCoverAction,
+                        tint = colorScheme.onSurface,
+                        iconTint = colorScheme.primary,
+                        isDark = deckColors.isDark,
+                        onClick = {
+                            playlistActionTarget = null
+                            onChangePlaylistCover(target)
+                        },
+                    )
+                    PlaylistMenuActionRow(
+                        icon = Icons.Rounded.Edit,
+                        label = strings.renameAction,
+                        tint = colorScheme.onSurface,
+                        iconTint = colorScheme.onSurfaceVariant,
+                        isDark = deckColors.isDark,
+                        onClick = {
+                            playlistActionTarget = null
+                            renamePlaylistDraft = target.title
+                            playlistRenameTarget = target
+                        },
+                    )
+                    PlaylistMenuActionRow(
+                        icon = Icons.Rounded.DeleteOutline,
+                        label = strings.deletePlaylistAction,
+                        tint = colorScheme.error,
+                        iconTint = colorScheme.error,
+                        isDark = deckColors.isDark,
+                        accentTint = colorScheme.error,
+                        onClick = {
+                            playlistActionTarget = null
+                            playlistDeleteTarget = target
+                        },
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+        }
+    }
+
+    playlistRenameTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { playlistRenameTarget = null },
+            containerColor = colorScheme.surface,
+            title = { Text(strings.renamePlaylistTitle, color = colorScheme.onSurface) },
+            text = {
+                OutlinedTextField(
+                    value = renamePlaylistDraft,
+                    onValueChange = { renamePlaylistDraft = it },
+                    label = { Text(strings.playlistNameLabel) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = colorScheme.primary,
+                        unfocusedBorderColor = colorScheme.outline,
+                        focusedTextColor = colorScheme.onSurface,
+                        unfocusedTextColor = colorScheme.onSurface,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val trimmed = renamePlaylistDraft.trim()
+                        if (trimmed.isNotEmpty() && trimmed != target.title) {
+                            onRenamePlaylist(target, trimmed)
+                        }
+                        playlistRenameTarget = null
+                    },
+                ) {
+                    Text(strings.apply, color = colorScheme.primary)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { playlistRenameTarget = null }) {
+                    Text(strings.cancel, color = colorScheme.onSurfaceVariant)
+                }
+            },
+        )
+    }
+
+    playlistDeleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { playlistDeleteTarget = null },
+            containerColor = colorScheme.surface,
+            title = { Text(strings.deletePlaylistTitle, color = colorScheme.onSurface) },
+            text = {
+                Text(
+                    "${target.title}\n\n${strings.deletePlaylistBody}",
+                    color = colorScheme.onSurfaceVariant,
+                    fontSize = 14.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        playlistDeleteTarget = null
+                        onDeletePlaylist(target)
+                    },
+                ) {
+                    Text(strings.delete, color = colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { playlistDeleteTarget = null }) {
+                    Text(strings.cancel, color = colorScheme.onSurfaceVariant)
+                }
+            },
+        )
+    }
+
+    if (showAllAlbumsSheet) {
+        AllAlbumsSheet(
+            albums = albums,
+            likedAlbumIds = likedAlbumIds,
+            onSelectAlbum = { album ->
+                showAllAlbumsSheet = false
+                onOpenCrate(album)
+            },
+            onDismiss = { showAllAlbumsSheet = false },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun AllAlbumsSheet(
+    albums: List<Crate>,
+    likedAlbumIds: Set<String>,
+    onSelectAlbum: (Crate) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var query by remember { mutableStateOf("") }
+    val filteredAlbums = remember(albums, query) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) albums
+        else albums.filter {
+            it.title.lowercase().contains(q) || it.subtitle.lowercase().contains(q)
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.88f)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "${strings.albumsSection} (${filteredAlbums.size})",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colorScheme.onSurface,
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, contentDescription = strings.close, tint = colorScheme.onSurfaceVariant)
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text(strings.filterByTitleOrAuthor, fontSize = 13.sp) },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { query = "" }) {
+                            Icon(Icons.Rounded.Close, contentDescription = strings.clear)
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = colorScheme.primary,
+                    unfocusedBorderColor = colorScheme.outline,
+                    focusedTextColor = colorScheme.onSurface,
+                    unfocusedTextColor = colorScheme.onSurface,
+                ),
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            if (filteredAlbums.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = strings.nothingFound,
+                        color = colorScheme.onSurfaceVariant,
+                        fontSize = 14.sp,
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(filteredAlbums, key = { it.id }) { album ->
+                        val isLiked = album.isLiked || likedAlbumIds.contains(album.id)
+                        val likedPulseState = rememberLikedPulseAlphaState(isLiked)
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .likedPulseBorderAndTint(
+                                    enabled = isLiked,
+                                    alphaState = likedPulseState,
+                                    cornerRadius = 14.dp,
+                                    borderWidth = 1.5.dp,
+                                )
+                                .clickable { onSelectAlbum(album) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            border = if (isLiked) null else BorderStroke(1.dp, colorScheme.outline),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(54.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(colorScheme.surfaceVariant),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    val coverUrl = album.coverUrl(200)
+                                    if (coverUrl != null) {
+                                        AsyncImage(
+                                            model = coverUrl,
+                                            contentDescription = album.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    } else {
+                                        Icon(
+                                            Icons.Rounded.Album,
+                                            contentDescription = null,
+                                            tint = colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(26.dp),
+                                        )
+                                    }
+                                    if (album.isPopular) {
+                                        RealisticFireOverlay(
+                                            modifier = Modifier.fillMaxSize(),
+                                            style = FireStyle.POPULAR_RED,
+                                            subtle = true,
+                                            edgeToEdge = true,
+                                            animate = false,
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = album.title,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (album.subtitle.isNotBlank()) {
+                                        Text(
+                                            text = album.subtitle,
+                                            fontSize = 12.sp,
+                                            color = colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Text(
+                                        text = strings.formatTrackCount(album.trackCount),
+                                        fontSize = 11.sp,
+                                        color = colorScheme.primary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeroWaveCard(
+    isWaveActive: Boolean = false,
+    isWavePlaying: Boolean = false,
+    activeWaveTitle: String? = null,
+    onClick: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
+    val strings = LocalPlatterStrings.current
+    val subtitleText = when {
+        isWaveActive -> {
+            val status = if (isWavePlaying) strings.wavePlayingNowLabel else strings.wavePausedLabel
+            val customTitle = activeWaveTitle?.takeIf { it.isNotBlank() && it != strings.myWaveTitle }
+            if (customTitle != null) "$status · $customTitle" else status
+        }
+        else -> strings.myWavePersonalSubtitle
+    }
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .liquidGlass(
+                cornerRadius = 26.dp,
+                isDark = deckColors.isDark,
+                tint = colorScheme.primary,
+                strong = true,
+                useContentBackdrop = false,
+                refractionThickness = 18.dp,
+                dispersion = 4.4f,
+            )
+            .clickable { onClick() },
+        shape = RoundedCornerShape(26.dp),
+        color = Color.Transparent,
+        border = if (isWaveActive) BorderStroke(1.5.dp, colorScheme.primary.copy(alpha = 0.78f)) else null,
+        shadowElevation = 0.dp,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.horizontalGradient(
+                        0.0f to colorScheme.primary.copy(alpha = if (isWaveActive) (if (deckColors.isDark) 0.34f else 0.22f) else (if (deckColors.isDark) 0.24f else 0.14f)),
+                        0.6f to Color.Transparent,
+                        1.0f to colorScheme.primary.copy(alpha = if (isWaveActive) (if (deckColors.isDark) 0.22f else 0.14f) else (if (deckColors.isDark) 0.14f else 0.08f)),
+                    ),
+                )
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(50.dp)
+                            .clip(CircleShape)
+                            .background(colorScheme.primary.copy(alpha = 0.92f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.GraphicEq,
+                            contentDescription = null,
+                            tint = colorScheme.onPrimary,
+                            modifier = Modifier.size(27.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column {
+                        Text(
+                            text = strings.myWaveTitle,
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colorScheme.onSurface,
+                        )
+                        Text(
+                            text = subtitleText,
+                            fontSize = 12.sp,
+                            color = if (isWaveActive) colorScheme.primary else colorScheme.onSurfaceVariant,
+                            fontWeight = if (isWaveActive) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isWavePlaying) colorScheme.primary else colorScheme.primary.copy(alpha = 0.18f),
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (isWavePlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (isWavePlaying) strings.pauseDesc else strings.startMyWaveDesc,
+                        tint = if (isWavePlaying) colorScheme.onPrimary else colorScheme.primary,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickCollectionTile(
+    title: String,
+    subtitle: String,
+    icon: @Composable () -> Unit,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    alignEnd: Boolean = false,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
+    Surface(
+        modifier = modifier
+            .liquidGlass(
+                cornerRadius = 24.dp,
+                isDark = deckColors.isDark,
+                useContentBackdrop = false,
+                refractionThickness = 16.dp,
+                dispersion = 4.2f,
+            )
+            .clickable { onClick() },
+        shape = RoundedCornerShape(24.dp),
+        color = Color.Transparent,
+        shadowElevation = 0.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(colorScheme.primary.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                icon()
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = title,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = if (alignEnd) TextAlign.End else TextAlign.Start,
+            )
+            Text(
+                text = subtitle,
+                fontSize = 12.sp,
+                color = colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = if (alignEnd) TextAlign.End else TextAlign.Start,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun CollectionCard(
+    crate: Crate,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null,
+    isLiked: Boolean = crate.isLiked,
+    isPopular: Boolean = crate.isPopular,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
+    val strings = LocalPlatterStrings.current
+    val isPulsingLiked = crate.type == CrateType.ALBUM && isLiked
+    val pulseAlphaState = rememberLikedPulseAlphaState(enabled = isPulsingLiked)
+    val cardBorder = if (isPulsingLiked) {
+        null
+    } else {
+        BorderStroke(1.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.20f else 0.55f))
+    }
+    val crateDisplayTitle = strings.crateTitle(crate)
+
+    Column(
+        modifier = modifier.combinedClickable(
+            onClick = onClick,
+            onLongClick = onLongClick,
+        ),
+    ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth().graphicsLayer { clip = false }) {
+            val coverWidth = maxWidth
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(132.dp)
+                    .likedPulseBorderAndTint(
+                        enabled = isPulsingLiked,
+                        alphaState = pulseAlphaState,
+                        cornerRadius = 14.dp,
+                        borderWidth = 2.dp,
+                    ),
+                shape = RoundedCornerShape(14.dp),
+                color = colorScheme.surface,
+                border = cardBorder,
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    val coverUrl = crate.coverUrl(400)
+                    if (coverUrl != null) {
+                        AsyncImage(
+                            model = coverUrl,
+                            contentDescription = crateDisplayTitle,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(colorScheme.surfaceVariant),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Rounded.Album,
+                                contentDescription = null,
+                                tint = colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(38.dp),
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f)),
+                                ),
+                            )
+                            .padding(8.dp),
+                    ) {
+                        Text(
+                            text = strings.formatTrackCount(crate.trackCount),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                        )
+                    }
+                }
+            }
+
+            if (crate.type == CrateType.ALBUM && isPopular) {
+                RealisticFireOverlay(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .requiredWidth(coverWidth + 6.dp)
+                        .offset(y = 1.dp)
+                        .height(68.dp)
+                        .graphicsLayer { clip = false },
+                    style = FireStyle.POPULAR_RED,
+                    subtle = true,
+                    featherBottom = true,
+                    edgeToEdge = true,
+                    animate = false,
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = crateDisplayTitle,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = colorScheme.onBackground,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (crate.subtitle.isNotBlank()) {
+            Text(
+                text = crate.subtitle,
+                fontSize = 11.sp,
+                color = colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ArtistTile(
+    crate: Crate,
+    onClick: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
+    Surface(
+        modifier = Modifier
+            .width(120.dp)
+            .liquidGlass(
+                cornerRadius = 24.dp,
+                isDark = deckColors.isDark,
+                useContentBackdrop = false,
+                refractionThickness = 16.dp,
+            )
+            .clickable { onClick() },
+        shape = RoundedCornerShape(24.dp),
+        color = Color.Transparent,
+        shadowElevation = 0.dp,
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .clip(RoundedCornerShape(36.dp))
+                    .background(colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center,
+            ) {
+                val url = crate.coverUrl(200)
+                if (url != null) {
+                    AsyncImage(
+                        model = url,
+                        contentDescription = crate.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Icon(Icons.Rounded.Person, contentDescription = null, tint = colorScheme.onSurfaceVariant)
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = crate.title,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CrateGrid(
+    crates: List<Crate>,
+    columns: Int,
+    onOpenCrate: (Crate) -> Unit,
+    onLongClickCrate: ((Crate) -> Unit)? = null,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        crates.chunked(columns).forEach { rowItems ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                rowItems.forEach { crate ->
+                    CollectionCard(
+                        crate = crate,
+                        onClick = { onOpenCrate(crate) },
+                        onLongClick = onLongClickCrate?.let { callback -> { callback(crate) } },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                repeat((columns - rowItems.size).coerceAtLeast(0)) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(
+        text = text,
+        fontSize = 16.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onBackground,
+    )
+}
+
+@Composable
+private fun PlaylistMenuActionRow(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    iconTint: Color,
+    isDark: Boolean,
+    accentTint: Color = Color.Transparent,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = Color.Transparent,
+        shadowElevation = 0.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .liquidGlassSurface(
+                shape = RoundedCornerShape(14.dp),
+                isDark = isDark,
+                tint = accentTint,
+            ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Text(
+                text = label,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                color = tint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}

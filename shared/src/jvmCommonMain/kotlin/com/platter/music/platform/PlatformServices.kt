@@ -1,0 +1,162 @@
+package com.platter.music.platform
+
+import com.platter.music.data.update.ReleaseUpdate
+import com.platter.music.domain.ListeningRecap
+import com.platter.music.domain.model.Track
+import com.platter.music.ui.theme.PlatterStrings
+import java.io.File
+
+interface PlatformPaths {
+    val filesDir: File
+    val cacheDir: File
+}
+
+interface KeyValueStore {
+    fun getString(key: String, defaultValue: String? = null): String?
+    fun putString(key: String, value: String)
+    fun getBoolean(key: String, defaultValue: Boolean): Boolean
+    fun putBoolean(key: String, value: Boolean)
+    fun getLong(key: String, defaultValue: Long): Long
+    fun putLong(key: String, value: Long)
+    fun getStringSet(key: String, defaultValue: Set<String> = emptySet()): Set<String>
+    fun putStringSet(key: String, value: Set<String>)
+    fun remove(key: String)
+}
+
+interface SecureTokenStore {
+    fun saveToken(token: String)
+    fun getToken(): String?
+    fun clearToken()
+    fun saveStatsSession(uid: Long, jwt: String)
+    fun getStatsJwt(expectedUid: Long): String?
+    fun clearStatsSession()
+}
+
+interface LocalAudioProvider {
+    fun hasPermission(): Boolean
+    fun scanDeviceAudio(): List<Track>
+}
+
+interface CoverAccentExtractor {
+    suspend fun extractColors(coverUrl: String?): Pair<Int?, Int?>
+}
+
+interface VinylAudioOutput {
+    interface ScrubStream {
+        fun writePcm16(samples: ShortArray, count: Int)
+        fun close()
+    }
+
+    fun playOneShot(samples: ShortArray, sampleRate: Int, gain: Float)
+    fun startCrackleLoop(samples: ShortArray, sampleRate: Int, volume: Float)
+    fun stopCrackleLoop()
+    fun openScrubStream(sampleRate: Int): ScrubStream?
+}
+
+interface PlaybackBackend {
+    val isConnected: Boolean
+    val isPlaying: Boolean
+    val isReady: Boolean
+    val isBuffering: Boolean
+    val currentMediaId: String?
+    val currentPositionMs: Long
+    val durationMs: Long
+    var volume: Float
+    var playbackSpeed: Float
+    var playbackPitch: Float
+
+    fun addListener(listener: Listener)
+    suspend fun awaitReady()
+    fun setMediaItem(
+        mediaId: String,
+        url: String,
+        title: String,
+        artist: String,
+        album: String?,
+        artworkUrl: String?,
+    )
+
+    fun prepare()
+    fun play()
+    fun pause()
+    fun stop()
+    fun seekTo(positionMs: Long)
+    fun setPlayWhenReady(playWhenReady: Boolean)
+    fun clearMediaItems()
+    fun setNextMediaItem(
+        mediaId: String,
+        url: String,
+        title: String,
+        artist: String,
+        album: String?,
+        artworkUrl: String?,
+    )
+
+    fun clearUpcomingMediaItems()
+    fun syncTrackState(
+        isLiked: Boolean,
+        isDisliked: Boolean,
+        hasNext: Boolean,
+        hasPrev: Boolean,
+    )
+
+    fun resetTimeline(positionMs: Long)
+    fun setPlaybackParams(speed: Float, pitch: Float)
+
+    interface Listener {
+        fun onIsPlayingChanged(isPlaying: Boolean)
+        fun onPlaybackStateChanged(isBuffering: Boolean, isReady: Boolean, isEnded: Boolean)
+        fun onAutoTransition(mediaId: String)
+        fun onPlayerError(message: String)
+    }
+}
+
+sealed interface ShareOutcome {
+    data object OpenedSystemShare : ShareOutcome
+    data class CopiedOrSaved(val message: String) : ShareOutcome
+}
+
+interface PlatformUiActions {
+    val appVersionName: String
+    val isDesktop: Boolean
+
+    fun hasLocalAudioPermission(): Boolean
+    fun requestLocalAudioPermission(onResult: (Boolean) -> Unit)
+    fun pickPlaylistCoverImage(onResult: (Result<ByteArray>?) -> Unit)
+
+    fun supportsCustomMusicFolders(): Boolean = false
+    fun getLocalMusicFolders(): List<String> = emptyList()
+    fun addLocalMusicFolder(onResult: (List<String>) -> Unit) = onResult(getLocalMusicFolders())
+    fun removeLocalMusicFolder(path: String): List<String> = getLocalMusicFolders()
+
+    fun supportsTraySetting(): Boolean = false
+    fun isMinimizeToTrayEnabled(): Boolean = true
+    fun setMinimizeToTrayEnabled(enabled: Boolean) = Unit
+
+    fun copyToClipboard(label: String, text: String)
+    fun shareText(title: String, text: String): Boolean
+    fun openExternalUrl(url: String)
+
+    suspend fun shareRecapPoster(
+        recap: ListeningRecap,
+        strings: PlatterStrings,
+        coverUrl: String?,
+        bgColor: Int,
+        surfaceColor: Int,
+        surfaceVariantColor: Int,
+        primaryColor: Int,
+        onPrimaryColor: Int,
+        onSurfaceColor: Int,
+        mutedColor: Int,
+        outlineColor: Int,
+        vinylBodyColor: Int,
+        summaryText: String,
+    ): ShareOutcome
+
+    suspend fun checkLatestUpdate(): ReleaseUpdate?
+
+    suspend fun downloadAndApplyUpdate(
+        update: ReleaseUpdate,
+        onProgress: (Float) -> Unit,
+    ): String?
+}

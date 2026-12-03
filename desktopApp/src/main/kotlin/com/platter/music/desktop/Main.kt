@@ -1,0 +1,436 @@
+package com.platter.music.desktop
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Tray
+import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.application
+import androidx.compose.ui.window.isTraySupported
+import androidx.compose.ui.window.rememberTrayState
+import androidx.compose.ui.window.rememberWindowState
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.disk.DiskCache
+import coil3.memory.MemoryCache
+import com.platter.music.PlatterContainer
+import com.platter.music.data.local.AppPreferences
+import com.platter.music.data.local.createDesktopPlatterDatabase
+import com.platter.music.playback.DesktopPlaybackBackend
+import com.platter.music.playback.DesktopTrackMetadata
+import com.platter.music.playback.DesktopVinylAudioOutput
+import com.platter.music.playback.ScrubAudioBuffer
+import com.platter.music.platform.DesktopBackDispatcher
+import com.platter.music.platform.DesktopCoverAccentExtractor
+import com.platter.music.platform.DesktopKeyValueStore
+import com.platter.music.platform.DesktopLocalAudioProvider
+import com.platter.music.platform.DesktopMediaKeysController
+import com.platter.music.platform.DesktopMprisController
+import com.platter.music.platform.DesktopOAuthBrowserHost
+import com.platter.music.platform.DesktopPlatformPaths
+import com.platter.music.platform.DesktopPlatformUiActions
+import com.platter.music.platform.DesktopSecureTokenStore
+import com.platter.music.platform.DesktopSingleInstance
+import com.platter.music.platform.LocalDesktopBackDispatcher
+import com.platter.music.platform.LocalDesktopJcefDir
+import com.platter.music.platform.PlaybackBackend
+import com.platter.music.ui.PlatterAppScreen
+import com.platter.music.ui.theme.resolveStrings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import okio.Path.Companion.toOkioPath
+import java.awt.Color as AwtColor
+import java.awt.Dimension
+import java.awt.Frame
+import java.awt.Graphics2D
+import java.awt.RadialGradientPaint
+import java.awt.RenderingHints
+import java.awt.geom.Ellipse2D
+import java.awt.image.BufferedImage
+import java.io.File
+import java.util.concurrent.TimeUnit
+import javax.swing.SwingUtilities
+import javax.swing.UIManager
+import kotlin.system.exitProcess
+
+fun main(args: Array<String>) {
+    // Load FFmpeg natives before Skiko/Compose initializes so system libstdc++ binds cleanly on Linux
+    DesktopPlaybackBackend.preloadNativeLibs()
+    System.setProperty("apple.awt.application.name", "Platter")
+    runCatching { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()) }
+
+    val paths = DesktopPlatformPaths()
+    var containerRef: PlatterContainer? = null
+    var windowFocusRequest: (() -> Unit)? = null
+
+    val singleInstance = DesktopSingleInstance.acquireOrForward(
+        configDir = paths.configDir,
+        args = args,
+        onDeepLink = { rawUrl ->
+            containerRef?.playbackController?.queuePendingExternalLink(rawUrl)
+            windowFocusRequest?.invoke()
+        },
+        onBringToFront = {
+            windowFocusRequest?.invoke()
+        },
+    )
+    if (singleInstance == null && DesktopSingleInstance.extractDeepLinkArg(args) != null) {
+        // Primary instance already handled forwarding
+        exitProcess(0)
+    }
+
+    SingletonImageLoader.setSafe { _ ->
+        ImageLoader.Builder(PlatformContext.INSTANCE)
+            .memoryCache {
+                MemoryCache.Builder()
+                    .maxSizeBytes(96L * 1024L * 1024L)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(paths.imageCacheDir.toOkioPath())
+                    .maxSizeBytes(128L * 1024L * 1024L)
+                    .build()
+            }
+            .build()
+    }
+
+    val keyValueStore = DesktopKeyValueStore(File(paths.configDir, "preferences.json"))
+    val tokenStore = DesktopSecureTokenStore(paths.configDir)
+    val database = createDesktopPlatterDatabase(paths.databaseFile)
+    val scrubAudioBuffer = ScrubAudioBuffer()
+    val vinylAudioOutput = DesktopVinylAudioOutput()
+    val streamHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .build()
+    val backend = DesktopPlaybackBackend(
+        cacheDir = paths.streamCacheDir,
+        httpClient = streamHttpClient,
+        scrubAudioBuffer = scrubAudioBuffer,
+    )
+    val coverAccentExtractor = DesktopCoverAccentExtractor()
+    val prePrefs = AppPreferences(keyValueStore)
+    val localAudioProvider = DesktopLocalAudioProvider(
+        paths = paths,
+        customFoldersProvider = { prePrefs.getLocalMusicFolders() },
+    )
+
+    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    var awtWindowRef: Frame? = null
+
+    val uiActions = DesktopPlatformUiActions(
+        paths = paths,
+        preferences = prePrefs,
+        ownerFrameProvider = { awtWindowRef },
+        onLocalFoldersChanged = {
+            appScope.launch { containerRef?.repository?.refreshLocalDeviceTracks() }
+        },
+    )
+
+    val container = PlatterContainer(
+        paths = paths,
+        tokenStore = tokenStore,
+        keyValueStore = keyValueStore,
+        database = database,
+        localAudioProvider = localAudioProvider,
+        vinylAudioOutput = vinylAudioOutput,
+        playbackBackend = backend,
+        coverAccentExtractor = coverAccentExtractor,
+        uiActions = uiActions,
+        scrubAudioBuffer = scrubAudioBuffer,
+    )
+    containerRef = container
+
+    DesktopSingleInstance.extractDeepLinkArg(args)?.let { initialLink ->
+        container.playbackController.queuePendingExternalLink(initialLink)
+    }
+
+    var exitAppCallback: (() -> Unit)? = null
+
+    val mprisController = DesktopMprisController(
+        scope = appScope,
+        backend = backend,
+        controllerProvider = { container.playbackController },
+        onRaiseWindow = { windowFocusRequest?.invoke() },
+        onQuitApp = { exitAppCallback?.invoke() },
+        onOpenUri = { uri -> container.playbackController.queuePendingExternalLink(uri) },
+    ).apply { start() }
+
+    val mediaKeysController = DesktopMediaKeysController(
+        scope = appScope,
+        controllerProvider = { container.playbackController },
+    ).apply { start() }
+
+    fun shutdownAll() {
+        runCatching { container.playbackController.persistLocalSnapshotNow() }
+        runCatching { container.playbackController.stopRemoteSync() }
+        runCatching { mprisController.close() }
+        runCatching { mediaKeysController.close() }
+        runCatching { singleInstance?.close() }
+        runCatching { backend.release() }
+        runCatching { DesktopOAuthBrowserHost.disposeIfInitialized() }
+        runCatching { database.close() }
+        appScope.cancel()
+    }
+
+    Runtime.getRuntime().addShutdownHook(Thread { shutdownAll() })
+
+    val windowIconPainter = BitmapPainter(createVinylIconBitmap(128).toComposeImageBitmap())
+    val trayIconPainter = BitmapPainter(createVinylIconBitmap(64).toComposeImageBitmap())
+    val backDispatcher = DesktopBackDispatcher()
+
+    application {
+        var windowVisible by remember { mutableStateOf(true) }
+        var isPlaying by remember { mutableStateOf(backend.isPlaying) }
+        var trackMeta by remember { mutableStateOf<DesktopTrackMetadata?>(backend.currentMetadata()) }
+        var focusNonce by remember { mutableIntStateOf(0) }
+
+        val settings by container.preferences.settings.collectAsState()
+        val strings = remember(settings.appLanguage) { resolveStrings(settings.appLanguage) }
+        val windowState = rememberWindowState(width = 1140.dp, height = 760.dp)
+
+        fun quitCompletely() {
+            shutdownAll()
+            exitApplication()
+        }
+        exitAppCallback = {
+            SwingUtilities.invokeLater { quitCompletely() }
+        }
+        windowFocusRequest = {
+            SwingUtilities.invokeLater {
+                windowVisible = true
+                focusNonce++
+                awtWindowRef?.let { w ->
+                    w.state = Frame.NORMAL
+                    w.isVisible = true
+                    w.toFront()
+                    w.requestFocus()
+                }
+            }
+        }
+
+        DisposableEffect(backend) {
+            val backendListener = object : PlaybackBackend.Listener {
+                override fun onIsPlayingChanged(playing: Boolean) {
+                    isPlaying = playing
+                }
+
+                override fun onPlaybackStateChanged(isBuffering: Boolean, isReady: Boolean, isEnded: Boolean) {
+                    isPlaying = backend.isPlaying
+                }
+
+                override fun onAutoTransition(mediaId: String) {
+                    trackMeta = backend.currentMetadata()
+                }
+
+                override fun onPlayerError(message: String) = Unit
+            }
+            val metaListener: (DesktopTrackMetadata?) -> Unit = { meta -> trackMeta = meta }
+            backend.addListener(backendListener)
+            backend.addMetadataListener(metaListener)
+            onDispose {
+                backend.removeMetadataListener(metaListener)
+            }
+        }
+
+        if (isTraySupported) {
+            val trayState = rememberTrayState()
+            val trayLabel = trackMeta?.let { "${it.title} — ${it.artist}" } ?: "Platter"
+            Tray(
+                icon = trayIconPainter,
+                state = trayState,
+                tooltip = trayLabel,
+                onAction = {
+                    windowFocusRequest?.invoke()
+                },
+                menu = {
+                    Item(
+                        text = if (windowVisible) "Platter (${strings.trayHideLabel})" else strings.trayShowLabel,
+                        onClick = {
+                            if (windowVisible) {
+                                windowVisible = false
+                            } else {
+                                windowFocusRequest?.invoke()
+                            }
+                        },
+                    )
+                    Separator()
+                    Item(text = trayLabel, enabled = false, onClick = {})
+                    Item(
+                        text = if (isPlaying) strings.pauseDesc else strings.playDesc,
+                        onClick = { container.playbackController.togglePlayPause() },
+                    )
+                    Item(
+                        text = strings.nextTrackDesc,
+                        enabled = trackMeta?.hasNext != false,
+                        onClick = { container.playbackController.skipNext() },
+                    )
+                    Item(
+                        text = strings.prevTrackDesc,
+                        enabled = trackMeta?.hasPrev != false,
+                        onClick = { container.playbackController.skipPrevious() },
+                    )
+                    if (trackMeta != null) {
+                        Item(
+                            text = if (trackMeta?.isLiked == true) strings.unlikeDesc else strings.likeDesc,
+                            onClick = { container.playbackController.toggleLikeCurrent() },
+                        )
+                    }
+                    Separator()
+                    Item(
+                        text = strings.trayExitLabel,
+                        onClick = { quitCompletely() },
+                    )
+                },
+            )
+        }
+
+        val windowTitle = trackMeta?.let { "${it.title} — ${it.artist} · Platter" } ?: "Platter"
+
+        Window(
+            visible = windowVisible,
+            onCloseRequest = {
+                container.playbackController.persistLocalSnapshotNow()
+                if (isTraySupported && container.preferences.isMinimizeToTrayEnabled()) {
+                    windowVisible = false
+                } else {
+                    quitCompletely()
+                }
+            },
+            state = windowState,
+            title = windowTitle,
+            icon = windowIconPainter,
+            onPreviewKeyEvent = { event ->
+                if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+                    backDispatcher.dispatch()
+                } else {
+                    false
+                }
+            },
+            onKeyEvent = { event ->
+                if (event.type != KeyEventType.KeyDown) return@Window false
+                when {
+                    event.key == Key.Spacebar -> {
+                        container.playbackController.togglePlayPause()
+                        true
+                    }
+                    event.key == Key.DirectionRight && event.isShiftPressed -> {
+                        container.playbackController.skipNext()
+                        true
+                    }
+                    event.key == Key.DirectionLeft && event.isShiftPressed -> {
+                        container.playbackController.skipPrevious()
+                        true
+                    }
+                    event.key == Key.DirectionRight -> {
+                        val dur = backend.durationMs
+                        val nextPos = (backend.currentPositionMs + 5_000L).let {
+                            if (dur > 0L) it.coerceAtMost(dur) else it
+                        }
+                        container.playbackController.seekToMs(nextPos)
+                        true
+                    }
+                    event.key == Key.DirectionLeft -> {
+                        val prevPos = (backend.currentPositionMs - 5_000L).coerceAtLeast(0L)
+                        container.playbackController.seekToMs(prevPos)
+                        true
+                    }
+                    event.key == Key.L && event.isCtrlPressed -> {
+                        container.playbackController.toggleLikeCurrent()
+                        true
+                    }
+                    else -> false
+                }
+            },
+        ) {
+            awtWindowRef = window
+            LaunchedEffect(window) {
+                window.minimumSize = Dimension(420, 620)
+            }
+            LaunchedEffect(focusNonce) {
+                if (focusNonce > 0) {
+                    window.state = Frame.NORMAL
+                    window.toFront()
+                }
+            }
+
+            CompositionLocalProvider(
+                LocalDesktopBackDispatcher provides backDispatcher,
+                LocalDesktopJcefDir provides paths.jcefDir,
+            ) {
+                PlatterAppScreen(container = container)
+            }
+        }
+    }
+}
+
+private fun createVinylIconBitmap(size: Int): BufferedImage {
+    val img = BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB)
+    val g: Graphics2D = img.createGraphics()
+    try {
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+        val s = size.toFloat()
+        val pad = s * 0.05f
+        val d = s - pad * 2f
+
+        // Vinyl disc body
+        g.paint = RadialGradientPaint(
+            s / 2f,
+            s / 2f,
+            d / 2f,
+            floatArrayOf(0f, 0.72f, 1f),
+            arrayOf(AwtColor(0x23, 0x26, 0x2F), AwtColor(0x14, 0x16, 0x1C), AwtColor(0x0B, 0x0C, 0x10)),
+        )
+        g.fill(Ellipse2D.Float(pad, pad, d, d))
+
+        // Subtle grooves
+        g.color = AwtColor(255, 255, 255, 24)
+        for (ratio in listOf(0.84f, 0.72f, 0.60f, 0.48f)) {
+            val gd = d * ratio
+            val gp = (s - gd) / 2f
+            g.draw(Ellipse2D.Float(gp, gp, gd, gd))
+        }
+
+        // Center label (Platter mint/emerald accent)
+        val ld = d * 0.36f
+        val lp = (s - ld) / 2f
+        g.paint = RadialGradientPaint(
+            s / 2f,
+            s / 2f,
+            ld / 2f,
+            floatArrayOf(0f, 1f),
+            arrayOf(AwtColor(0x4F, 0xE3, 0xA8), AwtColor(0x1E, 0x9E, 0x6A)),
+        )
+        g.fill(Ellipse2D.Float(lp, lp, ld, ld))
+
+        // Spindle hole
+        val hd = d * 0.08f
+        val hp = (s - hd) / 2f
+        g.color = AwtColor(0x0E, 0x10, 0x14)
+        g.fill(Ellipse2D.Float(hp, hp, hd, hd))
+    } finally {
+        g.dispose()
+    }
+    return img
+}

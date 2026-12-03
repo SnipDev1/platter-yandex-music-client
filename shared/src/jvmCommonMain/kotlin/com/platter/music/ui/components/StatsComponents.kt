@@ -1,0 +1,988 @@
+package com.platter.music.ui.components
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import com.platter.music.domain.ArtistListeningStats
+import com.platter.music.domain.ListeningStatsCalculator
+import com.platter.music.domain.ListeningStatsSnapshot
+import com.platter.music.domain.MonthlyBucket
+import com.platter.music.domain.PlayStatsPeriod
+import com.platter.music.domain.TrackListeningStats
+import com.platter.music.domain.model.Track
+import com.platter.music.ui.theme.LocalPlatterDeckColors
+import com.platter.music.ui.theme.LocalPlatterStrings
+import com.platter.music.ui.theme.liquidGlass
+import com.platter.music.ui.theme.liquidGlassSurface
+import java.util.Locale
+import kotlinx.coroutines.withTimeoutOrNull
+
+private fun formatRibbonCount(count: Int): String = when {
+    count >= 10_000 -> "${count / 1000}K"
+    count >= 1_000 -> String.format(Locale.US, "%.1fK", count / 1000f)
+    else -> count.toString()
+}
+
+private fun ribbonColorsForCount(count: Int): Triple<Color, Color, Color> = when {
+    count >= 100 -> Triple(Color(0xFFB46BFF), Color(0xFF6929B0), Color.White) // Royal Amethyst
+    count >= 40 -> Triple(Color(0xFFFF5252), Color(0xFFA31515), Color.White)  // Ruby Crimson
+    count >= 15 -> Triple(Color(0xFFF6CB47), Color(0xFFB37D0D), Color(0xFF1D1402)) // Metallic Gold
+    count >= 5 -> Triple(Color(0xFFAEC0D4), Color(0xFF5C6C7E), Color(0xFF0E141B))  // Brushed Silver
+    count >= 1 -> Triple(Color(0xFFC98A54), Color(0xFF7D4B24), Color.White)   // Warm Bronze
+    else -> Triple(Color(0xFF4A4A54), Color(0xFF2D2D34), Color(0xFFD0D0DA))   // Graphite
+}
+
+enum class RibbonCorner {
+    TOP_START,
+    TOP_END,
+}
+
+/**
+ * Hit-test strictly inside the drawn diagonal ribbon strip (outerEdge 0.26..innerEdge 0.75 + ~2% cushion)
+ * so empty pixels inside the bounding square pass clicks through to underlying covers/rows.
+ */
+internal fun isPointInRibbonBand(
+    x: Float,
+    y: Float,
+    sizePx: Float,
+    corner: RibbonCorner,
+): Boolean {
+    if (sizePx <= 0f || x !in 0f..sizePx || y !in 0f..sizePx) return false
+    val dx = if (corner == RibbonCorner.TOP_END) sizePx - x else x
+    val diagonalOffset = dx + y
+    return diagonalOffset in (sizePx * 0.24f)..(sizePx * 0.78f)
+}
+
+/**
+ * Realistic diagonal corner ribbon placed at TopStart or TopEnd of a cover or turntable deck.
+ * Renders the period label ("мес", "год", "всё") subtly as part of the ribbon background texture
+ * so the play count number gets full centered breathing room.
+ */
+@Composable
+fun PlayCountCornerRibbon(
+    count: Int,
+    period: PlayStatsPeriod,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 54.dp,
+    compact: Boolean = false,
+    corner: RibbonCorner = RibbonCorner.TOP_END,
+    beatPulseProvider: () -> Float = { 0f },
+    beatGlowColor: Color = Color.Transparent,
+) {
+    val strings = LocalPlatterStrings.current
+    val (topCol, botCol, textCol) = remember(count) { ribbonColorsForCount(count) }
+    val countStr = remember(count) { formatRibbonCount(count) }
+    val periodWatermark = remember(period, strings) {
+        strings.statsPeriodShort(period).lowercase(Locale.getDefault())
+    }
+    val textMeasurer = rememberTextMeasurer(cacheSize = 16)
+    var isPressed by remember { mutableStateOf(false) }
+    val currentOnClick by rememberUpdatedState(onClick)
+    val currentOnLongClick by rememberUpdatedState(onLongClick)
+    val viewConfiguration = LocalViewConfiguration.current
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .pointerInput(corner) {
+                val touchSlop = viewConfiguration.touchSlop
+                val longPressTimeoutMs = viewConfiguration.longPressTimeoutMillis
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val boxSize = this.size.width.toFloat()
+                    if (!isPointInRibbonBand(down.position.x, down.position.y, boxSize, corner)) {
+                        return@awaitEachGesture
+                    }
+                    down.consume()
+                    isPressed = true
+                    val startPos = down.position
+                    val deadline = (System.nanoTime() / 1_000_000L) + longPressTimeoutMs
+                    try {
+                        while (true) {
+                            val remaining = (deadline - (System.nanoTime() / 1_000_000L)).coerceAtLeast(1L)
+                            val event = withTimeoutOrNull(remaining) {
+                                awaitPointerEvent()
+                            }
+                            if (event == null) {
+                                isPressed = false
+                                currentOnLongClick()
+                                do {
+                                    val upEvent = awaitPointerEvent()
+                                    upEvent.changes.forEach { it.consume() }
+                                } while (upEvent.changes.any { it.pressed })
+                                break
+                            }
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                            if (change == null || change.isConsumed) {
+                                isPressed = false
+                                break
+                            }
+                            if (!change.pressed) {
+                                change.consume()
+                                isPressed = false
+                                if (isPointInRibbonBand(change.position.x, change.position.y, boxSize, corner)) {
+                                    currentOnClick()
+                                }
+                                break
+                            }
+                            if ((change.position - startPos).getDistance() > touchSlop) {
+                                isPressed = false
+                                break
+                            }
+                        }
+                    } finally {
+                        isPressed = false
+                    }
+                }
+            },
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = this.size.width
+            val outerEdge = w * 0.26f
+            val innerEdge = w * 0.75f
+            val fold = w * 0.055f
+
+            fun mx(xFromRightCornerSpace: Float): Float =
+                if (corner == RibbonCorner.TOP_END) xFromRightCornerSpace else w - xFromRightCornerSpace
+
+            // Subtle folded underside flaps behind the ribbon corners
+            val leftFold = Path().apply {
+                moveTo(mx(w - innerEdge - fold), 0f)
+                lineTo(mx(w - innerEdge), 0f)
+                lineTo(mx(w - innerEdge), fold)
+                close()
+            }
+            val rightFold = Path().apply {
+                moveTo(mx(w), innerEdge - fold)
+                lineTo(mx(w), innerEdge)
+                lineTo(mx(w - fold), innerEdge - fold)
+                close()
+            }
+            val flapCol = Color.Black.copy(alpha = 0.45f)
+            drawPath(leftFold, color = flapCol)
+            drawPath(rightFold, color = flapCol)
+
+            // Soft drop shadow
+            val shadowPath = Path().apply {
+                moveTo(mx(w - innerEdge), 1.5.dp.toPx())
+                lineTo(mx(w - outerEdge), 1.5.dp.toPx())
+                lineTo(mx(w - 1.5.dp.toPx()), outerEdge)
+                lineTo(mx(w - 1.5.dp.toPx()), innerEdge)
+                close()
+            }
+            drawPath(shadowPath, color = Color.Black.copy(alpha = 0.34f))
+
+            // Main diagonal ribbon band
+            val ribbonPath = Path().apply {
+                moveTo(mx(w - innerEdge), 0f)
+                lineTo(mx(w - outerEdge), 0f)
+                lineTo(mx(w), outerEdge)
+                lineTo(mx(w), innerEdge)
+                close()
+            }
+            val midOffset = (outerEdge + innerEdge) * 0.5f
+            val cx = mx(w - midOffset * 0.5f)
+            val cy = midOffset * 0.5f
+            val rotDeg = if (corner == RibbonCorner.TOP_END) 45f else -45f
+
+            fun drawCenteredText(
+                txt: String,
+                targetX: Float,
+                targetY: Float,
+                color: Color,
+                fontSizePx: Float,
+                shadow: Shadow? = null,
+            ) {
+                val layout = textMeasurer.measure(
+                    text = txt,
+                    style = TextStyle(
+                        color = color,
+                        fontSize = fontSizePx.toSp(),
+                        fontWeight = FontWeight.Bold,
+                        shadow = shadow,
+                    ),
+                    softWrap = false,
+                    maxLines = 1,
+                )
+                drawText(
+                    textLayoutResult = layout,
+                    topLeft = Offset(
+                        x = targetX - layout.size.width / 2f,
+                        y = targetY - layout.size.height / 2f,
+                    ),
+                )
+            }
+
+            clipPath(ribbonPath) {
+                drawPath(
+                    path = ribbonPath,
+                    brush = Brush.linearGradient(colors = listOf(topCol, botCol)),
+                )
+                if (isPressed) {
+                    drawPath(
+                        path = ribbonPath,
+                        color = Color.White.copy(alpha = 0.24f),
+                    )
+                }
+
+                // Period watermark integrated across the ribbon background
+                rotate(degrees = rotDeg, pivot = Offset(cx, cy)) {
+                    val watermarkPx = (w * 0.13f).coerceAtLeast(3.8.dp.toPx())
+                    val watermarkCol = textCol.copy(alpha = 0.25f)
+                    val wingX = w * 0.22f
+                    val bandY = w * 0.088f
+                    drawCenteredText(periodWatermark, cx - wingX, cy - bandY, watermarkCol, watermarkPx)
+                    drawCenteredText(periodWatermark, cx + wingX, cy - bandY, watermarkCol, watermarkPx)
+                    drawCenteredText(periodWatermark, cx - wingX, cy + bandY, watermarkCol, watermarkPx)
+                    drawCenteredText(periodWatermark, cx + wingX, cy + bandY, watermarkCol, watermarkPx)
+                    drawCenteredText(periodWatermark, cx, cy - w * 0.102f, watermarkCol, watermarkPx)
+                    drawCenteredText(periodWatermark, cx, cy + w * 0.102f, watermarkCol, watermarkPx)
+                }
+            }
+
+            // Specular seam highlights along top & bottom edges of the band
+            drawLine(
+                color = Color.White.copy(alpha = 0.32f),
+                start = Offset(mx(w - outerEdge), 0.7.dp.toPx()),
+                end = Offset(mx(w - 0.7.dp.toPx()), outerEdge),
+                strokeWidth = 0.8.dp.toPx(),
+            )
+            drawLine(
+                color = Color.Black.copy(alpha = 0.25f),
+                start = Offset(mx(w - innerEdge), 0.7.dp.toPx()),
+                end = Offset(mx(w - 0.7.dp.toPx()), innerEdge),
+                strokeWidth = 0.8.dp.toPx(),
+            )
+
+            // Beat-reactive outer edges matching turntable perimeter pulse
+            val beat = beatPulseProvider().coerceIn(0f, 1f)
+            if (beat > 0.02f && beatGlowColor.alpha > 0.01f) {
+                val halfStroke = 0.75.dp.toPx()
+                val softAlpha = (0.36f * beat).coerceIn(0f, 0.42f)
+                val softWidth = (1.6.dp + 3.2.dp * beat).toPx()
+                val coreAlpha = (0.88f * beat).coerceIn(0f, 0.90f)
+                val coreWidth = (1.0.dp + 1.0.dp * beat).toPx()
+
+                drawLine(
+                    color = beatGlowColor.copy(alpha = softAlpha),
+                    start = Offset(mx(w - innerEdge), halfStroke),
+                    end = Offset(mx(w - outerEdge), halfStroke),
+                    strokeWidth = softWidth,
+                    cap = StrokeCap.Round,
+                )
+                drawLine(
+                    color = beatGlowColor.copy(alpha = coreAlpha),
+                    start = Offset(mx(w - innerEdge), halfStroke),
+                    end = Offset(mx(w - outerEdge), halfStroke),
+                    strokeWidth = coreWidth,
+                    cap = StrokeCap.Round,
+                )
+
+                drawLine(
+                    color = beatGlowColor.copy(alpha = softAlpha),
+                    start = Offset(mx(w - halfStroke), outerEdge),
+                    end = Offset(mx(w - halfStroke), innerEdge),
+                    strokeWidth = softWidth,
+                    cap = StrokeCap.Round,
+                )
+                drawLine(
+                    color = beatGlowColor.copy(alpha = coreAlpha),
+                    start = Offset(mx(w - halfStroke), outerEdge),
+                    end = Offset(mx(w - halfStroke), innerEdge),
+                    strokeWidth = coreWidth,
+                    cap = StrokeCap.Round,
+                )
+
+                drawLine(
+                    color = beatGlowColor.copy(alpha = softAlpha * 0.85f),
+                    start = Offset(mx(w - outerEdge), halfStroke),
+                    end = Offset(mx(w - halfStroke), outerEdge),
+                    strokeWidth = softWidth * 0.85f,
+                    cap = StrokeCap.Round,
+                )
+                drawLine(
+                    color = beatGlowColor.copy(alpha = coreAlpha * 0.82f),
+                    start = Offset(mx(w - outerEdge), halfStroke),
+                    end = Offset(mx(w - halfStroke), outerEdge),
+                    strokeWidth = coreWidth * 0.85f,
+                    cap = StrokeCap.Round,
+                )
+            }
+
+            // Large visually-centered play count inside the diagonal band
+            rotate(degrees = rotDeg, pivot = Offset(cx, cy)) {
+                val countPx = when {
+                    compact && countStr.length >= 4 -> w * 0.175f
+                    compact && countStr.length == 3 -> w * 0.205f
+                    compact -> w * 0.24f
+                    countStr.length >= 4 -> w * 0.195f
+                    countStr.length == 3 -> w * 0.23f
+                    else -> w * 0.265f
+                }
+                val countShadow = if (textCol == Color.White) {
+                    Shadow(
+                        color = Color.Black.copy(alpha = 96f / 255f),
+                        offset = Offset(0f, 1f),
+                        blurRadius = 2.5f,
+                    )
+                } else {
+                    null
+                }
+                drawCenteredText(countStr, cx, cy, textCol, countPx, countShadow)
+            }
+        }
+    }
+}
+
+/**
+ * Monthly vertical pill-bar chart adapted to Platter's light and dark theme tokens.
+ */
+@Composable
+fun MonthlyStreamsChart(
+    buckets: List<MonthlyBucket>,
+    modifier: Modifier = Modifier,
+) {
+    if (buckets.isEmpty()) return
+    val colorScheme = MaterialTheme.colorScheme
+    val defaultPeakIdx = remember(buckets) {
+        val best = buckets.indices.maxByOrNull { buckets[it].count } ?: 0
+        if (buckets[best].count > 0.0) best else -1
+    }
+    var selectedIdx by remember(buckets) { mutableIntStateOf(defaultPeakIdx) }
+    val maxVal = remember(buckets) { buckets.maxOf { it.count }.coerceAtLeast(1.0) }
+    val maxBarDp = 88.dp
+    val barWidthDp = if (buckets.size >= 11) 18.dp else 22.dp
+    val emptyDotColor = colorScheme.outline.copy(alpha = 0.55f)
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            buckets.forEachIndexed { idx, bucket ->
+                val isSelected = idx == selectedIdx && bucket.count > 0.0
+                val pillColor = when {
+                    bucket.count <= 0.0 -> emptyDotColor
+                    isSelected -> colorScheme.primary
+                    else -> colorScheme.primary.copy(alpha = 0.42f)
+                }
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(enabled = bucket.count > 0.0) { selectedIdx = idx },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    if (bucket.count > 0.0) {
+                        Text(
+                            text = ListeningStatsCalculator.formatWeightedStreams(bucket.count),
+                            fontSize = 11.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isSelected) colorScheme.primary else colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        val frac = (bucket.count / maxVal).toFloat().coerceIn(0f, 1f)
+                        val pillHeight = barWidthDp + (maxBarDp - barWidthDp) * frac
+                        Box(
+                            modifier = Modifier
+                                .width(barWidthDp)
+                                .height(pillHeight)
+                                .clip(CircleShape)
+                                .background(pillColor),
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(barWidthDp)
+                                .clip(CircleShape)
+                                .background(emptyDotColor),
+                        )
+                    }
+                }
+            }
+        }
+        val highlighted = buckets.getOrNull(selectedIdx)?.takeIf { it.count > 0.0 }
+        if (highlighted != null) {
+            val strings = LocalPlatterStrings.current
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = strings.monthFull(highlighted.monthIndex),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colorScheme.primary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TrackStatsSheet(
+    track: Track,
+    stats: TrackListeningStats?,
+    fallbackAllTimeCount: Int,
+    audioStreamBadge: String? = null,
+    onOpenRecap: () -> Unit = {},
+    onDismiss: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
+    val strings = LocalPlatterStrings.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val monthCount = stats?.monthCount ?: 0
+    val yearCount = stats?.yearCount ?: 0
+    val allTimeCount = maxOf(stats?.allTimeCount ?: 0, fallbackAllTimeCount)
+    val buckets = stats?.monthlyBuckets.orEmpty()
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = if (deckColors.isDark) {
+            Color(0xFF141822).copy(alpha = 0.90f)
+        } else {
+            Color.White.copy(alpha = 0.92f)
+        },
+        contentColor = colorScheme.onSurface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp, vertical = 8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                VinylTrackCover(
+                    coverUrl = track.coverUrl(200),
+                    size = 54.dp,
+                    isPopular = track.isPopular,
+                    playCount = allTimeCount,
+                )
+                Spacer(modifier = Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = track.title,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = track.artists,
+                        fontSize = 13.sp,
+                        color = colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Surface(
+                    onClick = {
+                        onDismiss()
+                        onOpenRecap()
+                    },
+                    shape = CircleShape,
+                    color = Color.Transparent,
+                    shadowElevation = 0.dp,
+                    modifier = Modifier.liquidGlassSurface(
+                        shape = CircleShape,
+                        isDark = deckColors.isDark,
+                        tint = colorScheme.primary,
+                    ),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = colorScheme.primary,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = strings.recapTitle,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colorScheme.primary,
+                        )
+                    }
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, contentDescription = strings.close, tint = colorScheme.onSurfaceVariant)
+                }
+            }
+
+            if (!audioStreamBadge.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = strings.localizedStreamBadge(audioStreamBadge),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colorScheme.primary,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                StatPeriodTile(label = strings.statsMonthFull, count = monthCount, modifier = Modifier.weight(1f))
+                StatPeriodTile(label = strings.statsYearFull, count = yearCount, modifier = Modifier.weight(1f))
+                StatPeriodTile(label = strings.statsAllTimeFull, count = allTimeCount, modifier = Modifier.weight(1f))
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Text(
+                text = strings.monthlyPlaysCaps,
+                style = MaterialTheme.typography.labelSmall,
+                color = colorScheme.primary,
+            )
+            if (buckets.isNotEmpty() && buckets.any { it.count > 0.0 }) {
+                MonthlyStreamsChart(
+                    buckets = buckets,
+                    modifier = Modifier.padding(top = 4.dp, bottom = 18.dp),
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 22.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = strings.noMonthlyStatsHint,
+                        fontSize = 12.sp,
+                        color = colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+        }
+    }
+}
+
+@Composable
+private fun StatPeriodTile(
+    label: String,
+    count: Int,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
+    Surface(
+        modifier = modifier.liquidGlassSurface(
+            shape = RoundedCornerShape(14.dp),
+            isDark = deckColors.isDark,
+        ),
+        shape = RoundedCornerShape(14.dp),
+        color = Color.Transparent,
+        shadowElevation = 0.dp,
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = count.toString(),
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                color = colorScheme.primary,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = label,
+                fontSize = 11.sp,
+                color = colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/**
+ * Top Artists analytics section matching Platter's light & dark surface language,
+ * with quick entry into the full Listening Recap.
+ */
+@Composable
+fun TopArtistsSection(
+    snapshot: ListeningStatsSnapshot,
+    onOpenArtist: (Long, String) -> Unit,
+    onShowAll: () -> Unit,
+    onOpenRecap: () -> Unit = {},
+) {
+    if (snapshot.topArtists.isEmpty()) return
+    val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
+    val strings = LocalPlatterStrings.current
+    var expandedArtistId by remember(snapshot) { mutableStateOf(snapshot.topArtists.firstOrNull()?.artistId) }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .liquidGlass(
+                cornerRadius = 22.dp,
+                isDark = deckColors.isDark,
+                strong = true,
+                useContentBackdrop = false,
+                refractionThickness = 18.dp,
+                dispersion = 4.4f,
+            ),
+        shape = RoundedCornerShape(22.dp),
+        color = Color.Transparent,
+        shadowElevation = 0.dp,
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = strings.statsCaps,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colorScheme.primary,
+                    )
+                    Text(
+                        text = strings.topArtistsTitle,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colorScheme.onSurface,
+                    )
+                    if (snapshot.periodRangeLabel.isNotBlank()) {
+                        Text(
+                            text = snapshot.periodRangeLabel,
+                            fontSize = 12.sp,
+                            color = colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Surface(
+                        onClick = onOpenRecap,
+                        shape = CircleShape,
+                        color = Color.Transparent,
+                        shadowElevation = 0.dp,
+                        modifier = Modifier.liquidGlass(
+                            cornerRadius = 50.dp,
+                            isDark = deckColors.isDark,
+                            tint = colorScheme.primary,
+                            useContentBackdrop = false,
+                            refractionThickness = 10.dp,
+                            shapeOverride = CircleShape,
+                        ),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = colorScheme.primary,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = strings.recapTitle,
+                                color = colorScheme.primary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                    if (snapshot.topArtists.size > 5) {
+                        TextButton(onClick = onShowAll) {
+                            Text("${strings.allCountPrefix} (${snapshot.topArtists.size})", color = colorScheme.primary, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = strings.weightedStreamsHint,
+                fontSize = 11.5.sp,
+                lineHeight = 15.sp,
+                color = colorScheme.onSurfaceVariant,
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("#", fontSize = 11.sp, color = colorScheme.onSurfaceVariant, modifier = Modifier.width(24.dp))
+                Text(strings.artistColumn, fontSize = 11.sp, color = colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                Text(strings.streamsColumn, fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
+            }
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = 8.dp),
+                color = colorScheme.outline.copy(alpha = 0.7f),
+            )
+
+            snapshot.topArtists.take(5).forEachIndexed { idx, artist ->
+                TopArtistRow(
+                    rank = idx + 1,
+                    artist = artist,
+                    expanded = expandedArtistId == artist.artistId,
+                    onToggleExpand = {
+                        expandedArtistId = if (expandedArtistId == artist.artistId) null else artist.artistId
+                    },
+                    onOpenArtist = { onOpenArtist(artist.artistId, artist.name) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TopArtistRow(
+    rank: Int,
+    artist: ArtistListeningStats,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+    onOpenArtist: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onToggleExpand() }
+                .padding(vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = rank.toString(),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = if (rank == 1) colorScheme.primary else colorScheme.onSurfaceVariant,
+                modifier = Modifier.width(24.dp),
+            )
+            Surface(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clickable { onOpenArtist() },
+                shape = CircleShape,
+                color = colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, colorScheme.outline),
+            ) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    val url = artist.coverUri?.let { raw ->
+                        val sized = raw.replace("%%", "200x200")
+                        if (sized.startsWith("http")) sized else "https://$sized"
+                    }
+                    if (url != null) {
+                        AsyncImage(
+                            model = url,
+                            contentDescription = artist.name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Icon(Icons.Rounded.Person, contentDescription = null, tint = colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Text(
+                text = artist.name,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable { onOpenArtist() },
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = ListeningStatsCalculator.formatWeightedStreams(artist.weightedStreams),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colorScheme.primary,
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Icon(
+                imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                contentDescription = null,
+                tint = colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        AnimatedVisibility(visible = expanded) {
+            MonthlyStreamsChart(
+                buckets = artist.monthlyBuckets,
+                modifier = Modifier.padding(top = 2.dp, bottom = 10.dp),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AllTopArtistsSheet(
+    snapshot: ListeningStatsSnapshot,
+    onOpenArtist: (Long, String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var expandedArtistId by remember(snapshot) { mutableStateOf(snapshot.topArtists.firstOrNull()?.artistId) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colorScheme.surface,
+        contentColor = colorScheme.onSurface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.88f)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column {
+                    Text(
+                        text = strings.statsCaps,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colorScheme.primary,
+                    )
+                    Text(
+                        text = strings.topArtistsTitle,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colorScheme.onSurface,
+                    )
+                    if (snapshot.periodRangeLabel.isNotBlank()) {
+                        Text(
+                            text = snapshot.periodRangeLabel,
+                            fontSize = 12.sp,
+                            color = colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, contentDescription = strings.close, tint = colorScheme.onSurfaceVariant)
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 24.dp),
+            ) {
+                itemsIndexed(snapshot.topArtists, key = { _, a -> a.artistId }) { idx, artist ->
+                    TopArtistRow(
+                        rank = idx + 1,
+                        artist = artist,
+                        expanded = expandedArtistId == artist.artistId,
+                        onToggleExpand = {
+                            expandedArtistId = if (expandedArtistId == artist.artistId) null else artist.artistId
+                        },
+                        onOpenArtist = {
+                            onDismiss()
+                            onOpenArtist(artist.artistId, artist.name)
+                        },
+                    )
+                }
+            }
+        }
+    }
+}

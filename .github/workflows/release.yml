@@ -1,0 +1,183 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.8.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  meta:
+    name: Resolve Release Metadata
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.vars.outputs.tag }}
+    steps:
+      - id: vars
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+  build-android:
+    name: Build Android APK
+    needs: meta
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Run Android shared unit tests
+        run: ./gradlew :shared:testDebugUnitTest --no-daemon
+
+      - name: Build release APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          if [ -n "${ANDROID_KEYSTORE_BASE64}" ]; then
+            echo "${ANDROID_KEYSTORE_BASE64}" | base64 -d > "${RUNNER_TEMP}/release.jks"
+            export RELEASE_STORE_FILE="${RUNNER_TEMP}/release.jks"
+          fi
+          ./gradlew :app:assembleRelease --no-daemon
+
+          mkdir -p dist-android
+          TAG="${{ needs.meta.outputs.tag }}"
+          SIGNED="app/build/outputs/apk/release/app-release.apk"
+          UNSIGNED="app/build/outputs/apk/release/app-release-unsigned.apk"
+          if [ -f "${SIGNED}" ]; then
+            cp "${SIGNED}" "dist-android/Platter-${TAG}.apk"
+          elif [ -f "${UNSIGNED}" ]; then
+            echo "::warning::ANDROID_KEYSTORE_BASE64 not configured; publishing unsigned APK"
+            cp "${UNSIGNED}" "dist-android/Platter-${TAG}-unsigned.apk"
+          else
+            echo "::error::No release APK produced"
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-artifacts
+          path: dist-android/*
+
+  build-windows:
+    name: Build Desktop (Windows x64)
+    needs: meta
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build Windows installers, portable zip & UberJAR
+        shell: pwsh
+        run: |
+          $tag = "${{ needs.meta.outputs.tag }}"
+          .\gradlew.bat :desktopApp:packageExe :desktopApp:packageMsi :desktopApp:createDistributable :desktopApp:packageUberJarForCurrentOS -Pplatter.desktopTarget=windows --no-daemon
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          New-Item -ItemType Directory -Force dist-windows | Out-Null
+          Get-ChildItem -Path desktopApp/build/compose/binaries/main/exe -Filter *.exe | ForEach-Object {
+            Copy-Item $_.FullName "dist-windows/Platter-${tag}-windows-x64.exe"
+          }
+          Get-ChildItem -Path desktopApp/build/compose/binaries/main/msi -Filter *.msi | ForEach-Object {
+            Copy-Item $_.FullName "dist-windows/Platter-${tag}-windows-x64.msi"
+          }
+          Get-ChildItem -Path desktopApp/build/compose/jars -Filter *.jar | ForEach-Object {
+            Copy-Item $_.FullName "dist-windows/Platter-${tag}-windows-x64.jar"
+          }
+          Compress-Archive -Path desktopApp/build/compose/binaries/main/app/Platter -DestinationPath "dist-windows/Platter-${tag}-windows-x64-portable.zip" -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-artifacts
+          path: dist-windows/*
+
+  build-linux:
+    name: Build Desktop (Linux x64 & Universal JAR)
+    needs: meta
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Install Linux packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fakeroot rpm dpkg binutils squashfs-tools
+          sudo apt-get install -y libfuse2 || sudo apt-get install -y libfuse2t64 || true
+
+      - name: Run Desktop tests and package Linux binaries
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: |
+          TAG="${{ needs.meta.outputs.tag }}"
+          ./gradlew :shared:desktopTest :desktopApp:packageDeb :desktopApp:packageRpm :desktopApp:packageAppImage :desktopApp:createDistributable :desktopApp:packageUberJarForCurrentOS -Pplatter.desktopTarget=linux --no-daemon
+
+          mkdir -p dist-linux
+          find desktopApp/build/compose/binaries/main/deb -maxdepth 1 -name '*.deb' -exec cp {} "dist-linux/Platter-${TAG}-linux-x64.deb" \;
+          find desktopApp/build/compose/binaries/main/rpm -maxdepth 1 -name '*.rpm' -exec cp {} "dist-linux/Platter-${TAG}-linux-x64.rpm" \;
+          find desktopApp/build/compose/binaries/main/appimage -maxdepth 1 -name '*.AppImage' -exec cp {} "dist-linux/Platter-${TAG}-linux-x64.AppImage" \;
+          find desktopApp/build/compose/jars -maxdepth 1 -name '*.jar' -exec cp {} "dist-linux/Platter-${TAG}-linux-x64.jar" \;
+
+          tar -C desktopApp/build/compose/binaries/main/app -czf "dist-linux/Platter-${TAG}-linux-x64-portable.tar.gz" Platter
+
+          rm -rf desktopApp/build/compose/jars
+          ./gradlew :desktopApp:packageUberJarForCurrentOS -Pplatter.desktopTarget=all --no-daemon
+          find desktopApp/build/compose/jars -maxdepth 1 -name '*.jar' -exec cp {} "dist-linux/Platter-${TAG}-universal.jar" \;
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-artifacts
+          path: dist-linux/*
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [meta, build-android, build-windows, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: List release assets
+        run: ls -lh release-assets/
+
+      - name: Create / update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.meta.outputs.tag }}
+          name: Platter ${{ needs.meta.outputs.tag }}
+          files: release-assets/*
+          generate_release_notes: true

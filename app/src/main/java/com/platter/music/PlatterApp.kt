@@ -1,69 +1,43 @@
 package com.platter.music
 
 import android.app.Application
-import coil.ImageLoader
-import coil.ImageLoaderFactory
-import coil.disk.DiskCache
-import coil.memory.MemoryCache
-import com.platter.music.data.api.PlatterStatsApi
-import com.platter.music.data.api.RoomSyncClient
-import com.platter.music.data.api.YandexMusicApi
-import com.platter.music.data.api.YnisonSyncClient
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.disk.DiskCache
+import coil3.memory.MemoryCache
 import com.platter.music.data.local.AppPreferences
-import com.platter.music.data.local.OfflineDownloadManager
 import com.platter.music.data.local.PlatterDatabase
-import com.platter.music.data.local.SecureTokenStore
+import com.platter.music.data.local.createAndroidPlatterDatabase
 import com.platter.music.data.repository.MusicRepository
+import com.platter.music.data.update.AppUpdater
+import com.platter.music.data.update.ReleaseUpdate
+import com.platter.music.domain.ListeningRecap
+import com.platter.music.playback.AndroidMedia3PlaybackBackend
 import com.platter.music.playback.PlaybackController
 import com.platter.music.playback.ScrubAudioBuffer
-import com.platter.music.playback.VinylSoundEngine
+import com.platter.music.platform.AndroidCoverAccentExtractor
+import com.platter.music.platform.AndroidKeyValueStore
+import com.platter.music.platform.AndroidLocalAudioProvider
+import com.platter.music.platform.AndroidMediaHelper
+import com.platter.music.platform.AndroidPlatformPaths
+import com.platter.music.platform.AndroidSecureTokenStore
+import com.platter.music.platform.AndroidVinylAudioOutput
+import com.platter.music.platform.PlatformUiActions
+import com.platter.music.platform.ShareOutcome
+import com.platter.music.ui.theme.PlatterStrings
+import java.io.File
+import okio.Path.Companion.toOkioPath
 
-class PlatterApp : Application(), ImageLoaderFactory {
-    override fun newImageLoader(): ImageLoader =
-        ImageLoader.Builder(this)
-            .memoryCache {
-                MemoryCache.Builder(this)
-                    .maxSizePercent(0.25)
-                    .build()
-            }
-            .diskCache {
-                DiskCache.Builder()
-                    .directory(cacheDir.resolve("image_cache"))
-                    .maxSizeBytes(128L * 1024L * 1024L)
-                    .build()
-            }
-            .crossfade(false)
-            .build()
-
-    lateinit var tokenStore: SecureTokenStore
-        private set
-    lateinit var preferences: AppPreferences
-        private set
-    lateinit var database: PlatterDatabase
-        private set
-    lateinit var api: YandexMusicApi
-        private set
-    lateinit var statsApi: PlatterStatsApi
-        private set
-    lateinit var ynisonClient: YnisonSyncClient
-        private set
-    lateinit var roomClient: RoomSyncClient
-        private set
-    lateinit var offlineManager: OfflineDownloadManager
-        private set
-    lateinit var repository: MusicRepository
-        private set
-    lateinit var scrubAudioBuffer: ScrubAudioBuffer
-        private set
-    lateinit var vinylSound: VinylSoundEngine
-        private set
-    lateinit var playbackController: PlaybackController
+class PlatterApp : Application() {
+    lateinit var container: PlatterContainer
         private set
 
-    /**
-     * Live callback set by [com.platter.music.playback.PlatterPlaybackService] so
-     * [PlaybackController] can sync lockscreen notification buttons and PCM timeline cursor.
-     */
+    val preferences: AppPreferences get() = container.preferences
+    val database: PlatterDatabase get() = container.database
+    val repository: MusicRepository get() = container.repository
+    val scrubAudioBuffer: ScrubAudioBuffer get() = container.scrubAudioBuffer
+    val playbackController: PlaybackController get() = container.playbackController
+
     @Volatile
     var onServiceSyncTrackState: ((isLiked: Boolean, isDisliked: Boolean, hasNext: Boolean, hasPrev: Boolean) -> Unit)? = null
 
@@ -73,51 +47,145 @@ class PlatterApp : Application(), ImageLoaderFactory {
     @Volatile
     var onServiceAutoTransition: ((mediaId: String) -> Unit)? = null
 
+    @Volatile
+    internal var requestAudioPermissionCallback: ((onResult: (Boolean) -> Unit) -> Unit)? = null
+
+    @Volatile
+    internal var pickCoverImageCallback: ((onResult: (Result<ByteArray>?) -> Unit) -> Unit)? = null
+
     override fun onCreate() {
         super.onCreate()
-        tokenStore = SecureTokenStore(this)
-        preferences = AppPreferences(this)
-        database = PlatterDatabase.create(this)
-        api = YandexMusicApi(tokenProvider = { tokenStore.getToken() })
-        statsApi = PlatterStatsApi(httpClient = api.httpClient)
-        ynisonClient = YnisonSyncClient(
-            httpClient = api.httpClient,
-            tokenProvider = { tokenStore.getToken() },
-        )
-        offlineManager = OfflineDownloadManager(
-            context = this,
-            api = api,
-            dao = database.dao(),
-            prefs = preferences,
-        )
-        repository = MusicRepository(
-            context = this,
-            api = api,
-            dao = database.dao(),
+        SingletonImageLoader.setSafe { context ->
+            ImageLoader.Builder(context)
+                .memoryCache {
+                    MemoryCache.Builder()
+                        .maxSizePercent(context, 0.25)
+                        .build()
+                }
+                .diskCache {
+                    DiskCache.Builder()
+                        .directory(cacheDir.resolve("image_cache").toOkioPath())
+                        .maxSizeBytes(128L * 1024L * 1024L)
+                        .build()
+                }
+                .build()
+        }
+
+        val paths = AndroidPlatformPaths(this)
+        val tokenStore = AndroidSecureTokenStore(this)
+        val keyValueStore = AndroidKeyValueStore(this)
+        val database = createAndroidPlatterDatabase(this)
+        val localAudioProvider = AndroidLocalAudioProvider(this)
+        val vinylOutput = AndroidVinylAudioOutput()
+        val backend = AndroidMedia3PlaybackBackend(this)
+        val coverExtractor = AndroidCoverAccentExtractor(this)
+
+        val uiActions = object : PlatformUiActions {
+            override val appVersionName: String = BuildConfig.VERSION_NAME
+            override val isDesktop: Boolean = false
+
+            override fun hasLocalAudioPermission(): Boolean = localAudioProvider.hasPermission()
+
+            override fun requestLocalAudioPermission(onResult: (Boolean) -> Unit) {
+                val cb = requestAudioPermissionCallback
+                if (cb != null) {
+                    cb(onResult)
+                } else {
+                    onResult(hasLocalAudioPermission())
+                }
+            }
+
+            override fun pickPlaylistCoverImage(onResult: (Result<ByteArray>?) -> Unit) {
+                val cb = pickCoverImageCallback
+                if (cb != null) {
+                    cb(onResult)
+                } else {
+                    onResult(null)
+                }
+            }
+
+            override fun copyToClipboard(label: String, text: String) {
+                AndroidMediaHelper.copyToClipboard(this@PlatterApp, label, text)
+            }
+
+            override fun shareText(title: String, text: String): Boolean {
+                AndroidMediaHelper.shareText(this@PlatterApp, title, text)
+                return true
+            }
+
+            override fun openExternalUrl(url: String) {
+                AndroidMediaHelper.openExternalUrl(this@PlatterApp, url)
+            }
+
+            override suspend fun shareRecapPoster(
+                recap: ListeningRecap,
+                strings: PlatterStrings,
+                coverUrl: String?,
+                bgColor: Int,
+                surfaceColor: Int,
+                surfaceVariantColor: Int,
+                primaryColor: Int,
+                onPrimaryColor: Int,
+                onSurfaceColor: Int,
+                mutedColor: Int,
+                outlineColor: Int,
+                vinylBodyColor: Int,
+                summaryText: String,
+            ): ShareOutcome {
+                AndroidMediaHelper.shareRecapPoster(
+                    context = this@PlatterApp,
+                    recap = recap,
+                    strings = strings,
+                    coverUrl = coverUrl,
+                    bgColor = bgColor,
+                    surfaceColor = surfaceColor,
+                    surfaceVariantColor = surfaceVariantColor,
+                    primaryColor = primaryColor,
+                    onPrimaryColor = onPrimaryColor,
+                    onSurfaceColor = onSurfaceColor,
+                    mutedColor = mutedColor,
+                    outlineColor = outlineColor,
+                    vinylBodyColor = vinylBodyColor,
+                    summaryText = summaryText,
+                )
+                return ShareOutcome.OpenedSystemShare
+            }
+
+            override suspend fun checkLatestUpdate(): ReleaseUpdate? =
+                AppUpdater.checkLatestRelease(
+                    currentVersion = BuildConfig.VERSION_NAME,
+                    userAgent = "Platter-Android/${BuildConfig.VERSION_NAME}",
+                    allowReleasePageFallback = false,
+                    assetSelector = { assets ->
+                        assets.firstOrNull { it.name.endsWith(".apk", ignoreCase = true) }
+                    },
+                )
+
+            override suspend fun downloadAndApplyUpdate(
+                update: ReleaseUpdate,
+                onProgress: (Float) -> Unit,
+            ): String? {
+                val file = AppUpdater.downloadFile(
+                    updatesDir = File(cacheDir, "updates"),
+                    fileName = "platter-update.apk",
+                    url = update.downloadUrl,
+                    onProgress = onProgress,
+                )
+                AndroidMediaHelper.launchApkInstaller(this@PlatterApp, file)
+                return null
+            }
+        }
+
+        container = PlatterContainer(
+            paths = paths,
             tokenStore = tokenStore,
-            prefs = preferences,
-            offlineManager = offlineManager,
-            statsApi = statsApi,
-        )
-        roomClient = RoomSyncClient(
-            httpClient = api.httpClient,
-            jwtProvider = { force -> repository.getOrRefreshStatsJwt(force) },
-            deviceIdProvider = { preferences.getOrCreateDeviceId() },
-            nicknameProvider = {
-                val info = preferences.settings.value.accountInfo
-                preferences.getRoomNickname(info?.displayName ?: info?.login)
-            },
-        )
-        scrubAudioBuffer = ScrubAudioBuffer()
-        vinylSound = VinylSoundEngine()
-        playbackController = PlaybackController(
-            app = this,
-            repository = repository,
-            prefs = preferences,
-            vinylSound = vinylSound,
-            scrubAudioBuffer = scrubAudioBuffer,
-            ynisonClient = ynisonClient,
-            roomClient = roomClient,
+            keyValueStore = keyValueStore,
+            database = database,
+            localAudioProvider = localAudioProvider,
+            vinylAudioOutput = vinylOutput,
+            playbackBackend = backend,
+            coverAccentExtractor = coverExtractor,
+            uiActions = uiActions,
         )
     }
 }
