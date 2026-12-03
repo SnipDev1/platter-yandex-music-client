@@ -13,6 +13,10 @@ class YandexMusicLinkParserTest {
             YandexMusicLinkParser.parse("https://music.yandex.ru/album/4875040/track/38222696?utm_medium=copy_link"),
         )
         assertEquals(
+            YandexMusicDeepLink.TrackLink(trackId = "158329501", albumId = "44979262"),
+            YandexMusicLinkParser.parse("https://music.yandex.ru/album/44979262/track/158329501"),
+        )
+        assertEquals(
             YandexMusicDeepLink.TrackLink(trackId = "38222696", albumId = null),
             YandexMusicLinkParser.parse("https://music.ya.ru/track/38222696"),
         )

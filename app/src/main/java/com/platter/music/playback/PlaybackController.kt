@@ -779,14 +779,18 @@ class PlaybackController(
                 restoreLocalSnapshotOnBoot()
             }
             val serverSnap = runPlaybackCatching { repository.fetchCloudPlaybackState() }.getOrNull()
-            if (serverSnap != null && !_state.value.isPlaying &&
+            if (serverSnap != null &&
+                _pendingYandexLink.value == null &&
+                !_state.value.isPlaying &&
+                !_state.value.isBuffering &&
+                !_state.value.isTonearmOnRecord &&
                 (_state.value.currentTrack == null || serverSnap.updatedAtMs > latestKnownSnapshotAtMs)
             ) {
                 applyPlaybackSnapshot(serverSnap)
                 return@launch
             }
             delay(450L)
-            if (_state.value.currentTrack != null) return@launch
+            if (_state.value.currentTrack != null || _pendingYandexLink.value != null) return@launch
             val cloud = runPlaybackCatching { repository.fetchLatestCloudQueue() }.getOrNull() ?: return@launch
             if (_state.value.currentTrack != null) return@launch
             val (crate, safeIdx, hydrated) = cloud
