@@ -44,6 +44,12 @@ interface PlatterDao {
     @Query("SELECT * FROM play_events ORDER BY playedAtMs DESC")
     suspend fun getAllPlayEvents(): List<PlayEventEntity>
 
+    @Query("SELECT * FROM play_events WHERE syncedToCloud = 0 ORDER BY playedAtMs ASC LIMIT :limit")
+    suspend fun getUnsyncedPlayEvents(limit: Int = 200): List<PlayEventEntity>
+
+    @Query("UPDATE play_events SET syncedToCloud = 1 WHERE id IN (:ids)")
+    suspend fun markPlayEventsSynced(ids: List<Long>)
+
     @Query("DELETE FROM play_events")
     suspend fun clearPlayEvents()
 

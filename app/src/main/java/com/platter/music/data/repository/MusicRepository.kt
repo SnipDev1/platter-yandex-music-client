@@ -2,8 +2,18 @@ package com.platter.music.data.repository
 
 import android.content.Context
 import com.platter.music.data.api.ArtistPageData
+import com.platter.music.data.api.CloudArtistAvatarDto
+import com.platter.music.data.api.CloudArtistRefDto
+import com.platter.music.data.api.CloudBaselineCountDto
+import com.platter.music.data.api.CloudHiddenTrackDto
+import com.platter.music.data.api.CloudHistoryRecordDto
+import com.platter.music.data.api.CloudPlayEventDto
+import com.platter.music.data.api.CloudStatsSummaryDto
+import com.platter.music.data.api.CloudSyncSnapshotRequest
 import com.platter.music.data.api.GlobalSearchResults
+import com.platter.music.data.api.PlatterStatsApi
 import com.platter.music.data.api.RotorBatch
+import com.platter.music.data.api.StatsApiException
 import com.platter.music.data.api.YandexMusicApi
 import com.platter.music.data.local.AppPreferences
 import com.platter.music.data.local.LocalAudioScanner
@@ -12,10 +22,13 @@ import com.platter.music.data.local.PlatterDao
 import com.platter.music.data.local.PlayEventEntity
 import com.platter.music.data.local.SecureTokenStore
 import com.platter.music.data.local.toEntity
+import com.platter.music.domain.ArtistListeningStats
 import com.platter.music.domain.DatedPlayRecord
 import com.platter.music.domain.ListeningStatsCalculator
 import com.platter.music.domain.ListeningStatsSnapshot
+import com.platter.music.domain.MonthlyBucket
 import com.platter.music.domain.PersonalTopCalculator
+import com.platter.music.domain.TrackListeningStats
 import com.platter.music.domain.model.AccountInfo
 import com.platter.music.domain.model.ArtistRef
 import com.platter.music.domain.model.Crate
@@ -24,6 +37,10 @@ import com.platter.music.domain.model.LyricsResult
 import com.platter.music.domain.model.StreamSource
 import com.platter.music.domain.model.Track
 import com.platter.music.domain.model.WaveTuning
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -40,6 +57,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 class MusicRepository(
     private val context: Context,
@@ -48,9 +67,13 @@ class MusicRepository(
     private val tokenStore: SecureTokenStore,
     private val prefs: AppPreferences,
     val offlineManager: OfflineDownloadManager,
+    private val statsApi: PlatterStatsApi = PlatterStatsApi(api.httpClient),
 ) {
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val likeMutex = Mutex()
+    private val statsAuthMutex = Mutex()
+    private val statsSyncMutex = Mutex()
+    private val lenientJson = Json { ignoreUnknownKeys = true }
 
     private val _likedTrackIds = MutableStateFlow<Set<String>>(emptySet())
     val likedIdsFlow: StateFlow<Set<String>> = _likedTrackIds.asStateFlow()
@@ -76,6 +99,9 @@ class MusicRepository(
     @Volatile
     private var lastArtistAvatars: Map<Long, String> = emptyMap()
 
+    @Volatile
+    private var cachedCloudSummary: CloudStatsSummaryDto? = null
+
     private val _localDeviceTracks = MutableStateFlow<List<Track>>(emptyList())
     val localDeviceTracksFlow: StateFlow<List<Track>> = _localDeviceTracks.asStateFlow()
 
@@ -98,8 +124,164 @@ class MusicRepository(
                         _likedTrackIds.value = cached
                     }
                 }
+            prefs.settings.value.accountInfo?.uid?.let { uid ->
+                prefs.getCachedCloudStatsJson(uid)?.let { raw ->
+                    runCatching { statsApi.json.decodeFromString<CloudStatsSummaryDto>(raw) }
+                        .onSuccess { dto -> cachedCloudSummary = dto }
+                }
+            }
             runCatching { recomputePersonalTop() }
         }
+    }
+
+    private suspend fun <T> withStatsJwt(block: suspend (jwt: String, uid: Long) -> T): T? {
+        val uid = prefs.settings.value.accountInfo?.uid ?: return null
+        val yandexToken = tokenStore.getToken()?.takeIf { it.isNotBlank() } ?: return null
+        var jwt = tokenStore.getStatsJwt(uid) ?: refreshStatsJwt(uid, yandexToken) ?: return null
+        return try {
+            block(jwt, uid)
+        } catch (err: StatsApiException) {
+            if (err.code == 401) {
+                tokenStore.clearStatsSession()
+                val fresh = refreshStatsJwt(uid, yandexToken) ?: return null
+                runCatching { block(fresh, uid) }.getOrNull()
+            } else {
+                null
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private suspend fun refreshStatsJwt(uid: Long, yandexToken: String): String? = statsAuthMutex.withLock {
+        tokenStore.getStatsJwt(uid)?.let { return it }
+        val auth = runCatching { statsApi.authenticateWithYandexToken(yandexToken) }.getOrNull() ?: return null
+        if (auth.uid != uid) return null
+        tokenStore.saveStatsSession(auth.uid, auth.accessToken)
+        auth.accessToken
+    }
+
+    private fun storeCloudSummary(summary: CloudStatsSummaryDto) {
+        cachedCloudSummary = summary
+        runCatching {
+            prefs.saveCachedCloudStatsJson(summary.uid, statsApi.json.encodeToString(summary))
+        }
+    }
+
+    private suspend fun flushUnsyncedEventsToCloud(): Boolean = statsSyncMutex.withLock {
+        while (true) {
+            val batch = runCatching { dao.getUnsyncedPlayEvents(200) }.getOrDefault(emptyList())
+            if (batch.isEmpty()) return true
+            val payload = batch.map { ev ->
+                val refs = runCatching {
+                    lenientJson.decodeFromString<List<ArtistRef>>(ev.artistsJson)
+                }.getOrDefault(emptyList())
+                CloudPlayEventDto(
+                    playId = ev.playId.ifBlank { "local-${ev.id}-${ev.trackId}-${ev.playedAtMs}" },
+                    trackId = ev.trackId,
+                    albumId = ev.albumId?.takeIf { it.isNotBlank() },
+                    playedAtMs = ev.playedAtMs,
+                    listenedMs = ev.listenedMs,
+                    artists = refs.map { CloudArtistRefDto(it.id, it.name) },
+                    coverUri = ev.coverUri,
+                )
+            }
+            val ack = withStatsJwt { jwt, _ -> statsApi.ingestEvents(jwt, payload) } ?: return false
+            if (ack.accepted >= 0) {
+                dao.markPlayEventsSynced(batch.map { it.id })
+            }
+        }
+        true
+    }
+
+    private suspend fun syncCloudStats(
+        historyDated: List<DatedPlayRecord>,
+        likesPlayCounts: Map<String, Int>,
+        artistNamesById: Map<Long, String>,
+        artistAvatars: Map<Long, String>,
+    ): CloudStatsSummaryDto? {
+        flushUnsyncedEventsToCloud()
+        val tzId = ZoneId.systemDefault().id
+
+        // Yandex tabs are newest-first; assign ordinals in chronological order per (date, trackId)
+        val ordinalMap = HashMap<String, Int>()
+        val historyRecords = historyDated.asReversed().takeLast(1400).map { rec ->
+            val dateStr = Instant.ofEpochMilli(rec.playedAtMs).atZone(ZoneOffset.UTC).toLocalDate().toString()
+            val key = "$dateStr|${rec.trackId}"
+            val ord = ordinalMap[key] ?: 0
+            ordinalMap[key] = ord + 1
+            CloudHistoryRecordDto(
+                trackId = rec.trackId,
+                albumId = null,
+                date = dateStr,
+                ordinal = ord,
+                playedAtMs = rec.playedAtMs,
+                artists = rec.artists.map { CloudArtistRefDto(it.id, it.name) },
+                coverUri = rec.coverUri,
+            )
+        }
+
+        val baselines = likesPlayCounts.entries
+            .filter { it.value > 0 }
+            .take(2000)
+            .map { (tid, cnt) -> CloudBaselineCountDto(trackId = tid, count = cnt) }
+
+        val avatarPayloads = artistAvatars.entries
+            .take(500)
+            .map { (aid, uri) ->
+                CloudArtistAvatarDto(
+                    artistId = aid,
+                    name = artistNamesById[aid] ?: "Исполнитель",
+                    coverUri = uri,
+                )
+            }
+
+        val hiddenPayloads = prefs.getHiddenHistoryTimestamps().entries
+            .take(1000)
+            .map { (tid, ts) ->
+                val dStr = Instant.ofEpochMilli(ts).atZone(ZoneId.systemDefault()).toLocalDate().toString()
+                CloudHiddenTrackDto(trackId = tid, removedAtMs = ts, removedDate = dStr)
+            }
+
+        val summary = withStatsJwt { jwt, _ ->
+            if (historyRecords.isNotEmpty() || baselines.isNotEmpty() || avatarPayloads.isNotEmpty() || hiddenPayloads.isNotEmpty()) {
+                statsApi.syncSnapshot(
+                    jwt = jwt,
+                    tzId = tzId,
+                    payload = CloudSyncSnapshotRequest(
+                        historyRecords = historyRecords,
+                        likesBaselines = baselines,
+                        artistAvatars = avatarPayloads,
+                        hiddenTracks = hiddenPayloads,
+                    ),
+                )
+            }
+            statsApi.getSummary(jwt = jwt, tzId = tzId)
+        } ?: return null
+
+        storeCloudSummary(summary)
+        return summary
+    }
+
+    private suspend fun loadRecentTracksForHistory(
+        hiddenHistoryIds: Set<String>,
+        cloudRecentIds: List<String>,
+    ): List<Track> {
+        val localRecentIds = runCatching { dao.getRecentLocalPlayedTrackIds(50) }
+            .getOrDefault(emptyList())
+            .filterNot { it in hiddenHistoryIds }
+        val combinedRecentIds = (localRecentIds + cloudRecentIds)
+            .filterNot { it in hiddenHistoryIds }
+            .distinct()
+            .take(50)
+        if (combinedRecentIds.isEmpty()) return emptyList()
+        val cachedById = dao.getTracksByIds(combinedRecentIds).associate { it.id to it.toDomain() }.toMutableMap()
+        val missingCloudRecent = combinedRecentIds.filter { it !in cachedById }
+        if (missingCloudRecent.isNotEmpty()) {
+            runCatching { api.getTracksByIds(missingCloudRecent) }.getOrDefault(emptyList())
+                .forEach { cachedById[it.id] = it }
+        }
+        return combinedRecentIds.mapNotNull { cachedById[it] }
     }
 
     suspend fun recomputePersonalTop(
@@ -114,6 +296,95 @@ class MusicRepository(
         if (extraArtistAvatars != null && extraArtistAvatars.isNotEmpty()) {
             lastArtistAvatars = lastArtistAvatars + extraArtistAvatars
         }
+        val cloud = cachedCloudSummary
+        val unsynced = runCatching { dao.getUnsyncedPlayEvents(500) }.getOrDefault(emptyList())
+        if (cloud != null && unsynced.isEmpty()) {
+            _playScores.value = cloud.playScores
+            _personalTopTrackIds.value = cloud.personalTopTrackIds.toSet()
+            _listeningStats.value = cloud.toListeningStatsSnapshot()
+            return
+        }
+
+        if (cloud != null && unsynced.isNotEmpty()) {
+            val deltaIds = unsynced.map { it.trackId }.distinct().take(500)
+            val deltaCached = if (deltaIds.isNotEmpty()) dao.getTracksByIds(deltaIds).map { it.toDomain() } else emptyList()
+            val deltaLookup = deltaCached.associate { it.id to it.artistRefs }
+            val deltaAvatars = HashMap<Long, String>(lastArtistAvatars)
+            for (t in deltaCached) {
+                val cov = t.coverUri ?: continue
+                t.artistRefs.firstOrNull()?.let { deltaAvatars.putIfAbsent(it.id, cov) }
+            }
+            val delta = ListeningStatsCalculator.compute(
+                localEvents = unsynced,
+                remoteRecords = emptyList(),
+                likesPlayCounts = emptyMap(),
+                trackArtistLookup = deltaLookup,
+                artistCoverLookup = deltaAvatars,
+            )
+            val baseSnap = cloud.toListeningStatsSnapshot()
+            val mergedTrackStats = LinkedHashMap(baseSnap.trackStats)
+            val mergedScores = LinkedHashMap(cloud.playScores)
+            for ((tid, dStats) in delta.trackStats) {
+                val prev = mergedTrackStats[tid]
+                mergedTrackStats[tid] = if (prev == null) {
+                    dStats
+                } else {
+                    val bucketCount = maxOf(prev.monthlyBuckets.size, dStats.monthlyBuckets.size)
+                    val mergedBuckets = (0 until bucketCount).map { idx ->
+                        val p = prev.monthlyBuckets.getOrNull(idx)
+                        val q = dStats.monthlyBuckets.getOrNull(idx)
+                        MonthlyBucket(
+                            monthIndex = (p?.monthIndex ?: q?.monthIndex ?: (idx + 1)),
+                            monthName = p?.monthName ?: q?.monthName ?: "",
+                            count = (p?.count ?: 0.0) + (q?.count ?: 0.0),
+                        )
+                    }
+                    TrackListeningStats(
+                        trackId = tid,
+                        monthCount = prev.monthCount + dStats.monthCount,
+                        yearCount = prev.yearCount + dStats.yearCount,
+                        allTimeCount = prev.allTimeCount + dStats.allTimeCount,
+                        monthlyBuckets = mergedBuckets,
+                    )
+                }
+                mergedScores[tid] = (mergedScores[tid] ?: 0) + dStats.yearCount.coerceAtLeast(dStats.allTimeCount)
+            }
+            val artistMap = LinkedHashMap<Long, ArtistListeningStats>()
+            for (a in baseSnap.topArtists) artistMap[a.artistId] = a
+            for (da in delta.topArtists) {
+                val prev = artistMap[da.artistId]
+                artistMap[da.artistId] = if (prev == null) {
+                    da
+                } else {
+                    val bucketCount = maxOf(prev.monthlyBuckets.size, da.monthlyBuckets.size)
+                    val mergedBuckets = (0 until bucketCount).map { idx ->
+                        val p = prev.monthlyBuckets.getOrNull(idx)
+                        val q = da.monthlyBuckets.getOrNull(idx)
+                        MonthlyBucket(
+                            monthIndex = p?.monthIndex ?: q?.monthIndex ?: (idx + 1),
+                            monthName = p?.monthName ?: q?.monthName ?: "",
+                            count = (p?.count ?: 0.0) + (q?.count ?: 0.0),
+                        )
+                    }
+                    prev.copy(
+                        weightedStreams = prev.weightedStreams + da.weightedStreams,
+                        coverUri = prev.coverUri ?: da.coverUri,
+                        monthlyBuckets = mergedBuckets,
+                    )
+                }
+            }
+            _playScores.value = mergedScores
+            _personalTopTrackIds.value = PersonalTopCalculator.computeGlobalTop(mergedScores)
+            _listeningStats.value = ListeningStatsSnapshot(
+                periodRangeLabel = baseSnap.periodRangeLabel.ifBlank { delta.periodRangeLabel },
+                trackStats = mergedTrackStats,
+                topArtists = artistMap.values
+                    .sortedWith(compareByDescending<ArtistListeningStats> { it.weightedStreams }.thenBy { it.name })
+                    .take(50),
+            )
+            return
+        }
+
         val cutoffMs = System.currentTimeMillis() - PersonalTopCalculator.WINDOW_MS
         val localCounts = runCatching {
             dao.getPlayCountsSince(cutoffMs).associate { it.trackId to it.count }
@@ -193,8 +464,10 @@ class MusicRepository(
         lastLikesPlayCounts = emptyMap()
         lastRemoteDatedRecords = emptyList()
         lastArtistAvatars = emptyMap()
+        cachedCloudSummary = null
         _localDeviceTracks.value = emptyList()
         prefs.clearHiddenHistoryTracks()
+        prefs.clearCachedCloudStats()
         offlineManager.clearAll()
         dao.clearPlayEvents()
         dao.clearAllCrateRefs()
@@ -240,9 +513,20 @@ class MusicRepository(
             val cov = art.coverUri?.takeIf { it.isNotBlank() }
             if (aid != null && cov != null) aid to cov else null
         }.toMap()
+        val likedArtistNames = likedArtists.mapNotNull { art ->
+            val aid = art.ownerUid
+            if (aid != null && art.title.isNotBlank()) aid to art.title else null
+        }.toMap()
 
         val likedNumericIds = likedShortIds.map { it.substringBefore(":") }.toSet()
         _likedTrackIds.value = likedNumericIds
+
+        val cloudSummary = syncCloudStats(
+            historyDated = historyDated,
+            likesPlayCounts = playCountById,
+            artistNamesById = likedArtistNames,
+            artistAvatars = likedArtistAvatars,
+        )
 
         recomputePersonalTop(
             remoteHistoryCounts = historyCounts,
@@ -251,15 +535,7 @@ class MusicRepository(
             extraArtistAvatars = likedArtistAvatars,
         )
 
-        val localRecentIds = runCatching { dao.getRecentLocalPlayedTrackIds(50) }
-            .getOrDefault(emptyList())
-            .filterNot { it in hiddenHistoryIds }
-        val localRecentTracks = if (localRecentIds.isNotEmpty()) {
-            val byId = dao.getTracksByIds(localRecentIds).associate { it.id to it.toDomain() }
-            localRecentIds.mapNotNull { byId[it] }
-        } else {
-            emptyList()
-        }
+        val localRecentTracks = loadRecentTracksForHistory(hiddenHistoryIds, cloudSummary?.recentTrackIds.orEmpty())
         val mergedHistory = PersonalTopCalculator.mergeHistoryOrder(localRecentTracks, historyTracks, limit = 100)
 
         val myWaveCrate = Crate(
@@ -390,21 +666,25 @@ class MusicRepository(
             CrateType.HISTORY -> {
                 val hiddenHistoryIds = prefs.getHiddenHistoryTrackIds()
                 val refreshed = runCatching { api.getListeningHistoryDetailed(50) }.getOrNull()
+                val datedFiltered = refreshed?.third?.filterNot { it.trackId in hiddenHistoryIds }.orEmpty()
+                val cloudSummary = syncCloudStats(
+                    historyDated = datedFiltered,
+                    likesPlayCounts = lastLikesPlayCounts,
+                    artistNamesById = emptyMap(),
+                    artistAvatars = lastArtistAvatars,
+                )
                 if (refreshed != null) {
                     recomputePersonalTop(
                         remoteHistoryCounts = refreshed.second.filterKeys { it !in hiddenHistoryIds },
-                        remoteDatedRecords = refreshed.third.filterNot { it.trackId in hiddenHistoryIds },
+                        remoteDatedRecords = datedFiltered,
                     )
+                } else if (cloudSummary != null) {
+                    recomputePersonalTop()
                 }
-                val localRecentIds = runCatching { dao.getRecentLocalPlayedTrackIds(50) }
-                    .getOrDefault(emptyList())
-                    .filterNot { it in hiddenHistoryIds }
-                val localRecentTracks = if (localRecentIds.isNotEmpty()) {
-                    val byId = dao.getTracksByIds(localRecentIds).associate { it.id to it.toDomain() }
-                    localRecentIds.mapNotNull { byId[it] }
-                } else {
-                    emptyList()
-                }
+                val localRecentTracks = loadRecentTracksForHistory(
+                    hiddenHistoryIds = hiddenHistoryIds,
+                    cloudRecentIds = (cloudSummary ?: cachedCloudSummary)?.recentTrackIds.orEmpty(),
+                )
                 val remoteFiltered = (refreshed?.first ?: cached).filterNot { it.id in hiddenHistoryIds }
                 val merged = PersonalTopCalculator.mergeHistoryOrder(
                     localRecentTracks = localRecentTracks,
@@ -598,8 +878,13 @@ class MusicRepository(
         }
     }
 
-    suspend fun recordPlayedInHistory(track: Track) {
+    suspend fun recordPlayedInHistory(
+        track: Track,
+        playId: String = UUID.randomUUID().toString(),
+        listenedMs: Long = 0L,
+    ) {
         if (track.id.startsWith("local_")) return
+        val resolvedPlayId = playId.ifBlank { UUID.randomUUID().toString() }
         runCatching {
             prefs.unhideHistoryTrack(track.id)
             val liked = _likedTrackIds.value.contains(track.id)
@@ -613,6 +898,9 @@ class MusicRepository(
                     playedAtMs = System.currentTimeMillis(),
                     artistsJson = entity.artistsJson,
                     coverUri = track.coverUri,
+                    playId = resolvedPlayId,
+                    listenedMs = listenedMs.coerceAtLeast(0L),
+                    syncedToCloud = false,
                 ),
             )
             val current = dao.getTracksForCrate(HISTORY_CRATE_ID).toMutableList()
@@ -622,6 +910,17 @@ class MusicRepository(
             dao.replaceCrateTracks(HISTORY_CRATE_ID, trimmed)
             dao.updateCrateTrackCount(HISTORY_CRATE_ID, trimmed.size)
             recomputePersonalTop()
+        }
+        repoScope.launch {
+            val flushed = flushUnsyncedEventsToCloud()
+            if (flushed) {
+                val tzId = ZoneId.systemDefault().id
+                val summary = withStatsJwt { jwt, _ -> statsApi.getSummary(jwt, tzId) }
+                if (summary != null) {
+                    storeCloudSummary(summary)
+                    recomputePersonalTop()
+                }
+            }
         }
     }
 
@@ -635,8 +934,37 @@ class MusicRepository(
             dao.resetTrackPlayCount(trackId)
             lastRemoteHistoryCounts = lastRemoteHistoryCounts - trackId
             lastRemoteDatedRecords = lastRemoteDatedRecords.filterNot { it.trackId == trackId }
+            val tzId = ZoneId.systemDefault().id
+            val updated = withStatsJwt { jwt, _ -> statsApi.deleteTrackStats(jwt, trackId, tzId) }
+            if (updated != null) {
+                storeCloudSummary(updated)
+            } else {
+                cachedCloudSummary?.let { cur ->
+                    val stripped = cur.copy(
+                        trackStats = cur.trackStats - trackId,
+                        playScores = cur.playScores - trackId,
+                        personalTopTrackIds = cur.personalTopTrackIds.filterNot { it == trackId },
+                        recentTrackIds = cur.recentTrackIds.filterNot { it == trackId },
+                    )
+                    storeCloudSummary(stripped)
+                }
+            }
             recomputePersonalTop()
         }
+    }
+
+    suspend fun clearCloudStats() {
+        withStatsJwt { jwt, _ -> statsApi.clearAccountStats(jwt) }
+        dao.clearPlayEvents()
+        dao.clearCrateRefs(HISTORY_CRATE_ID)
+        dao.updateCrateTrackCount(HISTORY_CRATE_ID, 0)
+        prefs.clearHiddenHistoryTracks()
+        prefs.clearCachedCloudStats()
+        cachedCloudSummary = null
+        lastRemoteHistoryCounts = emptyMap()
+        lastLikesPlayCounts = emptyMap()
+        lastRemoteDatedRecords = emptyList()
+        recomputePersonalTop()
     }
 
     suspend fun fetchLatestCloudQueue(): Triple<Crate, Int, List<Track>>? = withContext(Dispatchers.IO) {

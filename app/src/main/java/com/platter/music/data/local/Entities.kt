@@ -146,4 +146,7 @@ data class PlayEventEntity(
     val playedAtMs: Long,
     val artistsJson: String = "[]",
     val coverUri: String? = null,
+    val playId: String = "",
+    val listenedMs: Long = 0L,
+    val syncedToCloud: Boolean = false,
 )

@@ -15,7 +15,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         OfflineFileEntity::class,
         PlayEventEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class PlatterDatabase : RoomDatabase() {
@@ -61,12 +61,21 @@ abstract class PlatterDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE play_events ADD COLUMN playId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE play_events ADD COLUMN listenedMs INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE play_events ADD COLUMN syncedToCloud INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE play_events SET playId = 'legacy-' || id WHERE playId = ''")
+            }
+        }
+
         fun create(context: Context): PlatterDatabase = Room.databaseBuilder(
             context.applicationContext,
             PlatterDatabase::class.java,
             "platter_cache.db",
         )
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
             .build()
     }
 }

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -29,6 +30,10 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,10 +58,12 @@ fun SettingsScreen(
     onToggleNeedleSound: (Boolean) -> Unit,
     onToggleCrackle: (Boolean) -> Unit,
     onClearOffline: () -> Unit,
+    onClearCloudStats: () -> Unit = {},
     onLogout: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    var confirmClearCloud by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -205,6 +212,29 @@ fun SettingsScreen(
             }
         }
 
+        // Cloud Listening Stats reset
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                Text("Облачная статистика", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    text = "Счётчики прослушиваний и топ артистов на сервере",
+                    fontSize = 12.sp,
+                    color = colorScheme.onSurfaceVariant,
+                )
+            }
+            OutlinedButton(
+                onClick = { confirmClearCloud = true },
+                border = BorderStroke(1.dp, colorScheme.error.copy(alpha = 0.65f)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.error),
+            ) {
+                Text("Сбросить")
+            }
+        }
+
         // App Version & GitHub Releases Check
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -238,6 +268,36 @@ fun SettingsScreen(
         }
 
         Spacer(modifier = Modifier.height(16.dp))
+    }
+
+    if (confirmClearCloud) {
+        AlertDialog(
+            onDismissRequest = { confirmClearCloud = false },
+            containerColor = colorScheme.surface,
+            title = { Text("Сбросить статистику?", color = colorScheme.onSurface) },
+            text = {
+                Text(
+                    "Все сохранённые счётчики прослушиваний, графики по месяцам и топ артистов будут удалены с сервера и устройства.",
+                    color = colorScheme.onSurfaceVariant,
+                    fontSize = 14.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmClearCloud = false
+                        onClearCloudStats()
+                    },
+                ) {
+                    Text("Удалить", color = colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearCloud = false }) {
+                    Text("Отмена", color = colorScheme.onSurfaceVariant)
+                }
+            },
+        )
     }
 }
 

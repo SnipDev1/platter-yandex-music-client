@@ -1,0 +1,104 @@
+package com.platter.music.data.api
+
+import com.platter.music.domain.PlayStatsPeriod
+import kotlinx.coroutines.test.runTest
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PlatterStatsApiTest {
+
+    @Test
+    fun `authenticate, ingest, and summary parse cloud payload into domain snapshot`() = runTest {
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse().setBody(
+                """{"access_token":"jwt.abc.def","token_type":"Bearer","uid":777,"expires_at_ms":2000000000000}""",
+            ),
+        )
+        server.enqueue(MockResponse().setBody("""{"accepted":1}"""))
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {
+                  "uid": 777,
+                  "generated_at_ms": 1796280000000,
+                  "period_range_label": "1 января — 3 декабря",
+                  "track_stats": {
+                    "42": {
+                      "track_id": "42",
+                      "month_count": 5,
+                      "year_count": 14,
+                      "all_time_count": 30,
+                      "monthly_buckets": [
+                        {"month_index": 1, "month_name": "Январь", "count": 9.0},
+                        {"month_index": 12, "month_name": "Декабрь", "count": 5.0}
+                      ]
+                    }
+                  },
+                  "top_artists": [
+                    {
+                      "artist_id": 100,
+                      "name": "Ariana Grande",
+                      "cover_uri": "avatars.yandex.net/get-music/%%",
+                      "weighted_streams": 516.0,
+                      "monthly_buckets": [
+                        {"month_index": 8, "month_name": "Август", "count": 460.0}
+                      ]
+                    }
+                  ],
+                  "play_scores": {"42": 14},
+                  "personal_top_track_ids": ["42"],
+                  "recent_track_ids": ["42"]
+                }
+                """.trimIndent(),
+            ),
+        )
+        server.start()
+        try {
+            val api = PlatterStatsApi(OkHttpClient(), baseUrl = server.url("/").toString())
+            val auth = api.authenticateWithYandexToken("y0_test_oauth_token_123456")
+            assertEquals(777L, auth.uid)
+            assertEquals("jwt.abc.def", auth.accessToken)
+
+            val ack = api.ingestEvents(
+                jwt = auth.accessToken,
+                events = listOf(
+                    CloudPlayEventDto(
+                        playId = "play-1",
+                        trackId = "42",
+                        playedAtMs = 1796280000000L,
+                        listenedMs = 31_000L,
+                    ),
+                ),
+            )
+            assertEquals(1, ack.accepted)
+
+            val summary = api.getSummary(auth.accessToken, "Asia/Novosibirsk")
+            val snap = summary.toListeningStatsSnapshot()
+            assertEquals("1 января — 3 декабря", snap.periodRangeLabel)
+            assertEquals(5, snap.countFor("42", PlayStatsPeriod.MONTH))
+            assertEquals(14, snap.countFor("42", PlayStatsPeriod.YEAR))
+            assertEquals(30, snap.countFor("42", PlayStatsPeriod.ALL_TIME))
+            assertEquals("Ariana Grande", snap.topArtists.single().name)
+            assertEquals(516.0, snap.topArtists.single().weightedStreams, 0.001)
+            assertTrue(summary.personalTopTrackIds.contains("42"))
+
+            val req1 = server.takeRequest()
+            assertEquals("/v1/auth/yandex", req1.path)
+            assertEquals("OAuth y0_test_oauth_token_123456", req1.getHeader("Authorization"))
+
+            val req2 = server.takeRequest()
+            assertEquals("/v1/stats/events", req2.path)
+            assertEquals("Bearer jwt.abc.def", req2.getHeader("Authorization"))
+
+            val req3 = server.takeRequest()
+            assertTrue(req3.path!!.startsWith("/v1/stats/summary?tz="))
+        } finally {
+            server.shutdown()
+        }
+    }
+}

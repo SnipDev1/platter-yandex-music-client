@@ -815,6 +815,17 @@ private fun PlatterRoot(app: PlatterApp) {
                         onToggleNeedleSound = { app.preferences.setNeedleSoundEnabled(it) },
                         onToggleCrackle = { app.preferences.setVinylCrackleEnabled(it) },
                         onClearOffline = { scope.launch { app.offlineManager.clearAll() } },
+                        onClearCloudStats = {
+                            scope.launch {
+                                runUiCatching { app.repository.clearCloudStats() }
+                                    .onSuccess {
+                                        snackbarHostState.showSnackbar("Статистика прослушиваний очищена")
+                                    }
+                                    .onFailure { err ->
+                                        snackbarHostState.showSnackbar(err.localizedMessage ?: "Не удалось очистить статистику")
+                                    }
+                            }
+                        },
                         onLogout = {
                             scope.launch {
                                 showSettings = false

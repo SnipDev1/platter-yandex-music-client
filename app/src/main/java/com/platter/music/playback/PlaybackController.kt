@@ -339,7 +339,13 @@ class PlaybackController(
                             val pid = currentPlayId ?: UUID.randomUUID().toString().also { currentPlayId = it }
                             val crate = s.activeCrate
                             val fromCache = s.streamBadge.startsWith("Офлайн")
-                            launch { repository.recordPlayedInHistory(track) }
+                            launch {
+                                repository.recordPlayedInHistory(
+                                    track = track,
+                                    playId = pid,
+                                    listenedMs = totalPlayedMs,
+                                )
+                            }
                             launch {
                                 repository.reportPlayAudio(
                                     track = track,
@@ -1128,7 +1134,11 @@ class PlaybackController(
         val batchId = s.waveBatchId
         scope.launch {
             if (!wasMilestoneSent && qualifiesAsPlay) {
-                repository.recordPlayedInHistory(track)
+                repository.recordPlayedInHistory(
+                    track = track,
+                    playId = pid,
+                    listenedMs = actualPlayedMs,
+                )
             }
             if (wasMilestoneSent || qualifiesAsPlay) {
                 repository.reportPlayAudio(
