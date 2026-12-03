@@ -291,8 +291,14 @@ class YandexMusicApi(
         ownerUid: Long,
         kind: Int,
         playlistUuid: String? = null,
+        ownerLogin: String? = null,
     ): Pair<Crate, List<Track>> = withContext(Dispatchers.IO) {
-        val dto = fetchPlaylistDtoWithFallbacks(ownerUid = ownerUid, kind = kind, playlistUuid = playlistUuid)
+        val dto = fetchPlaylistDtoWithFallbacks(
+            ownerUid = ownerUid,
+            kind = kind,
+            playlistUuid = playlistUuid,
+            ownerLogin = ownerLogin,
+        )
         val crate = dto.toCrate(
             if (dto.generatedPlaylistType != null) CrateType.SMART_PLAYLIST else CrateType.USER_PLAYLIST,
         )
@@ -327,6 +333,7 @@ class YandexMusicApi(
         ownerUid: Long,
         kind: Int,
         playlistUuid: String?,
+        ownerLogin: String? = null,
     ): PlaylistDto {
         var lastError: Throwable? = null
         var emptyCandidate: PlaylistDto? = null
@@ -347,10 +354,12 @@ class YandexMusicApi(
             return null
         }
 
-        if (ownerUid > 0L) {
+        val ownerRef = ownerLogin?.trim()?.takeIf { it.isNotEmpty() }
+            ?: ownerUid.takeIf { it > 0L }?.toString()
+        if (ownerRef != null && kind > 0) {
             tryEndpoint {
                 getJson<PlaylistDto>(
-                    path = "/users/$ownerUid/playlists/$kind",
+                    path = "/users/$ownerRef/playlists/$kind",
                     query = mapOf("rich-tracks" to "true"),
                 )
             }?.let { return it }
@@ -359,14 +368,14 @@ class YandexMusicApi(
             // retry without rich-tracks and hydrate track stubs via POST /tracks.
             tryEndpoint {
                 getJson<PlaylistDto>(
-                    path = "/users/$ownerUid/playlists/$kind",
+                    path = "/users/$ownerRef/playlists/$kind",
                     query = mapOf("rich-tracks" to "false"),
                 )
             }?.let { return it }
 
             tryEndpoint {
                 getJson<List<PlaylistDto>>(
-                    path = "/users/$ownerUid/playlists",
+                    path = "/users/$ownerRef/playlists",
                     query = mapOf("kinds" to kind.toString(), "rich-tracks" to "true"),
                 ).firstOrNull()
             }?.let { return it }
@@ -379,6 +388,23 @@ class YandexMusicApi(
         }
 
         return emptyCandidate ?: throw (lastError ?: YandexApiException(404, "Не удалось загрузить плейлист"))
+    }
+
+    suspend fun resolveExternalRedirectUrl(url: String): String? = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36")
+            .get()
+            .build()
+        httpClient.newCall(req).execute().use { resp ->
+            val finalUrl = resp.request.url.toString()
+            val parsedFinal = YandexMusicLinkParser.parse(finalUrl)
+            if (finalUrl != url && parsedFinal != null && parsedFinal !is YandexMusicDeepLink.DeferredRedirect) {
+                return@withContext finalUrl
+            }
+            val snippet = resp.body?.string()?.take(65_536).orEmpty()
+            YandexMusicLinkParser.extractEmbeddedYandexUrl(snippet) ?: finalUrl
+        }
     }
 
     suspend fun createPlaylist(uid: Long, title: String): Crate = withContext(Dispatchers.IO) {

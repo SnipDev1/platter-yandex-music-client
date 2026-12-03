@@ -23,6 +23,7 @@ import com.platter.music.data.api.RoomClientEvent
 import com.platter.music.data.api.RoomPlaybackSnapshotWire
 import com.platter.music.data.api.RoomStateWireResponse
 import com.platter.music.data.api.RoomSyncClient
+import com.platter.music.data.api.YandexMusicLinkParser
 import com.platter.music.data.api.YnisonRemoteState
 import com.platter.music.data.api.YnisonSyncClient
 import com.platter.music.data.api.toCloudPlaybackDto
@@ -313,6 +314,9 @@ class PlaybackController(
 
     private val _pendingRoomJoinCode = MutableStateFlow<String?>(null)
     val pendingRoomJoinCode: StateFlow<String?> = _pendingRoomJoinCode.asStateFlow()
+
+    private val _pendingYandexLink = MutableStateFlow<String?>(null)
+    val pendingYandexLink: StateFlow<String?> = _pendingYandexLink.asStateFlow()
 
     val isRoomHost: Boolean
         get() = _roomState.value.let { it.isActive && it.isHost }
@@ -2222,6 +2226,17 @@ class PlaybackController(
             }
         }
     }
+
+    fun queuePendingExternalLink(rawInput: String) {
+        if (YandexMusicLinkParser.parse(rawInput) != null) {
+            _pendingYandexLink.value = rawInput
+            return
+        }
+        queuePendingRoomJoinCode(rawInput)
+    }
+
+    fun consumePendingYandexLink(): String? =
+        _pendingYandexLink.value.also { _pendingYandexLink.value = null }
 
     fun queuePendingRoomJoinCode(rawCode: String) {
         RoomSyncRules.parseRoomCodeInput(rawCode)?.let {

@@ -81,6 +81,8 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import com.platter.music.data.api.YandexMusicDeepLink
+import com.platter.music.data.api.YandexMusicLinkParser
 import com.platter.music.playback.RoomNoticeType
 import com.platter.music.playback.RoomSyncRules
 import com.platter.music.ui.components.ListeningRoomSheet
@@ -331,7 +333,7 @@ class MainActivity : ComponentActivity() {
 
     private fun handleRoomIntent(app: PlatterApp, intent: Intent?) {
         val raw = intent?.dataString ?: return
-        app.playbackController.queuePendingRoomJoinCode(raw)
+        app.playbackController.queuePendingExternalLink(raw)
     }
 
     override fun onStop() {
@@ -454,6 +456,7 @@ private fun PlatterRoot(
     val playerState by app.playbackController.state.collectAsStateWithLifecycle()
     val roomState by app.playbackController.roomState.collectAsStateWithLifecycle()
     val pendingRoomJoinCode by app.playbackController.pendingRoomJoinCode.collectAsStateWithLifecycle()
+    val pendingYandexLink by app.playbackController.pendingYandexLink.collectAsStateWithLifecycle()
     val isGuestLocked = roomState.isActive && !roomState.isHost
 
     LaunchedEffect(isAuthenticated, pendingRoomJoinCode) {
@@ -810,6 +813,140 @@ private fun PlatterRoot(
         app.playbackController.playWave(seeds = seeds, title = "${strings.vibeWavePrefix}${crate.title}")
         showSearch = false
         scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
+    }
+
+    LaunchedEffect(isAuthenticated, pendingYandexLink) {
+        val rawUrl = pendingYandexLink ?: return@LaunchedEffect
+        if (!isAuthenticated) return@LaunchedEffect
+        app.playbackController.consumePendingYandexLink()
+        val initialParsed = YandexMusicLinkParser.parse(rawUrl) ?: return@LaunchedEffect
+        val link = if (initialParsed is YandexMusicDeepLink.DeferredRedirect) {
+            app.repository.resolveYandexDeepLink(initialParsed)
+        } else {
+            initialParsed
+        }
+        if (link == null) {
+            snackbarHostState.showSnackbar(strings.linkOpenFailedMsg)
+            return@LaunchedEffect
+        }
+        when (link) {
+            is YandexMusicDeepLink.TrackLink -> {
+                if (isGuestLocked) {
+                    val tr = runUiCatching { app.repository.loadExternalTrack(link.trackId, link.albumId) }.getOrNull()
+                    if (tr != null) {
+                        activeMenuRemoveAction = null
+                        activeMenuTrack = tr
+                    } else {
+                        snackbarHostState.showSnackbar(strings.linkOpenFailedMsg)
+                    }
+                } else {
+                    val albId = link.albumId?.toLongOrNull()
+                    val albumPair = if (albId != null) {
+                        runUiCatching { app.repository.loadExternalAlbum(albId) }.getOrNull()
+                    } else {
+                        null
+                    }
+                    val idxInAlbum = albumPair?.second?.indexOfFirst { it.id == link.trackId }?.takeIf { it >= 0 }
+                    if (albumPair != null && idxInAlbum != null) {
+                        showSearch = false
+                        openedCrate = null
+                        openedArtistId = null
+                        showQueueSheet = false
+                        app.playbackController.playCrate(albumPair.first, albumPair.second, idxInAlbum)
+                        scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
+                    } else {
+                        val tr = runUiCatching { app.repository.loadExternalTrack(link.trackId, link.albumId) }.getOrNull()
+                        if (tr != null) {
+                            showSearch = false
+                            openedCrate = null
+                            openedArtistId = null
+                            showQueueSheet = false
+                            app.playbackController.playSingleTrack(tr)
+                            scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
+                        } else {
+                            snackbarHostState.showSnackbar(strings.linkOpenFailedMsg)
+                        }
+                    }
+                }
+            }
+
+            is YandexMusicDeepLink.AlbumLink -> {
+                showSearch = false
+                showQueueSheet = false
+                openedArtistId = null
+                val placeholder = Crate(
+                    id = "alb_${link.albumId}",
+                    type = CrateType.ALBUM,
+                    title = "…",
+                    ownerUid = link.albumId,
+                    isLiked = likedAlbumIds.contains("alb_${link.albumId}"),
+                )
+                openedCrate = placeholder
+                openedCrateTracks = emptyList()
+                isCrateLoading = true
+                runUiCatching { app.repository.loadExternalAlbum(link.albumId) }
+                    .onSuccess { (crate, tracks) ->
+                        if (openedCrate?.id == placeholder.id) {
+                            openedCrate = crate
+                            openedCrateTracks = tracks
+                        }
+                    }
+                    .onFailure { err ->
+                        if (openedCrate?.id == placeholder.id) openedCrate = null
+                        snackbarHostState.showSnackbar(err.localizedMessage ?: strings.linkOpenFailedMsg)
+                    }
+                if (openedCrate?.id == placeholder.id) isCrateLoading = false
+            }
+
+            is YandexMusicDeepLink.ArtistLink -> {
+                showSearch = false
+                openArtist(link.artistId, "")
+            }
+
+            is YandexMusicDeepLink.PlaylistLink -> {
+                showSearch = false
+                showQueueSheet = false
+                openedArtistId = null
+                val tempId = "ext_pl_${link.ownerLoginOrUid ?: ""}_${link.kind ?: 0}_${link.playlistUuid ?: ""}"
+                val placeholder = Crate(
+                    id = tempId,
+                    type = CrateType.USER_PLAYLIST,
+                    title = "…",
+                    kind = link.kind,
+                    seeds = listOfNotNull(link.playlistUuid?.let { "uuid:$it" }),
+                )
+                openedCrate = placeholder
+                openedCrateTracks = emptyList()
+                isCrateLoading = true
+                runUiCatching {
+                    app.repository.loadExternalPlaylist(link.ownerLoginOrUid, link.kind, link.playlistUuid)
+                }
+                    .onSuccess { (crate, tracks) ->
+                        if (openedCrate?.id == tempId) {
+                            openedCrate = crate
+                            openedCrateTracks = tracks
+                        }
+                    }
+                    .onFailure { err ->
+                        if (openedCrate?.id == tempId) openedCrate = null
+                        snackbarHostState.showSnackbar(err.localizedMessage ?: strings.playlistOpenFailedMsg)
+                    }
+                if (openedCrate?.id == tempId) isCrateLoading = false
+            }
+
+            YandexMusicDeepLink.MyWaveLink -> {
+                if (!isGuestLocked) {
+                    showSearch = false
+                    openedCrate = null
+                    openedArtistId = null
+                    showQueueSheet = false
+                    app.playbackController.playWave()
+                    scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
+                }
+            }
+
+            is YandexMusicDeepLink.DeferredRedirect -> Unit
+        }
     }
 
     val baseDeckColors = LocalPlatterDeckColors.current

@@ -48,6 +48,26 @@
                     android:host="platter.dmitry.dprits.ru"
                     android:pathPrefix="/r/" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="yandexmusic" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:scheme="http" />
+                <data android:host="music.yandex.ru" />
+                <data android:host="music.yandex.com" />
+                <data android:host="music.ya.ru" />
+                <data android:host="music.yandex.by" />
+                <data android:host="music.yandex.kz" />
+                <data android:host="music.yandex.uz" />
+                <data android:host="music.onelink.me" />
+            </intent-filter>
         </activity>
 
         <service

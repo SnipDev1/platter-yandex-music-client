@@ -898,6 +898,12 @@ interface PlatterStrings {
         AppLanguage.UKRAINIAN -> "Передати права хоста $targetName?"
         else -> "Make $targetName the host?"
     }
+
+    val linkOpenFailedMsg: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Не удалось открыть ссылку Яндекс Музыки"
+        AppLanguage.UKRAINIAN -> "Не вдалося відкрити посилання Яндекс Музики"
+        else -> "Could not open Yandex Music link"
+    }
 }
 
 object EnglishStrings : PlatterStrings {

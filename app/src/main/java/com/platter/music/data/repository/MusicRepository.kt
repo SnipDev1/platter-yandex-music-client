@@ -16,6 +16,8 @@ import com.platter.music.data.api.PlatterStatsApi
 import com.platter.music.data.api.RotorBatch
 import com.platter.music.data.api.StatsApiException
 import com.platter.music.data.api.YandexMusicApi
+import com.platter.music.data.api.YandexMusicDeepLink
+import com.platter.music.data.api.YandexMusicLinkParser
 import com.platter.music.data.api.toCloudPlaybackDto
 import com.platter.music.data.local.AppPreferences
 import com.platter.music.data.local.LocalAudioScanner
@@ -1456,6 +1458,58 @@ class MusicRepository(
 
     suspend fun getArtistTracksPage(artistId: Long, page: Int, pageSize: Int = 50): List<Track> =
         api.getArtistTracksPage(artistId, page, pageSize)
+
+    suspend fun resolveYandexDeepLink(link: YandexMusicDeepLink): YandexMusicDeepLink? = withContext(Dispatchers.IO) {
+        if (link !is YandexMusicDeepLink.DeferredRedirect) return@withContext link
+        val resolvedUrl = runCatching { api.resolveExternalRedirectUrl(link.url) }.getOrNull() ?: return@withContext null
+        val parsed = YandexMusicLinkParser.parse(resolvedUrl)
+        if (parsed is YandexMusicDeepLink.DeferredRedirect) null else parsed
+    }
+
+    suspend fun loadExternalTrack(trackId: String, albumId: String?): Track? = withContext(Dispatchers.IO) {
+        val reqId = if (!albumId.isNullOrBlank()) "$trackId:$albumId" else trackId
+        val liked = _likedTrackIds.value
+        val disliked = dao.observeDislikedTrackIds().first().toSet()
+        api.getTracksByIds(listOf(reqId)).firstOrNull()?.let { t ->
+            t.copy(isLiked = liked.contains(t.id), isDisliked = disliked.contains(t.id))
+        }
+    }
+
+    suspend fun loadExternalAlbum(albumId: Long): Pair<Crate, List<Track>> = withContext(Dispatchers.IO) {
+        val (crate, tracks) = api.getAlbumWithTracks(albumId)
+        val liked = _likedTrackIds.value
+        val likedAlbums = dao.observeLikedAlbumIds().first().toSet()
+        val disliked = dao.observeDislikedTrackIds().first().toSet()
+        val outCrate = crate.copy(
+            id = "alb_$albumId",
+            isLiked = likedAlbums.contains("alb_$albumId"),
+        )
+        val outTracks = tracks.map { t ->
+            t.copy(isLiked = liked.contains(t.id), isDisliked = t.isDisliked || disliked.contains(t.id))
+        }
+        outCrate to outTracks
+    }
+
+    suspend fun loadExternalPlaylist(
+        ownerLoginOrUid: String?,
+        kind: Int?,
+        playlistUuid: String?,
+    ): Pair<Crate, List<Track>> = withContext(Dispatchers.IO) {
+        val uid = ownerLoginOrUid?.toLongOrNull() ?: 0L
+        val login = if (uid == 0L) ownerLoginOrUid else null
+        val (crate, tracks) = api.getPlaylistTracks(
+            ownerUid = uid,
+            kind = kind ?: 0,
+            playlistUuid = playlistUuid,
+            ownerLogin = login,
+        )
+        val liked = _likedTrackIds.value
+        val disliked = dao.observeDislikedTrackIds().first().toSet()
+        val outTracks = tracks.map { t ->
+            t.copy(isLiked = liked.contains(t.id), isDisliked = t.isDisliked || disliked.contains(t.id))
+        }
+        crate to outTracks
+    }
 
     suspend fun reportPlayAudio(
         track: Track,
