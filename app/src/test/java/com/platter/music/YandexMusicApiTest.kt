@@ -140,11 +140,13 @@ class YandexMusicApiTest {
 
         api.likeTrack(uid = 1001L, compositeId = "555:88")
         api.dislikeTrack(uid = 1001L, compositeId = "555:88")
-        api.unlikeTrack(uid = 1001L, compositeId = "555:88")
+        api.unlikeTrack(uid = 1001L, trackId = "555:88")
 
         assertEquals("/users/1001/likes/tracks/add-multiple", server.takeRequest().path)
         assertEquals("/users/1001/dislikes/tracks/add-multiple", server.takeRequest().path)
-        assertEquals("/users/1001/likes/tracks/remove", server.takeRequest().path)
+        val unlikeReq = server.takeRequest()
+        assertEquals("/users/1001/likes/tracks/remove", unlikeReq.path)
+        assertEquals("track-ids=555", unlikeReq.body.readUtf8())
     }
 
     @Test
@@ -267,5 +269,67 @@ class YandexMusicApiTest {
         assertTrue(body.contains("play-id=session-uuid-123"))
         assertTrue(body.contains("total-played-seconds=64.3"))
         assertTrue(body.contains("end-position-seconds=64.3"))
+    }
+
+    @Test
+    fun `getListeningHistory parses embedded models and hydrates missing tracks in order`() = runTest {
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {
+                  "result": {
+                    "historyTabs": [
+                      {
+                        "date": "2026-12-03",
+                        "items": [
+                          {
+                            "tracks": [
+                              {
+                                "type": "track",
+                                "data": {
+                                  "itemId": {"trackId": "10", "albumId": "100"},
+                                  "fullModel": {"id": "10", "title": "First", "durationMs": 120000}
+                                }
+                              },
+                              {
+                                "type": "track",
+                                "data": {
+                                  "itemId": {"trackId": "20", "albumId": "200"}
+                                }
+                              },
+                              {
+                                "type": "track",
+                                "data": {
+                                  "itemId": {"trackId": "10", "albumId": "100"}
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+                """.trimIndent(),
+            ),
+        )
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {
+                  "result": [
+                    {"id": "20", "title": "Second", "durationMs": 150000}
+                  ]
+                }
+                """.trimIndent(),
+            ),
+        )
+
+        val history = api.getListeningHistory(50)
+        assertEquals("/music-history?fullModelsCount=50", server.takeRequest().path)
+        val hydrateReq = server.takeRequest()
+        assertEquals("/tracks", hydrateReq.path)
+        assertTrue(hydrateReq.body.readUtf8().contains("20%3A200"))
+        assertEquals(listOf("10", "20"), history.map { it.id })
     }
 }
