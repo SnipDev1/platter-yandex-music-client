@@ -67,6 +67,7 @@ import com.platter.music.ui.components.FireStyle
 import com.platter.music.ui.components.PlayCountCornerRibbon
 import com.platter.music.ui.components.RealisticFireOverlay
 import com.platter.music.ui.components.RibbonCorner
+import com.platter.music.ui.components.smoothExp
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.PlatterDeckColors
 import kotlinx.coroutines.launch
@@ -102,9 +103,9 @@ fun TurntableDeck(
     onLongPressPlayStats: (() -> Unit)? = null,
     audioEnergyProvider: () -> Float = { 0f },
     beatPulseProvider: () -> Float = { 0f },
-    progress: Float,
+    progressProvider: () -> Float,
     durationMs: Long,
-    positionMs: Long,
+    positionMsProvider: () -> Long,
     recordSwapEpoch: Int,
     lastAnimatedSwapEpoch: Int,
     onSwapEpochAnimated: (Int) -> Unit,
@@ -125,7 +126,9 @@ fun TurntableDeck(
     val deckColors = LocalPlatterDeckColors.current
 
     val latestIsPlaying by rememberUpdatedState(isPlaying)
-    val latestPositionMs by rememberUpdatedState(positionMs)
+    val latestIsTonearmOnRecord by rememberUpdatedState(isTonearmOnRecord)
+    val latestProgressProvider by rememberUpdatedState(progressProvider)
+    val latestPositionMsProvider by rememberUpdatedState(positionMsProvider)
     val latestDurationMs by rememberUpdatedState(durationMs)
     val latestHapticsEnabled by rememberUpdatedState(hapticsEnabled)
     val latestNextCoverUrl by rememberUpdatedState(nextCoverUrl)
@@ -140,7 +143,7 @@ fun TurntableDeck(
     // Scrubbing & inertial coast state (single rotating reference dot on the disc)
     var isCoastingScrub by remember { mutableStateOf(false) }
     var coastVelocityDegPerSec by remember { mutableFloatStateOf(0f) }
-    var scrubPreviewMs by remember { mutableLongStateOf(positionMs) }
+    var scrubPreviewMs by remember { mutableLongStateOf(positionMsProvider()) }
     var scrubAnchorRadiusFrac by remember { mutableFloatStateOf(0.68f) }
     var scrubAnchorLocalAngleDeg by remember { mutableFloatStateOf(0f) }
     var coastHapticAccum by remember { mutableFloatStateOf(0f) }
@@ -156,6 +159,14 @@ fun TurntableDeck(
 
     // Programmatic button-triggered two-disc swap animation (only runs once per epoch, never on tab switch)
     val swapProgress = remember { Animatable(1f) }
+    var tonearmAngleDeg by remember {
+        mutableFloatStateOf(
+            TonearmGeometry.progressToTonearmAngle(
+                progress = progressProvider(),
+                isParked = !isTonearmOnRecord && !isPlaying,
+            ),
+        )
+    }
     LaunchedEffect(recordSwapEpoch) {
         if (recordSwapEpoch > lastAnimatedSwapEpoch && recordSwapEpoch > 0) {
             onSwapEpochAnimated(recordSwapEpoch)
@@ -167,7 +178,7 @@ fun TurntableDeck(
         }
     }
 
-    // Smooth inertial spin loop + scrub inertial coast + trail decay
+    // Frame-rate-independent inertial spin, coast, audio-reactive smoothing, and tonearm sweep
     LaunchedEffect(Unit) {
         var lastNanos = 0L
         while (true) {
@@ -217,32 +228,41 @@ fun TurntableDeck(
                     if (latestIsPlaying) {
                         val b = beatPulseProvider().coerceIn(0f, 1f)
                         val e = audioEnergyProvider().coerceIn(0f, 1f)
-                        displayBeat = if (b > displayBeat) displayBeat + (b - displayBeat) * 0.60f else displayBeat * 0.88f
-                        displayEnergy += (e - displayEnergy) * 0.16f
+                        val beatRate = if (b > displayBeat) 40f else 7.5f
+                        displayBeat = smoothExp(displayBeat, b, ratePerSec = beatRate, dtSec = dt)
+                        displayEnergy = smoothExp(displayEnergy, e, ratePerSec = 10f, dtSec = dt)
                     } else {
-                        displayBeat *= 0.84f
-                        displayEnergy *= 0.84f
+                        if (displayBeat > 0.002f) {
+                            displayBeat = smoothExp(displayBeat, 0f, ratePerSec = 10f, dtSec = dt)
+                        } else {
+                            displayBeat = 0f
+                        }
+                        if (displayEnergy > 0.002f) {
+                            displayEnergy = smoothExp(displayEnergy, 0f, ratePerSec = 10f, dtSec = dt)
+                        } else {
+                            displayEnergy = 0f
+                        }
+                    }
+
+                    val swappingTonearm = swapProgress.value < 0.65f || dragMode == DragMode.TRACK_SWIPE
+                    val targetTonearm = if (swappingTonearm) {
+                        TonearmGeometry.PARKED_ANGLE_DEG
+                    } else {
+                        TonearmGeometry.progressToTonearmAngle(
+                            progress = latestProgressProvider(),
+                            isParked = !latestIsTonearmOnRecord && !latestIsPlaying,
+                        )
+                    }
+                    if (abs(targetTonearm - tonearmAngleDeg) < 0.005f) {
+                        tonearmAngleDeg = targetTonearm
+                    } else {
+                        tonearmAngleDeg = smoothExp(tonearmAngleDeg, targetTonearm, ratePerSec = 9.5f, dtSec = dt)
                     }
                 }
                 lastNanos = nanos
             }
         }
     }
-
-    val isSwappingTonearm = swapProgress.value < 0.65f || dragMode == DragMode.TRACK_SWIPE
-    val targetTonearmAngle = if (isSwappingTonearm) {
-        TonearmGeometry.PARKED_ANGLE_DEG
-    } else {
-        TonearmGeometry.progressToTonearmAngle(
-            progress = progress,
-            isParked = !isTonearmOnRecord && !isPlaying,
-        )
-    }
-    val animatedTonearmAngle by animateFloatAsState(
-        targetValue = targetTonearmAngle,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
-        label = "tonearmAngle",
-    )
 
     val animatedAccent by animateColorAsState(
         targetValue = accentColor,
@@ -428,7 +448,7 @@ fun TurntableDeck(
                                 dragMode = DragMode.PLATTER
                                 angularVelocityDegPerSec = 0f
                                 if (!caughtCoasting) {
-                                    scrubPreviewMs = latestPositionMs
+                                    scrubPreviewMs = latestPositionMsProvider()
                                     onBeginScrub()
                                 }
                                 onScrubVelocity(0f)
@@ -515,9 +535,19 @@ fun TurntableDeck(
                 },
         ) {
             // 1. Anodized Plinth + Beat-Reactive Border + Ambient Cover Glow + Platter Strobe Rim
+            val glowColor = if (coverUrl != null) animatedAccent else colorScheme.primary
+            val glowBrush = remember(platterCenter, platterRadius, glowColor, isPlaying) {
+                Brush.radialGradient(
+                    colors = listOf(
+                        glowColor.copy(alpha = if (isPlaying) 0.24f else 0.11f),
+                        Color.Transparent,
+                    ),
+                    center = platterCenter,
+                    radius = platterRadius * 1.28f,
+                )
+            }
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val beat = if (isPlaying) displayBeat else 0f
-                val glowColor = if (coverUrl != null) animatedAccent else colorScheme.primary
                 val plinthTopLeft = Offset(size.width * 0.02f, size.height * 0.04f)
                 val plinthSize = Size(size.width * 0.96f, size.height * 0.92f)
                 val plinthCorner = CornerRadius(26.dp.toPx(), 26.dp.toPx())
@@ -550,14 +580,7 @@ fun TurntableDeck(
                 )
 
                 drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            glowColor.copy(alpha = if (isPlaying) 0.24f else 0.11f),
-                            Color.Transparent,
-                        ),
-                        center = platterCenter,
-                        radius = platterRadius * 1.28f,
-                    ),
+                    brush = glowBrush,
                     radius = platterRadius * 1.28f,
                     center = platterCenter,
                 )
@@ -714,6 +737,7 @@ fun TurntableDeck(
             }
 
             // 3. Precision Tonearm + Clickable Pivot Base + Rest Post + Cartridge
+            val armPath = remember { Path() }
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val restPos = headshellPositionFor(TonearmGeometry.PARKED_ANGLE_DEG)
                 drawCircle(
@@ -741,7 +765,7 @@ fun TurntableDeck(
                     style = Stroke(width = 1.8.dp.toPx()),
                 )
 
-                rotate(degrees = animatedTonearmAngle, pivot = pivot) {
+                rotate(degrees = tonearmAngleDeg, pivot = pivot) {
                     val stylusLocal = Offset(
                         pivot.x + widthPx * TonearmGeometry.STYLUS_LOCAL_X,
                         pivot.y + heightPx * TonearmGeometry.STYLUS_LOCAL_Y,
@@ -756,7 +780,8 @@ fun TurntableDeck(
 
                     val bendKnee = Offset(pivot.x, pivot.y + (stylusLocal.y - pivot.y) * 0.72f)
                     val headshellTail = Offset(stylusLocal.x, stylusLocal.y - heightPx * 0.03f)
-                    val armPath = Path().apply {
+                    armPath.apply {
+                        reset()
                         moveTo(pivot.x, pivot.y)
                         lineTo(bendKnee.x, bendKnee.y)
                         quadraticTo(
@@ -879,6 +904,19 @@ private fun VinylDiscVisual(
     val density = LocalDensity.current
     val surfaceVariant = MaterialTheme.colorScheme.surfaceVariant
 
+    val sheenBrush = remember(platterCenter) {
+        Brush.sweepGradient(
+            0.00f to Color.Transparent,
+            0.08f to Color.White.copy(alpha = 0.08f),
+            0.18f to Color.Transparent,
+            0.50f to Color.Transparent,
+            0.58f to Color.White.copy(alpha = 0.07f),
+            0.68f to Color.Transparent,
+            1.00f to Color.Transparent,
+            center = platterCenter,
+        )
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val angle = platterAngleProvider()
@@ -930,16 +968,7 @@ private fun VinylDiscVisual(
 
             // Fixed studio light anisotropic sheen across grooves
             drawCircle(
-                brush = Brush.sweepGradient(
-                    0.00f to Color.Transparent,
-                    0.08f to Color.White.copy(alpha = 0.08f),
-                    0.18f to Color.Transparent,
-                    0.50f to Color.Transparent,
-                    0.58f to Color.White.copy(alpha = 0.07f),
-                    0.68f to Color.Transparent,
-                    1.00f to Color.Transparent,
-                    center = platterCenter,
-                ),
+                brush = sheenBrush,
                 radius = platterRadius * 0.97f,
                 center = platterCenter,
             )

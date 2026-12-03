@@ -177,6 +177,11 @@ class PlaybackController(
     private val _state = MutableStateFlow(PlayerState())
     val state: StateFlow<PlayerState> = _state.asStateFlow()
 
+    private val _positionMs = MutableStateFlow(0L)
+    val positionMsFlow: StateFlow<Long> = _positionMs.asStateFlow()
+
+    private fun livePositionMs(): Long = mediaController?.currentPosition?.coerceAtLeast(0L) ?: _positionMs.value
+
     private var mediaController: MediaController? = null
     private val controllerReady = CompletableDeferred<MediaController>()
     private var loadJob: Job? = null
@@ -322,8 +327,11 @@ class PlaybackController(
                 if (controller != null && !s.isScrubbing && track != null) {
                     val pos = controller.currentPosition.coerceAtLeast(0L)
                     val dur = controller.duration.takeIf { it > 0L } ?: track.durationMs
-                    if (pos != s.positionMs || dur != s.durationMs) {
-                        _state.update { it.copy(positionMs = pos, durationMs = dur) }
+                    if (pos != _positionMs.value) {
+                        _positionMs.value = pos
+                    }
+                    if (dur != s.durationMs) {
+                        _state.update { it.copy(durationMs = dur) }
                     }
                     if (s.isPlaying && !milestoneScrobbleSent && !track.id.startsWith("local_")) {
                         val liveRun = if (lastPlayingTickMs > 0L) {
@@ -359,7 +367,7 @@ class PlaybackController(
                         }
                     }
                 }
-                delay(100L)
+                delay(50L)
             }
         }
     }
@@ -379,6 +387,7 @@ class PlaybackController(
                 val (crate, safeIdx, hydrated) = cloud
                 val targetTrack = hydrated[safeIdx]
                 originalQueue = hydrated
+                _positionMs.value = 0L
                 _state.update { s ->
                     s.copy(
                         activeCrate = crate,
@@ -443,9 +452,13 @@ class PlaybackController(
         lastAppliedRemoteSignature = sig
 
         if (sameTrack && !wasLocallyPlaying) {
+            val remotePos = remote.progressMs.coerceAtMost(
+                (curState.durationMs.takeIf { it > 0L } ?: remote.durationMs).coerceAtLeast(remote.progressMs),
+            )
+            _positionMs.value = remotePos
             _state.update { s ->
                 s.copy(
-                    positionMs = remote.progressMs.coerceAtMost((s.durationMs.takeIf { it > 0L } ?: remote.durationMs).coerceAtLeast(remote.progressMs)),
+                    positionMs = remotePos,
                     durationMs = s.durationMs.takeIf { it > 0L } ?: remote.durationMs,
                 )
             }
@@ -486,9 +499,10 @@ class PlaybackController(
 
             originalQueue = hydrated
             excludedWaveIds.clear()
+            val dur = targetTrack.durationMs.takeIf { it > 0L } ?: remote.durationMs
+            val targetPos = if (remote.progressMs > 0L) remote.progressMs.coerceAtMost(dur.coerceAtLeast(remote.progressMs)) else 0L
+            _positionMs.value = targetPos
             _state.update { s ->
-                val dur = targetTrack.durationMs.takeIf { it > 0L } ?: remote.durationMs
-                val targetPos = if (remote.progressMs > 0L) remote.progressMs.coerceAtMost(dur.coerceAtLeast(remote.progressMs)) else 0L
                 s.copy(
                     activeCrate = targetCrate,
                     queue = hydrated,
@@ -630,7 +644,7 @@ class PlaybackController(
                 val startMs = if (progress != null) {
                     (dur * progress.coerceIn(0f, 1f)).toLong()
                 } else {
-                    s.positionMs
+                    livePositionMs()
                 }
                 loadAndPlayIndex(
                     index = s.currentIndex,
@@ -648,10 +662,11 @@ class PlaybackController(
                 val dur = controller.duration.takeIf { it > 0L } ?: s.durationMs.takeIf { it > 0L } ?: track.durationMs
                 val targetMs = (dur * progress.coerceIn(0f, 1f)).toLong()
                 controller.seekTo(targetMs)
+                _positionMs.value = targetMs
                 _state.update { it.copy(positionMs = targetMs) }
                 targetMs
             } else {
-                s.positionMs
+                livePositionMs()
             }
             _state.update { it.copy(isTonearmOnRecord = true) }
             controller.play()
@@ -686,10 +701,11 @@ class PlaybackController(
             }
             scrubAudioBuffer.updateAudioMetrics(0f, 0f)
             val track = s.currentTrack
+            val livePos = livePositionMs()
             if (track != null && !track.id.startsWith("local_") && accumulatedPlayedMs - lastFlushedPlayedMs >= 15_000L) {
                 lastFlushedPlayedMs = accumulatedPlayedMs
                 val pid = currentPlayId ?: UUID.randomUUID().toString().also { currentPlayId = it }
-                val posSec = s.positionMs / 1000.0
+                val posSec = livePos / 1000.0
                 val playedSec = accumulatedPlayedMs / 1000.0
                 launch {
                     repository.reportPlayAudio(
@@ -703,11 +719,12 @@ class PlaybackController(
                 }
             }
             controller.pause()
-            _state.update { it.copy(isTonearmOnRecord = false, isPlaying = false) }
+            _positionMs.value = livePos
+            _state.update { it.copy(positionMs = livePos, isTonearmOnRecord = false, isPlaying = false) }
             updateCracklePlayback()
             if (notifyYnison && track != null && !track.id.startsWith("local_")) {
                 ynisonClient.publishPlayingStatus(
-                    positionMs = s.positionMs,
+                    positionMs = livePos,
                     durationMs = s.durationMs.takeIf { it > 0L } ?: track.durationMs,
                     paused = true,
                 )
@@ -735,6 +752,7 @@ class PlaybackController(
         val clamped = positionMs.coerceIn(0L, dur)
         app.onServiceTimelineReset?.invoke(clamped)
         mediaController?.seekTo(clamped)
+        _positionMs.value = clamped
         _state.update { it.copy(positionMs = clamped) }
         if (s.currentTrack != null && !s.currentTrack.id.startsWith("local_")) {
             ynisonClient.publishPlayingStatus(positionMs = clamped, durationMs = dur, paused = !s.isPlaying)
@@ -745,6 +763,7 @@ class PlaybackController(
         val controller = mediaController ?: return
         val s = _state.value
         if (s.currentTrack == null) return
+        val curPos = livePositionMs()
         grainBurstJob?.cancel()
         wasPlayingBeforeScrub = controller.isPlaying
         volumeBeforeScrub = controller.volume
@@ -754,14 +773,15 @@ class PlaybackController(
             controller.volume = 0f
             controller.pause()
         }
+        _positionMs.value = curPos
         _state.update {
             it.copy(
                 isScrubbing = true,
-                scrubPositionMs = s.positionMs,
+                scrubPositionMs = curPos,
             )
         }
         if (prefs.settings.value.needleSoundEnabled) {
-            vinylSound.startScrubAudio(scrubAudioBuffer, s.positionMs)
+            vinylSound.startScrubAudio(scrubAudioBuffer, curPos)
         }
         updateCracklePlayback()
     }
@@ -819,6 +839,7 @@ class PlaybackController(
         app.onServiceTimelineReset?.invoke(clamped)
         controller.seekTo(clamped)
         controller.volume = volumeBeforeScrub
+        _positionMs.value = clamped
         _state.update {
             it.copy(
                 isScrubbing = false,
@@ -851,7 +872,7 @@ class PlaybackController(
     fun skipPrevious() {
         val s = _state.value
         val prevIdx = s.prevTrackIndex()
-        if (s.positionMs > 4_000L || prevIdx == null) {
+        if (livePositionMs() > 4_000L || prevIdx == null) {
             seekToMs(0L)
             return
         }
@@ -901,6 +922,7 @@ class PlaybackController(
             reportCurrentFinishedOrSkipped(skipped = true)
             mediaController?.pause()
             mediaController?.stop()
+            _positionMs.value = 0L
             _state.update { cur ->
                 cur.copy(
                     queue = emptyList(),
@@ -947,7 +969,7 @@ class PlaybackController(
                     crate = s.activeCrate,
                     queue = res.queue,
                     currentIndex = res.newCurrentIndex,
-                    positionMs = s.positionMs,
+                    positionMs = livePositionMs(),
                     durationMs = s.durationMs.takeIf { it > 0L } ?: curTrack.durationMs,
                     paused = !s.isPlaying,
                     repeatMode = s.repeatMode,
@@ -1051,7 +1073,7 @@ class PlaybackController(
                         sessionId = sid,
                         type = if (updated.isDisliked) "dislike" else "undislike",
                         trackCompositeId = updated.compositeId,
-                        totalPlayedSeconds = _state.value.positionMs / 1000.0,
+                        totalPlayedSeconds = livePositionMs() / 1000.0,
                         batchId = _state.value.waveBatchId,
                     )
                 }
@@ -1117,7 +1139,7 @@ class PlaybackController(
         }
         val actualPlayedMs = accumulatedPlayedMs.coerceAtLeast(0L)
         val playedSec = actualPlayedMs / 1000.0
-        val endSec = s.positionMs / 1000.0
+        val endSec = livePositionMs() / 1000.0
         val dur = s.durationMs.takeIf { it > 0L } ?: track.durationMs
         val thresholdMs = ListeningStatsCalculator.playCountThresholdMs(dur)
         val wasMilestoneSent = milestoneScrobbleSent
@@ -1188,11 +1210,12 @@ class PlaybackController(
             cloudQueueId?.let { qid ->
                 launch { repository.updateQueuePosition(qid, index) }
             }
+            _positionMs.value = initialPositionMs.coerceAtLeast(0L)
             _state.update {
                 it.copy(
                     currentIndex = index,
                     currentTrack = track,
-                    positionMs = 0L,
+                    positionMs = initialPositionMs.coerceAtLeast(0L),
                     durationMs = track.durationMs,
                     isBuffering = true,
                     isScrubbing = false,

@@ -31,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -39,7 +40,10 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -67,6 +71,7 @@ import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import java.util.Locale
 import kotlin.math.PI
+import kotlin.math.exp
 import kotlin.math.sin
 
 val LikedPink = Color(0xFFFF4D8D)
@@ -93,15 +98,22 @@ enum class FireStyle {
     PERSONAL_BLUE,
 }
 
+private val ZeroPulseAlphaState: State<Float> = mutableFloatStateOf(0f)
+
+internal fun smoothExp(current: Float, target: Float, ratePerSec: Float, dtSec: Float): Float {
+    val factor = 1f - exp((-ratePerSec * dtSec.coerceIn(0f, 0.05f)).toDouble()).toFloat()
+    return current + (target - current) * factor
+}
+
 /**
- * Calm pulsing alpha [0.22..0.72] used for liked tracks and albums, returning 0f without
- * allocating animation work when [enabled] is false.
+ * Returns an animating [State]<Float> in [0.22..0.72] for liked borders/tints so callers can
+ * sample [State.value] exclusively during the draw phase without per-frame recompositions.
  */
 @Composable
-fun rememberLikedPulseAlpha(enabled: Boolean): Float {
-    if (!enabled) return 0f
+fun rememberLikedPulseAlphaState(enabled: Boolean): State<Float> {
+    if (!enabled) return ZeroPulseAlphaState
     val transition = rememberInfiniteTransition(label = "likedPulse")
-    val alpha by transition.animateFloat(
+    return transition.animateFloat(
         initialValue = 0.22f,
         targetValue = 0.72f,
         animationSpec = infiniteRepeatable(
@@ -110,7 +122,45 @@ fun rememberLikedPulseAlpha(enabled: Boolean): Float {
         ),
         label = "likedPulseAlpha",
     )
-    return alpha
+}
+
+/**
+ * Draws a pulsing liked border (and optional subtle fill tint) during the Canvas/draw phase so
+ * animated list/card borders never trigger per-frame Compose recompositions.
+ */
+fun Modifier.likedPulseBorderAndTint(
+    enabled: Boolean,
+    alphaState: State<Float>,
+    cornerRadius: Dp,
+    borderWidth: Dp,
+    tintAlphaFactor: Float = 0f,
+): Modifier = if (!enabled) {
+    this
+} else {
+    drawWithContent {
+        val pulseAlpha = alphaState.value
+        val radiusPx = cornerRadius.toPx()
+        if (tintAlphaFactor > 0f) {
+            drawRoundRect(
+                color = LikedPink.copy(alpha = pulseAlpha * tintAlphaFactor),
+                cornerRadius = CornerRadius(radiusPx, radiusPx),
+            )
+        }
+        drawContent()
+        val strokePx = borderWidth.toPx()
+        val half = strokePx / 2f
+        val innerRadius = (radiusPx - half).coerceAtLeast(0f)
+        drawRoundRect(
+            color = LikedPink.copy(alpha = pulseAlpha),
+            topLeft = Offset(half, half),
+            size = Size(
+                width = (size.width - strokePx).coerceAtLeast(0f),
+                height = (size.height - strokePx).coerceAtLeast(0f),
+            ),
+            cornerRadius = CornerRadius(innerRadius, innerRadius),
+            style = Stroke(width = strokePx),
+        )
+    }
 }
 
 private data class HeartParticleSpec(
@@ -165,15 +215,15 @@ fun FloatingHeartsOverlay(
     var smoothedBeat by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
         val startNanos = System.nanoTime()
+        var lastNanos = 0L
         while (true) {
             withFrameNanos { nanos ->
+                val dt = if (lastNanos == 0L) 0.016f else ((nanos - lastNanos) / 1_000_000_000.0f).coerceIn(0f, 0.05f)
+                lastNanos = nanos
                 timeSec = ((nanos - startNanos) / 1_000_000_000.0).toFloat()
                 val rawBeat = beatProvider().coerceIn(0f, 1f)
-                smoothedBeat = if (rawBeat > smoothedBeat) {
-                    smoothedBeat + (rawBeat - smoothedBeat) * 0.45f
-                } else {
-                    smoothedBeat * 0.90f
-                }
+                val rate = if (rawBeat > smoothedBeat) 32f else 6.5f
+                smoothedBeat = smoothExp(smoothedBeat, rawBeat, ratePerSec = rate, dtSec = dt)
             }
         }
     }
@@ -256,16 +306,20 @@ private fun AgslFireOverlay(
     edgeToEdge: Boolean,
 ) {
     val shader = remember { RuntimeShader(FIRE_AGSL_SHADER) }
+    val shaderBrush = remember(shader) { ShaderBrush(shader) }
     var timeSec by remember { mutableFloatStateOf(0f) }
     var smoothedEnergy by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(Unit) {
         val startNanos = System.nanoTime()
+        var lastNanos = 0L
         while (true) {
             withFrameNanos { nanos ->
+                val dt = if (lastNanos == 0L) 0.016f else ((nanos - lastNanos) / 1_000_000_000.0f).coerceIn(0f, 0.05f)
+                lastNanos = nanos
                 timeSec = ((nanos - startNanos) / 1_000_000_000.0).toFloat()
                 val raw = energyProvider().coerceIn(0f, 1f)
-                smoothedEnergy += (raw - smoothedEnergy) * 0.14f
+                smoothedEnergy = smoothExp(smoothedEnergy, raw, ratePerSec = 9.0f, dtSec = dt)
             }
         }
     }
@@ -283,7 +337,7 @@ private fun AgslFireOverlay(
         shader.setFloatUniform("iIntensity", intensityVal)
         shader.setFloatUniform("iFeatherBottom", featherBottomVal)
         shader.setFloatUniform("iEdgeFeather", edgeFeatherVal)
-        drawRect(brush = ShaderBrush(shader))
+        drawRect(brush = shaderBrush)
     }
 }
 
@@ -300,11 +354,14 @@ private fun FallbackCanvasFireOverlay(
     var smoothedEnergy by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
         val startNanos = System.nanoTime()
+        var lastNanos = 0L
         while (true) {
             withFrameNanos { nanos ->
+                val dt = if (lastNanos == 0L) 0.016f else ((nanos - lastNanos) / 1_000_000_000.0f).coerceIn(0f, 0.05f)
+                lastNanos = nanos
                 timeSec = ((nanos - startNanos) / 1_000_000_000.0).toFloat()
                 val raw = energyProvider().coerceIn(0f, 1f)
-                smoothedEnergy += (raw - smoothedEnergy) * 0.14f
+                smoothedEnergy = smoothExp(smoothedEnergy, raw, ratePerSec = 9.0f, dtSec = dt)
             }
         }
     }

@@ -68,7 +68,8 @@ import com.platter.music.ui.components.FloatingHeartsOverlay
 import com.platter.music.ui.components.LikeHeartButton
 import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.VinylTrackCover
-import com.platter.music.ui.components.rememberLikedPulseAlpha
+import com.platter.music.ui.components.likedPulseBorderAndTint
+import com.platter.music.ui.components.rememberLikedPulseAlphaState
 import com.platter.music.ui.theme.formatDurationMs
 import kotlinx.coroutines.delay
 
@@ -297,10 +298,17 @@ fun SearchScreen(
                         }
                         items(results.tracks, key = { it.id }) { track ->
                             val isLiked = likedTrackIds.contains(track.id)
-                            val pulseAlpha = rememberLikedPulseAlpha(enabled = isLiked)
+                            val pulseAlphaState = rememberLikedPulseAlphaState(enabled = isLiked)
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .likedPulseBorderAndTint(
+                                        enabled = isLiked,
+                                        alphaState = pulseAlphaState,
+                                        cornerRadius = 14.dp,
+                                        borderWidth = 1.2.dp,
+                                        tintAlphaFactor = 0.04f,
+                                    )
                                     .combinedClickable(
                                         onClick = { onPlayTrack(track, results.tracks) },
                                         onLongClick = {
@@ -313,7 +321,7 @@ fun SearchScreen(
                                 shape = RoundedCornerShape(14.dp),
                                 color = colorScheme.surfaceVariant.copy(alpha = 0.42f),
                                 border = if (isLiked) {
-                                    BorderStroke(1.2.dp, LikedPink.copy(alpha = pulseAlpha))
+                                    null
                                 } else {
                                     BorderStroke(0.6.dp, colorScheme.outline.copy(alpha = 0.35f))
                                 },
@@ -327,9 +335,7 @@ fun SearchScreen(
                                         )
                                     }
                                     Row(
-                                        modifier = Modifier
-                                            .background(if (isLiked) LikedPink.copy(alpha = 0.04f * pulseAlpha) else Color.Transparent)
-                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         VinylTrackCover(

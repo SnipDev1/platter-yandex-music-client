@@ -80,7 +80,8 @@ import com.platter.music.ui.components.FireStyle
 import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.RealisticFireOverlay
 import com.platter.music.ui.components.TopArtistsSection
-import com.platter.music.ui.components.rememberLikedPulseAlpha
+import com.platter.music.ui.components.likedPulseBorderAndTint
+import com.platter.music.ui.components.rememberLikedPulseAlphaState
 import com.platter.music.ui.theme.formatTrackCount
 
 @Composable
@@ -590,17 +591,20 @@ internal fun AllAlbumsSheet(
                 ) {
                     items(filteredAlbums, key = { it.id }) { album ->
                         val isLiked = album.isLiked || likedAlbumIds.contains(album.id)
-                        val likedPulse = rememberLikedPulseAlpha(isLiked)
+                        val likedPulseState = rememberLikedPulseAlphaState(isLiked)
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .likedPulseBorderAndTint(
+                                    enabled = isLiked,
+                                    alphaState = likedPulseState,
+                                    cornerRadius = 14.dp,
+                                    borderWidth = 1.5.dp,
+                                )
                                 .clickable { onSelectAlbum(album) },
                             shape = RoundedCornerShape(14.dp),
                             color = colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                            border = BorderStroke(
-                                width = if (isLiked) 1.5.dp else 1.dp,
-                                color = if (isLiked) LikedPink.copy(alpha = likedPulse) else colorScheme.outline,
-                            ),
+                            border = if (isLiked) null else BorderStroke(1.dp, colorScheme.outline),
                         ) {
                             Row(
                                 modifier = Modifier
@@ -800,12 +804,9 @@ fun CollectionCard(
     isPopular: Boolean = crate.isPopular,
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val pulseAlpha = rememberLikedPulseAlpha(enabled = crate.type == CrateType.ALBUM && isLiked)
-    val cardBorder = if (crate.type == CrateType.ALBUM && isLiked) {
-        BorderStroke(2.dp, LikedPink.copy(alpha = pulseAlpha))
-    } else {
-        BorderStroke(1.dp, colorScheme.outline)
-    }
+    val isPulsingLiked = crate.type == CrateType.ALBUM && isLiked
+    val pulseAlphaState = rememberLikedPulseAlphaState(enabled = isPulsingLiked)
+    val cardBorder = if (isPulsingLiked) null else BorderStroke(1.dp, colorScheme.outline)
 
     Column(
         modifier = modifier.clickable { onClick() },
@@ -815,7 +816,13 @@ fun CollectionCard(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(132.dp),
+                    .height(132.dp)
+                    .likedPulseBorderAndTint(
+                        enabled = isPulsingLiked,
+                        alphaState = pulseAlphaState,
+                        cornerRadius = 14.dp,
+                        borderWidth = 2.dp,
+                    ),
                 shape = RoundedCornerShape(14.dp),
                 color = colorScheme.surface,
                 border = cardBorder,

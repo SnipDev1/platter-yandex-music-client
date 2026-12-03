@@ -12,7 +12,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -82,14 +83,18 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.platter.music.domain.ListeningStatsSnapshot
 import com.platter.music.domain.PlayStatsPeriod
@@ -107,11 +112,40 @@ import com.platter.music.ui.components.FloatingHeartsOverlay
 import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.VinylTrackCover
 import com.platter.music.ui.theme.formatDurationMs
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlinx.coroutines.flow.StateFlow
+
+internal enum class VerticalSwipeAction {
+    IGNORE_HORIZONTAL,
+    WAIT_FOR_SLOP,
+    TRACK_DOWN,
+    TRIGGER_OPEN,
+}
+
+internal fun evaluateDownwardQueueSwipe(
+    dx: Float,
+    dy: Float,
+    touchSlopPx: Float,
+    triggerDistancePx: Float,
+): VerticalSwipeAction {
+    if (hypot(dx, dy) <= touchSlopPx) return VerticalSwipeAction.WAIT_FOR_SLOP
+    if (dy <= 0f || abs(dy) <= abs(dx) * 1.15f) return VerticalSwipeAction.IGNORE_HORIZONTAL
+    return if (dy >= triggerDistancePx) VerticalSwipeAction.TRIGGER_OPEN else VerticalSwipeAction.TRACK_DOWN
+}
+
+internal fun shouldCommitLockedDownwardSwipe(
+    dy: Float,
+    vyPxPerSec: Float,
+    triggerDistancePx: Float,
+    minFlingDistancePx: Float,
+): Boolean = dy >= triggerDistancePx || (vyPxPerSec >= 650f && dy >= minFlingDistancePx)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PlayerScreen(
     playerState: PlayerState,
+    positionMsFlow: StateFlow<Long>,
     hapticsEnabled: Boolean,
     userPlaylists: List<Crate>,
     likedTrackIds: Set<String>,
@@ -160,18 +194,11 @@ fun PlayerScreen(
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val haptics = LocalHapticFeedback.current
     var showLyrics by remember { mutableStateOf(false) }
     var showTrackActions by remember { mutableStateOf(false) }
     var showAddToPlaylistDialog by remember { mutableStateOf(false) }
     var showArtistPickerFor by remember { mutableStateOf<List<ArtistRef>?>(null) }
-
-    var sliderDragProgress by remember { mutableFloatStateOf(-1f) }
-    val displayProgress = if (sliderDragProgress >= 0f) sliderDragProgress else playerState.progress
-    val displayPositionMs = if (sliderDragProgress >= 0f && playerState.durationMs > 0L) {
-        (playerState.durationMs * sliderDragProgress).toLong()
-    } else {
-        playerState.displayedPositionMs
-    }
 
     val blurDp by animateDpAsState(targetValue = if (showLyrics) 10.dp else 0.dp, label = "deckBlur")
     val track = playerState.currentTrack
@@ -210,7 +237,78 @@ fun PlayerScreen(
         }
     }
 
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .pointerInput(showLyrics, activeCrate, playerState.waveTuning, hapticsEnabled) {
+                if (showLyrics) return@pointerInput
+                val triggerPx = 52.dp.toPx()
+                val slop = viewConfiguration.touchSlop
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = true)
+                    var lockedDown = false
+                    var lastY = down.position.y
+                    var lastTimeMs = down.uptimeMillis
+                    var vy = 0f
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Main)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            if (
+                                lockedDown &&
+                                shouldCommitLockedDownwardSwipe(
+                                    dy = change.position.y - down.position.y,
+                                    vyPxPerSec = vy,
+                                    triggerDistancePx = triggerPx,
+                                    minFlingDistancePx = slop * 1.8f,
+                                )
+                            ) {
+                                if (hapticsEnabled) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                expandQueueOrWave()
+                            }
+                            break
+                        }
+                        if (!lockedDown && change.isConsumed) break
+                        val dtSec = ((change.uptimeMillis - lastTimeMs).coerceAtLeast(1L)) / 1000f
+                        vy = vy * 0.4f + ((change.position.y - lastY) / dtSec) * 0.6f
+                        lastY = change.position.y
+                        lastTimeMs = change.uptimeMillis
+
+                        val dx = change.position.x - down.position.x
+                        val dy = change.position.y - down.position.y
+                        if (!lockedDown) {
+                            when (evaluateDownwardQueueSwipe(dx, dy, slop, triggerPx)) {
+                                VerticalSwipeAction.IGNORE_HORIZONTAL -> break
+                                VerticalSwipeAction.WAIT_FOR_SLOP -> Unit
+                                VerticalSwipeAction.TRACK_DOWN -> {
+                                    lockedDown = true
+                                    change.consume()
+                                }
+                                VerticalSwipeAction.TRIGGER_OPEN -> {
+                                    change.consume()
+                                    if (hapticsEnabled) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                    expandQueueOrWave()
+                                    break
+                                }
+                            }
+                        } else {
+                            change.consume()
+                            if (dy >= triggerPx) {
+                                if (hapticsEnabled) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                expandQueueOrWave()
+                                break
+                            }
+                        }
+                    }
+                }
+            },
+    ) {
         val isLandscape = maxWidth > maxHeight && maxWidth >= 520.dp
         val compactLandscape = isLandscape && maxHeight < 430.dp
 
@@ -238,13 +336,12 @@ fun PlayerScreen(
                 PlayerDeckStage(
                     track = track,
                     playerState = playerState,
+                    positionMsFlow = positionMsFlow,
                     currentFireStyle = currentFireStyle,
                     playStatsPeriod = playStatsPeriod,
                     listeningStats = listeningStats,
                     audioEnergyProvider = audioEnergyProvider,
                     beatPulseProvider = beatPulseProvider,
-                    displayProgress = displayProgress,
-                    displayPositionMs = displayPositionMs,
                     lastAnimatedSwapEpoch = lastAnimatedSwapEpoch,
                     onSwapEpochAnimated = onSwapEpochAnimated,
                     hapticsEnabled = hapticsEnabled,
@@ -319,16 +416,9 @@ fun PlayerScreen(
 
                             PlayerSeekSection(
                                 track = track,
-                                displayProgress = displayProgress,
-                                displayPositionMs = displayPositionMs,
                                 playerState = playerState,
-                                onSliderChange = { sliderDragProgress = it },
-                                onSliderFinish = {
-                                    if (sliderDragProgress >= 0f && playerState.durationMs > 0L) {
-                                        onSeekToMs((playerState.durationMs * sliderDragProgress).toLong())
-                                    }
-                                    sliderDragProgress = -1f
-                                },
+                                positionMsFlow = positionMsFlow,
+                                onSeekToMs = onSeekToMs,
                             )
                         }
 
@@ -375,13 +465,12 @@ fun PlayerScreen(
                 PlayerDeckStage(
                     track = track,
                     playerState = playerState,
+                    positionMsFlow = positionMsFlow,
                     currentFireStyle = currentFireStyle,
                     playStatsPeriod = playStatsPeriod,
                     listeningStats = listeningStats,
                     audioEnergyProvider = audioEnergyProvider,
                     beatPulseProvider = beatPulseProvider,
-                    displayProgress = displayProgress,
-                    displayPositionMs = displayPositionMs,
                     lastAnimatedSwapEpoch = lastAnimatedSwapEpoch,
                     onSwapEpochAnimated = onSwapEpochAnimated,
                     hapticsEnabled = hapticsEnabled,
@@ -415,16 +504,9 @@ fun PlayerScreen(
 
                 PlayerSeekSection(
                     track = track,
-                    displayProgress = displayProgress,
-                    displayPositionMs = displayPositionMs,
                     playerState = playerState,
-                    onSliderChange = { sliderDragProgress = it },
-                    onSliderFinish = {
-                        if (sliderDragProgress >= 0f && playerState.durationMs > 0L) {
-                            onSeekToMs((playerState.durationMs * sliderDragProgress).toLong())
-                        }
-                        sliderDragProgress = -1f
-                    },
+                    positionMsFlow = positionMsFlow,
+                    onSeekToMs = onSeekToMs,
                 )
 
                 PlayerTransportRow(
@@ -509,13 +591,12 @@ fun PlayerScreen(
 private fun PlayerDeckStage(
     track: Track?,
     playerState: PlayerState,
+    positionMsFlow: StateFlow<Long>,
     currentFireStyle: FireStyle?,
     playStatsPeriod: PlayStatsPeriod,
     listeningStats: ListeningStatsSnapshot,
     audioEnergyProvider: () -> Float,
     beatPulseProvider: () -> Float,
-    displayProgress: Float,
-    displayPositionMs: Long,
     lastAnimatedSwapEpoch: Int,
     onSwapEpochAnimated: (Int) -> Unit,
     hapticsEnabled: Boolean,
@@ -560,9 +641,15 @@ private fun PlayerDeckStage(
                 onLongPressPlayStats = { track?.let(onOpenTrackStats) },
                 audioEnergyProvider = audioEnergyProvider,
                 beatPulseProvider = beatPulseProvider,
-                progress = displayProgress,
+                progressProvider = {
+                    val dur = playerState.durationMs
+                    val pos = if (playerState.isScrubbing) playerState.scrubPositionMs else positionMsFlow.value
+                    if (dur > 0L) (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
+                },
                 durationMs = playerState.durationMs,
-                positionMs = displayPositionMs,
+                positionMsProvider = {
+                    if (playerState.isScrubbing) playerState.scrubPositionMs else positionMsFlow.value
+                },
                 recordSwapEpoch = playerState.recordSwapEpoch,
                 lastAnimatedSwapEpoch = lastAnimatedSwapEpoch,
                 onSwapEpochAnimated = onSwapEpochAnimated,
@@ -585,10 +672,11 @@ private fun PlayerDeckStage(
                 enter = fadeIn(),
                 exit = fadeOut(),
             ) {
+                val livePositionMs by positionMsFlow.collectAsStateWithLifecycle()
                 LyricsOverlay(
                     lyricsResult = playerState.lyricsResult,
                     isLoading = playerState.isLyricsLoading,
-                    positionMs = displayPositionMs,
+                    positionMs = if (playerState.isScrubbing) playerState.scrubPositionMs else livePositionMs,
                     onSeekToMs = onSeekToMs,
                 )
             }
@@ -670,18 +758,37 @@ private fun PlayerTrackHeader(
 @Composable
 private fun PlayerSeekSection(
     track: Track?,
-    displayProgress: Float,
-    displayPositionMs: Long,
     playerState: PlayerState,
-    onSliderChange: (Float) -> Unit,
-    onSliderFinish: () -> Unit,
+    positionMsFlow: StateFlow<Long>,
+    onSeekToMs: (Long) -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val livePositionMs by positionMsFlow.collectAsStateWithLifecycle()
+    var sliderDragProgress by remember { mutableFloatStateOf(-1f) }
+    val resolvedPosMs = if (playerState.isScrubbing) playerState.scrubPositionMs else livePositionMs
+    val displayPositionMs = if (sliderDragProgress >= 0f && playerState.durationMs > 0L) {
+        (playerState.durationMs * sliderDragProgress).toLong()
+    } else {
+        resolvedPosMs
+    }
+    val displayProgress = if (sliderDragProgress >= 0f) {
+        sliderDragProgress
+    } else if (playerState.durationMs > 0L) {
+        (resolvedPosMs.toFloat() / playerState.durationMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+
     Column(modifier = Modifier.fillMaxWidth()) {
         Slider(
             value = displayProgress,
-            onValueChange = onSliderChange,
-            onValueChangeFinished = onSliderFinish,
+            onValueChange = { sliderDragProgress = it },
+            onValueChangeFinished = {
+                if (sliderDragProgress >= 0f && playerState.durationMs > 0L) {
+                    onSeekToMs((playerState.durationMs * sliderDragProgress).toLong())
+                }
+                sliderDragProgress = -1f
+            },
             enabled = track != null && playerState.durationMs > 0L,
             colors = SliderDefaults.colors(
                 thumbColor = colorScheme.primary,
@@ -1125,12 +1232,7 @@ private fun TopQueueBar(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = if (compact) 0.dp else 2.dp, bottom = 2.dp)
-            .pointerInput(Unit) {
-                detectVerticalDragGestures { _, dragAmount ->
-                    if (dragAmount > 18f) onExpand()
-                }
-            },
+            .padding(top = if (compact) 0.dp else 2.dp, bottom = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Row(

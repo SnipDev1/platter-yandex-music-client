@@ -93,7 +93,8 @@ import com.platter.music.ui.components.FloatingHeartsOverlay
 import com.platter.music.ui.components.LikeHeartButton
 import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.VinylTrackCover
-import com.platter.music.ui.components.rememberLikedPulseAlpha
+import com.platter.music.ui.components.likedPulseBorderAndTint
+import com.platter.music.ui.components.rememberLikedPulseAlphaState
 import com.platter.music.ui.theme.formatDurationMs
 import com.platter.music.ui.theme.formatTrackCount
 import kotlin.math.abs
@@ -194,10 +195,11 @@ fun RecordCrateSheet(
         val isLandscape = maxWidth > maxHeight && maxWidth >= 520.dp
         val sheetFraction = when {
             isLandscape -> 0.96f
-            fromTop -> 0.88f
+            fromTop && maxHeight > 0.dp -> ((maxHeight - 86.dp) / maxHeight).coerceIn(0.75f, 0.86f)
+            fromTop -> 0.84f
             else -> 0.91f
         }
-        val listBottomPadding = if (fromTop) 8.dp else bottomContentPadding
+        val listBottomPadding = if (fromTop && !isLandscape) 8.dp else bottomContentPadding
         val sheetShape = if (fromTop) {
             RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
         } else {
@@ -543,10 +545,10 @@ private fun TrackCardsList(
         itemsIndexed(tracks, key = { idx, _ -> itemKeys[idx] }) { idx, track ->
             val isCurrent = track.id == activeTrackId
             val isLiked = likedTrackIds.contains(track.id)
-            val pulseAlpha = rememberLikedPulseAlpha(enabled = isLiked)
+            val pulseAlphaState = rememberLikedPulseAlphaState(enabled = isLiked)
 
             val borderStroke = when {
-                isLiked -> BorderStroke(if (isCurrent) 2.dp else 1.5.dp, LikedPink.copy(alpha = pulseAlpha))
+                isLiked -> null
                 isCurrent -> BorderStroke(1.5.dp, colorScheme.primary)
                 else -> BorderStroke(1.dp, colorScheme.outline)
             }
@@ -585,6 +587,13 @@ private fun TrackCardsList(
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .likedPulseBorderAndTint(
+                                enabled = isLiked,
+                                alphaState = pulseAlphaState,
+                                cornerRadius = 16.dp,
+                                borderWidth = if (isCurrent) 2.dp else 1.5.dp,
+                                tintAlphaFactor = 0.06f,
+                            )
                             .combinedClickable(
                                 onClick = { onSelect(idx) },
                                 onLongClick = {
@@ -611,14 +620,7 @@ private fun TrackCardsList(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(
-                                        Brush.horizontalGradient(
-                                            listOf(
-                                                if (isLiked) LikedPink.copy(alpha = 0.06f * pulseAlpha) else Color.Transparent,
-                                                colorScheme.onSurface.copy(alpha = 0.02f),
-                                            ),
-                                        ),
-                                    )
+                                    .background(colorScheme.onSurface.copy(alpha = 0.02f))
                                     .padding(12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -732,9 +734,9 @@ private fun CompactTrackList(
         itemsIndexed(tracks, key = { idx, _ -> itemKeys[idx] }) { idx, track ->
             val isCurrent = track.id == activeTrackId
             val isLiked = likedTrackIds.contains(track.id)
-            val pulseAlpha = rememberLikedPulseAlpha(enabled = isLiked)
+            val pulseAlphaState = rememberLikedPulseAlphaState(enabled = isLiked)
             val border = when {
-                isLiked -> BorderStroke(1.4.dp, LikedPink.copy(alpha = pulseAlpha))
+                isLiked -> null
                 isCurrent -> BorderStroke(1.dp, colorScheme.primary)
                 else -> BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.6f))
             }
@@ -748,6 +750,13 @@ private fun CompactTrackList(
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .likedPulseBorderAndTint(
+                            enabled = isLiked,
+                            alphaState = pulseAlphaState,
+                            cornerRadius = 12.dp,
+                            borderWidth = 1.4.dp,
+                            tintAlphaFactor = 0.05f,
+                        )
                         .combinedClickable(
                             onClick = { onSelect(idx) },
                             onLongClick = {
@@ -771,9 +780,7 @@ private fun CompactTrackList(
                             )
                         }
                         Row(
-                            modifier = Modifier
-                                .background(if (isLiked) LikedPink.copy(alpha = 0.05f * pulseAlpha) else Color.Transparent)
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(

@@ -71,7 +71,8 @@ import com.platter.music.ui.components.FloatingHeartsOverlay
 import com.platter.music.ui.components.LikeHeartButton
 import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.VinylTrackCover
-import com.platter.music.ui.components.rememberLikedPulseAlpha
+import com.platter.music.ui.components.likedPulseBorderAndTint
+import com.platter.music.ui.components.rememberLikedPulseAlphaState
 import com.platter.music.ui.theme.formatDurationMs
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -329,15 +330,22 @@ fun ArtistScreen(
                 itemsIndexed(tracks, key = { idx, t -> "${t.id}_$idx" }) { idx, track ->
                     val isCurrent = track.id == activeTrackId
                     val isLiked = likedTrackIds.contains(track.id)
-                    val pulseAlpha = rememberLikedPulseAlpha(enabled = isLiked)
+                    val pulseAlphaState = rememberLikedPulseAlphaState(enabled = isLiked)
                     val border = when {
-                        isLiked -> BorderStroke(1.4.dp, LikedPink.copy(alpha = pulseAlpha))
+                        isLiked -> null
                         isCurrent -> BorderStroke(1.dp, colorScheme.primary)
                         else -> BorderStroke(1.dp, colorScheme.outline)
                     }
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .likedPulseBorderAndTint(
+                                enabled = isLiked,
+                                alphaState = pulseAlphaState,
+                                cornerRadius = 12.dp,
+                                borderWidth = 1.4.dp,
+                                tintAlphaFactor = 0.05f,
+                            )
                             .combinedClickable(
                                 onClick = { onPlayTrack(idx, tracks) },
                                 onLongClick = {
@@ -361,9 +369,7 @@ fun ArtistScreen(
                                 )
                             }
                             Row(
-                                modifier = Modifier
-                                    .background(if (isLiked) LikedPink.copy(alpha = 0.05f * pulseAlpha) else Color.Transparent)
-                                    .padding(horizontal = 10.dp, vertical = if (compactTracks) 6.dp else 10.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = if (compactTracks) 6.dp else 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 if (compactTracks) {

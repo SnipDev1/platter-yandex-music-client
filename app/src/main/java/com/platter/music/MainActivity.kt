@@ -13,7 +13,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -83,6 +84,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -117,7 +119,10 @@ import com.platter.music.ui.search.SearchScreen
 import com.platter.music.ui.settings.SettingsScreen
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.PlatterTheme
+import com.platter.music.ui.theme.applyPreferredHighRefreshRate
+import com.platter.music.ui.theme.registerHighRefreshDisplayListener
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 private inline fun <T> runUiCatching(block: () -> T): Result<T> = try {
@@ -138,9 +143,13 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestPermission(),
     ) { }
 
+    private var unregisterDisplayListener: (() -> Unit)? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        applyPreferredHighRefreshRate()
+        unregisterDisplayListener = registerHighRefreshDisplayListener()
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -174,6 +183,24 @@ class MainActivity : ComponentActivity() {
                 PlatterRoot(app = app)
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applyPreferredHighRefreshRate()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            applyPreferredHighRefreshRate()
+        }
+    }
+
+    override fun onDestroy() {
+        unregisterDisplayListener?.invoke()
+        unregisterDisplayListener = null
+        super.onDestroy()
     }
 }
 
@@ -573,11 +600,21 @@ private fun PlatterRoot(app: PlatterApp) {
             activeSheetCrate == null &&
             !showSettings &&
             !showRecap
-        val floatingBottomOffset by animateDpAsState(
-            targetValue = if (isBottomNavVisible) 70.dp else 12.dp,
-            animationSpec = tween(220),
-            label = "floatingMiniPlayerBottom",
-        )
+        val targetFloatingBottom = if (isBottomNavVisible) 70.dp else 12.dp
+        val floatingBottomOffsetAnim = remember { Animatable(targetFloatingBottom, Dp.VectorConverter) }
+        var wasMiniPlayerVisible by remember { mutableStateOf(showFloatingMiniPlayer) }
+        LaunchedEffect(showFloatingMiniPlayer, targetFloatingBottom) {
+            if (!showFloatingMiniPlayer) {
+                wasMiniPlayerVisible = false
+                floatingBottomOffsetAnim.snapTo(targetFloatingBottom)
+            } else if (!wasMiniPlayerVisible) {
+                wasMiniPlayerVisible = true
+                floatingBottomOffsetAnim.snapTo(targetFloatingBottom)
+            } else {
+                floatingBottomOffsetAnim.animateTo(targetFloatingBottom, tween(220))
+            }
+        }
+        val floatingBottomOffset = floatingBottomOffsetAnim.value
 
         BackHandler(
             enabled = !showSearch &&
@@ -602,6 +639,7 @@ private fun PlatterRoot(app: PlatterApp) {
                         PlatterTab.PLAYER -> {
                             PlayerScreen(
                                 playerState = playerState,
+                                positionMsFlow = app.playbackController.positionMsFlow,
                                 hapticsEnabled = settings.hapticsEnabled,
                                 userPlaylists = crates.filter { it.type == CrateType.USER_PLAYLIST },
                                 likedTrackIds = likedTrackIds,
@@ -1106,8 +1144,8 @@ private fun PlatterRoot(app: PlatterApp) {
         // Independent floating mini-player island hovering over Collection, Albums, Playlists, History, Artist, Search & Queue
         AnimatedVisibility(
             visible = showFloatingMiniPlayer,
-            enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 2 },
-            exit = fadeOut(tween(150)) + slideOutVertically(tween(180)) { it / 2 },
+            enter = fadeIn(tween(180)) + slideInVertically(tween(260)) { it },
+            exit = fadeOut(tween(150)) + slideOutVertically(tween(200)) { it },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = floatingBottomOffset)
@@ -1115,6 +1153,7 @@ private fun PlatterRoot(app: PlatterApp) {
         ) {
             CollectionMiniPlayerBar(
                 playerState = playerState,
+                positionMsFlow = app.playbackController.positionMsFlow,
                 onOpenPlayer = {
                     openedCrate = null
                     showQueueSheet = false
@@ -1323,10 +1362,34 @@ private fun LandscapeNavRail(
     }
 }
 
+@Composable
+private fun MiniPlayerProgressTrack(
+    positionMsFlow: StateFlow<Long>,
+    playerState: PlayerState,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val livePosMs by positionMsFlow.collectAsStateWithLifecycle()
+    val effectivePos = if (playerState.isScrubbing) playerState.scrubPositionMs else livePosMs
+    val progress = if (playerState.durationMs > 0L) {
+        (effectivePos.toFloat() / playerState.durationMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    LinearProgressIndicator(
+        progress = { progress },
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(2.dp),
+        color = colorScheme.primary,
+        trackColor = colorScheme.surfaceVariant,
+    )
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun CollectionMiniPlayerBar(
     playerState: PlayerState,
+    positionMsFlow: StateFlow<Long>,
     onOpenPlayer: () -> Unit,
     onPrev: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -1346,13 +1409,9 @@ private fun CollectionMiniPlayerBar(
         shadowElevation = 14.dp,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            LinearProgressIndicator(
-                progress = { playerState.progress },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.dp),
-                color = colorScheme.primary,
-                trackColor = colorScheme.surfaceVariant,
+            MiniPlayerProgressTrack(
+                positionMsFlow = positionMsFlow,
+                playerState = playerState,
             )
             Row(
                 modifier = Modifier
