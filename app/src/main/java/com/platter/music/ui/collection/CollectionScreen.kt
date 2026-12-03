@@ -65,9 +65,9 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
-import com.platter.music.ui.components.FireBadge
 import com.platter.music.ui.components.FireStyle
 import com.platter.music.ui.components.LikedPink
+import com.platter.music.ui.components.RealisticFireOverlay
 import com.platter.music.ui.components.rememberLikedPulseAlpha
 import com.platter.music.ui.theme.formatTrackCount
 
@@ -544,12 +544,10 @@ private fun AllAlbumsSheet(
                                         )
                                     }
                                     if (album.isPopular) {
-                                        FireBadge(
+                                        RealisticFireOverlay(
+                                            modifier = Modifier.fillMaxSize(),
                                             style = FireStyle.POPULAR_RED,
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .padding(3.dp),
-                                            size = 16.dp,
+                                            subtle = true,
                                         )
                                     }
                                 }
@@ -772,12 +770,10 @@ fun CollectionCard(
                 }
 
                 if (crate.type == CrateType.ALBUM && isPopular) {
-                    FireBadge(
+                    RealisticFireOverlay(
+                        modifier = Modifier.fillMaxSize(),
                         style = FireStyle.POPULAR_RED,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(6.dp),
-                        size = 20.dp,
+                        subtle = true,
                     )
                 }
 
