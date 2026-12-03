@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -56,6 +57,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -786,16 +788,22 @@ fun TurntableDeck(
                 )
             }
 
-            // 4. Audio Quality plain text bottom-right on the turntable plinth
+            // 4. Audio Quality plain text bottom-right strictly inside the turntable plinth bounds
             if (streamBadge.isNotBlank()) {
                 val isFlac = streamBadge.contains("FLAC")
+                val plinthEndDp = with(density) { (widthPx * 0.02f).toDp() }
+                val plinthBottomDp = with(density) { (heightPx * 0.04f).toDp() }
+                val maxBadgeWidth = with(density) { (widthPx * 0.34f).toDp() }
                 Text(
                     text = streamBadge,
                     style = MaterialTheme.typography.labelSmall,
                     color = if (isFlac) colorScheme.primary else colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(end = 20.dp, bottom = 22.dp),
+                        .padding(end = plinthEndDp + 16.dp, bottom = plinthBottomDp + 12.dp)
+                        .widthIn(max = maxBadgeWidth),
                 )
             }
 
@@ -964,6 +972,7 @@ private fun VinylDiscVisual(
                     style = fireStyle,
                     energyProvider = audioEnergyProvider,
                     featherBottom = false,
+                    edgeToEdge = true,
                 )
             }
         }

@@ -542,7 +542,7 @@ class MusicRepository(
             id = MY_WAVE_CRATE_ID,
             type = CrateType.MY_WAVE,
             title = "Моя волна",
-            subtitle = "Бесконечный поток под ваш вкус",
+            subtitle = "",
             seeds = listOf("user:onyourwave"),
         )
         val likesCrate = Crate(
@@ -951,6 +951,31 @@ class MusicRepository(
             }
             recomputePersonalTop()
         }
+    }
+
+    suspend fun loadRecapContext(
+        trackIds: Collection<String>,
+        priorityTrackIds: List<String> = emptyList(),
+    ): Pair<Map<String, Track>, List<PlayEventEntity>> = withContext(Dispatchers.IO) {
+        val uniqueIds = trackIds.filter { it.isNotBlank() }.distinct()
+        val resultMap = HashMap<String, Track>(uniqueIds.size)
+        for (chunk in uniqueIds.chunked(400)) {
+            dao.getTracksByIds(chunk).forEach { entity ->
+                resultMap[entity.id] = entity.toDomain()
+            }
+        }
+        val missingPriority = priorityTrackIds.filter { it.isNotBlank() && !it.startsWith("local_") && !resultMap.containsKey(it) }.take(12)
+        if (missingPriority.isNotEmpty()) {
+            val fetched = runCatching { api.getTracksByIds(missingPriority) }.getOrDefault(emptyList())
+            if (fetched.isNotEmpty()) {
+                val likedIds = _likedTrackIds.value
+                val enriched = fetched.map { it.copy(isLiked = likedIds.contains(it.id)) }
+                dao.upsertTracks(enriched.map { it.toEntity() })
+                enriched.forEach { resultMap[it.id] = it }
+            }
+        }
+        val events = runCatching { dao.getAllPlayEvents() }.getOrDefault(emptyList())
+        resultMap to events
     }
 
     suspend fun clearCloudStats() {

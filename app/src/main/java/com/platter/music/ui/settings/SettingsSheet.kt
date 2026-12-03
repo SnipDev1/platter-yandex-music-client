@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -52,6 +53,7 @@ fun SettingsScreen(
     currentVersion: String,
     isCheckingUpdate: Boolean,
     onCheckUpdates: () -> Unit,
+    onOpenRecap: () -> Unit = {},
     onSelectThemeMode: (ThemeMode) -> Unit,
     onSelectQuality: (AudioQuality) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
@@ -65,10 +67,16 @@ fun SettingsScreen(
     val colorScheme = MaterialTheme.colorScheme
     var confirmClearCloud by remember { mutableStateOf(false) }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(rememberScrollState()),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 760.dp)
             .padding(PaddingValues(horizontal = 16.dp, vertical = 12.dp)),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -212,6 +220,29 @@ fun SettingsScreen(
             }
         }
 
+        // Listening Recap panel launcher
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                Text("Итоги прослушиваний", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    text = "Карточка с топом треков и артистов за месяц, год и всё время",
+                    fontSize = 12.sp,
+                    color = colorScheme.onSurfaceVariant,
+                )
+            }
+            OutlinedButton(
+                onClick = onOpenRecap,
+                border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.65f)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary),
+            ) {
+                Text("Открыть")
+            }
+        }
+
         // Cloud Listening Stats reset
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -268,6 +299,7 @@ fun SettingsScreen(
         }
 
         Spacer(modifier = Modifier.height(16.dp))
+    }
     }
 
     if (confirmClearCloud) {

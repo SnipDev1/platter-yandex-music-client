@@ -63,19 +63,6 @@ fun LyricsOverlay(
         border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.65f)),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 14.dp, bottom = 6.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "ТЕКСТ ПЕСНИ",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colorScheme.primary,
-                )
-            }
-
             when {
                 isLoading -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

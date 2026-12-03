@@ -16,10 +16,12 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,6 +31,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -84,6 +87,7 @@ import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.Track
+import com.platter.music.ui.components.DownloadedTrayIconVector
 import com.platter.music.ui.components.FloatingHeartsOverlay
 import com.platter.music.ui.components.LikeHeartButton
 import com.platter.music.ui.components.LikedPink
@@ -156,7 +160,9 @@ fun RecordCrateSheet(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isLandscape = maxWidth > maxHeight && maxWidth >= 520.dp
+
         AnimatedVisibility(
             visible = entered,
             enter = fadeIn(tween(180)),
@@ -184,7 +190,9 @@ fun RecordCrateSheet(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .fillMaxHeight(0.91f)
+                    .widthIn(max = 820.dp)
+                    .fillMaxHeight(if (isLandscape) 0.96f else 0.91f)
+                    .displayCutoutPadding()
                     .offset { IntOffset(0, dragOffsetY.roundToInt().coerceAtLeast(0)) }
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -340,6 +348,7 @@ fun RecordCrateSheet(
                                 tracks = filteredTracks,
                                 activeTrackId = activeTrackId,
                                 likedTrackIds = likedTrackIds,
+                                offlineTrackIds = offlineTrackIds,
                                 personalTopTrackIds = effectivePersonalTopIds,
                                 playStatsPeriod = playStatsPeriod,
                                 listeningStats = listeningStats,
@@ -376,6 +385,7 @@ fun RecordCrateSheet(
                                 tracks = filteredTracks,
                                 activeTrackId = activeTrackId,
                                 likedTrackIds = likedTrackIds,
+                                offlineTrackIds = offlineTrackIds,
                                 personalTopTrackIds = effectivePersonalTopIds,
                                 playStatsPeriod = playStatsPeriod,
                                 listeningStats = listeningStats,
@@ -420,6 +430,7 @@ private fun TrackCardsList(
     tracks: List<Track>,
     activeTrackId: String?,
     likedTrackIds: Set<String>,
+    offlineTrackIds: Set<String>,
     personalTopTrackIds: Set<String>,
     playStatsPeriod: PlayStatsPeriod,
     listeningStats: ListeningStatsSnapshot,
@@ -565,11 +576,21 @@ private fun TrackCardsList(
                                 Spacer(modifier = Modifier.width(14.dp))
 
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "#${idx + 1} · ${formatDurationMs(track.durationMs)}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (isCurrent) colorScheme.primary else colorScheme.onSurfaceVariant,
-                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        Text(
+                                            text = "#${idx + 1} · ${formatDurationMs(track.durationMs)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isCurrent) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                        )
+                                        if (offlineTrackIds.contains(track.id)) {
+                                            Icon(
+                                                imageVector = DownloadedTrayIconVector,
+                                                contentDescription = "Скачан",
+                                                tint = colorScheme.primary,
+                                                modifier = Modifier.size(13.dp),
+                                            )
+                                        }
+                                    }
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
                                         text = track.title,
@@ -609,6 +630,7 @@ private fun CompactTrackList(
     tracks: List<Track>,
     activeTrackId: String?,
     likedTrackIds: Set<String>,
+    offlineTrackIds: Set<String>,
     personalTopTrackIds: Set<String>,
     playStatsPeriod: PlayStatsPeriod,
     listeningStats: ListeningStatsSnapshot,
@@ -726,6 +748,16 @@ private fun CompactTrackList(
                                     color = colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (offlineTrackIds.contains(track.id)) {
+                                Icon(
+                                    imageVector = DownloadedTrayIconVector,
+                                    contentDescription = "Скачан",
+                                    tint = colorScheme.primary,
+                                    modifier = Modifier
+                                        .padding(end = 4.dp)
+                                        .size(15.dp),
                                 )
                             }
                             if (!track.id.startsWith("local_")) {

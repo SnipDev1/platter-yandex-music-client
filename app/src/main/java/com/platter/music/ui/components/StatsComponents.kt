@@ -15,17 +15,22 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -73,10 +78,6 @@ import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.domain.TrackListeningStats
 import com.platter.music.domain.model.Track
 import java.util.Locale
-
-private val LavenderHighlight = Color(0xFFA9A2FF)
-private val LavenderBar = Color(0xFF5D4BBF)
-private val EmptyMonthCircle = Color(0xFF3E3E44)
 
 private fun formatRibbonCount(count: Int): String = when {
     count >= 10_000 -> "${count / 1000}K"
@@ -252,7 +253,7 @@ fun PlayCountCornerRibbon(
 }
 
 /**
- * Monthly vertical pill-bar chart matching the reference dark purple/lavender aesthetic.
+ * Monthly vertical pill-bar chart adapted to Platter's light and dark theme tokens.
  */
 @Composable
 fun MonthlyStreamsChart(
@@ -260,14 +261,16 @@ fun MonthlyStreamsChart(
     modifier: Modifier = Modifier,
 ) {
     if (buckets.isEmpty()) return
+    val colorScheme = MaterialTheme.colorScheme
     val defaultPeakIdx = remember(buckets) {
         val best = buckets.indices.maxByOrNull { buckets[it].count } ?: 0
         if (buckets[best].count > 0.0) best else -1
     }
     var selectedIdx by remember(buckets) { mutableIntStateOf(defaultPeakIdx) }
     val maxVal = remember(buckets) { buckets.maxOf { it.count }.coerceAtLeast(1.0) }
-    val maxBarDp = 96.dp
+    val maxBarDp = 88.dp
     val barWidthDp = if (buckets.size >= 11) 18.dp else 22.dp
+    val emptyDotColor = colorScheme.outline.copy(alpha = 0.55f)
 
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
@@ -280,9 +283,9 @@ fun MonthlyStreamsChart(
             buckets.forEachIndexed { idx, bucket ->
                 val isSelected = idx == selectedIdx && bucket.count > 0.0
                 val pillColor = when {
-                    bucket.count <= 0.0 -> EmptyMonthCircle
-                    isSelected -> LavenderHighlight
-                    else -> LavenderBar
+                    bucket.count <= 0.0 -> emptyDotColor
+                    isSelected -> colorScheme.primary
+                    else -> colorScheme.primary.copy(alpha = 0.42f)
                 }
                 Column(
                     modifier = Modifier
@@ -294,8 +297,8 @@ fun MonthlyStreamsChart(
                         Text(
                             text = ListeningStatsCalculator.formatWeightedStreams(bucket.count),
                             fontSize = 11.sp,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (isSelected) LavenderHighlight else Color.White.copy(alpha = 0.88f),
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isSelected) colorScheme.primary else colorScheme.onSurfaceVariant,
                             maxLines = 1,
                         )
                         Spacer(modifier = Modifier.height(4.dp))
@@ -313,7 +316,7 @@ fun MonthlyStreamsChart(
                             modifier = Modifier
                                 .size(barWidthDp)
                                 .clip(CircleShape)
-                                .background(EmptyMonthCircle),
+                                .background(emptyDotColor),
                         )
                     }
                 }
@@ -324,9 +327,9 @@ fun MonthlyStreamsChart(
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = highlighted.monthName,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                color = LavenderHighlight,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colorScheme.primary,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -340,6 +343,7 @@ fun TrackStatsSheet(
     track: Track,
     stats: TrackListeningStats?,
     fallbackAllTimeCount: Int,
+    onOpenRecap: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -352,12 +356,14 @@ fun TrackStatsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xFF141418),
-        contentColor = Color.White,
+        containerColor = colorScheme.surface,
+        contentColor = colorScheme.onSurface,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 18.dp, vertical = 8.dp),
         ) {
             Row(
@@ -376,20 +382,48 @@ fun TrackStatsSheet(
                         text = track.title,
                         fontSize = 17.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White,
+                        color = colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         text = track.artists,
                         fontSize = 13.sp,
-                        color = Color.White.copy(alpha = 0.7f),
+                        color = colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                Surface(
+                    onClick = {
+                        onDismiss()
+                        onOpenRecap()
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    color = colorScheme.primary.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.35f)),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = colorScheme.primary,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = "Итоги",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colorScheme.primary,
+                        )
+                    }
+                }
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Закрыть", tint = Color.White.copy(alpha = 0.7f))
+                    Icon(Icons.Rounded.Close, contentDescription = "Закрыть", tint = colorScheme.onSurfaceVariant)
                 }
             }
 
@@ -407,10 +441,9 @@ fun TrackStatsSheet(
             Spacer(modifier = Modifier.height(16.dp))
 
             Text(
-                text = "Прослушивания по месяцам",
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = LavenderHighlight,
+                text = "ПРОСЛУШИВАНИЯ ПО МЕСЯЦАМ",
+                style = MaterialTheme.typography.labelSmall,
+                color = colorScheme.primary,
             )
             if (buckets.isNotEmpty() && buckets.any { it.count > 0.0 }) {
                 MonthlyStreamsChart(
@@ -443,11 +476,12 @@ private fun StatPeriodTile(
     count: Int,
     modifier: Modifier = Modifier,
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
-        color = Color(0xFF1F1F26),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+        shape = RoundedCornerShape(14.dp),
+        color = colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, colorScheme.outline),
     ) {
         Column(
             modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
@@ -457,26 +491,28 @@ private fun StatPeriodTile(
                 text = count.toString(),
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
-                color = LavenderHighlight,
+                color = colorScheme.primary,
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = label,
                 fontSize = 11.sp,
-                color = Color.White.copy(alpha = 0.72f),
+                color = colorScheme.onSurfaceVariant,
             )
         }
     }
 }
 
 /**
- * Top Artists section with weighted streams explanation and expandable monthly pill-bar charts.
+ * Top Artists analytics section matching Platter's light & dark surface language,
+ * with quick entry into the full Listening Recap.
  */
 @Composable
 fun TopArtistsSection(
     snapshot: ListeningStatsSnapshot,
     onOpenArtist: (Long, String) -> Unit,
     onShowAll: () -> Unit,
+    onOpenRecap: () -> Unit = {},
 ) {
     if (snapshot.topArtists.isEmpty()) return
     val colorScheme = MaterialTheme.colorScheme
@@ -485,8 +521,8 @@ fun TopArtistsSection(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
-        color = Color(0xFF141418),
-        border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.55f)),
+        color = colorScheme.surface,
+        border = BorderStroke(1.dp, colorScheme.outline),
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -496,32 +532,67 @@ fun TopArtistsSection(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Top artists",
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = LavenderHighlight,
+                        text = "СТАТИСТИКА",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colorScheme.primary,
+                    )
+                    Text(
+                        text = "Топ исполнителей",
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colorScheme.onSurface,
                     )
                     if (snapshot.periodRangeLabel.isNotBlank()) {
                         Text(
                             text = snapshot.periodRangeLabel,
                             fontSize = 12.sp,
-                            color = LavenderHighlight.copy(alpha = 0.85f),
+                            color = colorScheme.onSurfaceVariant,
                         )
                     }
                 }
-                if (snapshot.topArtists.size > 5) {
-                    TextButton(onClick = onShowAll) {
-                        Text("Все (${snapshot.topArtists.size})", color = LavenderHighlight, fontSize = 12.sp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Surface(
+                        onClick = onOpenRecap,
+                        shape = RoundedCornerShape(10.dp),
+                        color = colorScheme.primary.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.35f)),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = colorScheme.primary,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = "Итоги",
+                                color = colorScheme.primary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                    if (snapshot.topArtists.size > 5) {
+                        TextButton(onClick = onShowAll) {
+                            Text("Все (${snapshot.topArtists.size})", color = colorScheme.primary, fontSize = 12.sp)
+                        }
                     }
                 }
             }
 
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Топ строится по взвешенным прослушиваниям: сольный трек даёт 1.0, фит распределяется 0.7 / 0.3.",
+                text = "Взвешенные прослушивания: сольный трек даёт 1.0, фит распределяется 0.7 / 0.3.",
                 fontSize = 11.5.sp,
                 lineHeight = 15.sp,
-                color = Color.White.copy(alpha = 0.68f),
+                color = colorScheme.onSurfaceVariant,
             )
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -529,13 +600,13 @@ fun TopArtistsSection(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("#", fontSize = 11.sp, color = Color.White.copy(alpha = 0.55f), modifier = Modifier.width(24.dp))
-                Text("Исполнитель", fontSize = 11.sp, color = Color.White.copy(alpha = 0.55f), modifier = Modifier.weight(1f))
-                Text("Прослушивания", fontSize = 11.sp, color = Color.White.copy(alpha = 0.55f))
+                Text("#", fontSize = 11.sp, color = colorScheme.onSurfaceVariant, modifier = Modifier.width(24.dp))
+                Text("Исполнитель", fontSize = 11.sp, color = colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                Text("Прослушивания", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
             }
             HorizontalDivider(
                 modifier = Modifier.padding(vertical = 8.dp),
-                color = Color.White.copy(alpha = 0.08f),
+                color = colorScheme.outline.copy(alpha = 0.7f),
             )
 
             snapshot.topArtists.take(5).forEachIndexed { idx, artist ->
@@ -561,6 +632,7 @@ private fun TopArtistRow(
     onToggleExpand: () -> Unit,
     onOpenArtist: () -> Unit,
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
@@ -573,30 +645,32 @@ private fun TopArtistRow(
                 text = rank.toString(),
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
-                color = Color.White.copy(alpha = 0.75f),
+                color = if (rank == 1) colorScheme.primary else colorScheme.onSurfaceVariant,
                 modifier = Modifier.width(24.dp),
             )
-            Box(
+            Surface(
                 modifier = Modifier
                     .size(40.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF27272E))
                     .clickable { onOpenArtist() },
-                contentAlignment = Alignment.Center,
+                shape = CircleShape,
+                color = colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, colorScheme.outline),
             ) {
-                val url = artist.coverUri?.let { raw ->
-                    val sized = raw.replace("%%", "200x200")
-                    if (sized.startsWith("http")) sized else "https://$sized"
-                }
-                if (url != null) {
-                    AsyncImage(
-                        model = url,
-                        contentDescription = artist.name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    Icon(Icons.Rounded.Person, contentDescription = null, tint = Color.White.copy(alpha = 0.6f))
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    val url = artist.coverUri?.let { raw ->
+                        val sized = raw.replace("%%", "200x200")
+                        if (sized.startsWith("http")) sized else "https://$sized"
+                    }
+                    if (url != null) {
+                        AsyncImage(
+                            model = url,
+                            contentDescription = artist.name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Icon(Icons.Rounded.Person, contentDescription = null, tint = colorScheme.onSurfaceVariant)
+                    }
                 }
             }
             Spacer(modifier = Modifier.width(12.dp))
@@ -604,7 +678,7 @@ private fun TopArtistRow(
                 text = artist.name,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.White,
+                color = colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
@@ -616,13 +690,13 @@ private fun TopArtistRow(
                 text = ListeningStatsCalculator.formatWeightedStreams(artist.weightedStreams),
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.White,
+                color = colorScheme.primary,
             )
             Spacer(modifier = Modifier.width(4.dp))
             Icon(
                 imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
                 contentDescription = null,
-                tint = Color.White.copy(alpha = 0.7f),
+                tint = colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(18.dp),
             )
         }
@@ -642,19 +716,21 @@ fun AllTopArtistsSheet(
     onOpenArtist: (Long, String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var expandedArtistId by remember(snapshot) { mutableStateOf(snapshot.topArtists.firstOrNull()?.artistId) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xFF141418),
-        contentColor = Color.White,
+        containerColor = colorScheme.surface,
+        contentColor = colorScheme.onSurface,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(560.dp)
+                .fillMaxHeight(0.88f)
+                .navigationBarsPadding()
                 .padding(horizontal = 16.dp),
         ) {
             Row(
@@ -664,21 +740,26 @@ fun AllTopArtistsSheet(
             ) {
                 Column {
                     Text(
-                        text = "Top artists",
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = LavenderHighlight,
+                        text = "СТАТИСТИКА",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colorScheme.primary,
+                    )
+                    Text(
+                        text = "Топ исполнителей",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colorScheme.onSurface,
                     )
                     if (snapshot.periodRangeLabel.isNotBlank()) {
                         Text(
                             text = snapshot.periodRangeLabel,
                             fontSize = 12.sp,
-                            color = LavenderHighlight.copy(alpha = 0.85f),
+                            color = colorScheme.onSurfaceVariant,
                         )
                     }
                 }
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Закрыть", tint = Color.White.copy(alpha = 0.7f))
+                    Icon(Icons.Rounded.Close, contentDescription = "Закрыть", tint = colorScheme.onSurfaceVariant)
                 }
             }
             Spacer(modifier = Modifier.height(10.dp))

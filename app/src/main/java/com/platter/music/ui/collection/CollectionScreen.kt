@@ -5,17 +5,22 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -24,8 +29,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
@@ -70,6 +75,7 @@ import com.platter.music.domain.ListeningStatsSnapshot
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.ui.components.AllTopArtistsSheet
+import com.platter.music.ui.components.DownloadedTrayIconVector
 import com.platter.music.ui.components.FireStyle
 import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.RealisticFireOverlay
@@ -91,6 +97,7 @@ fun CollectionScreen(
     onOpenLocalDevice: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenSearch: () -> Unit = {},
+    onOpenRecap: () -> Unit = {},
     onOpenArtist: (Long, String) -> Unit = { _, _ -> },
     onPlayMyWave: () -> Unit,
     onCreatePlaylist: (String) -> Unit,
@@ -112,80 +119,19 @@ fun CollectionScreen(
     val albums = crates.filter { it.type == CrateType.ALBUM }
     val artists = crates.filter { it.type == CrateType.ARTIST }
 
-    LazyColumn(
+    BoxWithConstraints(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            start = 16.dp,
-            top = 10.dp,
-            end = 16.dp,
-            bottom = 12.dp + bottomContentPadding,
-        ),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
+        contentAlignment = Alignment.TopCenter,
     ) {
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column {
-                    Text(
-                        text = "МЕДИАТЕКА",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colorScheme.primary,
-                    )
-                    Text(
-                        text = "Коллекция",
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colorScheme.onBackground,
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onOpenSearch) {
-                        Icon(
-                            Icons.Rounded.Search,
-                            contentDescription = "Поиск",
-                            tint = colorScheme.onBackground,
-                        )
-                    }
-                    IconButton(onClick = onRefreshSync, enabled = !isSyncing) {
-                        if (isSyncing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.dp,
-                                color = colorScheme.primary,
-                            )
-                        } else {
-                            Icon(
-                                Icons.Rounded.Refresh,
-                                contentDescription = "Синхронизировать",
-                                tint = colorScheme.onBackground,
-                            )
-                        }
-                    }
-                    IconButton(onClick = onOpenSettings) {
-                        Icon(
-                            Icons.Rounded.Settings,
-                            contentDescription = "Настройки",
-                            tint = colorScheme.onBackground,
-                        )
-                    }
-                }
-            }
+        val isWide = maxWidth >= 600.dp
+        val playlistCols = when {
+            maxWidth >= 880.dp -> 4
+            maxWidth >= 600.dp -> 3
+            else -> 2
         }
 
-        // Hero: Моя волна
-        item {
-            HeroWaveCard(
-                subtitle = myWaveCrate?.subtitle ?: "Бесконечный поток под ваш вкус",
-                onClick = onPlayMyWave,
-            )
-        }
-
-        // Quick 2x2 Shelf: Мне нравится + История / Скачанные + На устройстве
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        val quickShelfBlock: @Composable (Modifier) -> Unit = { m ->
+            Column(modifier = m, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -238,7 +184,7 @@ fun CollectionScreen(
                             title = offlineCrate.title,
                             subtitle = "$offlineCount на устройстве",
                             accent = colorScheme.primary,
-                            icon = { Icon(Icons.Rounded.CloudOff, contentDescription = null, tint = colorScheme.primary) },
+                            icon = { Icon(DownloadedTrayIconVector, contentDescription = null, tint = colorScheme.primary) },
                             onClick = { onOpenCrate(offlineCrate) },
                             modifier = Modifier.weight(1f),
                         )
@@ -252,6 +198,101 @@ fun CollectionScreen(
                         modifier = Modifier.weight(1f),
                     )
                 }
+            }
+        }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .widthIn(max = 1040.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            top = 10.dp,
+            end = 16.dp,
+            bottom = 12.dp + bottomContentPadding,
+        ),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column {
+                    Text(
+                        text = "МЕДИАТЕКА",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colorScheme.primary,
+                    )
+                    Text(
+                        text = "Коллекция",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colorScheme.onBackground,
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onOpenRecap) {
+                        Icon(
+                            Icons.Rounded.AutoAwesome,
+                            contentDescription = "Итоги прослушиваний",
+                            tint = colorScheme.primary,
+                        )
+                    }
+                    IconButton(onClick = onOpenSearch) {
+                        Icon(
+                            Icons.Rounded.Search,
+                            contentDescription = "Поиск",
+                            tint = colorScheme.onBackground,
+                        )
+                    }
+                    IconButton(onClick = onRefreshSync, enabled = !isSyncing) {
+                        if (isSyncing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = colorScheme.primary,
+                            )
+                        } else {
+                            Icon(
+                                Icons.Rounded.Refresh,
+                                contentDescription = "Синхронизировать",
+                                tint = colorScheme.onBackground,
+                            )
+                        }
+                    }
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(
+                            Icons.Rounded.Settings,
+                            contentDescription = "Настройки",
+                            tint = colorScheme.onBackground,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Hero: Моя волна + Quick Shelf (side-by-side in wide/landscape, stacked in portrait)
+        if (isWide) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(modifier = Modifier.weight(0.95f)) {
+                        HeroWaveCard(onClick = onPlayMyWave)
+                    }
+                    quickShelfBlock(Modifier.weight(1.25f))
+                }
+            }
+        } else {
+            item {
+                HeroWaveCard(onClick = onPlayMyWave)
+            }
+            item {
+                quickShelfBlock(Modifier.fillMaxWidth())
             }
         }
 
@@ -306,19 +347,21 @@ fun CollectionScreen(
         if (userPlaylists.isNotEmpty()) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    userPlaylists.chunked(2).forEach { pair ->
+                    userPlaylists.chunked(playlistCols).forEach { rowItems ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            pair.forEach { crate ->
+                            rowItems.forEach { crate ->
                                 CollectionCard(
                                     crate = crate,
                                     onClick = { onOpenCrate(crate) },
                                     modifier = Modifier.weight(1f),
                                 )
                             }
-                            if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                            repeat((playlistCols - rowItems.size).coerceAtLeast(0)) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
                         }
                     }
                 }
@@ -377,6 +420,7 @@ fun CollectionScreen(
                     snapshot = listeningStats,
                     onOpenArtist = onOpenArtist,
                     onShowAll = { showAllTopArtistsSheet = true },
+                    onOpenRecap = onOpenRecap,
                 )
             }
         }
@@ -395,6 +439,7 @@ fun CollectionScreen(
         }
 
         item { Spacer(modifier = Modifier.height(24.dp)) }
+    }
     }
 
     if (showAllTopArtistsSheet) {
@@ -486,7 +531,8 @@ internal fun AllAlbumsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(540.dp)
+                .fillMaxHeight(0.88f)
+                .navigationBarsPadding()
                 .padding(horizontal = 16.dp),
         ) {
             Row(
@@ -590,6 +636,7 @@ internal fun AllAlbumsSheet(
                                             modifier = Modifier.fillMaxSize(),
                                             style = FireStyle.POPULAR_RED,
                                             subtle = true,
+                                            edgeToEdge = true,
                                         )
                                     }
                                 }
@@ -629,7 +676,6 @@ internal fun AllAlbumsSheet(
 
 @Composable
 private fun HeroWaveCard(
-    subtitle: String,
     onClick: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -678,26 +724,12 @@ private fun HeroWaveCard(
                         )
                     }
                     Spacer(modifier = Modifier.width(14.dp))
-                    Column {
-                        Text(
-                            text = "ПЕРСОНАЛЬНЫЙ ПОТОК",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colorScheme.primary,
-                        )
-                        Text(
-                            text = "Моя волна",
-                            fontSize = 19.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = colorScheme.onSurface,
-                        )
-                        Text(
-                            text = subtitle,
-                            fontSize = 12.sp,
-                            color = colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                    Text(
+                        text = "Моя волна",
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colorScheme.onSurface,
+                    )
                 }
                 Icon(
                     Icons.Rounded.PlayArrow,
@@ -778,7 +810,8 @@ fun CollectionCard(
     Column(
         modifier = modifier.clickable { onClick() },
     ) {
-        Box(modifier = Modifier.fillMaxWidth().graphicsLayer { clip = false }) {
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth().graphicsLayer { clip = false }) {
+            val coverWidth = maxWidth
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -836,7 +869,7 @@ fun CollectionCard(
                 RealisticFireOverlay(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
+                        .requiredWidth(coverWidth + 6.dp)
                         .offset(y = 7.dp)
                         .height(78.dp)
                         .graphicsLayer { clip = false },

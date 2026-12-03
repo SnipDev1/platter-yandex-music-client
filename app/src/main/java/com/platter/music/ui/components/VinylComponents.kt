@@ -46,13 +46,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
@@ -218,6 +222,7 @@ fun RealisticFireOverlay(
     energyProvider: () -> Float = { 0f },
     subtle: Boolean = false,
     featherBottom: Boolean = true,
+    edgeToEdge: Boolean = false,
 ) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         AgslFireOverlay(
@@ -226,6 +231,7 @@ fun RealisticFireOverlay(
             energyProvider = energyProvider,
             subtle = subtle,
             featherBottom = featherBottom,
+            edgeToEdge = edgeToEdge,
         )
     } else {
         FallbackCanvasFireOverlay(
@@ -234,6 +240,7 @@ fun RealisticFireOverlay(
             energyProvider = energyProvider,
             subtle = subtle,
             featherBottom = featherBottom,
+            edgeToEdge = edgeToEdge,
         )
     }
 }
@@ -246,6 +253,7 @@ private fun AgslFireOverlay(
     energyProvider: () -> Float,
     subtle: Boolean,
     featherBottom: Boolean,
+    edgeToEdge: Boolean,
 ) {
     val shader = remember { RuntimeShader(FIRE_AGSL_SHADER) }
     var timeSec by remember { mutableFloatStateOf(0f) }
@@ -265,6 +273,7 @@ private fun AgslFireOverlay(
     val paletteVal = if (style == FireStyle.PERSONAL_BLUE) 1f else 0f
     val intensityVal = if (subtle) 0.48f else 1.0f
     val featherBottomVal = if (featherBottom) 1f else 0f
+    val edgeFeatherVal = if (edgeToEdge) 0.0f else 0.032f
     Canvas(modifier = modifier) {
         if (size.width <= 1f || size.height <= 1f) return@Canvas
         shader.setFloatUniform("iResolution", size.width, size.height)
@@ -273,6 +282,7 @@ private fun AgslFireOverlay(
         shader.setFloatUniform("iPalette", paletteVal)
         shader.setFloatUniform("iIntensity", intensityVal)
         shader.setFloatUniform("iFeatherBottom", featherBottomVal)
+        shader.setFloatUniform("iEdgeFeather", edgeFeatherVal)
         drawRect(brush = ShaderBrush(shader))
     }
 }
@@ -284,6 +294,7 @@ private fun FallbackCanvasFireOverlay(
     energyProvider: () -> Float,
     subtle: Boolean,
     featherBottom: Boolean,
+    edgeToEdge: Boolean,
 ) {
     var timeSec by remember { mutableFloatStateOf(0f) }
     var smoothedEnergy by remember { mutableFloatStateOf(0f) }
@@ -326,10 +337,12 @@ private fun FallbackCanvasFireOverlay(
                 )
             },
         )
-        for (i in 0..4) {
-            val phase = timeSec * (1.45f + i * 0.28f) + i * 1.25f
-            val cx = w * (0.14f + i * 0.18f) + w * 0.04f * sin(phase)
-            val tongueR = w * ((if (subtle) 0.20f else 0.24f) + 0.035f * sin(phase * 1.15f)) * energyBoost.coerceIn(0.85f, 1.25f)
+        val count = 6
+        for (i in 0 until count) {
+            val phase = timeSec * (1.45f + i * 0.24f) + i * 1.15f
+            val baseX = if (edgeToEdge) i.toFloat() / (count - 1) else 0.04f + 0.92f * i.toFloat() / (count - 1)
+            val cx = w * baseX + w * 0.025f * sin(phase)
+            val tongueR = w * ((if (subtle) 0.19f else 0.23f) + 0.03f * sin(phase * 1.15f)) * energyBoost.coerceIn(0.85f, 1.25f)
             val cy = if (featherBottom) h * 0.86f else h * 0.90f
             drawCircle(
                 brush = Brush.radialGradient(
@@ -353,6 +366,7 @@ uniform float iEnergy;
 uniform float iPalette;
 uniform float iIntensity;
 uniform float iFeatherBottom;
+uniform float iEdgeFeather;
 
 float hash(float2 p) {
     float3 p3 = fract(float3(p.xyx) * 0.1031);
@@ -385,21 +399,22 @@ float fbm(float2 p) {
 half4 main(float2 fragCoord) {
     float2 uv = fragCoord / max(iResolution, float2(1.0, 1.0));
     float fromBottom = clamp(uv.y, 0.0, 1.0);
-    float hFeather = smoothstep(0.0, 0.15, uv.x) * smoothstep(1.0, 0.85, uv.x);
+    float ef = clamp(iEdgeFeather, 0.0, 0.2);
+    float hFeather = ef <= 0.0001 ? 1.0 : (smoothstep(0.0, ef, uv.x) * smoothstep(1.0, 1.0 - ef, uv.x));
     float bFeather = mix(1.0, smoothstep(1.0, 0.88, uv.y), clamp(iFeatherBottom, 0.0, 1.0));
     float edgeDist = clamp((uv.x - 0.5) * 2.0, -1.0, 1.0);
     float edgeMask = edgeDist * edgeDist;
 
     float inten = clamp(iIntensity, 0.0, 1.0);
     float energyBoost = 0.90 + 0.58 * clamp(iEnergy, 0.0, 1.0);
-    float riseBase = pow(fromBottom, 1.55) + edgeMask * pow(fromBottom, 1.25) * 0.28;
+    float riseBase = pow(fromBottom, 1.50) + edgeMask * pow(fromBottom, 1.15) * 0.34;
 
     float2 q = float2(uv.x * 5.0, (1.0 - uv.y) * 4.4 - iTime * 1.55);
     float n1 = fbm(q);
     float n2 = fbm(q * 1.85 + float2(n1 * 1.1, -iTime * 1.1));
-    float flame = riseBase * (0.64 + 1.08 * n1 * (0.72 + 0.48 * n2)) * energyBoost * mix(0.84, 1.0, inten);
-    float centerSoft = 1.0 - smoothstep(0.16, 0.78, 1.0 - uv.y) * (1.0 - edgeMask * 0.50);
-    float intensity = clamp((flame - 0.20) * 1.72 * centerSoft * hFeather, 0.0, 1.0);
+    float flame = riseBase * (0.68 + 1.08 * n1 * (0.72 + 0.48 * n2)) * energyBoost * mix(0.84, 1.0, inten);
+    float centerSoft = 1.0 - smoothstep(0.16, 0.78, 1.0 - uv.y) * (1.0 - edgeMask * 0.56);
+    float intensity = clamp((flame - 0.18) * 1.74 * centerSoft * hFeather, 0.0, 1.0);
 
     // Palette 0 = Vivid Crimson/Orange/Gold; Palette 1 = Vivid Cobalt/Cyan/Ice
     float3 lowCol = mix(float3(0.96, 0.14, 0.03), float3(0.10, 0.34, 1.00), iPalette);
@@ -418,6 +433,39 @@ private fun formatCompactPlayCount(count: Int): String = when {
     count >= 10_000 -> "${count / 1000}K"
     count >= 1_000 -> String.format(Locale.US, "%.1fK", count / 1000f)
     else -> count.toString()
+}
+
+/**
+ * Crisp arrow-into-open-tray vector icon matching the offline downloaded track visual.
+ */
+val DownloadedTrayIconVector: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "DownloadedTray",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        val stroke = SolidColor(Color.Black)
+        path(
+            stroke = stroke,
+            strokeLineWidth = 2.4f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(12f, 4f)
+            lineTo(12f, 15f)
+            moveTo(7.2f, 10.6f)
+            lineTo(12f, 15.4f)
+            lineTo(16.8f, 10.6f)
+            moveTo(4f, 14.5f)
+            lineTo(4f, 18.2f)
+            quadTo(4f, 20f, 5.8f, 20f)
+            lineTo(18.2f, 20f)
+            quadTo(20f, 20f, 20f, 18.2f)
+            lineTo(20f, 14.5f)
+        }
+    }.build()
 }
 
 /**

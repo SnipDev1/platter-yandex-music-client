@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -109,9 +110,14 @@ fun SearchScreen(
         }
     }
 
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
     Column(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
+            .widthIn(max = 860.dp)
             .padding(horizontal = 14.dp),
     ) {
         Spacer(modifier = Modifier.height(6.dp))
@@ -441,5 +447,6 @@ fun SearchScreen(
                 }
             }
         }
+    }
     }
 }

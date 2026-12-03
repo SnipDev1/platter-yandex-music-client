@@ -1,0 +1,136 @@
+package com.platter.music.domain
+
+import com.platter.music.data.local.PlayEventEntity
+import com.platter.music.domain.model.ArtistRef
+import com.platter.music.domain.model.Track
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Test
+
+class ListeningRecapCalculatorTest {
+
+    private val zone = ZoneId.of("UTC")
+    private val today = LocalDate.of(2026, 12, 3)
+
+    private fun msOn(year: Int, month: Int, day: Int, hour: Int): Long =
+        ZonedDateTime.of(year, month, day, hour, 15, 0, 0, zone).toInstant().toEpochMilli()
+
+    @Test
+    fun `compute builds distinct month year and all time summaries with vibe and top tracks`() {
+        val artistA = ArtistRef(1L, "Ariana Grande")
+        val artistB = ArtistRef(2L, "Daft Punk")
+        val t1 = Track(
+            id = "t1",
+            title = "into you",
+            artists = "Ariana Grande",
+            artistRefs = listOf(artistA),
+            durationMs = 240_000L, // 4 min
+            playCount = 12,
+        )
+        val t2 = Track(
+            id = "t2",
+            title = "Instant Crush",
+            artists = "Daft Punk",
+            artistRefs = listOf(artistB),
+            durationMs = 300_000L, // 5 min
+            playCount = 30,
+        )
+
+        val snapshot = ListeningStatsSnapshot(
+            periodRangeLabel = "1 января — 3 декабря",
+            trackStats = mapOf(
+                "t1" to TrackListeningStats(
+                    trackId = "t1",
+                    monthCount = 8,
+                    yearCount = 12,
+                    allTimeCount = 12,
+                    monthlyBuckets = listOf(
+                        MonthlyBucket(8, "Август", 4.0),
+                        MonthlyBucket(11, "Ноябрь", 8.0),
+                    ),
+                ),
+                "t2" to TrackListeningStats(
+                    trackId = "t2",
+                    monthCount = 2,
+                    yearCount = 10,
+                    allTimeCount = 30,
+                    monthlyBuckets = listOf(
+                        MonthlyBucket(6, "Июнь", 8.0),
+                        MonthlyBucket(12, "Декабрь", 2.0),
+                    ),
+                ),
+            ),
+            topArtists = listOf(
+                ArtistListeningStats(2L, "Daft Punk", null, 30.0, listOf(MonthlyBucket(6, "Июнь", 8.0))),
+                ArtistListeningStats(1L, "Ariana Grande", null, 12.0, listOf(MonthlyBucket(11, "Ноябрь", 8.0))),
+            ),
+        )
+
+        val events = listOf(
+            PlayEventEntity(
+                trackId = "t1",
+                albumId = null,
+                playedAtMs = msOn(2026, 11, 20, 21), // evening
+                listenedMs = 240_000L,
+            ),
+            PlayEventEntity(
+                trackId = "t1",
+                albumId = null,
+                playedAtMs = msOn(2026, 11, 22, 20), // evening
+                listenedMs = 240_000L,
+            ),
+        )
+
+        val monthRecap = ListeningRecapCalculator.compute(
+            period = PlayStatsPeriod.MONTH,
+            snapshot = snapshot,
+            tracksById = mapOf("t1" to t1, "t2" to t2),
+            playEvents = events,
+            personalTopTrackIds = setOf("t1"),
+            today = today,
+            zoneId = zone,
+        )
+
+        assertEquals(10, monthRecap.totalPlays)
+        assertEquals(42, monthRecap.estimatedMinutes) // 8*4 + 2*5 = 42 min
+        assertEquals(2, monthRecap.uniqueTracks)
+        assertEquals(2, monthRecap.activeDays)
+        assertEquals(TimeOfDayVibe.EVENING, monthRecap.timeOfDayVibe)
+        assertEquals("t1", monthRecap.topTracks.first().trackId)
+        assertEquals(true, monthRecap.topTracks.first().isPersonalTop)
+        // In MONTH mode, Ariana Grande (8 plays) beats Daft Punk (2 plays)
+        assertEquals("Ariana Grande", monthRecap.topArtists.first().name)
+
+        val allRecap = ListeningRecapCalculator.compute(
+            period = PlayStatsPeriod.ALL_TIME,
+            snapshot = snapshot,
+            tracksById = mapOf("t1" to t1, "t2" to t2),
+            playEvents = events,
+            today = today,
+            zoneId = zone,
+        )
+
+        assertEquals(42, allRecap.totalPlays)
+        assertEquals(198, allRecap.estimatedMinutes) // 12*4 + 30*5 = 198 min
+        assertEquals("t2", allRecap.topTracks.first().trackId)
+        assertEquals("Daft Punk", allRecap.topArtists.first().name)
+        assertNotNull(allRecap.peakMonth)
+        assertEquals("Июнь", allRecap.peakMonth?.monthName)
+    }
+
+    @Test
+    fun `russian duration and play count formatting handles plurals`() {
+        assertEquals("0 мин", ListeningRecapCalculator.formatListeningTimeRu(0))
+        assertEquals("45 мин", ListeningRecapCalculator.formatListeningTimeRu(45))
+        assertEquals("2 ч", ListeningRecapCalculator.formatListeningTimeRu(120))
+        assertEquals("2 ч 15 мин", ListeningRecapCalculator.formatListeningTimeRu(135))
+
+        assertEquals("1 прослушивание", ListeningRecapCalculator.formatPlaysRu(1))
+        assertEquals("3 прослушивания", ListeningRecapCalculator.formatPlaysRu(3))
+        assertEquals("11 прослушиваний", ListeningRecapCalculator.formatPlaysRu(11))
+        assertEquals("24 прослушивания", ListeningRecapCalculator.formatPlaysRu(24))
+    }
+}

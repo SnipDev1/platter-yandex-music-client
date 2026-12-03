@@ -15,11 +15,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,11 +31,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -97,6 +101,7 @@ import com.platter.music.domain.model.Track
 import com.platter.music.domain.model.WaveTuning
 import com.platter.music.playback.PlayerState
 import com.platter.music.ui.components.CrossedHeartIcon
+import com.platter.music.ui.components.DownloadedTrayIconVector
 import com.platter.music.ui.components.FireStyle
 import com.platter.music.ui.components.FloatingHeartsOverlay
 import com.platter.music.ui.components.LikedPink
@@ -121,6 +126,7 @@ fun PlayerScreen(
     onSwapEpochAnimated: (Int) -> Unit,
     onCyclePlayStatsPeriod: () -> Unit = {},
     onOpenTrackStats: (Track) -> Unit = {},
+    onOpenRecap: () -> Unit = {},
     onOpenWaveTuner: () -> Unit = {},
     onOpenSearch: () -> Unit = {},
     audioEnergyProvider: () -> Float = { 0f },
@@ -188,337 +194,253 @@ fun PlayerScreen(
         playerState.upcomingTracks(4)
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    val openTrackArtist: (List<ArtistRef>) -> Unit = { refs ->
+        if (refs.size == 1) {
+            onOpenArtist(refs[0].id, refs[0].name)
+        } else if (refs.size > 1) {
+            showArtistPickerFor = refs
+        }
+    }
+
+    val expandQueueOrWave: () -> Unit = {
+        if (activeCrate != null) {
+            onOpenQueue()
+        } else {
+            onStartWave(listOf("user:onyourwave"), "Моя волна", playerState.waveTuning)
+        }
+    }
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val isLandscape = maxWidth > maxHeight && maxWidth >= 520.dp
+        val compactLandscape = isLandscape && maxHeight < 430.dp
+
         if (isTrackLiked) {
             FloatingHeartsOverlay(
                 modifier = Modifier.fillMaxSize(),
-                heartCount = 8,
+                heartCount = if (isLandscape) 10 else 8,
                 intensity = 0.72f,
                 beatProvider = beatPulseProvider,
             )
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-        // Top Queue Bar ([Wave]  [Очередь]  [Search]) + Upcoming Disc Covers
-        TopQueueBar(
-            crate = activeCrate,
-            sourceHeader = sourceHeader,
-            currentIndex = playerState.currentIndex,
-            totalCount = playerState.queue.size,
-            upcoming = upcoming,
-            personalTopTrackIds = personalTopTrackIds,
-            playStatsPeriod = playStatsPeriod,
-            listeningStats = listeningStats,
-            audioEnergyProvider = audioEnergyProvider,
-            onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
-            onOpenTrackStats = onOpenTrackStats,
-            onOpenWaveTuner = onOpenWaveTuner,
-            onOpenSearch = onOpenSearch,
-            onSelectUpcomingIndex = onSelectQueueIndex,
-            onExpand = {
-                if (activeCrate != null) {
-                    onOpenQueue()
-                } else {
-                    onStartWave(listOf("user:onyourwave"), "Моя волна", playerState.waveTuning)
-                }
-            },
-        )
-
-        // Center Stage: TurntableDeck + Matching-bounds Translucent Lyrics Overlay
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(
+        if (isLandscape) {
+            val leftWeight = if (maxWidth >= 820.dp) 0.48f else 0.46f
+            Row(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp)
-                    .aspectRatio(1f),
-                contentAlignment = Alignment.Center,
+                    .fillMaxSize()
+                    .padding(
+                        horizontal = if (compactLandscape) 10.dp else 20.dp,
+                        vertical = if (compactLandscape) 4.dp else 12.dp,
+                    ),
+                horizontalArrangement = Arrangement.spacedBy(if (compactLandscape) 14.dp else 24.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                TurntableDeck(
-                    coverUrl = track?.coverUrl(600),
-                    previousCoverUrl = playerState.previousCoverUrl,
-                    nextCoverUrl = playerState.nextCoverUrl,
-                    prevQueueCoverUrl = playerState.prevQueueCoverUrl,
-                    recordSwapDirection = playerState.recordSwapDirection,
-                    streamBadge = playerState.streamBadge,
-                    accentColor = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary,
-                    isPlaying = playerState.isPlaying,
-                    isTonearmOnRecord = playerState.isTonearmOnRecord,
-                    fireStyle = currentFireStyle,
-                    playCount = if (track != null) listeningStats.countFor(track.id, playStatsPeriod, track.playCount) else 0,
+                PlayerDeckStage(
+                    track = track,
+                    playerState = playerState,
+                    currentFireStyle = currentFireStyle,
                     playStatsPeriod = playStatsPeriod,
-                    onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
-                    onLongPressPlayStats = { track?.let(onOpenTrackStats) },
+                    listeningStats = listeningStats,
                     audioEnergyProvider = audioEnergyProvider,
                     beatPulseProvider = beatPulseProvider,
-                    progress = displayProgress,
-                    durationMs = playerState.durationMs,
-                    positionMs = displayPositionMs,
-                    recordSwapEpoch = playerState.recordSwapEpoch,
+                    displayProgress = displayProgress,
+                    displayPositionMs = displayPositionMs,
                     lastAnimatedSwapEpoch = lastAnimatedSwapEpoch,
                     onSwapEpochAnimated = onSwapEpochAnimated,
                     hapticsEnabled = hapticsEnabled,
-                    onToggleTonearm = onTogglePlayPause,
+                    blurDp = blurDp,
+                    showLyrics = showLyrics,
+                    onTogglePlayPause = onTogglePlayPause,
                     onBeginScrub = onBeginScrub,
                     onScrubPosition = onScrubPosition,
                     onEndScrub = onEndScrub,
                     onScrubVelocity = onScrubVelocity,
                     onCommitLiveSwipeNext = onCommitLiveSwipeNext,
                     onCommitLiveSwipePrev = onCommitLiveSwipePrev,
+                    onSeekToMs = onSeekToMs,
+                    onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
+                    onOpenTrackStats = onOpenTrackStats,
                     modifier = Modifier
-                        .fillMaxSize()
-                        .blur(blurDp)
-                        .alpha(if (showLyrics) 0.42f else 1f),
+                        .weight(leftWeight)
+                        .fillMaxHeight(),
                 )
 
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = showLyrics,
-                    enter = fadeIn(),
-                    exit = fadeOut(),
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .weight(1f - leftWeight)
+                        .fillMaxHeight(),
                 ) {
-                    LyricsOverlay(
-                        lyricsResult = playerState.lyricsResult,
-                        isLoading = playerState.isLyricsLoading,
-                        positionMs = displayPositionMs,
-                        onSeekToMs = onSeekToMs,
-                    )
-                }
-            }
-        }
-
-        // Clickable Track Title (opens Album/Release) with marquee scrolling when long
-        Text(
-            text = track?.title ?: "Выберите трек",
-            fontSize = 20.sp,
-            fontWeight = FontWeight.Bold,
-            color = colorScheme.onBackground,
-            maxLines = 1,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 4.dp)
-                .clickable(enabled = !track?.albumId.isNullOrBlank()) {
-                    track?.let(onOpenAlbum)
-                }
-                .basicMarquee(iterations = Int.MAX_VALUE),
-        )
-
-        // Clickable Artist Name + Dislike + Like
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val refs = track?.artistRefs.orEmpty()
-            Text(
-                text = track?.artists ?: "Откройте коллекцию или запустите Мою волну",
-                fontSize = 14.sp,
-                color = if (refs.isNotEmpty()) colorScheme.primary else colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                modifier = Modifier
-                    .weight(1f)
-                    .clickable(enabled = refs.isNotEmpty()) {
-                        if (refs.size == 1) {
-                            onOpenArtist(refs[0].id, refs[0].name)
-                        } else if (refs.size > 1) {
-                            showArtistPickerFor = refs
-                        }
-                    }
-                    .basicMarquee(iterations = Int.MAX_VALUE),
-            )
-
-            IconButton(
-                onClick = onToggleDislike,
-                enabled = track != null && !track.id.startsWith("local_"),
-            ) {
-                CrossedHeartIcon(
-                    isDisliked = track?.isDisliked == true,
-                    tint = if (track?.isDisliked == true) colorScheme.error else colorScheme.onSurfaceVariant,
-                )
-            }
-
-            IconButton(
-                onClick = onToggleLike,
-                enabled = track != null && !track.id.startsWith("local_"),
-            ) {
-                Icon(
-                    imageVector = if (isTrackLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                    contentDescription = "Мне нравится",
-                    tint = if (isTrackLiked) LikedPink else colorScheme.onBackground,
-                )
-            }
-        }
-
-        // Seek Bar + Timecodes + subtle active Shuffle/Repeat indicators
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Slider(
-                value = displayProgress,
-                onValueChange = { sliderDragProgress = it },
-                onValueChangeFinished = {
-                    if (sliderDragProgress >= 0f && playerState.durationMs > 0L) {
-                        onSeekToMs((playerState.durationMs * sliderDragProgress).toLong())
-                    }
-                    sliderDragProgress = -1f
-                },
-                enabled = track != null && playerState.durationMs > 0L,
-                colors = SliderDefaults.colors(
-                    thumbColor = colorScheme.primary,
-                    activeTrackColor = colorScheme.primary,
-                    inactiveTrackColor = colorScheme.outline,
-                ),
-                modifier = Modifier.height(22.dp),
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = formatDurationMs(displayPositionMs),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colorScheme.onSurfaceVariant,
-                )
-
-                if (playerState.isShuffleEnabled || playerState.repeatMode != RepeatMode.OFF) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (playerState.isShuffleEnabled) {
-                            Icon(
-                                Icons.Rounded.Shuffle,
-                                contentDescription = "Перемешивание включено",
-                                tint = colorScheme.primary,
-                                modifier = Modifier.size(14.dp),
-                            )
-                        }
-                        if (playerState.repeatMode != RepeatMode.OFF) {
-                            Icon(
-                                imageVector = if (playerState.repeatMode == RepeatMode.ONE) {
-                                    Icons.Rounded.RepeatOne
+                    val needsScroll = maxHeight < 285.dp
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (needsScroll) {
+                                    Modifier.verticalScroll(rememberScrollState())
                                 } else {
-                                    Icons.Rounded.Repeat
+                                    Modifier.fillMaxHeight()
                                 },
-                                contentDescription = "Повтор включён",
-                                tint = colorScheme.primary,
-                                modifier = Modifier.size(14.dp),
+                            ),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = if (needsScroll) Arrangement.spacedBy(6.dp) else Arrangement.SpaceBetween,
+                    ) {
+                        TopQueueBar(
+                            crate = activeCrate,
+                            sourceHeader = sourceHeader,
+                            currentIndex = playerState.currentIndex,
+                            totalCount = playerState.queue.size,
+                            upcoming = upcoming,
+                            personalTopTrackIds = personalTopTrackIds,
+                            playStatsPeriod = playStatsPeriod,
+                            listeningStats = listeningStats,
+                            audioEnergyProvider = audioEnergyProvider,
+                            onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
+                            onOpenTrackStats = onOpenTrackStats,
+                            onOpenWaveTuner = onOpenWaveTuner,
+                            onOpenSearch = onOpenSearch,
+                            onSelectUpcomingIndex = onSelectQueueIndex,
+                            onExpand = expandQueueOrWave,
+                            compact = compactLandscape,
+                        )
+
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(if (compactLandscape) 2.dp else 6.dp),
+                        ) {
+                            PlayerTrackHeader(
+                                track = track,
+                                isTrackLiked = isTrackLiked,
+                                compact = compactLandscape,
+                                onOpenAlbum = { track?.let(onOpenAlbum) },
+                                onOpenArtists = openTrackArtist,
+                                onToggleDislike = onToggleDislike,
+                                onToggleLike = onToggleLike,
+                            )
+
+                            PlayerSeekSection(
+                                track = track,
+                                displayProgress = displayProgress,
+                                displayPositionMs = displayPositionMs,
+                                playerState = playerState,
+                                onSliderChange = { sliderDragProgress = it },
+                                onSliderFinish = {
+                                    if (sliderDragProgress >= 0f && playerState.durationMs > 0L) {
+                                        onSeekToMs((playerState.durationMs * sliderDragProgress).toLong())
+                                    }
+                                    sliderDragProgress = -1f
+                                },
                             )
                         }
+
+                        PlayerTransportRow(
+                            track = track,
+                            playerState = playerState,
+                            showLyrics = showLyrics,
+                            compact = compactLandscape,
+                            onOpenActions = { showTrackActions = true },
+                            onPrev = onPrev,
+                            onTogglePlayPause = onTogglePlayPause,
+                            onNext = onNext,
+                            onToggleLyrics = { showLyrics = !showLyrics },
+                        )
                     }
                 }
-
-                Text(
-                    text = formatDurationMs(playerState.durationMs),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colorScheme.onSurfaceVariant,
-                )
             }
-        }
-
-        // Lifted Transport Controls: Horizontal 3-dots + Prev + Large Play/Pause + Next + Lyrics
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            IconButton(
-                onClick = { showTrackActions = true },
-                enabled = track != null,
-                modifier = Modifier.size(48.dp),
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Icon(
-                    Icons.Rounded.MoreHoriz,
-                    contentDescription = "Действия с треком и очередью",
-                    tint = if (playerState.isShuffleEnabled || playerState.repeatMode != RepeatMode.OFF) {
-                        colorScheme.primary
-                    } else {
-                        colorScheme.onSurfaceVariant
+                TopQueueBar(
+                    crate = activeCrate,
+                    sourceHeader = sourceHeader,
+                    currentIndex = playerState.currentIndex,
+                    totalCount = playerState.queue.size,
+                    upcoming = upcoming,
+                    personalTopTrackIds = personalTopTrackIds,
+                    playStatsPeriod = playStatsPeriod,
+                    listeningStats = listeningStats,
+                    audioEnergyProvider = audioEnergyProvider,
+                    onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
+                    onOpenTrackStats = onOpenTrackStats,
+                    onOpenWaveTuner = onOpenWaveTuner,
+                    onOpenSearch = onOpenSearch,
+                    onSelectUpcomingIndex = onSelectQueueIndex,
+                    onExpand = expandQueueOrWave,
+                    compact = false,
+                )
+
+                PlayerDeckStage(
+                    track = track,
+                    playerState = playerState,
+                    currentFireStyle = currentFireStyle,
+                    playStatsPeriod = playStatsPeriod,
+                    listeningStats = listeningStats,
+                    audioEnergyProvider = audioEnergyProvider,
+                    beatPulseProvider = beatPulseProvider,
+                    displayProgress = displayProgress,
+                    displayPositionMs = displayPositionMs,
+                    lastAnimatedSwapEpoch = lastAnimatedSwapEpoch,
+                    onSwapEpochAnimated = onSwapEpochAnimated,
+                    hapticsEnabled = hapticsEnabled,
+                    blurDp = blurDp,
+                    showLyrics = showLyrics,
+                    onTogglePlayPause = onTogglePlayPause,
+                    onBeginScrub = onBeginScrub,
+                    onScrubPosition = onScrubPosition,
+                    onEndScrub = onEndScrub,
+                    onScrubVelocity = onScrubVelocity,
+                    onCommitLiveSwipeNext = onCommitLiveSwipeNext,
+                    onCommitLiveSwipePrev = onCommitLiveSwipePrev,
+                    onSeekToMs = onSeekToMs,
+                    onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
+                    onOpenTrackStats = onOpenTrackStats,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(horizontal = 8.dp),
+                )
+
+                PlayerTrackHeader(
+                    track = track,
+                    isTrackLiked = isTrackLiked,
+                    compact = false,
+                    onOpenAlbum = { track?.let(onOpenAlbum) },
+                    onOpenArtists = openTrackArtist,
+                    onToggleDislike = onToggleDislike,
+                    onToggleLike = onToggleLike,
+                )
+
+                PlayerSeekSection(
+                    track = track,
+                    displayProgress = displayProgress,
+                    displayPositionMs = displayPositionMs,
+                    playerState = playerState,
+                    onSliderChange = { sliderDragProgress = it },
+                    onSliderFinish = {
+                        if (sliderDragProgress >= 0f && playerState.durationMs > 0L) {
+                            onSeekToMs((playerState.durationMs * sliderDragProgress).toLong())
+                        }
+                        sliderDragProgress = -1f
                     },
                 )
-            }
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                IconButton(
-                    onClick = onPrev,
-                    enabled = track != null,
-                    modifier = Modifier.size(48.dp),
-                ) {
-                    Icon(
-                        Icons.Rounded.SkipPrevious,
-                        contentDescription = "Предыдущий трек",
-                        tint = colorScheme.onBackground,
-                        modifier = Modifier.size(32.dp),
-                    )
-                }
-
-                Surface(
-                    onClick = onTogglePlayPause,
-                    shape = CircleShape,
-                    color = colorScheme.primary,
-                    shadowElevation = 6.dp,
-                    modifier = Modifier.size(72.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        if (playerState.isBuffering && !playerState.isPlaying) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(28.dp),
-                                color = colorScheme.onPrimary,
-                                strokeWidth = 2.6.dp,
-                            )
-                        } else {
-                            Icon(
-                                imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = if (playerState.isPlaying) "Пауза" else "Воспроизвести",
-                                tint = colorScheme.onPrimary,
-                                modifier = Modifier.size(36.dp),
-                            )
-                        }
-                    }
-                }
-
-                IconButton(
-                    onClick = onNext,
-                    enabled = playerState.hasNextTrack,
-                    modifier = Modifier.size(48.dp),
-                ) {
-                    Icon(
-                        Icons.Rounded.SkipNext,
-                        contentDescription = "Следующий трек",
-                        tint = if (playerState.hasNextTrack) {
-                            colorScheme.onBackground
-                        } else {
-                            colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                        },
-                        modifier = Modifier.size(32.dp),
-                    )
-                }
-            }
-
-            IconButton(
-                onClick = { showLyrics = !showLyrics },
-                modifier = Modifier.size(48.dp),
-            ) {
-                Icon(
-                    Icons.Rounded.Lyrics,
-                    contentDescription = "Текст песни",
-                    tint = if (showLyrics) colorScheme.primary else colorScheme.onSurfaceVariant,
+                PlayerTransportRow(
+                    track = track,
+                    playerState = playerState,
+                    showLyrics = showLyrics,
+                    compact = false,
+                    onOpenActions = { showTrackActions = true },
+                    onPrev = onPrev,
+                    onTogglePlayPause = onTogglePlayPause,
+                    onNext = onNext,
+                    onToggleLyrics = { showLyrics = !showLyrics },
                 )
-            }
-        }
 
-        Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(6.dp))
+            }
         }
     }
 
@@ -536,12 +458,7 @@ fun PlayerScreen(
             },
             onOpenArtists = {
                 showTrackActions = false
-                val refs = track.artistRefs
-                if (refs.size == 1) {
-                    onOpenArtist(refs[0].id, refs[0].name)
-                } else if (refs.size > 1) {
-                    showArtistPickerFor = refs
-                }
+                openTrackArtist(track.artistRefs)
             },
             onStartWave = {
                 showTrackActions = false
@@ -554,6 +471,10 @@ fun PlayerScreen(
             onDownload = {
                 showTrackActions = false
                 onDownloadTrack(track)
+            },
+            onOpenRecap = {
+                showTrackActions = false
+                onOpenRecap()
             },
             onDismiss = { showTrackActions = false },
         )
@@ -583,6 +504,354 @@ fun PlayerScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PlayerDeckStage(
+    track: Track?,
+    playerState: PlayerState,
+    currentFireStyle: FireStyle?,
+    playStatsPeriod: PlayStatsPeriod,
+    listeningStats: ListeningStatsSnapshot,
+    audioEnergyProvider: () -> Float,
+    beatPulseProvider: () -> Float,
+    displayProgress: Float,
+    displayPositionMs: Long,
+    lastAnimatedSwapEpoch: Int,
+    onSwapEpochAnimated: (Int) -> Unit,
+    hapticsEnabled: Boolean,
+    blurDp: androidx.compose.ui.unit.Dp,
+    showLyrics: Boolean,
+    onTogglePlayPause: () -> Unit,
+    onBeginScrub: () -> Unit,
+    onScrubPosition: (Long) -> Unit,
+    onEndScrub: (Long) -> Unit,
+    onScrubVelocity: (Float) -> Unit,
+    onCommitLiveSwipeNext: () -> Unit,
+    onCommitLiveSwipePrev: () -> Unit,
+    onSeekToMs: (Long) -> Unit,
+    onCyclePlayStatsPeriod: () -> Unit,
+    onOpenTrackStats: (Track) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    BoxWithConstraints(
+        modifier = modifier,
+        contentAlignment = Alignment.Center,
+    ) {
+        val deckSize = minOf(maxWidth, maxHeight)
+        Box(
+            modifier = Modifier.size(deckSize),
+            contentAlignment = Alignment.Center,
+        ) {
+            TurntableDeck(
+                coverUrl = track?.coverUrl(600),
+                previousCoverUrl = playerState.previousCoverUrl,
+                nextCoverUrl = playerState.nextCoverUrl,
+                prevQueueCoverUrl = playerState.prevQueueCoverUrl,
+                recordSwapDirection = playerState.recordSwapDirection,
+                streamBadge = playerState.streamBadge,
+                accentColor = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary,
+                isPlaying = playerState.isPlaying,
+                isTonearmOnRecord = playerState.isTonearmOnRecord,
+                fireStyle = currentFireStyle,
+                playCount = if (track != null) listeningStats.countFor(track.id, playStatsPeriod, track.playCount) else 0,
+                playStatsPeriod = playStatsPeriod,
+                onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
+                onLongPressPlayStats = { track?.let(onOpenTrackStats) },
+                audioEnergyProvider = audioEnergyProvider,
+                beatPulseProvider = beatPulseProvider,
+                progress = displayProgress,
+                durationMs = playerState.durationMs,
+                positionMs = displayPositionMs,
+                recordSwapEpoch = playerState.recordSwapEpoch,
+                lastAnimatedSwapEpoch = lastAnimatedSwapEpoch,
+                onSwapEpochAnimated = onSwapEpochAnimated,
+                hapticsEnabled = hapticsEnabled,
+                onToggleTonearm = onTogglePlayPause,
+                onBeginScrub = onBeginScrub,
+                onScrubPosition = onScrubPosition,
+                onEndScrub = onEndScrub,
+                onScrubVelocity = onScrubVelocity,
+                onCommitLiveSwipeNext = onCommitLiveSwipeNext,
+                onCommitLiveSwipePrev = onCommitLiveSwipePrev,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .blur(blurDp)
+                    .alpha(if (showLyrics) 0.42f else 1f),
+            )
+
+            AnimatedVisibility(
+                visible = showLyrics,
+                enter = fadeIn(),
+                exit = fadeOut(),
+            ) {
+                LyricsOverlay(
+                    lyricsResult = playerState.lyricsResult,
+                    isLoading = playerState.isLyricsLoading,
+                    positionMs = displayPositionMs,
+                    onSeekToMs = onSeekToMs,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PlayerTrackHeader(
+    track: Track?,
+    isTrackLiked: Boolean,
+    compact: Boolean,
+    onOpenAlbum: () -> Unit,
+    onOpenArtists: (List<ArtistRef>) -> Unit,
+    onToggleDislike: () -> Unit,
+    onToggleLike: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = track?.title ?: "Выберите трек",
+            fontSize = if (compact) 18.sp else 20.sp,
+            fontWeight = FontWeight.Bold,
+            color = colorScheme.onBackground,
+            maxLines = 1,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = if (compact) 0.dp else 4.dp)
+                .clickable(enabled = !track?.albumId.isNullOrBlank()) { onOpenAlbum() }
+                .basicMarquee(iterations = Int.MAX_VALUE),
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val refs = track?.artistRefs.orEmpty()
+            Text(
+                text = track?.artists ?: "Откройте коллекцию или запустите Мою волну",
+                fontSize = if (compact) 13.sp else 14.sp,
+                color = if (refs.isNotEmpty()) colorScheme.primary else colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(enabled = refs.isNotEmpty()) { onOpenArtists(refs) }
+                    .basicMarquee(iterations = Int.MAX_VALUE),
+            )
+
+            val iconBtnSize = if (compact) 40.dp else 48.dp
+            IconButton(
+                onClick = onToggleDislike,
+                enabled = track != null && !track.id.startsWith("local_"),
+                modifier = Modifier.size(iconBtnSize),
+            ) {
+                CrossedHeartIcon(
+                    isDisliked = track?.isDisliked == true,
+                    tint = if (track?.isDisliked == true) colorScheme.error else colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(if (compact) 21.dp else 24.dp),
+                )
+            }
+
+            IconButton(
+                onClick = onToggleLike,
+                enabled = track != null && !track.id.startsWith("local_"),
+                modifier = Modifier.size(iconBtnSize),
+            ) {
+                Icon(
+                    imageVector = if (isTrackLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    contentDescription = "Мне нравится",
+                    tint = if (isTrackLiked) LikedPink else colorScheme.onBackground,
+                    modifier = Modifier.size(if (compact) 21.dp else 24.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerSeekSection(
+    track: Track?,
+    displayProgress: Float,
+    displayPositionMs: Long,
+    playerState: PlayerState,
+    onSliderChange: (Float) -> Unit,
+    onSliderFinish: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Slider(
+            value = displayProgress,
+            onValueChange = onSliderChange,
+            onValueChangeFinished = onSliderFinish,
+            enabled = track != null && playerState.durationMs > 0L,
+            colors = SliderDefaults.colors(
+                thumbColor = colorScheme.primary,
+                activeTrackColor = colorScheme.primary,
+                inactiveTrackColor = colorScheme.outline,
+            ),
+            modifier = Modifier.height(22.dp),
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = formatDurationMs(displayPositionMs),
+                style = MaterialTheme.typography.labelSmall,
+                color = colorScheme.onSurfaceVariant,
+            )
+
+            if (playerState.isShuffleEnabled || playerState.repeatMode != RepeatMode.OFF) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (playerState.isShuffleEnabled) {
+                        Icon(
+                            Icons.Rounded.Shuffle,
+                            contentDescription = "Перемешивание включено",
+                            tint = colorScheme.primary,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                    if (playerState.repeatMode != RepeatMode.OFF) {
+                        Icon(
+                            imageVector = if (playerState.repeatMode == RepeatMode.ONE) {
+                                Icons.Rounded.RepeatOne
+                            } else {
+                                Icons.Rounded.Repeat
+                            },
+                            contentDescription = "Повтор включён",
+                            tint = colorScheme.primary,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = formatDurationMs(playerState.durationMs),
+                style = MaterialTheme.typography.labelSmall,
+                color = colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlayerTransportRow(
+    track: Track?,
+    playerState: PlayerState,
+    showLyrics: Boolean,
+    compact: Boolean,
+    onOpenActions: () -> Unit,
+    onPrev: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onToggleLyrics: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val sideBtnSize = if (compact) 42.dp else 48.dp
+    val playSize = if (compact) 58.dp else 72.dp
+    val playIconSize = if (compact) 30.dp else 36.dp
+    val skipIconSize = if (compact) 28.dp else 32.dp
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = if (compact) 2.dp else 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        IconButton(
+            onClick = onOpenActions,
+            enabled = track != null,
+            modifier = Modifier.size(sideBtnSize),
+        ) {
+            Icon(
+                Icons.Rounded.MoreHoriz,
+                contentDescription = "Действия с треком и очередью",
+                tint = if (playerState.isShuffleEnabled || playerState.repeatMode != RepeatMode.OFF) {
+                    colorScheme.primary
+                } else {
+                    colorScheme.onSurfaceVariant
+                },
+            )
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 14.dp),
+        ) {
+            IconButton(
+                onClick = onPrev,
+                enabled = track != null,
+                modifier = Modifier.size(sideBtnSize),
+            ) {
+                Icon(
+                    Icons.Rounded.SkipPrevious,
+                    contentDescription = "Предыдущий трек",
+                    tint = colorScheme.onBackground,
+                    modifier = Modifier.size(skipIconSize),
+                )
+            }
+
+            Surface(
+                onClick = onTogglePlayPause,
+                shape = CircleShape,
+                color = colorScheme.primary,
+                shadowElevation = 6.dp,
+                modifier = Modifier.size(playSize),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (playerState.isBuffering && !playerState.isPlaying) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(playIconSize * 0.78f),
+                            color = colorScheme.onPrimary,
+                            strokeWidth = 2.6.dp,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (playerState.isPlaying) "Пауза" else "Воспроизвести",
+                            tint = colorScheme.onPrimary,
+                            modifier = Modifier.size(playIconSize),
+                        )
+                    }
+                }
+            }
+
+            IconButton(
+                onClick = onNext,
+                enabled = playerState.hasNextTrack,
+                modifier = Modifier.size(sideBtnSize),
+            ) {
+                Icon(
+                    Icons.Rounded.SkipNext,
+                    contentDescription = "Следующий трек",
+                    tint = if (playerState.hasNextTrack) {
+                        colorScheme.onBackground
+                    } else {
+                        colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                    },
+                    modifier = Modifier.size(skipIconSize),
+                )
+            }
+        }
+
+        IconButton(
+            onClick = onToggleLyrics,
+            modifier = Modifier.size(sideBtnSize),
+        ) {
+            Icon(
+                Icons.Rounded.Lyrics,
+                contentDescription = "Текст песни",
+                tint = if (showLyrics) colorScheme.primary else colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TrackActionsSheet(
@@ -597,6 +866,7 @@ private fun TrackActionsSheet(
     onStartWave: () -> Unit,
     onAddToPlaylist: () -> Unit,
     onDownload: () -> Unit,
+    onOpenRecap: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -726,9 +996,16 @@ private fun TrackActionsSheet(
                         onClick = onAddToPlaylist,
                     )
                     ActionSheetRow(
-                        icon = Icons.Rounded.Download,
+                        icon = if (isOffline) DownloadedTrayIconVector else Icons.Rounded.Download,
                         title = if (isOffline) "Уже скачан на устройство" else "Скачать офлайн",
+                        accentTint = isOffline,
                         onClick = onDownload,
+                    )
+                    ActionSheetRow(
+                        icon = Icons.Rounded.AutoAwesome,
+                        title = "Итоги прослушиваний",
+                        accentTint = true,
+                        onClick = onOpenRecap,
                     )
                 }
             }
@@ -842,12 +1119,13 @@ private fun TopQueueBar(
     onOpenSearch: () -> Unit,
     onSelectUpcomingIndex: (Int) -> Unit,
     onExpand: () -> Unit,
+    compact: Boolean = false,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 2.dp, bottom = 2.dp)
+            .padding(top = if (compact) 0.dp else 2.dp, bottom = 2.dp)
             .pointerInput(Unit) {
                 detectVerticalDragGestures { _, dragAmount ->
                     if (dragAmount > 18f) onExpand()
@@ -862,7 +1140,7 @@ private fun TopQueueBar(
         ) {
             IconButton(
                 onClick = onOpenWaveTuner,
-                modifier = Modifier.size(36.dp),
+                modifier = Modifier.size(if (compact) 32.dp else 36.dp),
             ) {
                 Icon(
                     Icons.Rounded.Waves,
@@ -872,7 +1150,7 @@ private fun TopQueueBar(
                     } else {
                         colorScheme.onBackground
                     },
-                    modifier = Modifier.size(21.dp),
+                    modifier = Modifier.size(if (compact) 19.dp else 21.dp),
                 )
             }
 
@@ -887,14 +1165,14 @@ private fun TopQueueBar(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                        .padding(horizontal = 12.dp, vertical = if (compact) 5.dp else 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = if (crate != null) "Очередь · $sourceHeader" else "Запустить Мою волну",
-                            fontSize = 12.sp,
+                            fontSize = if (compact) 11.5.sp else 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = colorScheme.onSurface,
                             maxLines = 1,
@@ -906,7 +1184,7 @@ private fun TopQueueBar(
                             } else {
                                 "Нажмите, чтобы включить рекомендации"
                             },
-                            fontSize = 10.sp,
+                            fontSize = if (compact) 9.5.sp else 10.sp,
                             color = colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -916,29 +1194,29 @@ private fun TopQueueBar(
                         Icons.Rounded.KeyboardArrowDown,
                         contentDescription = "Открыть очередь",
                         tint = colorScheme.primary,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(if (compact) 18.dp else 20.dp),
                     )
                 }
             }
 
             IconButton(
                 onClick = onOpenSearch,
-                modifier = Modifier.size(36.dp),
+                modifier = Modifier.size(if (compact) 32.dp else 36.dp),
             ) {
                 Icon(
                     Icons.Rounded.Search,
                     contentDescription = "Поиск",
                     tint = colorScheme.onBackground,
-                    modifier = Modifier.size(21.dp),
+                    modifier = Modifier.size(if (compact) 19.dp else 21.dp),
                 )
             }
         }
 
         if (upcoming.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(if (compact) 4.dp else 6.dp))
             LazyRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp, Alignment.CenterHorizontally),
                 contentPadding = PaddingValues(horizontal = 6.dp),
                 userScrollEnabled = false,
             ) {
@@ -948,7 +1226,7 @@ private fun TopQueueBar(
                 ) { (idx, nextTrack) ->
                     Column(
                         modifier = Modifier
-                            .width(66.dp)
+                            .width(if (compact) 56.dp else 66.dp)
                             .animateItem(
                                 fadeInSpec = tween(240),
                                 fadeOutSpec = tween(200),
@@ -965,22 +1243,22 @@ private fun TopQueueBar(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(5.dp))
                                 .background(Color.Black.copy(alpha = 0.72f))
-                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                                .padding(horizontal = 4.dp, vertical = if (compact) 1.5.dp else 2.dp),
                         ) {
                             Text(
                                 text = nextTrack.title,
-                                fontSize = 9.sp,
-                                lineHeight = 11.sp,
+                                fontSize = if (compact) 8.sp else 9.sp,
+                                lineHeight = if (compact) 10.sp else 11.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = Color.White,
                                 maxLines = 1,
                                 modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
                             )
                         }
-                        Spacer(modifier = Modifier.height(3.dp))
+                        Spacer(modifier = Modifier.height(if (compact) 2.dp else 3.dp))
                         VinylTrackCover(
                             coverUrl = nextTrack.coverUrl(200),
-                            size = 40.dp,
+                            size = if (compact) 32.dp else 40.dp,
                             isPopular = nextTrack.isPopular,
                             isPersonalTop = personalTopTrackIds.contains(nextTrack.id),
                             playCount = listeningStats.countFor(nextTrack.id, playStatsPeriod, nextTrack.playCount),
