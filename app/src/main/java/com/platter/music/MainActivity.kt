@@ -24,7 +24,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -57,7 +56,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.LibraryMusic
@@ -143,6 +141,7 @@ import com.platter.music.ui.settings.SettingsScreen
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.PlatterTheme
+import com.platter.music.ui.theme.liquidGlass
 import com.platter.music.ui.theme.applyPreferredHighRefreshRate
 import com.platter.music.ui.theme.registerHighRefreshDisplayListener
 import kotlin.math.roundToLong
@@ -635,9 +634,9 @@ private fun PlatterRoot(app: PlatterApp) {
         animationSpec = tween(700),
         label = "playerBgMid",
     )
-    val isPlayerVisible = !showSearch && pagerState.currentPage == PlatterTab.PLAYER.ordinal && playerState.currentTrack != null
+    val hasTrackBackdrop = !showSearch && !showRecap && !showSettings && playerState.currentTrack != null
     val bgIntensity by animateFloatAsState(
-        targetValue = if (isPlayerVisible) 1f else 0f,
+        targetValue = if (hasTrackBackdrop) 1f else 0f,
         animationSpec = tween(450),
         label = "playerBgIntensity",
     )
@@ -918,11 +917,11 @@ private fun PlatterRoot(app: PlatterApp) {
                 LandscapeNavRail(
                     selectedTabIndex = pagerState.currentPage,
                     isSearchActive = showSearch,
+                    glassTint = bgTopColor,
                     onSelectTab = { index ->
                         showSearch = false
                         scope.launch { pagerState.animateScrollToPage(index) }
                     },
-                    onOpenRecap = { openRecap() },
                 )
                 mainPagerArea(
                     Modifier
@@ -934,14 +933,20 @@ private fun PlatterRoot(app: PlatterApp) {
             Column(modifier = Modifier.fillMaxSize()) {
                 mainPagerArea(Modifier.weight(1f))
 
-                // Bottom Navigation Pill: [Player | Collection]
+                // Bottom Navigation Pill: [Player | Collection] in liquid glass
+                val navShape = RoundedCornerShape(18.dp)
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = colorScheme.surface,
-                    border = BorderStroke(1.dp, colorScheme.outline),
+                    shape = navShape,
+                    color = Color.Transparent,
+                    shadowElevation = 0.dp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .liquidGlass(
+                            shape = navShape,
+                            isDark = deckColors.isDark,
+                            tint = bgTopColor,
+                        ),
                 ) {
                     Row(modifier = Modifier.padding(3.dp)) {
                         PlatterTab.entries.forEachIndexed { index, tab ->
@@ -950,8 +955,8 @@ private fun PlatterRoot(app: PlatterApp) {
                             Row(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(13.dp))
-                                    .background(if (selected) colorScheme.primary else Color.Transparent)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (selected) colorScheme.primary.copy(alpha = 0.88f) else Color.Transparent)
                                     .clickable {
                                         showSearch = false
                                         scope.launch { pagerState.animateScrollToPage(index) }
@@ -1273,6 +1278,7 @@ private fun PlatterRoot(app: PlatterApp) {
                     positionMsFlow = app.playbackController.positionMsFlow,
                     isLiked = playerState.currentTrack?.let { likedTrackIds.contains(it.id) || it.isLiked } == true,
                     hapticsEnabled = settings.hapticsEnabled,
+                    glassTint = bgTopColor,
                     onOpenMenu = { activeMenuTrack = playerState.currentTrack },
                     onToggleLike = { app.playbackController.toggleLikeCurrent() },
                     onSeekToMs = { ms -> app.playbackController.seekToMs(ms) },
@@ -1520,30 +1526,35 @@ private fun PlatterRoot(app: PlatterApp) {
 private fun LandscapeNavRail(
     selectedTabIndex: Int,
     isSearchActive: Boolean,
+    glassTint: Color,
     onSelectTab: (Int) -> Unit,
-    onOpenRecap: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = colorScheme.surface,
-        border = BorderStroke(1.dp, colorScheme.outline),
+    val railShape = RoundedCornerShape(20.dp)
+    Box(
         modifier = Modifier
-            .padding(start = 10.dp, top = 8.dp, bottom = 8.dp)
-            .width(78.dp)
-            .fillMaxHeight(),
+            .fillMaxHeight()
+            .padding(start = 10.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        Column(
+        Surface(
+            shape = railShape,
+            color = Color.Transparent,
+            shadowElevation = 0.dp,
             modifier = Modifier
-                .fillMaxSize()
-                .padding(vertical = 8.dp, horizontal = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween,
+                .width(74.dp)
+                .liquidGlass(
+                    shape = railShape,
+                    isDark = deckColors.isDark,
+                    tint = glassTint,
+                ),
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(vertical = 6.dp, horizontal = 5.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 PlatterTab.entries.forEachIndexed { index, tab ->
                     val selected = !isSearchActive && selectedTabIndex == index
@@ -1551,8 +1562,8 @@ private fun LandscapeNavRail(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(13.dp))
-                            .background(if (selected) colorScheme.primary else Color.Transparent)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (selected) colorScheme.primary.copy(alpha = 0.88f) else Color.Transparent)
                             .clickable { onSelectTab(index) }
                             .padding(vertical = 10.dp, horizontal = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1574,31 +1585,6 @@ private fun LandscapeNavRail(
                         )
                     }
                 }
-            }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(13.dp))
-                    .background(colorScheme.primary.copy(alpha = 0.14f))
-                    .clickable(onClick = onOpenRecap)
-                    .padding(vertical = 9.dp, horizontal = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = strings.listeningRecapTitle,
-                    tint = colorScheme.primary,
-                    modifier = Modifier.size(18.dp),
-                )
-                Text(
-                    text = strings.recapTitle,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colorScheme.primary,
-                    maxLines = 1,
-                )
             }
         }
     }
@@ -1663,7 +1649,7 @@ private fun MiniPlayerProgressTrack(
             val trackH = if (isDragging) 4.dp.toPx() else 2.5.dp.toPx()
             val yCenter = trackH / 2f + 1.dp.toPx()
             drawRect(
-                color = colorScheme.surfaceVariant,
+                color = colorScheme.onSurface.copy(alpha = 0.16f),
                 topLeft = Offset(0f, yCenter - trackH / 2f),
                 size = Size(size.width, trackH),
             )
@@ -1693,6 +1679,7 @@ private fun CollectionMiniPlayerBar(
     positionMsFlow: StateFlow<Long>,
     isLiked: Boolean,
     hapticsEnabled: Boolean,
+    glassTint: Color,
     onOpenMenu: () -> Unit,
     onToggleLike: () -> Unit,
     onSeekToMs: (Long) -> Unit,
@@ -1702,6 +1689,7 @@ private fun CollectionMiniPlayerBar(
 ) {
     val track = playerState.currentTrack ?: return
     val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     val haptics = LocalHapticFeedback.current
     val swipeThresholdPx = with(LocalDensity.current) { 52.dp.toPx() }
@@ -1714,21 +1702,27 @@ private fun CollectionMiniPlayerBar(
     val latestHasNext by rememberUpdatedState(playerState.hasNextTrack)
     val latestOnNext by rememberUpdatedState(onNext)
     val latestOnPrev by rememberUpdatedState(onPrev)
+    val islandShape = RoundedCornerShape(22.dp)
 
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .widthIn(max = 540.dp)
-            .padding(horizontal = 16.dp)
+            .widthIn(max = 560.dp)
+            .padding(horizontal = 14.dp)
             .graphicsLayer {
                 val activePx = if (rawSwipePx != 0f) rawSwipePx else animatedSwipePx
                 translationX = (activePx * 0.42f).coerceIn(-64f, 64f)
             }
+            .liquidGlass(
+                shape = islandShape,
+                isDark = deckColors.isDark,
+                tint = glassTint,
+                strong = true,
+            )
             .clickable { onOpenMenu() },
-        shape = RoundedCornerShape(18.dp),
-        color = colorScheme.surface.copy(alpha = 0.97f),
-        border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.28f)),
-        shadowElevation = 14.dp,
+        shape = islandShape,
+        color = Color.Transparent,
+        shadowElevation = 0.dp,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             MiniPlayerProgressTrack(
@@ -1767,13 +1761,14 @@ private fun CollectionMiniPlayerBar(
                             },
                         )
                     }
-                    .padding(start = 10.dp, end = 8.dp, top = 0.dp, bottom = 7.dp),
+                    .padding(start = 10.dp, end = 6.dp, top = 0.dp, bottom = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(9.dp))
                         .background(colorScheme.surfaceVariant),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -1789,15 +1784,15 @@ private fun CollectionMiniPlayerBar(
                             Icons.Rounded.Album,
                             contentDescription = null,
                             tint = colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(21.dp),
                         )
                     }
                 }
-                Spacer(modifier = Modifier.width(10.dp))
+                Spacer(modifier = Modifier.width(6.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = track.title,
-                        fontSize = 13.sp,
+                        fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = colorScheme.onSurface,
                         maxLines = 1,
@@ -1805,7 +1800,7 @@ private fun CollectionMiniPlayerBar(
                     )
                     Text(
                         text = track.artists,
-                        fontSize = 11.sp,
+                        fontSize = 11.5.sp,
                         color = colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1814,42 +1809,42 @@ private fun CollectionMiniPlayerBar(
                 IconButton(
                     onClick = onToggleLike,
                     enabled = !track.id.startsWith("local_"),
-                    modifier = Modifier.size(32.dp),
+                    modifier = Modifier.size(38.dp),
                 ) {
                     Icon(
                         imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                         contentDescription = if (isLiked) strings.unlikeDesc else strings.likeDesc,
                         tint = if (isLiked) LikedPink else colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(21.dp),
                     )
                 }
-                IconButton(onClick = onPrev, modifier = Modifier.size(32.dp)) {
+                IconButton(onClick = onPrev, modifier = Modifier.size(40.dp)) {
                     Icon(
                         Icons.Rounded.SkipPrevious,
                         contentDescription = strings.prevTrackDesc,
                         tint = colorScheme.onSurface,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(25.dp),
                     )
                 }
                 Surface(
                     onClick = onTogglePlayPause,
                     shape = CircleShape,
-                    color = colorScheme.primary,
-                    modifier = Modifier.size(34.dp),
+                    color = colorScheme.primary.copy(alpha = 0.92f),
+                    modifier = Modifier.size(44.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = if (playerState.isPlaying) strings.pauseDesc else strings.playDesc,
                             tint = colorScheme.onPrimary,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(26.dp),
                         )
                     }
                 }
                 IconButton(
                     onClick = onNext,
                     enabled = playerState.hasNextTrack,
-                    modifier = Modifier.size(32.dp),
+                    modifier = Modifier.size(40.dp),
                 ) {
                     Icon(
                         Icons.Rounded.SkipNext,
@@ -1859,7 +1854,7 @@ private fun CollectionMiniPlayerBar(
                         } else {
                             colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
                         },
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(25.dp),
                     )
                 }
             }

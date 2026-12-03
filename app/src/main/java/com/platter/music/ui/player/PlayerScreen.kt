@@ -7,7 +7,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
@@ -95,8 +94,10 @@ import com.platter.music.ui.components.FireStyle
 import com.platter.music.ui.components.FloatingHeartsOverlay
 import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.VinylTrackCover
+import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.formatDurationMs
+import com.platter.music.ui.theme.liquidGlass
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlinx.coroutines.flow.StateFlow
@@ -377,6 +378,7 @@ fun PlayerScreen(
                             onOpenSearch = onOpenSearch,
                             onSelectUpcomingIndex = onSelectQueueIndex,
                             onExpand = expandQueueOrWave,
+                            coverTint = playerState.coverPrimaryArgb?.let(::Color) ?: Color.Transparent,
                             compact = compactLandscape,
                         )
 
@@ -439,6 +441,7 @@ fun PlayerScreen(
                     onOpenSearch = onOpenSearch,
                     onSelectUpcomingIndex = onSelectQueueIndex,
                     onExpand = expandQueueOrWave,
+                    coverTint = playerState.coverPrimaryArgb?.let(::Color) ?: Color.Transparent,
                     compact = false,
                 )
 
@@ -912,9 +915,11 @@ private fun TopQueueBar(
     onOpenSearch: () -> Unit,
     onSelectUpcomingIndex: (Int) -> Unit,
     onExpand: () -> Unit,
+    coverTint: Color = Color.Transparent,
     compact: Boolean = false,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     Column(
         modifier = Modifier
@@ -946,10 +951,15 @@ private fun TopQueueBar(
             Surface(
                 modifier = Modifier
                     .weight(1f)
+                    .liquidGlass(
+                        shape = RoundedCornerShape(16.dp),
+                        isDark = deckColors.isDark,
+                        tint = coverTint,
+                    )
                     .clickable { onExpand() },
                 shape = RoundedCornerShape(16.dp),
-                color = colorScheme.surface.copy(alpha = 0.88f),
-                border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.85f)),
+                color = Color.Transparent,
+                shadowElevation = 0.dp,
             ) {
                 Row(
                     modifier = Modifier
@@ -1030,8 +1040,8 @@ private fun TopQueueBar(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(Color.Black.copy(alpha = 0.72f))
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color.Black.copy(alpha = 0.56f))
                                 .padding(horizontal = 4.dp, vertical = if (compact) 1.5.dp else 2.dp),
                         ) {
                             Text(

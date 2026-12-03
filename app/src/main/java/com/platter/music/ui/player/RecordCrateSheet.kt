@@ -103,8 +103,10 @@ import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.VinylTrackCover
 import com.platter.music.ui.components.likedPulseBorderAndTint
 import com.platter.music.ui.components.rememberLikedPulseAlphaState
+import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.formatDurationMs
+import com.platter.music.ui.theme.liquidGlass
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -188,6 +190,7 @@ fun RecordCrateSheet(
     }
 
     val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
     val isAlbumLiked = crate.type == CrateType.ALBUM && (crate.isLiked || likedAlbumIds.contains(crate.id))
     val effectivePersonalTopIds = remember(crate.id, crate.type, tracks, personalTopTrackIds, playScores) {
         if (crate.type == CrateType.ALBUM) {
@@ -211,16 +214,21 @@ fun RecordCrateSheet(
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isLandscape = maxWidth > maxHeight && maxWidth >= 520.dp
         val sheetFraction = when {
-            isLandscape -> 0.96f
+            isLandscape -> 0.84f
             fromTop && maxHeight > 0.dp -> ((maxHeight - 86.dp) / maxHeight).coerceIn(0.75f, 0.86f)
             fromTop -> 0.84f
             else -> 0.91f
         }
         val listBottomPadding = if (fromTop && !isLandscape) 8.dp else bottomContentPadding
-        val sheetShape = if (fromTop) {
-            RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
-        } else {
-            RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        val sheetShape = when {
+            isLandscape -> RoundedCornerShape(24.dp)
+            fromTop -> RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
+            else -> RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        }
+        val sheetAlignment = when {
+            isLandscape -> Alignment.Center
+            fromTop -> Alignment.TopCenter
+            else -> Alignment.BottomCenter
         }
 
         AnimatedVisibility(
@@ -232,7 +240,7 @@ fun RecordCrateSheet(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.56f))
+                    .background(Color.Black.copy(alpha = if (fromTop) 0.44f else 0.56f))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -245,27 +253,47 @@ fun RecordCrateSheet(
             visible = entered,
             enter = slideInVertically(tween(240)) { if (fromTop) -it else it / 2 } + fadeIn(tween(180)),
             exit = slideOutVertically(tween(170)) { if (fromTop) -it else it / 2 } + fadeOut(tween(150)),
-            modifier = Modifier.align(if (fromTop) Alignment.TopCenter else Alignment.BottomCenter),
+            modifier = Modifier.align(sheetAlignment),
         ) {
-            Surface(
-                modifier = Modifier
+            val baseSizeModifier = if (isLandscape) {
+                Modifier
+                    .fillMaxWidth(0.76f)
+                    .widthIn(max = 600.dp)
+                    .fillMaxHeight(sheetFraction)
+            } else {
+                Modifier
                     .fillMaxWidth()
                     .widthIn(max = 820.dp)
                     .fillMaxHeight(sheetFraction)
                     .displayCutoutPadding()
+            }
+            Surface(
+                modifier = baseSizeModifier
                     .offset {
                         val y = dragOffsetY.roundToInt()
                         IntOffset(0, if (fromTop) y.coerceAtMost(0) else y.coerceAtLeast(0))
                     }
+                    .then(
+                        if (fromTop) {
+                            Modifier.liquidGlass(
+                                shape = sheetShape,
+                                isDark = deckColors.isDark,
+                                tint = colorScheme.primary,
+                                strong = true,
+                            )
+                        } else {
+                            Modifier
+                        },
+                    )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = {},
                     ),
                 shape = sheetShape,
-                color = colorScheme.background,
+                color = if (fromTop) Color.Transparent else colorScheme.background,
                 contentColor = colorScheme.onBackground,
-                shadowElevation = 16.dp,
+                shadowElevation = if (fromTop) 0.dp else 16.dp,
             ) {
                 Column(
                     modifier = Modifier
@@ -395,6 +423,14 @@ fun RecordCrateSheet(
                                         }
                                     }
                                 }
+                            }
+
+                            IconButton(onClick = triggerDismiss) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = strings.close,
+                                    tint = colorScheme.onBackground,
+                                )
                             }
                         }
                     }

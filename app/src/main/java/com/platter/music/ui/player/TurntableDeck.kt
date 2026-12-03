@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -552,31 +553,52 @@ fun TurntableDeck(
                 val plinthSize = Size(size.width * 0.96f, size.height * 0.92f)
                 val plinthCorner = CornerRadius(26.dp.toPx(), 26.dp.toPx())
 
+                // Liquid-glass chassis allowing vivid cover backdrop to shine through cleanly
+                val glassBase = deckColors.plinthSurface.copy(alpha = if (deckColors.isDark) 0.30f else 0.44f)
+                val topSheen = Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.34f).compositeOver(glassBase)
+                val botGlint = glowColor.copy(alpha = if (deckColors.isDark) 0.15f else 0.12f).compositeOver(glassBase)
                 drawRoundRect(
-                    color = deckColors.plinthSurface.copy(alpha = 0.86f),
+                    brush = Brush.verticalGradient(
+                        0.00f to topSheen,
+                        0.45f to glassBase,
+                        1.00f to botGlint,
+                        startY = plinthTopLeft.y,
+                        endY = plinthTopLeft.y + plinthSize.height,
+                    ),
                     topLeft = plinthTopLeft,
                     size = plinthSize,
                     cornerRadius = plinthCorner,
                 )
                 if (beat > 0.02f) {
                     drawRoundRect(
-                        color = glowColor.copy(alpha = (0.28f * beat).coerceIn(0f, 0.34f)),
+                        color = glowColor.copy(alpha = (0.30f * beat).coerceIn(0f, 0.36f)),
                         topLeft = plinthTopLeft,
                         size = plinthSize,
                         cornerRadius = plinthCorner,
                         style = Stroke(width = (1.5.dp + 3.2.dp * beat).toPx()),
                     )
                 }
-                drawRoundRect(
-                    color = lerp(
-                        colorScheme.outline.copy(alpha = 0.8f),
-                        glowColor.copy(alpha = 0.92f),
-                        (beat * 0.72f).coerceIn(0f, 0.78f),
+                val glassBorderBrush = Brush.linearGradient(
+                    0.0f to lerp(
+                        Color.White.copy(alpha = if (deckColors.isDark) 0.38f else 0.90f),
+                        glowColor.copy(alpha = 0.95f),
+                        (beat * 0.55f).coerceIn(0f, 0.60f),
                     ),
+                    0.5f to Color.White.copy(alpha = if (deckColors.isDark) 0.10f else 0.40f),
+                    1.0f to lerp(
+                        Color.White.copy(alpha = if (deckColors.isDark) 0.24f else 0.70f),
+                        glowColor.copy(alpha = 0.90f),
+                        (beat * 0.70f).coerceIn(0f, 0.75f),
+                    ),
+                    start = plinthTopLeft,
+                    end = Offset(plinthTopLeft.x + plinthSize.width, plinthTopLeft.y + plinthSize.height),
+                )
+                drawRoundRect(
+                    brush = glassBorderBrush,
                     topLeft = plinthTopLeft,
                     size = plinthSize,
                     cornerRadius = plinthCorner,
-                    style = Stroke(width = (1.dp + 1.1.dp * beat).toPx()),
+                    style = Stroke(width = (1.1.dp + 1.0.dp * beat).toPx()),
                 )
 
                 drawCircle(
@@ -840,7 +862,7 @@ fun TurntableDeck(
                 Text(
                     text = streamBadge,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (isFlac) colorScheme.primary else colorScheme.onSurfaceVariant,
+                    color = if (isFlac) colorScheme.primary else colorScheme.onBackground.copy(alpha = 0.74f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
