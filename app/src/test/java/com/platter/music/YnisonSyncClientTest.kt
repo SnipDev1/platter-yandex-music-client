@@ -54,6 +54,22 @@ class YnisonSyncClientTest {
         assertTrue(payload.contains(""""playable_id":"102""""))
         assertTrue(payload.contains(""""repeat_mode":"ALL""""))
         assertTrue(payload.contains(""""activity_interception_type":"INTERCEPT_EAGER""""))
+
+        val initPayload = YnisonSyncClient.buildFullStatePayloadJson(
+            deviceId = "dev001",
+            crate = null,
+            queue = emptyList(),
+            currentIndex = -1,
+            positionMs = 0L,
+            durationMs = 0L,
+            paused = true,
+            repeatMode = RepeatMode.OFF,
+            versionNumber = 0L,
+            versionTimestampMs = 0L,
+            isCurrentlyActive = false,
+        )
+        assertTrue(initPayload.contains(""""timestamp_ms":0"""))
+        assertTrue(initPayload.contains(""""is_currently_active":false"""))
     }
 
     @Test
@@ -84,6 +100,7 @@ class YnisonSyncClientTest {
         assertEquals("desktop99", parsed.state.activeDeviceId)
         assertFalse(parsed.state.paused)
         assertEquals(32100L, parsed.state.progressMs)
+        assertEquals(1000L, parsed.state.statusTimestampMs)
         assertEquals(1, parsed.state.playableList.size)
         assertEquals("5001", parsed.state.playableList[0].id)
         assertEquals("9001", parsed.state.playableList[0].albumId)

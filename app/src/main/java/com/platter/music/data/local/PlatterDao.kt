@@ -41,6 +41,9 @@ interface PlatterDao {
     @Query("SELECT DISTINCT trackId FROM play_events ORDER BY playedAtMs DESC LIMIT :limit")
     suspend fun getRecentLocalPlayedTrackIds(limit: Int = 50): List<String>
 
+    @Query("SELECT * FROM play_events ORDER BY playedAtMs DESC")
+    suspend fun getAllPlayEvents(): List<PlayEventEntity>
+
     @Query("DELETE FROM play_events")
     suspend fun clearPlayEvents()
 

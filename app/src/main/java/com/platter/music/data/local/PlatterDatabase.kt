@@ -15,7 +15,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         OfflineFileEntity::class,
         PlayEventEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class PlatterDatabase : RoomDatabase() {
@@ -54,12 +54,19 @@ abstract class PlatterDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE play_events ADD COLUMN artistsJson TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("ALTER TABLE play_events ADD COLUMN coverUri TEXT")
+            }
+        }
+
         fun create(context: Context): PlatterDatabase = Room.databaseBuilder(
             context.applicationContext,
             PlatterDatabase::class.java,
             "platter_cache.db",
         )
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
             .build()
     }
 }

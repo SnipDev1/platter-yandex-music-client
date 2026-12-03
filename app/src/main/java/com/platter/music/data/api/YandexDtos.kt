@@ -273,6 +273,19 @@ data class QueueSummaryDto(
 )
 
 @Serializable
+data class QueuesListDto(
+    val queues: List<QueueSummaryDto> = emptyList(),
+)
+
+@Serializable
+data class QueueDetailDto(
+    val id: String? = null,
+    val context: QueueContextDto? = null,
+    val tracks: List<QueueTrackRefDto> = emptyList(),
+    val currentIndex: Int? = null,
+)
+
+@Serializable
 data class QueueCreateResultDto(
     val id: String? = null,
     val modified: String? = null,

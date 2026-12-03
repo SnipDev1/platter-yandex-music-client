@@ -55,6 +55,8 @@ data class YnisonRemoteState(
     val entityId: String?,
     val entityType: String?,
     val playableList: List<YnisonPlayableRef>,
+    val statusTimestampMs: Long = 0L,
+    val queueTimestampMs: Long = 0L,
 )
 
 sealed class YnisonParsedFrame {
@@ -170,6 +172,8 @@ class YnisonSyncClient(
             }
             val deviceId = deriveDeviceId(token)
             val outcome = runCatching { connectSession(token, deviceId) }
+            val err = outcome.exceptionOrNull()
+            if (err is kotlinx.coroutines.CancellationException) throw err
             val result = outcome.getOrElse { SessionOutcome.Reconnect(backoffSteps[attempt.coerceAtMost(backoffSteps.lastIndex)]) }
             when (result) {
                 SessionOutcome.Stop -> break
@@ -215,7 +219,8 @@ class YnisonSyncClient(
                         durationMs = 0L,
                         paused = true,
                         repeatMode = RepeatMode.OFF,
-                        versionNumber = System.currentTimeMillis() * 1000L + (versionSeq.incrementAndGet() % 1000L),
+                        versionNumber = 0L,
+                        versionTimestampMs = 0L,
                         isCurrentlyActive = false,
                     )
                     webSocket.send(initJson)
@@ -372,10 +377,11 @@ class YnisonSyncClient(
             paused: Boolean,
             repeatMode: RepeatMode,
             versionNumber: Long = Random.nextLong(1_000_000L, 9_999_999_999_999L),
+            versionTimestampMs: Long = System.currentTimeMillis(),
             isCurrentlyActive: Boolean = !paused,
             deviceTitle: String = APP_NAME,
         ): String {
-            val nowMs = System.currentTimeMillis()
+            val nowMs = versionTimestampMs
             val nonLocalTracks = queue.filter { !it.id.startsWith("local_") }.take(100)
             val resolvedIndex = if (nonLocalTracks.isEmpty()) {
                 -1
@@ -453,7 +459,7 @@ class YnisonSyncClient(
                             type = "ANDROID",
                             title = deviceTitle,
                             appName = APP_NAME,
-                            appVersion = "1.3.2",
+                            appVersion = "1.4.0",
                         ),
                         volume = 1.0,
                         volumeInfo = YnisonDeviceVolume(volume = 1.0),
@@ -495,7 +501,11 @@ class YnisonSyncClient(
                 YnisonPlayableRef(id = pid, albumId = alb, title = title, coverUri = cover)
             }
 
-            val statusDeviceId = ((statusObj?.get("version") as? JsonObject)?.get("device_id") as? JsonPrimitive)?.contentOrNull
+            val statusVersionObj = statusObj?.get("version") as? JsonObject
+            val queueVersionObj = queueObj["version"] as? JsonObject
+            val statusDeviceId = (statusVersionObj?.get("device_id") as? JsonPrimitive)?.contentOrNull
+            val statusTs = (statusVersionObj?.get("timestamp_ms") as? JsonPrimitive)?.longOrNull ?: 0L
+            val queueTs = (queueVersionObj?.get("timestamp_ms") as? JsonPrimitive)?.longOrNull ?: 0L
             val activeDeviceId = (root["active_device_id_optional"] as? JsonPrimitive)?.contentOrNull
             val paused = (statusObj?.get("paused") as? JsonPrimitive)?.booleanOrNull ?: true
             val progressMs = (statusObj?.get("progress_ms") as? JsonPrimitive)?.longOrNull ?: 0L
@@ -515,6 +525,8 @@ class YnisonSyncClient(
                     entityId = entityId,
                     entityType = entityType,
                     playableList = playables,
+                    statusTimestampMs = statusTs,
+                    queueTimestampMs = queueTs,
                 ),
             )
         }.getOrDefault(YnisonParsedFrame.Ignored)
@@ -611,7 +623,7 @@ private data class YnisonDeviceInfo(
     val type: String = "ANDROID",
     val title: String = "Platter",
     @SerialName("app_name") val appName: String = "Platter",
-    @SerialName("app_version") val appVersion: String = "1.3.2",
+    @SerialName("app_version") val appVersion: String = "1.4.0",
 )
 
 @Serializable

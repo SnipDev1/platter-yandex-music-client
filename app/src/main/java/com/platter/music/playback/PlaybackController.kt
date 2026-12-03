@@ -29,6 +29,7 @@ import com.platter.music.domain.model.RepeatMode
 import com.platter.music.domain.model.Track
 import com.platter.music.domain.model.WaveTuning
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -164,6 +165,17 @@ class PlaybackController(
     private var cloudQueueId: String? = null
     private var lastAppliedRemoteSignature: String? = null
     private var remoteSyncJob: Job? = null
+
+    @Volatile
+    private var lastLocalActionTsMs: Long = 0L
+
+    private inline fun <T> runPlaybackCatching(block: () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (t: Throwable) {
+        Result.failure(t)
+    }
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -333,6 +345,37 @@ class PlaybackController(
                 applyRemoteYnisonState(remote)
             }
         }
+        if (_state.value.currentTrack == null) {
+            scope.launch {
+                delay(450L)
+                if (_state.value.currentTrack != null) return@launch
+                val cloud = runPlaybackCatching { repository.fetchLatestCloudQueue() }.getOrNull() ?: return@launch
+                if (_state.value.currentTrack != null) return@launch
+                val (crate, safeIdx, hydrated) = cloud
+                val targetTrack = hydrated[safeIdx]
+                originalQueue = hydrated
+                _state.update { s ->
+                    s.copy(
+                        activeCrate = crate,
+                        queue = hydrated,
+                        currentIndex = safeIdx,
+                        currentTrack = targetTrack,
+                        positionMs = 0L,
+                        durationMs = targetTrack.durationMs,
+                        isPlaying = false,
+                        isTonearmOnRecord = false,
+                        isBuffering = false,
+                        previousCoverUrl = null,
+                        errorMessage = null,
+                    )
+                }
+                syncServiceTrackState()
+                extractCoverAccent(targetTrack.coverUrl(300))
+                if (!targetTrack.id.startsWith("local_")) {
+                    fetchLyricsForTrack(targetTrack.id)
+                }
+            }
+        }
     }
 
     fun stopRemoteSync() {
@@ -349,24 +392,50 @@ class PlaybackController(
         val refs = remote.playableList
         if (refs.isEmpty()) return
         val remoteIdx = remote.currentPlayableIndex.coerceIn(0, refs.lastIndex)
-        val remoteCurId = refs[remoteIdx].id
+        val remoteCurRef = refs[remoteIdx]
+        val remoteCurId = remoteCurRef.id
 
-        // If another Yandex client just started playing while Platter was active, pause locally.
         val curState = _state.value
-        if (!remote.paused && (curState.isPlaying || curState.isTonearmOnRecord)) {
-            liftTonearm(notifyYnison = false)
+        val remoteTs = maxOf(remote.statusTimestampMs, remote.queueTimestampMs)
+        if (curState.currentTrack != null && remoteTs > 0L && remoteTs < lastLocalActionTsMs - 1_000L) {
+            return
         }
 
-        val sig = "${remote.activeDeviceId}|${remote.statusDeviceId}|$remoteCurId|$remoteIdx|${remote.paused}"
+        // If another Yandex client just started playing while Platter was active, pause Platter synchronously first.
+        var wasLocallyPlaying = curState.isPlaying
+        if (!remote.paused && (curState.isPlaying || curState.isTonearmOnRecord)) {
+            mediaController?.pause()
+            scrubAudioBuffer.updateAudioMetrics(0f, 0f)
+            _state.update { it.copy(isPlaying = false, isTonearmOnRecord = false) }
+            updateCracklePlayback()
+            wasLocallyPlaying = false
+        }
+
+        // Same track, already loaded in Platter and paused -> keep progress/duration synced smoothly in real time.
+        val sameTrack = curState.currentTrack?.id == remoteCurId
+        val sig = "${remote.activeDeviceId}|${remote.statusDeviceId}|$remoteCurId|$remoteIdx|${remote.paused}|${remote.progressMs / 1000L}"
         if (sig == lastAppliedRemoteSignature) return
         lastAppliedRemoteSignature = sig
 
-        // Don't replace Platter's current track if Platter is actively playing right now.
-        if (_state.value.isPlaying && curState.currentTrack != null) return
+        if (sameTrack && !wasLocallyPlaying) {
+            _state.update { s ->
+                s.copy(
+                    positionMs = remote.progressMs.coerceAtMost((s.durationMs.takeIf { it > 0L } ?: remote.durationMs).coerceAtLeast(remote.progressMs)),
+                    durationMs = s.durationMs.takeIf { it > 0L } ?: remote.durationMs,
+                )
+            }
+            return
+        }
+
+        // Don't clobber active local playback if Platter wasn't paused above (i.e. remote is itself paused elsewhere).
+        if (wasLocallyPlaying && curState.currentTrack != null) return
 
         remoteSyncJob?.cancel()
         remoteSyncJob = scope.launch {
-            val windowRefs = refs.take(40)
+            // Window up to 40 tracks centered around remoteIdx so current track is always hydrated.
+            val startIdx = (remoteIdx - 10).coerceAtLeast(0)
+            val endIdx = (startIdx + 40).coerceAtMost(refs.size)
+            val windowRefs = refs.subList(startIdx, endIdx)
             val idsToFetch = windowRefs.map { ref ->
                 if (!ref.albumId.isNullOrBlank()) "${ref.id}:${ref.albumId}" else ref.id
             }
@@ -374,7 +443,7 @@ class PlaybackController(
             if (hydrated.isEmpty()) return@launch
 
             val safeIdx = hydrated.indexOfFirst { it.id == remoteCurId }.takeIf { it >= 0 }
-                ?: remoteIdx.coerceIn(0, hydrated.lastIndex)
+                ?: (remoteIdx - startIdx).coerceIn(0, hydrated.lastIndex)
             val targetTrack = hydrated[safeIdx]
             val targetCrate = Crate(
                 id = "ynison_${remote.entityId ?: "remote"}",
@@ -392,14 +461,15 @@ class PlaybackController(
 
             originalQueue = hydrated
             _state.update { s ->
-                val targetPos = if (remote.progressMs > 0L) remote.progressMs.coerceAtMost(targetTrack.durationMs.coerceAtLeast(remote.progressMs)) else 0L
+                val dur = targetTrack.durationMs.takeIf { it > 0L } ?: remote.durationMs
+                val targetPos = if (remote.progressMs > 0L) remote.progressMs.coerceAtMost(dur.coerceAtLeast(remote.progressMs)) else 0L
                 s.copy(
                     activeCrate = targetCrate,
                     queue = hydrated,
                     currentIndex = safeIdx,
                     currentTrack = targetTrack,
                     positionMs = targetPos,
-                    durationMs = targetTrack.durationMs.takeIf { it > 0L } ?: remote.durationMs,
+                    durationMs = dur,
                     isPlaying = false,
                     isTonearmOnRecord = false,
                     isBuffering = false,
@@ -478,7 +548,7 @@ class PlaybackController(
         loadJob?.cancel()
         loadJob = scope.launch {
             _state.update { it.copy(isBuffering = true, errorMessage = null, waveTuning = tuning) }
-            runCatching {
+            runPlaybackCatching {
                 val batch = repository.startWave(combinedSeeds)
                 val waveCrate = Crate(
                     id = if (baseSeed == "user:onyourwave") MusicRepository.MY_WAVE_CRATE_ID else "wave_$baseSeed",
@@ -523,6 +593,7 @@ class PlaybackController(
      */
     fun dropTonearm(progress: Float? = null) {
         scope.launch {
+            lastLocalActionTsMs = System.currentTimeMillis()
             val s = _state.value
             val track = s.currentTrack ?: return@launch
             val controller = controllerReady.await()
@@ -575,6 +646,7 @@ class PlaybackController(
      */
     fun liftTonearm(notifyYnison: Boolean = true) {
         scope.launch {
+            if (notifyYnison) lastLocalActionTsMs = System.currentTimeMillis()
             val s = _state.value
             val controller = mediaController ?: return@launch
             if ((s.isTonearmOnRecord || s.isPlaying) && prefs.settings.value.needleSoundEnabled) {
@@ -629,6 +701,7 @@ class PlaybackController(
     }
 
     fun seekToMs(positionMs: Long) {
+        lastLocalActionTsMs = System.currentTimeMillis()
         val s = _state.value
         val dur = s.durationMs.takeIf { it > 0L } ?: s.currentTrack?.durationMs ?: return
         val clamped = positionMs.coerceIn(0L, dur)
@@ -848,7 +921,7 @@ class PlaybackController(
 
     fun toggleLikeTrack(track: Track) {
         scope.launch {
-            runCatching {
+            runPlaybackCatching {
                 val updated = repository.toggleLike(track)
                 replaceTrackInQueue(updated)
                 val sid = _state.value.waveSessionId
@@ -869,7 +942,7 @@ class PlaybackController(
     fun toggleDislikeCurrent() {
         val track = _state.value.currentTrack ?: return
         scope.launch {
-            runCatching {
+            runPlaybackCatching {
                 val updated = repository.toggleDislike(track)
                 replaceTrackInQueue(updated)
                 val sid = _state.value.waveSessionId
@@ -983,6 +1056,7 @@ class PlaybackController(
     ) {
         val s = _state.value
         val track = s.queue.getOrNull(index) ?: return
+        lastLocalActionTsMs = System.currentTimeMillis()
         val prevCover = s.currentTrack?.coverUrl(600)
         currentPlayId = UUID.randomUUID().toString()
         playSessionStartSent = false
@@ -1030,7 +1104,7 @@ class PlaybackController(
             extractCoverAccent(track.coverUrl(300))
             maybePrefetchWave(index)
 
-            val sourceResult = runCatching { repository.resolvePlayableSource(track) }
+            val sourceResult = runPlaybackCatching { repository.resolvePlayableSource(track) }
             sourceResult.onSuccess { source ->
                 val controller = controllerReady.await()
                 val mediaItem = MediaItem.Builder()
@@ -1100,7 +1174,7 @@ class PlaybackController(
         if (prefetchJob?.isActive == true) return
 
         prefetchJob = scope.launch {
-            runCatching {
+            runPlaybackCatching {
                 val playedIds = _state.value.queue.map { it.compositeId }
                 val batch = repository.nextWaveTracks(sid, playedIds)
                 if (!batch.unknownSession && batch.tracks.isNotEmpty()) {

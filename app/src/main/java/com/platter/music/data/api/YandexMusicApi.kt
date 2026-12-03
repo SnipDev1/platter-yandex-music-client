@@ -1,5 +1,6 @@
 package com.platter.music.data.api
 
+import com.platter.music.domain.DatedPlayRecord
 import com.platter.music.domain.model.AccountInfo
 import com.platter.music.domain.model.ArtistRef
 import com.platter.music.domain.model.AudioQuality
@@ -324,20 +325,30 @@ class YandexMusicApi(
 
     suspend fun getListeningHistoryWithCounts(
         fullModelsCount: Int = 50,
-    ): Pair<List<Track>, Map<String, Int>> = withContext(Dispatchers.IO) {
+    ): Pair<List<Track>, Map<String, Int>> {
+        val detailed = getListeningHistoryDetailed(fullModelsCount)
+        return detailed.first to detailed.second
+    }
+
+    suspend fun getListeningHistoryDetailed(
+        fullModelsCount: Int = 50,
+    ): Triple<List<Track>, Map<String, Int>, List<DatedPlayRecord>> = withContext(Dispatchers.IO) {
         val dto = getJson<MusicHistoryDto>(
             path = "/music-history",
             query = mapOf("fullModelsCount" to fullModelsCount.toString()),
         )
         val windowCutoff = LocalDate.now().minusDays(90)
+        val nowMs = System.currentTimeMillis()
         val embeddedById = LinkedHashMap<String, Track>()
         val orderedIds = ArrayList<String>()
         val missingIds = ArrayList<String>()
         val countsById = HashMap<String, Int>()
+        val rawEvents = ArrayList<Pair<String, Long>>()
 
         for (tab in dto.historyTabs) {
             val tabDate = tab.date?.take(10)?.let { raw -> runCatching { LocalDate.parse(raw) }.getOrNull() }
             val inWindow = tabDate == null || !tabDate.isBefore(windowCutoff)
+            val eventMs = tabDate?.atTime(12, 0)?.toInstant(ZoneOffset.UTC)?.toEpochMilli() ?: nowMs
             val tabItems = tab.items
                 .flatMap { it.tracks }
                 .filter { it.type == null || it.type == "track" }
@@ -346,6 +357,7 @@ class YandexMusicApi(
                 val fullTrack = item.data?.fullModel?.toDomain()
                 if (fullTrack != null) {
                     if (inWindow) countsById[fullTrack.id] = (countsById[fullTrack.id] ?: 0) + 1
+                    rawEvents += fullTrack.id to eventMs
                     if (!embeddedById.containsKey(fullTrack.id)) {
                         embeddedById[fullTrack.id] = fullTrack
                         orderedIds += fullTrack.id
@@ -355,6 +367,7 @@ class YandexMusicApi(
                     val tid = idObj?.trackId?.takeIf { it.isNotBlank() } ?: continue
                     val numericId = tid.substringBefore(":")
                     if (inWindow) countsById[numericId] = (countsById[numericId] ?: 0) + 1
+                    rawEvents += numericId to eventMs
                     if (!embeddedById.containsKey(numericId) && orderedIds.none { it == numericId }) {
                         orderedIds += numericId
                         val reqId = if (!idObj.albumId.isNullOrBlank()) "$numericId:${idObj.albumId}" else numericId
@@ -374,7 +387,16 @@ class YandexMusicApi(
             val t = embeddedById[id]
             if (t != null && seen.add(t.id)) t else null
         }
-        ordered to countsById
+        val datedRecords = rawEvents.map { (tid, ts) ->
+            val t = embeddedById[tid]
+            DatedPlayRecord(
+                trackId = tid,
+                artists = t?.artistRefs.orEmpty(),
+                coverUri = t?.coverUri,
+                playedAtMs = ts,
+            )
+        }
+        Triple(ordered, countsById, datedRecords)
     }
 
     suspend fun getListeningHistory(fullModelsCount: Int = 50): List<Track> =
@@ -722,6 +744,29 @@ class YandexMusicApi(
             applyStandardHeaders(requestBuilder, mapOf("X-Yandex-Music-Device" to DEVICE_HEADER))
             executeRaw(requestBuilder.build())
         }
+    }
+
+    suspend fun getLatestCloudQueue(): Triple<String, Int, List<String>>? = withContext(Dispatchers.IO) {
+        runCatching {
+            val listDto = getJson<QueuesListDto>(
+                path = "/queues",
+                extraHeaders = mapOf("X-Yandex-Music-Device" to DEVICE_HEADER),
+            )
+            val latestId = listDto.queues.firstOrNull { !it.id.isNullOrBlank() }?.id ?: return@runCatching null
+            val detail = getJson<QueueDetailDto>(
+                path = "/queues/$latestId",
+                extraHeaders = mapOf("X-Yandex-Music-Device" to DEVICE_HEADER),
+            )
+            val ids = detail.tracks.mapNotNull { t ->
+                t.trackId.takeIf { it.isNotBlank() }?.let { tid ->
+                    if (!t.albumId.isNullOrBlank()) "$tid:${t.albumId}" else tid
+                }
+            }
+            if (ids.isEmpty()) return@runCatching null
+            val title = detail.context?.description?.takeIf { it.isNotBlank() } ?: "Яндекс Музыка"
+            val idx = (detail.currentIndex ?: 0).coerceIn(0, ids.lastIndex)
+            Triple(title, idx, ids)
+        }.getOrNull()
     }
 
     private suspend inline fun <reified T> getJson(

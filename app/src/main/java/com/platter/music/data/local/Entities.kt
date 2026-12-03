@@ -144,4 +144,6 @@ data class PlayEventEntity(
     val trackId: String,
     val albumId: String?,
     val playedAtMs: Long,
+    val artistsJson: String = "[]",
+    val coverUri: String? = null,
 )

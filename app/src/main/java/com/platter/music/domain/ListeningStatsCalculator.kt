@@ -1,0 +1,302 @@
+package com.platter.music.domain
+
+import com.platter.music.data.local.PlayEventEntity
+import com.platter.music.domain.model.ArtistRef
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToLong
+import kotlinx.serialization.json.Json
+
+enum class PlayStatsPeriod(
+    val shortLabel: String,
+    val fullLabel: String,
+) {
+    MONTH("мес", "За месяц"),
+    YEAR("год", "За год"),
+    ALL_TIME("всё", "За всё время");
+
+    fun next(): PlayStatsPeriod = when (this) {
+        MONTH -> YEAR
+        YEAR -> ALL_TIME
+        ALL_TIME -> MONTH
+    }
+}
+
+data class DatedPlayRecord(
+    val trackId: String,
+    val artists: List<ArtistRef>,
+    val coverUri: String?,
+    val playedAtMs: Long,
+)
+
+data class MonthlyBucket(
+    val monthIndex: Int,
+    val monthName: String,
+    val count: Double,
+)
+
+data class TrackListeningStats(
+    val trackId: String,
+    val monthCount: Int,
+    val yearCount: Int,
+    val allTimeCount: Int,
+    val monthlyBuckets: List<MonthlyBucket>,
+) {
+    fun countFor(period: PlayStatsPeriod): Int = when (period) {
+        PlayStatsPeriod.MONTH -> monthCount
+        PlayStatsPeriod.YEAR -> yearCount
+        PlayStatsPeriod.ALL_TIME -> allTimeCount
+    }
+}
+
+data class ArtistListeningStats(
+    val artistId: Long,
+    val name: String,
+    val coverUri: String?,
+    val weightedStreams: Double,
+    val monthlyBuckets: List<MonthlyBucket>,
+)
+
+data class ListeningStatsSnapshot(
+    val periodRangeLabel: String,
+    val trackStats: Map<String, TrackListeningStats>,
+    val topArtists: List<ArtistListeningStats>,
+) {
+    fun countFor(
+        trackId: String,
+        period: PlayStatsPeriod,
+        fallbackAllTime: Int = 0,
+    ): Int {
+        val st = trackStats[trackId]
+        return when {
+            st != null -> st.countFor(period).coerceAtLeast(if (period == PlayStatsPeriod.ALL_TIME) fallbackAllTime else 0)
+            period == PlayStatsPeriod.ALL_TIME -> fallbackAllTime
+            else -> 0
+        }
+    }
+
+    companion object {
+        val EMPTY = ListeningStatsSnapshot(
+            periodRangeLabel = "",
+            trackStats = emptyMap(),
+            topArtists = emptyList(),
+        )
+    }
+}
+
+/**
+ * Computes monthly track histograms, period play counts (Month / Year / All-time),
+ * and weighted artist streams across local Platter events and synced Yandex Music history.
+ */
+object ListeningStatsCalculator {
+    private val lenientJson = Json { ignoreUnknownKeys = true }
+
+    private val MONTH_NAMES_RU = arrayOf(
+        "Январь",
+        "Февраль",
+        "Март",
+        "Апрель",
+        "Май",
+        "Июнь",
+        "Июль",
+        "Август",
+        "Сентябрь",
+        "Октябрь",
+        "Ноябрь",
+        "Декабрь",
+    )
+
+    private val MONTH_GENITIVE_RU = arrayOf(
+        "января",
+        "февраля",
+        "марта",
+        "апреля",
+        "мая",
+        "июня",
+        "июля",
+        "августа",
+        "сентября",
+        "октября",
+        "ноября",
+        "декабря",
+    )
+
+    private data class TrackDayKey(
+        val trackId: String,
+        val date: LocalDate,
+    )
+
+    private data class DayAggregate(
+        val count: Int,
+        val artists: List<ArtistRef>,
+    )
+
+    fun formatWeightedStreams(value: Double): String {
+        val roundedInt = value.roundToLong()
+        return if (abs(value - roundedInt) < 0.05) {
+            roundedInt.toString()
+        } else {
+            val oneDecimal = ((value * 10.0).roundToLong() / 10.0)
+            if (abs(oneDecimal - oneDecimal.roundToLong()) < 0.05) {
+                oneDecimal.roundToLong().toString()
+            } else {
+                String.format(Locale.US, "%.1f", oneDecimal)
+            }
+        }
+    }
+
+    fun compute(
+        localEvents: List<PlayEventEntity>,
+        remoteRecords: List<DatedPlayRecord>,
+        likesPlayCounts: Map<String, Int>,
+        trackArtistLookup: Map<String, List<ArtistRef>> = emptyMap(),
+        artistCoverLookup: Map<Long, String> = emptyMap(),
+        today: LocalDate = LocalDate.now(),
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): ListeningStatsSnapshot {
+        val year = today.year
+        val visibleMonthCount = today.monthValue.coerceIn(1, 12)
+        val monthCutoff = today.minusDays(30)
+
+        fun toDate(ms: Long): LocalDate = Instant.ofEpochMilli(ms).atZone(zoneId).toLocalDate()
+
+        val localByDay = HashMap<TrackDayKey, DayAggregate>()
+        for (ev in localEvents) {
+            val date = toDate(ev.playedAtMs)
+            val parsedRefs = runCatching {
+                lenientJson.decodeFromString<List<ArtistRef>>(ev.artistsJson)
+            }.getOrDefault(emptyList())
+            val refs = parsedRefs.ifEmpty { trackArtistLookup[ev.trackId].orEmpty() }
+            val key = TrackDayKey(ev.trackId, date)
+            val prev = localByDay[key]
+            localByDay[key] = DayAggregate(
+                count = (prev?.count ?: 0) + 1,
+                artists = prev?.artists?.takeIf { it.isNotEmpty() } ?: refs,
+            )
+        }
+
+        val remoteByDay = HashMap<TrackDayKey, DayAggregate>()
+        for (rec in remoteRecords) {
+            val date = toDate(rec.playedAtMs)
+            val refs = rec.artists.ifEmpty { trackArtistLookup[rec.trackId].orEmpty() }
+            val key = TrackDayKey(rec.trackId, date)
+            val prev = remoteByDay[key]
+            remoteByDay[key] = DayAggregate(
+                count = (prev?.count ?: 0) + 1,
+                artists = prev?.artists?.takeIf { it.isNotEmpty() } ?: refs,
+            )
+        }
+
+        val allKeys = HashSet<TrackDayKey>(localByDay.size + remoteByDay.size).apply {
+            addAll(localByDay.keys)
+            addAll(remoteByDay.keys)
+        }
+
+        val trackMonthCounts = HashMap<String, Int>()
+        val trackYearCounts = HashMap<String, Int>()
+        val trackAllDatedCounts = HashMap<String, Int>()
+        val trackMonthlyArrays = HashMap<String, IntArray>()
+
+        val artistNames = HashMap<Long, String>()
+        val artistWeightedTotals = HashMap<Long, Double>()
+        val artistMonthlyArrays = HashMap<Long, DoubleArray>()
+
+        for (key in allKeys) {
+            val l = localByDay[key]
+            val r = remoteByDay[key]
+            val dayCount = maxOf(l?.count ?: 0, r?.count ?: 0)
+            if (dayCount <= 0) continue
+
+            val refs = l?.artists?.takeIf { it.isNotEmpty() }
+                ?: r?.artists?.takeIf { it.isNotEmpty() }
+                ?: trackArtistLookup[key.trackId].orEmpty()
+
+            trackAllDatedCounts[key.trackId] = (trackAllDatedCounts[key.trackId] ?: 0) + dayCount
+            if (!key.date.isBefore(monthCutoff)) {
+                trackMonthCounts[key.trackId] = (trackMonthCounts[key.trackId] ?: 0) + dayCount
+            }
+            if (key.date.year == year) {
+                trackYearCounts[key.trackId] = (trackYearCounts[key.trackId] ?: 0) + dayCount
+                val arr = trackMonthlyArrays.getOrPut(key.trackId) { IntArray(visibleMonthCount) }
+                val mIdx = (key.date.monthValue - 1).coerceIn(0, visibleMonthCount - 1)
+                arr[mIdx] += dayCount
+            }
+
+            if (refs.isNotEmpty()) {
+                val n = refs.size
+                refs.forEachIndexed { idx, ref ->
+                    val share = when {
+                        n == 1 -> 1.0
+                        idx == 0 -> 0.7
+                        else -> 0.3 / (n - 1)
+                    }
+                    val weighted = dayCount * share
+                    artistNames[ref.id] = ref.name
+                    artistWeightedTotals[ref.id] = (artistWeightedTotals[ref.id] ?: 0.0) + weighted
+                    if (key.date.year == year) {
+                        val aArr = artistMonthlyArrays.getOrPut(ref.id) { DoubleArray(visibleMonthCount) }
+                        val mIdx = (key.date.monthValue - 1).coerceIn(0, visibleMonthCount - 1)
+                        aArr[mIdx] += weighted
+                    }
+                }
+            }
+        }
+
+        val allTrackIds = HashSet<String>().apply {
+            addAll(trackAllDatedCounts.keys)
+            addAll(likesPlayCounts.keys)
+        }
+        val trackStatsMap = HashMap<String, TrackListeningStats>(allTrackIds.size)
+        for (tid in allTrackIds) {
+            val arr = trackMonthlyArrays[tid] ?: IntArray(visibleMonthCount)
+            val buckets = (0 until visibleMonthCount).map { idx ->
+                MonthlyBucket(
+                    monthIndex = idx + 1,
+                    monthName = MONTH_NAMES_RU[idx],
+                    count = arr[idx].toDouble(),
+                )
+            }
+            val datedAll = trackAllDatedCounts[tid] ?: 0
+            val likeAll = likesPlayCounts[tid] ?: 0
+            trackStatsMap[tid] = TrackListeningStats(
+                trackId = tid,
+                monthCount = trackMonthCounts[tid] ?: 0,
+                yearCount = trackYearCounts[tid] ?: 0,
+                allTimeCount = maxOf(datedAll, likeAll),
+                monthlyBuckets = buckets,
+            )
+        }
+
+        val topArtists = artistWeightedTotals.entries
+            .filter { it.value > 0.0 }
+            .sortedWith(compareByDescending<Map.Entry<Long, Double>> { it.value }.thenBy { artistNames[it.key].orEmpty() })
+            .take(25)
+            .map { (aid, total) ->
+                val aArr = artistMonthlyArrays[aid] ?: DoubleArray(visibleMonthCount)
+                val buckets = (0 until visibleMonthCount).map { idx ->
+                    MonthlyBucket(
+                        monthIndex = idx + 1,
+                        monthName = MONTH_NAMES_RU[idx],
+                        count = aArr[idx],
+                    )
+                }
+                ArtistListeningStats(
+                    artistId = aid,
+                    name = artistNames[aid] ?: "Исполнитель",
+                    coverUri = artistCoverLookup[aid],
+                    weightedStreams = total,
+                    monthlyBuckets = buckets,
+                )
+            }
+
+        val rangeLabel = "1 января — ${today.dayOfMonth} ${MONTH_GENITIVE_RU[(today.monthValue - 1).coerceIn(0, 11)]}"
+        return ListeningStatsSnapshot(
+            periodRangeLabel = rangeLabel,
+            trackStats = trackStatsMap,
+            topArtists = topArtists,
+        )
+    }
+}
