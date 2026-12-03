@@ -2,6 +2,8 @@ package com.platter.music
 
 import com.platter.music.domain.model.RepeatMode
 import com.platter.music.domain.model.Track
+import com.platter.music.domain.model.formatYandexCoverUrl
+import com.platter.music.domain.model.normalizeYandexCoverSize
 import com.platter.music.playback.PlayerState
 import com.platter.music.playback.computeQueueWithAddToQueue
 import com.platter.music.playback.computeQueueWithPlayNext
@@ -61,5 +63,19 @@ class QueueModesTest {
         val (appendedQ, idx2) = computeQueueWithAddToQueue(nextQ, currentIndex = 1, track = appended)
         assertEquals(1, idx2)
         assertEquals(listOf("1", "99", "2", "3", "100"), appendedQ.map { it.id })
+    }
+
+    @Test
+    fun `normalizeYandexCoverSize snaps invalid sizes to CDN-supported dimensions`() {
+        assertEquals(300, normalizeYandexCoverSize(240))
+        assertEquals(200, normalizeYandexCoverSize(160))
+        assertEquals(
+            "https://avatars.yandex.net/get-music-content/1/2/300x300",
+            formatYandexCoverUrl("avatars.yandex.net/get-music-content/1/2/%%", 240),
+        )
+        assertEquals(
+            "content://media/external/audio/albumart/9",
+            formatYandexCoverUrl("content://media/external/audio/albumart/9", 240),
+        )
     }
 }

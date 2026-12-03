@@ -28,6 +28,7 @@ import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.LyricsResult
 import com.platter.music.domain.model.RepeatMode
+import com.platter.music.domain.model.StreamSource
 import com.platter.music.domain.model.Track
 import com.platter.music.domain.model.WaveTuning
 import com.platter.music.ui.theme.EnglishStrings
@@ -218,11 +219,16 @@ class PlaybackController(
     }
 
     private var mediaController: MediaController? = null
-    private val controllerReady = CompletableDeferred<MediaController>()
+    private var controllerReady = CompletableDeferred<MediaController>()
+    private var isConnectingService: Boolean = false
     private var loadJob: Job? = null
     private var lyricsJob: Job? = null
     private var paletteJob: Job? = null
     private var prefetchJob: Job? = null
+    private var prefetchNextJob: Job? = null
+    private var retryPlaybackJob: Job? = null
+    private var autoRetryCount: Int = 0
+    private val prefetchedSources = LinkedHashMap<String, StreamSource>()
     private var volumeBeforeScrub: Float = 1f
     private var wasPlayingBeforeScrub: Boolean = false
     private var lastOutOfBufferSeekAtMs: Long = 0L
@@ -280,6 +286,9 @@ class PlaybackController(
             val buffering = playbackState == Player.STATE_BUFFERING
             _state.update { it.copy(isBuffering = buffering) }
             if (playbackState == Player.STATE_READY) {
+                if (mediaController?.isPlaying == true) {
+                    autoRetryCount = 0
+                }
                 val dur = mediaController?.duration ?: 0L
                 if (dur > 0L) {
                     _state.update { it.copy(durationMs = dur) }
@@ -291,6 +300,29 @@ class PlaybackController(
 
         override fun onPlayerError(error: PlaybackException) {
             val s = currentStrings()
+            val cur = _state.value
+            val curTrack = cur.currentTrack
+            if (curTrack != null && cur.isTonearmOnRecord && cur.currentIndex in cur.queue.indices && autoRetryCount < 2) {
+                prefetchedSources.remove(curTrack.id)
+                val attempt = ++autoRetryCount
+                val resumePos = livePositionMs()
+                val idx = cur.currentIndex
+                retryPlaybackJob?.cancel()
+                retryPlaybackJob = scope.launch {
+                    delay(1_200L * attempt)
+                    val latest = _state.value
+                    if (latest.isTonearmOnRecord && latest.currentIndex == idx && latest.currentTrack?.id == curTrack.id) {
+                        loadAndPlayIndex(
+                            index = idx,
+                            playNeedleDrop = false,
+                            animateSwap = false,
+                            initialPositionMs = resumePos,
+                            keepRetryCount = true,
+                        )
+                    }
+                }
+                return
+            }
             val prefix = if (s.isRussian) "Ошибка воспроизведения" else "Playback error"
             _state.update {
                 it.copy(
@@ -311,6 +343,9 @@ class PlaybackController(
     }
 
     init {
+        app.onServiceAutoTransition = { mediaId ->
+            scope.launch { handleAutoTransitionToTrack(mediaId) }
+        }
         connectService()
         restoreLocalSnapshotOnBoot()
         startPositionTicker()
@@ -407,10 +442,27 @@ class PlaybackController(
     }
 
     private fun connectService() {
+        if (isConnectingService) return
+        isConnectingService = true
         val token = SessionToken(context, ComponentName(context, PlatterPlaybackService::class.java))
-        val future = MediaController.Builder(context, token).buildAsync()
+        val future = MediaController.Builder(context, token)
+            .setListener(
+                object : MediaController.Listener {
+                    override fun onDisconnected(controller: MediaController) {
+                        if (mediaController === controller) {
+                            mediaController = null
+                            if (controllerReady.isCompleted) {
+                                controllerReady = CompletableDeferred()
+                            }
+                            connectService()
+                        }
+                    }
+                },
+            )
+            .buildAsync()
         future.addListener(
             {
+                isConnectingService = false
                 runCatching {
                     val controller = future.get()
                     mediaController = controller
@@ -418,10 +470,24 @@ class PlaybackController(
                     if (!controllerReady.isCompleted) {
                         controllerReady.complete(controller)
                     }
+                }.onFailure {
+                    if (controllerReady.isCompleted) {
+                        controllerReady = CompletableDeferred()
+                    }
                 }
             },
             ContextCompat.getMainExecutor(context),
         )
+    }
+
+    private suspend fun awaitController(): MediaController {
+        val current = mediaController
+        if (current != null && current.isConnected) return current
+        if (controllerReady.isCompleted) {
+            controllerReady = CompletableDeferred()
+        }
+        connectService()
+        return controllerReady.await()
     }
 
     private fun observeSettingsForCrackle() {
@@ -777,7 +843,7 @@ class PlaybackController(
             lastLocalActionTsMs = System.currentTimeMillis()
             val s = _state.value
             val track = s.currentTrack ?: return@launch
-            val controller = controllerReady.await()
+            val controller = awaitController()
             if (controller.currentMediaItem?.mediaId != track.id && s.currentIndex in s.queue.indices) {
                 val dur = s.durationMs.takeIf { it > 0L } ?: track.durationMs
                 val startMs = if (progress != null) {
@@ -1105,6 +1171,7 @@ class PlaybackController(
             }
             syncServiceTrackState()
             maybePrefetchWave(res.newCurrentIndex)
+            syncUpcomingExoPlayerItem()
             val curTrack = s.currentTrack
             if (curTrack != null && !curTrack.id.startsWith("local_")) {
                 ynisonClient.publishFullState(
@@ -1158,6 +1225,7 @@ class PlaybackController(
         }
         _state.update { cur -> cur.copy(queue = updatedQueue, currentIndex = idx) }
         syncServiceTrackState()
+        syncUpcomingExoPlayerItem()
         persistPlaybackSnapshot(pushRemote = true)
         s.activeCrate?.let { crate ->
             scope.launch {
@@ -1202,6 +1270,7 @@ class PlaybackController(
             }
         }
         syncServiceTrackState()
+        syncUpcomingExoPlayerItem()
         val updatedState = _state.value
         persistPlaybackSnapshot(pushRemote = true)
         updatedState.activeCrate?.let { crate ->
@@ -1221,6 +1290,7 @@ class PlaybackController(
             cur.copy(repeatMode = next)
         }
         syncServiceTrackState()
+        syncUpcomingExoPlayerItem()
         persistPlaybackSnapshot(pushRemote = true)
     }
 
@@ -1372,17 +1442,189 @@ class PlaybackController(
         }
     }
 
+    private fun buildMediaItem(track: Track, url: String): MediaItem =
+        MediaItem.Builder()
+            .setMediaId(track.id)
+            .setUri(url)
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(track.title)
+                    .setArtist(track.artists)
+                    .setAlbumTitle(track.albumTitle)
+                    .setArtworkUri(track.coverUrl(600)?.let(Uri::parse))
+                    .build(),
+            )
+            .build()
+
+    private fun cachePrefetchedSource(trackId: String, source: StreamSource) {
+        prefetchedSources.remove(trackId)
+        prefetchedSources[trackId] = source
+        if (prefetchedSources.size > 4) {
+            val eldest = prefetchedSources.keys.firstOrNull()
+            if (eldest != null) prefetchedSources.remove(eldest)
+        }
+    }
+
+    private suspend fun resolvePlayableSourceWithRetry(track: Track): StreamSource {
+        prefetchedSources[track.id]?.let { return it }
+        return try {
+            repository.resolvePlayableSource(track)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            delay(900L)
+            repository.resolvePlayableSource(track)
+        }
+    }
+
+    private fun trimControllerUpcomingItems(controller: MediaController) {
+        val curIdx = controller.currentMediaItemIndex
+        val count = controller.mediaItemCount
+        if (curIdx >= 0 && count > curIdx + 1) {
+            controller.removeMediaItems(curIdx + 1, count)
+        }
+    }
+
+    private fun syncUpcomingExoPlayerItem() {
+        val controller = mediaController
+        val curTrack = _state.value.currentTrack
+        if (controller != null && controller.isConnected && curTrack != null && controller.currentMediaItem?.mediaId == curTrack.id) {
+            trimControllerUpcomingItems(controller)
+        }
+        schedulePrefetchNextTrack()
+    }
+
+    private fun schedulePrefetchNextTrack() {
+        prefetchNextJob?.cancel()
+        val snapshot = _state.value
+        val curTrack = snapshot.currentTrack ?: return
+        val nextIdx = snapshot.nextTrackIndex()
+        if (snapshot.repeatMode == RepeatMode.ONE || nextIdx == null || nextIdx == snapshot.currentIndex) return
+        val nextTrack = snapshot.queue.getOrNull(nextIdx) ?: return
+        val expectedCurId = curTrack.id
+
+        prefetchNextJob = scope.launch {
+            delay(1_500L)
+            val source = runPlaybackCatching {
+                prefetchedSources[nextTrack.id] ?: repository.resolvePlayableSource(nextTrack).also {
+                    cachePrefetchedSource(nextTrack.id, it)
+                }
+            }.getOrNull() ?: return@launch
+
+            val liveState = _state.value
+            if (liveState.currentTrack?.id != expectedCurId ||
+                liveState.repeatMode == RepeatMode.ONE ||
+                liveState.nextTrackIndex() != nextIdx
+            ) {
+                return@launch
+            }
+            val controller = mediaController?.takeIf { it.isConnected } ?: return@launch
+            if (controller.currentMediaItem?.mediaId != expectedCurId) return@launch
+            trimControllerUpcomingItems(controller)
+            controller.addMediaItem(buildMediaItem(nextTrack, source.url))
+        }
+    }
+
+    private fun handleAutoTransitionToTrack(mediaId: String) {
+        val s = _state.value
+        val prevTrack = s.currentTrack
+        if (prevTrack != null && prevTrack.id == mediaId && s.repeatMode != RepeatMode.ONE) return
+        val expectedNext = s.nextTrackIndex()
+        val targetIdx = when {
+            expectedNext != null && s.queue.getOrNull(expectedNext)?.id == mediaId -> expectedNext
+            else -> s.queue.indexOfFirst { it.id == mediaId }
+        }
+        if (targetIdx !in s.queue.indices) return
+
+        val controller = mediaController
+        if (controller != null && controller.isConnected && controller.currentMediaItemIndex > 0) {
+            controller.removeMediaItems(0, controller.currentMediaItemIndex)
+        }
+
+        reportCurrentFinishedOrSkipped(skipped = false)
+        val nextTrack = s.queue[targetIdx]
+        val cachedSource = prefetchedSources[nextTrack.id]
+        autoRetryCount = 0
+        currentPlayId = UUID.randomUUID().toString()
+        milestoneScrobbleSent = false
+        accumulatedPlayedMs = 0L
+        lastPlayingTickMs = SystemClock.elapsedRealtime()
+        lastFlushedPlayedMs = 0L
+
+        grainBurstJob?.cancel()
+        vinylSound.stopScrubAudio()
+        val prevCover = prevTrack?.coverUrl(600)
+        _positionMs.value = 0L
+        _state.update {
+            it.copy(
+                currentIndex = targetIdx,
+                currentTrack = nextTrack,
+                positionMs = 0L,
+                durationMs = nextTrack.durationMs,
+                isBuffering = false,
+                isScrubbing = false,
+                isTonearmOnRecord = true,
+                isPlaying = controller?.isPlaying ?: true,
+                errorMessage = null,
+                previousCoverUrl = prevCover,
+                recordSwapDirection = 1,
+                recordSwapEpoch = it.recordSwapEpoch + 1,
+                streamBadge = cachedSource?.let { src -> formatStreamBadge(src.codec, src.bitrate, src.isOffline) } ?: "",
+            )
+        }
+        syncServiceTrackState()
+        if (!nextTrack.id.startsWith("local_")) {
+            fetchLyricsForTrack(nextTrack.id)
+        } else {
+            _state.update { it.copy(isLyricsLoading = false, lyricsResult = LyricsResult.Unavailable) }
+        }
+        extractCoverAccent(nextTrack.coverUrl(300))
+        maybePrefetchWave(targetIdx)
+        persistPlaybackSnapshot(pushRemote = true)
+        cloudQueueId?.let { qid -> scope.launch { repository.updateQueuePosition(qid, targetIdx) } }
+        if (!nextTrack.id.startsWith("local_")) {
+            val curState = _state.value
+            ynisonClient.publishFullState(
+                crate = curState.activeCrate,
+                queue = curState.queue,
+                currentIndex = targetIdx,
+                positionMs = 0L,
+                durationMs = curState.durationMs.takeIf { it > 0L } ?: nextTrack.durationMs,
+                paused = false,
+                repeatMode = curState.repeatMode,
+            )
+        }
+        val sid = _state.value.waveSessionId
+        if (sid != null) {
+            scope.launch {
+                repository.sendWaveFeedback(
+                    sessionId = sid,
+                    type = "trackStarted",
+                    trackCompositeId = nextTrack.compositeId,
+                    batchId = _state.value.waveBatchId,
+                )
+            }
+        }
+        schedulePrefetchNextTrack()
+    }
+
     private fun loadAndPlayIndex(
         index: Int,
         playNeedleDrop: Boolean,
         direction: Int = 1,
         animateSwap: Boolean = true,
         initialPositionMs: Long = 0L,
+        keepRetryCount: Boolean = false,
     ) {
         val s = _state.value
         val track = s.queue.getOrNull(index) ?: return
         lastLocalActionTsMs = System.currentTimeMillis()
         val prevCover = s.currentTrack?.coverUrl(600)
+        if (!keepRetryCount) {
+            autoRetryCount = 0
+        }
+        retryPlaybackJob?.cancel()
+        prefetchNextJob?.cancel()
         currentPlayId = UUID.randomUUID().toString()
         milestoneScrobbleSent = false
         accumulatedPlayedMs = 0L
@@ -1429,21 +1671,10 @@ class PlaybackController(
             maybePrefetchWave(index)
             persistPlaybackSnapshot(pushRemote = true)
 
-            val sourceResult = runPlaybackCatching { repository.resolvePlayableSource(track) }
+            val sourceResult = runPlaybackCatching { resolvePlayableSourceWithRetry(track) }
             sourceResult.onSuccess { source ->
-                val controller = controllerReady.await()
-                val mediaItem = MediaItem.Builder()
-                    .setMediaId(track.id)
-                    .setUri(source.url)
-                    .setMediaMetadata(
-                        MediaMetadata.Builder()
-                            .setTitle(track.title)
-                            .setArtist(track.artists)
-                            .setAlbumTitle(track.albumTitle)
-                            .setArtworkUri(track.coverUrl(600)?.let(Uri::parse))
-                            .build(),
-                    )
-                    .build()
+                val controller = awaitController()
+                val mediaItem = buildMediaItem(track, source.url)
 
                 controller.playbackParameters = PlaybackParameters.DEFAULT
                 controller.setMediaItem(mediaItem)
@@ -1456,6 +1687,7 @@ class PlaybackController(
                 val badge = formatStreamBadge(source.codec, source.bitrate, source.isOffline)
                 _state.update { it.copy(streamBadge = badge) }
                 syncServiceTrackState()
+                schedulePrefetchNextTrack()
 
                 if (!track.id.startsWith("local_")) {
                     val curState = _state.value

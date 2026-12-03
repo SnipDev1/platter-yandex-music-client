@@ -67,6 +67,9 @@ class PlatterApp : Application(), ImageLoaderFactory {
     @Volatile
     var onServiceTimelineReset: ((positionMs: Long) -> Unit)? = null
 
+    @Volatile
+    var onServiceAutoTransition: ((mediaId: String) -> Unit)? = null
+
     override fun onCreate() {
         super.onCreate()
         tokenStore = SecureTokenStore(this)

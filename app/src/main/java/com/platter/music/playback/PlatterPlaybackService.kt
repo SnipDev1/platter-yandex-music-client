@@ -8,6 +8,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
@@ -16,6 +17,7 @@ import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
@@ -74,6 +76,7 @@ class PlatterPlaybackService : MediaSessionService() {
         simpleCache = cache
 
         val streamClient = OkHttpClient.Builder()
+            .retryOnConnectionFailure(true)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .build()
@@ -85,9 +88,16 @@ class PlatterPlaybackService : MediaSessionService() {
             .setUpstreamDataSourceFactory(upstreamFactory)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(20_000, 60_000, 1_500, 3_000)
+            .build()
+
         val exoPlayer = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(DefaultMediaSourceFactory(cacheFactory))
+            .setLoadControl(loadControl)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .setHandleAudioBecomingNoisy(true)
+            .setPauseAtEndOfMediaItems(false)
             .build()
             .apply {
                 setAudioAttributes(
@@ -105,6 +115,14 @@ class PlatterPlaybackService : MediaSessionService() {
                         reason: Int,
                     ) {
                         processor.syncTimelineMs(newPosition.positionMs)
+                    }
+
+                    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                        if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && mediaItem != null) {
+                            app.scrubAudioBuffer.reset(mediaItem.mediaId)
+                            processor.syncTimelineMs(0L)
+                            app.onServiceAutoTransition?.invoke(mediaItem.mediaId)
+                        }
                     }
                 })
             }
@@ -215,6 +233,7 @@ class PlatterPlaybackService : MediaSessionService() {
         val app = application as PlatterApp
         app.onServiceSyncTrackState = null
         app.onServiceTimelineReset = null
+        app.onServiceAutoTransition = null
         mediaSession?.run {
             player.release()
             release()

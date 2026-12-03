@@ -72,6 +72,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -156,7 +157,6 @@ fun CollectionScreen(
                         QuickCollectionTile(
                             title = strings.crateTitle(likesCrate),
                             subtitle = strings.formatTrackCount(likesCrate.trackCount),
-                            accent = LikedPink,
                             icon = { Icon(Icons.Rounded.Favorite, contentDescription = null, tint = LikedPink) },
                             onClick = { onOpenCrate(likesCrate) },
                             modifier = Modifier.weight(1f),
@@ -166,16 +166,15 @@ fun CollectionScreen(
                         QuickCollectionTile(
                             title = strings.crateTitle(historyCrate),
                             subtitle = strings.formatTrackCount(historyCrate.trackCount),
-                            accent = colorScheme.primary,
                             icon = { Icon(Icons.Rounded.History, contentDescription = null, tint = colorScheme.primary) },
                             onClick = { onOpenCrate(historyCrate) },
+                            alignEnd = true,
                             modifier = Modifier.weight(1f),
                         )
                     } else {
                         QuickCollectionTile(
                             title = strings.historyTitle,
                             subtitle = strings.historySubtitle,
-                            accent = colorScheme.primary,
                             icon = { Icon(Icons.Rounded.History, contentDescription = null, tint = colorScheme.primary) },
                             onClick = {
                                 onOpenCrate(
@@ -187,6 +186,7 @@ fun CollectionScreen(
                                     ),
                                 )
                             },
+                            alignEnd = true,
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -199,7 +199,6 @@ fun CollectionScreen(
                         QuickCollectionTile(
                             title = strings.crateTitle(offlineCrate),
                             subtitle = "$offlineCount ${strings.savedOfflineSuffix}",
-                            accent = colorScheme.primary,
                             icon = { Icon(DownloadedTrayIconVector, contentDescription = null, tint = colorScheme.primary) },
                             onClick = { onOpenCrate(offlineCrate) },
                             modifier = Modifier.weight(1f),
@@ -208,9 +207,9 @@ fun CollectionScreen(
                     QuickCollectionTile(
                         title = strings.onDeviceTitle,
                         subtitle = if (hasLocalPermission) strings.formatTrackCount(localDeviceCount) else strings.openFilesSubtitle,
-                        accent = colorScheme.primary,
                         icon = { Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, tint = colorScheme.primary) },
                         onClick = onOpenLocalDevice,
+                        alignEnd = true,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -913,10 +912,10 @@ private fun HeroWaveCard(
 private fun QuickCollectionTile(
     title: String,
     subtitle: String,
-    accent: Color,
     icon: @Composable () -> Unit,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    alignEnd: Boolean = false,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     Surface(
@@ -925,20 +924,13 @@ private fun QuickCollectionTile(
         color = colorScheme.surface,
         border = BorderStroke(1.dp, colorScheme.outline),
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                icon()
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(accent.copy(alpha = 0.75f)),
-                )
-            }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start,
+        ) {
+            icon()
             Spacer(modifier = Modifier.height(12.dp))
             Text(
                 text = title,
@@ -947,12 +939,15 @@ private fun QuickCollectionTile(
                 color = colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                textAlign = if (alignEnd) TextAlign.End else TextAlign.Start,
             )
             Text(
                 text = subtitle,
                 fontSize = 12.sp,
                 color = colorScheme.onSurfaceVariant,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = if (alignEnd) TextAlign.End else TextAlign.Start,
             )
         }
     }

@@ -15,18 +15,24 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,6 +58,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -77,15 +85,24 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -108,11 +125,13 @@ import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.ThemeMode
 import com.platter.music.domain.model.Track
+import com.platter.music.domain.model.formatYandexCoverUrl
 import com.platter.music.playback.PlayerState
 import com.platter.music.ui.artist.ArtistScreen
 import com.platter.music.ui.auth.AuthScreen
 import com.platter.music.ui.collection.CollectionScreen
 import com.platter.music.ui.components.AddToPlaylistDialog
+import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.ListeningRecapOverlay
 import com.platter.music.ui.components.TrackMenuSheet
 import com.platter.music.ui.components.TrackStatsSheet
@@ -126,6 +145,7 @@ import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.PlatterTheme
 import com.platter.music.ui.theme.applyPreferredHighRefreshRate
 import com.platter.music.ui.theme.registerHighRefreshDisplayListener
+import kotlin.math.roundToLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -1251,7 +1271,11 @@ private fun PlatterRoot(app: PlatterApp) {
                 CollectionMiniPlayerBar(
                     playerState = playerState,
                     positionMsFlow = app.playbackController.positionMsFlow,
+                    isLiked = playerState.currentTrack?.let { likedTrackIds.contains(it.id) || it.isLiked } == true,
+                    hapticsEnabled = settings.hapticsEnabled,
                     onOpenMenu = { activeMenuTrack = playerState.currentTrack },
+                    onToggleLike = { app.playbackController.toggleLikeCurrent() },
+                    onSeekToMs = { ms -> app.playbackController.seekToMs(ms) },
                     onPrev = { app.playbackController.skipPrevious() },
                     onTogglePlayPause = { app.playbackController.togglePlayPause() },
                     onNext = { app.playbackController.skipNext() },
@@ -1292,20 +1316,17 @@ private fun PlatterRoot(app: PlatterApp) {
                 value = null
                 return@produceState
             }
-            val cachedAvatar = app.repository.getKnownArtistAvatarUrl(firstArtist.id, 160)
-                ?: crates.firstOrNull { it.type == CrateType.ARTIST && it.ownerUid == firstArtist.id }?.coverUrl(160)
-                ?: listeningStats.topArtists.firstOrNull { it.artistId == firstArtist.id }?.coverUri?.let { raw ->
-                    val sized = raw.replace("%%", "160x160")
-                    if (sized.startsWith("http://") || sized.startsWith("https://")) sized else "https://$sized"
-                }
+            val cachedAvatar = app.repository.getKnownArtistAvatarUrl(firstArtist.id, 200)
+                ?: crates.firstOrNull { it.type == CrateType.ARTIST && it.ownerUid == firstArtist.id }?.coverUrl(200)
+                ?: formatYandexCoverUrl(
+                    listeningStats.topArtists.firstOrNull { it.artistId == firstArtist.id }?.coverUri,
+                    200,
+                )
             value = cachedAvatar
             if (cachedAvatar == null) {
                 val fetched = runCatching { app.repository.getArtistBriefInfo(firstArtist.id).coverUri }
                     .getOrNull()
-                    ?.let { raw ->
-                        val sized = raw.replace("%%", "160x160")
-                        if (sized.startsWith("http://") || sized.startsWith("https://")) sized else "https://$sized"
-                    }
+                    ?.let { raw -> formatYandexCoverUrl(raw, 200) }
                 if (fetched != null) value = fetched
             }
         }
@@ -1587,23 +1608,82 @@ private fun LandscapeNavRail(
 private fun MiniPlayerProgressTrack(
     positionMsFlow: StateFlow<Long>,
     playerState: PlayerState,
+    onSeekToMs: (Long) -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val livePosMs by positionMsFlow.collectAsStateWithLifecycle()
     val effectivePos = if (playerState.isScrubbing) playerState.scrubPositionMs else livePosMs
-    val progress = if (playerState.durationMs > 0L) {
-        (effectivePos.toFloat() / playerState.durationMs.toFloat()).coerceIn(0f, 1f)
+    val durationMs = playerState.durationMs.takeIf { it > 0L } ?: playerState.currentTrack?.durationMs ?: 0L
+    val progress = if (durationMs > 0L) {
+        (effectivePos.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
     } else {
         0f
     }
-    LinearProgressIndicator(
-        progress = { progress },
+
+    var isDragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(progress) }
+    val latestDurationMs by rememberUpdatedState(durationMs)
+    val latestOnSeek by rememberUpdatedState(onSeekToMs)
+    val displayedFraction = if (isDragging) dragFraction else progress
+
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(2.dp),
-        color = colorScheme.primary,
-        trackColor = colorScheme.surfaceVariant,
-    )
+            .height(16.dp)
+            .pointerInput(durationMs > 0L) {
+                if (durationMs <= 0L) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    isDragging = true
+                    var frac = (down.position.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    dragFraction = frac
+                    down.consume()
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            change.consume()
+                            break
+                        }
+                        frac = (change.position.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        dragFraction = frac
+                        change.consume()
+                    }
+                    isDragging = false
+                    val dur = latestDurationMs
+                    if (dur > 0L) {
+                        latestOnSeek((frac * dur).roundToLong())
+                    }
+                }
+            },
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val trackH = if (isDragging) 4.dp.toPx() else 2.5.dp.toPx()
+            val yCenter = trackH / 2f + 1.dp.toPx()
+            drawRect(
+                color = colorScheme.surfaceVariant,
+                topLeft = Offset(0f, yCenter - trackH / 2f),
+                size = Size(size.width, trackH),
+            )
+            val fillW = (size.width * displayedFraction).coerceIn(0f, size.width)
+            if (fillW > 0f) {
+                drawRect(
+                    color = colorScheme.primary,
+                    topLeft = Offset(0f, yCenter - trackH / 2f),
+                    size = Size(fillW, trackH),
+                )
+            }
+            val thumbRadius = if (isDragging) 6.dp.toPx() else 3.2.dp.toPx()
+            val thumbX = fillW.coerceIn(thumbRadius, (size.width - thumbRadius).coerceAtLeast(thumbRadius))
+            drawCircle(
+                color = colorScheme.primary,
+                radius = thumbRadius,
+                center = Offset(thumbX, yCenter),
+            )
+        }
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -1611,7 +1691,11 @@ private fun MiniPlayerProgressTrack(
 private fun CollectionMiniPlayerBar(
     playerState: PlayerState,
     positionMsFlow: StateFlow<Long>,
+    isLiked: Boolean,
+    hapticsEnabled: Boolean,
     onOpenMenu: () -> Unit,
+    onToggleLike: () -> Unit,
+    onSeekToMs: (Long) -> Unit,
     onPrev: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onNext: () -> Unit,
@@ -1619,11 +1703,27 @@ private fun CollectionMiniPlayerBar(
     val track = playerState.currentTrack ?: return
     val colorScheme = MaterialTheme.colorScheme
     val strings = LocalPlatterStrings.current
+    val haptics = LocalHapticFeedback.current
+    val swipeThresholdPx = with(LocalDensity.current) { 52.dp.toPx() }
+    var rawSwipePx by remember(track.id) { mutableFloatStateOf(0f) }
+    val animatedSwipePx by animateFloatAsState(
+        targetValue = rawSwipePx,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "miniIslandSwipe",
+    )
+    val latestHasNext by rememberUpdatedState(playerState.hasNextTrack)
+    val latestOnNext by rememberUpdatedState(onNext)
+    val latestOnPrev by rememberUpdatedState(onPrev)
+
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .widthIn(max = 540.dp)
             .padding(horizontal = 16.dp)
+            .graphicsLayer {
+                val activePx = if (rawSwipePx != 0f) rawSwipePx else animatedSwipePx
+                translationX = (activePx * 0.42f).coerceIn(-64f, 64f)
+            }
             .clickable { onOpenMenu() },
         shape = RoundedCornerShape(18.dp),
         color = colorScheme.surface.copy(alpha = 0.97f),
@@ -1634,11 +1734,40 @@ private fun CollectionMiniPlayerBar(
             MiniPlayerProgressTrack(
                 positionMsFlow = positionMsFlow,
                 playerState = playerState,
+                onSeekToMs = onSeekToMs,
             )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                    .pointerInput(track.id, hapticsEnabled) {
+                        var didTickThreshold = false
+                        detectHorizontalDragGestures(
+                            onDragStart = { didTickThreshold = false },
+                            onDragCancel = { rawSwipePx = 0f },
+                            onDragEnd = {
+                                val dx = rawSwipePx
+                                rawSwipePx = 0f
+                                when {
+                                    dx <= -swipeThresholdPx && latestHasNext -> latestOnNext()
+                                    dx >= swipeThresholdPx -> latestOnPrev()
+                                }
+                            },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                val nextVal = rawSwipePx + dragAmount
+                                rawSwipePx = if (nextVal < 0f && !latestHasNext) {
+                                    nextVal * 0.25f
+                                } else {
+                                    nextVal.coerceIn(-swipeThresholdPx * 1.6f, swipeThresholdPx * 1.6f)
+                                }
+                                if (hapticsEnabled && !didTickThreshold && kotlin.math.abs(rawSwipePx) >= swipeThresholdPx) {
+                                    didTickThreshold = true
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            },
+                        )
+                    }
+                    .padding(start = 10.dp, end = 8.dp, top = 0.dp, bottom = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
@@ -1682,7 +1811,19 @@ private fun CollectionMiniPlayerBar(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                IconButton(onClick = onPrev, modifier = Modifier.size(34.dp)) {
+                IconButton(
+                    onClick = onToggleLike,
+                    enabled = !track.id.startsWith("local_"),
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Icon(
+                        imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        contentDescription = if (isLiked) strings.unlikeDesc else strings.likeDesc,
+                        tint = if (isLiked) LikedPink else colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                IconButton(onClick = onPrev, modifier = Modifier.size(32.dp)) {
                     Icon(
                         Icons.Rounded.SkipPrevious,
                         contentDescription = strings.prevTrackDesc,
@@ -1708,7 +1849,7 @@ private fun CollectionMiniPlayerBar(
                 IconButton(
                     onClick = onNext,
                     enabled = playerState.hasNextTrack,
-                    modifier = Modifier.size(34.dp),
+                    modifier = Modifier.size(32.dp),
                 ) {
                     Icon(
                         Icons.Rounded.SkipNext,

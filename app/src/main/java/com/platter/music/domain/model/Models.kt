@@ -2,6 +2,23 @@ package com.platter.music.domain.model
 
 import kotlinx.serialization.Serializable
 
+private val YANDEX_COVER_SIZES = intArrayOf(50, 100, 150, 200, 300, 400, 600, 800, 1000)
+
+fun normalizeYandexCoverSize(requestedSize: Int): Int =
+    YANDEX_COVER_SIZES.firstOrNull { it >= requestedSize } ?: YANDEX_COVER_SIZES.last()
+
+fun formatYandexCoverUrl(rawUri: String?, size: Int = 600): String? {
+    val raw = rawUri?.takeIf { it.isNotBlank() } ?: return null
+    if (raw.startsWith("content://") || raw.startsWith("file://")) return raw
+    val validSize = normalizeYandexCoverSize(size)
+    val sized = raw.replace("%%", "${validSize}x${validSize}")
+    return if (sized.startsWith("http://") || sized.startsWith("https://")) {
+        sized
+    } else {
+        "https://$sized"
+    }
+}
+
 @Serializable
 data class ArtistRef(
     val id: Long,
@@ -31,16 +48,7 @@ data class Track(
     val compositeId: String
         get() = if (!albumId.isNullOrBlank()) "$id:$albumId" else id
 
-    fun coverUrl(size: Int = 600): String? {
-        val raw = coverUri?.takeIf { it.isNotBlank() } ?: return null
-        if (raw.startsWith("content://") || raw.startsWith("file://")) return raw
-        val sized = raw.replace("%%", "${size}x${size}")
-        return if (sized.startsWith("http://") || sized.startsWith("https://")) {
-            sized
-        } else {
-            "https://$sized"
-        }
-    }
+    fun coverUrl(size: Int = 600): String? = formatYandexCoverUrl(coverUri, size)
 }
 
 enum class CrateType {
@@ -75,15 +83,7 @@ data class Crate(
     val isPopular: Boolean = false,
     val isLiked: Boolean = false,
 ) {
-    fun coverUrl(size: Int = 600): String? {
-        val raw = coverUri?.takeIf { it.isNotBlank() } ?: return null
-        val sized = raw.replace("%%", "${size}x${size}")
-        return if (sized.startsWith("http://") || sized.startsWith("https://")) {
-            sized
-        } else {
-            "https://$sized"
-        }
-    }
+    fun coverUrl(size: Int = 600): String? = formatYandexCoverUrl(coverUri, size)
 }
 
 @Serializable

@@ -180,7 +180,7 @@ fun TrackMenuSheet(
                         .background(colorScheme.surfaceVariant),
                     contentAlignment = Alignment.Center,
                 ) {
-                    val coverUrl = track.coverUrl(240)
+                    val coverUrl = track.coverUrl(300)
                     if (coverUrl != null) {
                         AsyncImage(
                             model = coverUrl,
