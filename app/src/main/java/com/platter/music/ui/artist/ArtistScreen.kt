@@ -36,7 +36,6 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Radio
-import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -125,7 +124,6 @@ fun ArtistScreen(
     val strings = LocalPlatterStrings.current
     val haptics = LocalHapticFeedback.current
     var showAllAlbumsSheet by remember { mutableStateOf(false) }
-    var compactTracks by remember { mutableStateOf(false) }
     val displayTitle = pageData?.name ?: artistName
     val avatarUrl = pageData?.coverUri?.let { raw ->
         val sized = raw.replace("%%", "400x400")
@@ -300,49 +298,12 @@ fun ArtistScreen(
             // Tracks
             if (tracks.isNotEmpty()) {
                 item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = "${strings.tracksTitle} (${tracks.size})",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colorScheme.onBackground,
-                        )
-                        Surface(
-                            onClick = { compactTracks = !compactTracks },
-                            shape = CircleShape,
-                            color = Color.Transparent,
-                            shadowElevation = 0.dp,
-                            modifier = Modifier.liquidGlass(
-                                cornerRadius = 50.dp,
-                                isDark = deckColors.isDark,
-                                useContentBackdrop = false,
-                                refractionThickness = 12.dp,
-                                shapeOverride = CircleShape,
-                            ),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    if (compactTracks) Icons.Rounded.ViewAgenda else Icons.AutoMirrored.Rounded.FormatListBulleted,
-                                    contentDescription = null,
-                                    tint = colorScheme.primary,
-                                    modifier = Modifier.size(15.dp),
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = if (compactTracks) strings.cardsLabel else strings.compactLabel,
-                                    fontSize = 12.sp,
-                                    color = colorScheme.onSurface,
-                                )
-                            }
-                        }
-                    }
+                    Text(
+                        text = "${strings.tracksTitle} (${tracks.size})",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colorScheme.onBackground,
+                    )
                 }
 
                 itemsIndexed(tracks, key = { idx, t -> "${t.id}_$idx" }) { idx, track ->
@@ -394,20 +355,12 @@ fun ArtistScreen(
                                 )
                             }
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = if (compactTracks) 6.dp else 10.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                if (compactTracks) {
-                                    Text(
-                                        text = "${idx + 1}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (isCurrent) colorScheme.primary else colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.width(24.dp),
-                                    )
-                                }
                                 VinylTrackCover(
                                     coverUrl = track.coverUrl(200),
-                                    size = if (compactTracks) 42.dp else 54.dp,
+                                    size = 54.dp,
                                     isActive = isCurrent,
                                     isPopular = track.isPopular,
                                     isPersonalTop = personalTopTrackIds.contains(track.id),

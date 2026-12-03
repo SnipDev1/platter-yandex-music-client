@@ -739,8 +739,6 @@ fun TurntableDeck(
                         scrubDotRadiusFrac = scrubAnchorRadiusFrac,
                         scrubDotLocalAngleDeg = scrubAnchorLocalAngleDeg,
                         scrubDotAlpha = scrubDotAlpha,
-                        fireStyle = fireStyle,
-                        audioEnergyProvider = { displayEnergy },
                     )
                 }
             }
@@ -901,6 +899,30 @@ fun TurntableDeck(
                     }
                 }
             }
+
+            // 6. Physical rim flame ring rendered above plinth, disc, and tonearm without edge clipping
+            if (fireStyle != null) {
+                val activeDiscOffsetX = (if (swapFraction < 0.999f && recordSwapEpoch > 0) {
+                    dir * slideStepPx * (1f - swapFraction)
+                } else {
+                    0f
+                }) + liveSwipeOffset.value
+                val fireAlpha = (1f - abs(activeDiscOffsetX) / (slideStepPx * 0.45f)).coerceIn(0f, 1f)
+                VinylRimFireRing(
+                    platterCenter = platterCenter,
+                    platterRadius = platterRadius,
+                    platterAngleProvider = { platterAngleDeg },
+                    style = fireStyle,
+                    energyProvider = { displayEnergy },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            translationX = activeDiscOffsetX
+                            alpha = fireAlpha
+                            clip = false
+                        },
+                )
+            }
         }
     }
 }
@@ -929,8 +951,6 @@ private fun VinylDiscVisual(
     scrubDotRadiusFrac: Float = 0.68f,
     scrubDotLocalAngleDeg: Float = 0f,
     scrubDotAlpha: Float = 0f,
-    fireStyle: FireStyle? = null,
-    audioEnergyProvider: () -> Float = { 0f },
 ) {
     val density = LocalDensity.current
     val surfaceVariant = MaterialTheme.colorScheme.surfaceVariant
@@ -1037,16 +1057,6 @@ private fun VinylDiscVisual(
                     modifier = Modifier.fillMaxSize(),
                 )
             }
-        }
-        if (fireStyle != null) {
-            VinylRimFireRing(
-                platterCenter = platterCenter,
-                platterRadius = platterRadius,
-                platterAngleProvider = platterAngleProvider,
-                style = fireStyle,
-                energyProvider = audioEnergyProvider,
-                modifier = Modifier.fillMaxSize(),
-            )
         }
     }
 }

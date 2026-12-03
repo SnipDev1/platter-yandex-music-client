@@ -62,8 +62,6 @@ interface PlatterStrings {
     val albumsSection: String
     val artistsSection: String
     val listLabel: String
-    val cardsLabel: String
-    val compactLabel: String
     val myWaveTitle: String
     val myWavePersonalSubtitle: String
     val likesTitle: String
@@ -173,7 +171,6 @@ interface PlatterStrings {
     // Crate Sheet & Search & Artist
     val waveFromPlaylistDesc: String
     val downloadAllDesc: String
-    val toggleViewDesc: String
     val searchTracksPlaceholder: String
     val noTracksHereYet: String
     val removeTrackDesc: String
@@ -550,8 +547,6 @@ object EnglishStrings : PlatterStrings {
     override val albumsSection = "Albums"
     override val artistsSection = "Artists"
     override val listLabel = "List"
-    override val cardsLabel = "Cards"
-    override val compactLabel = "Compact"
     override val myWaveTitle = "My Vibe"
     override val myWavePersonalSubtitle = "Personal recommendations"
     override val likesTitle = "Likes"
@@ -657,7 +652,6 @@ object EnglishStrings : PlatterStrings {
     override val addTrackToPlaylistTitle = "Add to playlist"
     override val waveFromPlaylistDesc = "Vibe from playlist"
     override val downloadAllDesc = "Download all tracks"
-    override val toggleViewDesc = "Switch view"
     override val searchTracksPlaceholder = "Search tracks…"
     override val noTracksHereYet = "No tracks here yet"
     override val removeTrackDesc = "Remove track"
@@ -809,8 +803,6 @@ object RussianStrings : PlatterStrings {
     override val albumsSection = "Альбомы"
     override val artistsSection = "Исполнители"
     override val listLabel = "Список"
-    override val cardsLabel = "Карточки"
-    override val compactLabel = "Компактно"
     override val myWaveTitle = "Моя волна"
     override val myWavePersonalSubtitle = "Персональные рекомендации"
     override val likesTitle = "Мне нравится"
@@ -916,7 +908,6 @@ object RussianStrings : PlatterStrings {
     override val addTrackToPlaylistTitle = "Добавить в плейлист"
     override val waveFromPlaylistDesc = "Волна по плейлисту"
     override val downloadAllDesc = "Скачать все треки"
-    override val toggleViewDesc = "Переключить отображение"
     override val searchTracksPlaceholder = "Поиск треков…"
     override val noTracksHereYet = "Здесь пока нет треков"
     override val removeTrackDesc = "Удалить трек"

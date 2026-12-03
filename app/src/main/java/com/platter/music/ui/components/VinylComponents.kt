@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
@@ -703,7 +704,7 @@ half4 main(float2 fragCoord) {
 """
 
 /**
- * Lightweight physical flame & ember ring licking around the outer vinyl perimeter,
+ * Lightweight physical flame ring licking around the outer vinyl perimeter without sparks/circles,
  * reacting to upward thermal buoyancy, disc angular spin/scrubbing velocity, and live audio energy.
  */
 @Composable
@@ -715,41 +716,12 @@ fun VinylRimFireRing(
     energyProvider: () -> Float = { 0f },
     modifier: Modifier = Modifier,
 ) {
-    val emberCount = 16
-    val emberX = remember(style) { FloatArray(emberCount) }
-    val emberY = remember(style) { FloatArray(emberCount) }
-    val emberVx = remember(style) { FloatArray(emberCount) }
-    val emberVy = remember(style) { FloatArray(emberCount) }
-    val emberLife = remember(style) { FloatArray(emberCount) { it.toFloat() / emberCount } }
-    val emberSize = remember(style) { FloatArray(emberCount) { 1.4f + (it % 4) * 0.45f } }
-
     var timeSec by remember { mutableFloatStateOf(0f) }
     var smoothedEnergy by remember { mutableFloatStateOf(0f) }
     var smoothedSpinVel by remember { mutableFloatStateOf(0f) }
-    var initializedEmbers by remember(style) { mutableFloatStateOf(0f) }
-
-    fun respawnEmber(idx: Int, center: Offset, radius: Float, spinRadPerSec: Float, seedVal: Float) {
-        val baseAngle = ((idx * 137.5f + seedVal * 93f) % 360f) * (PI.toFloat() / 180f)
-        val r = radius * 1.005f
-        emberX[idx] = center.x + cos(baseAngle) * r
-        emberY[idx] = center.y + sin(baseAngle) * r
-        val tangentVx = -sin(baseAngle) * (spinRadPerSec * radius * 0.24f)
-        val tangentVy = cos(baseAngle) * (spinRadPerSec * radius * 0.24f)
-        val radialOut = radius * 0.16f
-        emberVx[idx] = tangentVx + cos(baseAngle) * radialOut
-        emberVy[idx] = tangentVy + sin(baseAngle) * radialOut - radius * 0.22f
-        emberLife[idx] = 0f
-    }
 
     LaunchedEffect(platterCenter, platterRadius, style) {
         if (platterRadius <= 1f) return@LaunchedEffect
-        if (initializedEmbers == 0f) {
-            for (i in 0 until emberCount) {
-                respawnEmber(i, platterCenter, platterRadius, 0f, i * 1.31f)
-                emberLife[i] = i.toFloat() / emberCount
-            }
-            initializedEmbers = 1f
-        }
         val startNanos = System.nanoTime()
         var lastNanos = 0L
         var lastAngle = platterAngleProvider()
@@ -765,21 +737,6 @@ fun VinylRimFireRing(
                 val instRadSec = Math.toRadians(deltaDeg.toDouble()).toFloat() / dt
                 smoothedSpinVel = smoothExp(smoothedSpinVel, instRadSec.coerceIn(-10f, 10f), ratePerSec = 14f, dtSec = dt)
                 smoothedEnergy = smoothExp(smoothedEnergy, energyProvider().coerceIn(0f, 1f), ratePerSec = 9.0f, dtSec = dt)
-
-                val drag = exp((-1.9f * dt).toDouble()).toFloat()
-                val buoyancy = platterRadius * (0.38f + 0.28f * smoothedEnergy)
-                for (i in 0 until emberCount) {
-                    val speed = 0.72f + (i % 5) * 0.14f + smoothedEnergy * 0.45f
-                    emberLife[i] += dt * speed
-                    if (emberLife[i] >= 1f) {
-                        respawnEmber(i, platterCenter, platterRadius, smoothedSpinVel, timeSec + i)
-                    } else {
-                        emberVx[i] *= drag
-                        emberVy[i] = (emberVy[i] - buoyancy * dt) * drag
-                        emberX[i] += emberVx[i] * dt
-                        emberY[i] += emberVy[i] * dt
-                    }
-                }
             }
         }
     }
@@ -793,32 +750,23 @@ fun VinylRimFireRing(
         val shaderBrush = remember(shader) { ShaderBrush(shader) }
         Canvas(modifier = modifier) {
             if (size.width <= 1f || size.height <= 1f || platterRadius <= 1f) return@Canvas
-            shader.setFloatUniform("iResolution", size.width, size.height)
-            shader.setFloatUniform("iCenter", platterCenter.x, platterCenter.y)
+            val bleed = platterRadius * 0.25f
+            val totalW = size.width + bleed * 2f
+            val totalH = size.height + bleed * 2f
+            shader.setFloatUniform("iResolution", totalW, totalH)
+            shader.setFloatUniform("iCenter", platterCenter.x + bleed, platterCenter.y + bleed)
             shader.setFloatUniform("iRadius", platterRadius)
             shader.setFloatUniform("iTime", timeSec)
             shader.setFloatUniform("iSpinRad", Math.toRadians(platterAngleProvider().toDouble()).toFloat())
             shader.setFloatUniform("iSpinVel", smoothedSpinVel)
             shader.setFloatUniform("iEnergy", smoothedEnergy)
             shader.setFloatUniform("iPalette", paletteVal)
-            drawRect(brush = shaderBrush)
-
-            for (i in 0 until emberCount) {
-                val l = emberLife[i]
-                val a = ((1f - l) * (l / 0.16f).coerceIn(0f, 1f)).coerceIn(0f, 1f)
-                if (a > 0.02f) {
-                    val rPx = emberSize[i].dp.toPx()
-                    drawCircle(
-                        color = glowCol.copy(alpha = a * 0.45f),
-                        radius = rPx * 2.0f,
-                        center = Offset(emberX[i], emberY[i]),
-                    )
-                    drawCircle(
-                        color = coreCol.copy(alpha = a * 0.9f),
-                        radius = rPx,
-                        center = Offset(emberX[i], emberY[i]),
-                    )
-                }
+            translate(left = -bleed, top = -bleed) {
+                drawRect(
+                    brush = shaderBrush,
+                    topLeft = Offset.Zero,
+                    size = Size(totalW, totalH),
+                )
             }
         }
     } else {
@@ -845,17 +793,6 @@ fun VinylRimFireRing(
                     radius = tongueR,
                     center = Offset(cx, cy),
                 )
-            }
-            for (i in 0 until emberCount) {
-                val l = emberLife[i]
-                val a = ((1f - l) * (l / 0.16f).coerceIn(0f, 1f)).coerceIn(0f, 1f)
-                if (a > 0.02f) {
-                    drawCircle(
-                        color = coreCol.copy(alpha = a * 0.85f),
-                        radius = emberSize[i].dp.toPx(),
-                        center = Offset(emberX[i], emberY[i]),
-                    )
-                }
             }
         }
     }

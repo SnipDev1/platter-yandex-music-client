@@ -60,6 +60,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerScope
+import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -736,6 +738,9 @@ private fun PlatterRoot(
         ) {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val isLandscape = maxWidth > maxHeight && maxWidth >= 520.dp
+                LaunchedEffect(isLandscape) {
+                    pagerState.scrollToPage(pagerState.currentPage)
+                }
                 val isBottomNavVisible = !isLandscape &&
                     openedArtistId == null &&
                     activeSheetCrate == null &&
@@ -788,12 +793,7 @@ private fun PlatterRoot(
 
         val mainPagerArea: @Composable (Modifier) -> Unit = { areaModifier ->
             Box(modifier = areaModifier) {
-                HorizontalPager(
-                    state = pagerState,
-                    beyondViewportPageCount = 1,
-                    userScrollEnabled = !showSearch && !isLandscape,
-                    modifier = Modifier.fillMaxSize(),
-                ) { page ->
+                val pagerContent: @Composable PagerScope.(Int) -> Unit = { page ->
                     when (PlatterTab.entries[page]) {
                         PlatterTab.PLAYER -> {
                             PlayerScreen(
@@ -921,6 +921,23 @@ private fun PlatterRoot(
                             )
                         }
                     }
+                }
+                if (isLandscape) {
+                    VerticalPager(
+                        state = pagerState,
+                        beyondViewportPageCount = 1,
+                        userScrollEnabled = false,
+                        modifier = Modifier.fillMaxSize(),
+                        pageContent = pagerContent,
+                    )
+                } else {
+                    HorizontalPager(
+                        state = pagerState,
+                        beyondViewportPageCount = 1,
+                        userScrollEnabled = !showSearch,
+                        modifier = Modifier.fillMaxSize(),
+                        pageContent = pagerContent,
+                    )
                 }
             }
         }

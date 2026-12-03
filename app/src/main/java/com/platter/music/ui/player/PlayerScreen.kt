@@ -68,6 +68,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
@@ -611,7 +612,13 @@ private fun PlayerDeckStage(
                 onCommitLiveSwipePrev = onCommitLiveSwipePrev,
                 modifier = Modifier
                     .fillMaxSize()
-                    .blur(blurDp)
+                    .then(
+                        if (blurDp > 0.dp) {
+                            Modifier.blur(blurDp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+                        } else {
+                            Modifier
+                        },
+                    )
                     .alpha(if (showLyrics) 0.42f else 1f),
             )
 
