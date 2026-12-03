@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -513,23 +514,41 @@ fun TurntableDeck(
                     }
                 },
         ) {
-            // 1. Anodized Plinth + Ambient Cover Glow + Platter Strobe Rim
+            // 1. Anodized Plinth + Beat-Reactive Border + Ambient Cover Glow + Platter Strobe Rim
             Canvas(modifier = Modifier.fillMaxSize()) {
+                val beat = if (isPlaying) displayBeat else 0f
+                val glowColor = if (coverUrl != null) animatedAccent else colorScheme.primary
+                val plinthTopLeft = Offset(size.width * 0.02f, size.height * 0.04f)
+                val plinthSize = Size(size.width * 0.96f, size.height * 0.92f)
+                val plinthCorner = CornerRadius(26.dp.toPx(), 26.dp.toPx())
+
                 drawRoundRect(
                     color = deckColors.plinthSurface.copy(alpha = 0.86f),
-                    topLeft = Offset(size.width * 0.02f, size.height * 0.04f),
-                    size = Size(size.width * 0.96f, size.height * 0.92f),
-                    cornerRadius = CornerRadius(26.dp.toPx(), 26.dp.toPx()),
+                    topLeft = plinthTopLeft,
+                    size = plinthSize,
+                    cornerRadius = plinthCorner,
                 )
+                if (beat > 0.02f) {
+                    drawRoundRect(
+                        color = glowColor.copy(alpha = (0.28f * beat).coerceIn(0f, 0.34f)),
+                        topLeft = plinthTopLeft,
+                        size = plinthSize,
+                        cornerRadius = plinthCorner,
+                        style = Stroke(width = (1.5.dp + 3.2.dp * beat).toPx()),
+                    )
+                }
                 drawRoundRect(
-                    color = colorScheme.outline.copy(alpha = 0.8f),
-                    topLeft = Offset(size.width * 0.02f, size.height * 0.04f),
-                    size = Size(size.width * 0.96f, size.height * 0.92f),
-                    cornerRadius = CornerRadius(26.dp.toPx(), 26.dp.toPx()),
-                    style = Stroke(width = 1.dp.toPx()),
+                    color = lerp(
+                        colorScheme.outline.copy(alpha = 0.8f),
+                        glowColor.copy(alpha = 0.92f),
+                        (beat * 0.72f).coerceIn(0f, 0.78f),
+                    ),
+                    topLeft = plinthTopLeft,
+                    size = plinthSize,
+                    cornerRadius = plinthCorner,
+                    style = Stroke(width = (1.dp + 1.1.dp * beat).toPx()),
                 )
 
-                val glowColor = if (coverUrl != null) animatedAccent else colorScheme.primary
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
@@ -571,7 +590,6 @@ fun TurntableDeck(
 
                 // Beat-reactive Strobe LED indicator bottom-left
                 val ledCenter = Offset(size.width * 0.11f, size.height * 0.86f)
-                val beat = if (isPlaying) displayBeat else 0f
                 drawCircle(
                     color = if (isPlaying) colorScheme.primary.copy(alpha = (0.18f + 0.58f * beat).coerceAtMost(0.85f)) else Color.Transparent,
                     radius = (7.dp + 8.dp * beat).toPx(),

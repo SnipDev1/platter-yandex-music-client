@@ -490,4 +490,38 @@ class YandexMusicApiTest {
         assertEquals(1003, liked.first().kind)
         assertTrue(liked.first().seeds.contains("uuid:abc-uuid-9"))
     }
+
+    @Test
+    fun `getArtistAvatars reads artist page portrait and ignores album covers`() = runTest {
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {
+                  "result": {
+                    "artist": {"id": 42, "name": "Тестовый Артист", "cover": {"uri": "avatars.yandex.net/get-music-content/42/portrait/%%"}},
+                    "albums": [{"id": 900, "title": "Альбом", "coverUri": "wrong.album.cover/%%"}]
+                  }
+                }
+                """.trimIndent(),
+            ),
+        )
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {
+                  "result": {
+                    "artist": {"id": 43, "name": "Без Аватарки"},
+                    "albums": [{"id": 901, "title": "Чужой альбом", "coverUri": "should.never.be.used/%%"}]
+                  }
+                }
+                """.trimIndent(),
+            ),
+        )
+
+        val avatars = api.getArtistAvatars(listOf(42L, 43L))
+        assertEquals(1, avatars.size)
+        assertEquals("Тестовый Артист", avatars[42L]?.first)
+        assertEquals("avatars.yandex.net/get-music-content/42/portrait/%%", avatars[42L]?.second)
+        assertFalse(avatars.containsKey(43L))
+    }
 }

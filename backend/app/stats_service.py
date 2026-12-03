@@ -141,8 +141,6 @@ def compute_stats_summary(
             day_artists[key] = ev.artists
         for a in ev.artists:
             artist_names.setdefault(a.id, a.name)
-        if ev.cover_uri and ev.artists:
-            inferred_avatars.setdefault(ev.artists[0].id, ev.cover_uri)
 
         prev_latest = latest_play_by_track.get(ev.track_id, 0)
         if ev.played_at_ms > prev_latest:

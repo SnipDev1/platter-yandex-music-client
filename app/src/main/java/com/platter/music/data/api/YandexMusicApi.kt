@@ -563,12 +563,40 @@ class YandexMusicApi(
         ArtistPageData(
             artistId = dto.artist?.id ?: artistId,
             name = dto.artist?.name?.takeIf { it.isNotBlank() } ?: "Исполнитель",
-            coverUri = dto.artist?.cover?.uri,
+            coverUri = dto.artist?.resolvedAvatarUri(),
             popularTracks = dto.popularTracks.map { it.toDomain() },
             albums = combinedAlbums,
             similarArtists = dto.similarArtists.map { it.toCrate() },
         )
     }
+
+    /**
+     * Fetches real artist profile avatars (never album/track covers) from each artist page endpoint.
+     */
+    suspend fun getArtistAvatars(artistIds: Collection<Long>): Map<Long, Pair<String, String>> =
+        withContext(Dispatchers.IO) {
+            val ids = artistIds.filter { it > 0L }.distinct()
+            if (ids.isEmpty()) return@withContext emptyMap()
+            val semaphore = Semaphore(6)
+            coroutineScope {
+                ids.map { aid ->
+                    async {
+                        semaphore.withPermit {
+                            try {
+                                val dto = getJson<ArtistBriefInfoDto>("/artists/$aid/brief-info")
+                                val avatar = dto.artist?.resolvedAvatarUri() ?: return@withPermit null
+                                val name = dto.artist?.name?.takeIf { it.isNotBlank() } ?: "Исполнитель"
+                                aid to (name to avatar)
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (_: Throwable) {
+                                null
+                            }
+                        }
+                    }
+                }.awaitAll().filterNotNull().toMap()
+            }
+        }
 
     suspend fun startRotorSession(
         seeds: List<String>,
@@ -1133,7 +1161,7 @@ class YandexMusicApi(
             type = CrateType.ARTIST,
             title = name.orEmpty().ifBlank { "Исполнитель" },
             subtitle = "Исполнитель",
-            coverUri = cover?.uri,
+            coverUri = resolvedAvatarUri(),
             ownerUid = artistId,
             seeds = listOf("artist:$artistId"),
         )

@@ -75,7 +75,13 @@ data class ArtistDto(
     val id: Long? = null,
     val name: String? = null,
     val cover: CoverDto? = null,
-)
+    val ogImage: String? = null,
+) {
+    fun resolvedAvatarUri(): String? =
+        cover?.uri?.takeIf { it.isNotBlank() }
+            ?: cover?.itemsUri?.firstOrNull()?.takeIf { it.isNotBlank() }
+            ?: ogImage?.takeIf { it.isNotBlank() }
+}
 
 @Serializable
 data class CoverDto(

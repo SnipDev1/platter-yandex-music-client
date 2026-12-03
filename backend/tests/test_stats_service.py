@@ -55,17 +55,17 @@ def test_weighted_artist_streams_and_hidden_track_resurrection() -> None:
     duo = (StoredArtistRef(10, "Primary"), StoredArtistRef(20, "Featured"))
     events = [
         # t_del was removed at Dec 2 15:00 -> old event & Dec 2 yandex_history are masked
-        StoredPlayEvent("t_del", _ms(2026, 12, 1, 12), "platter", duo),
-        StoredPlayEvent("t_del", _ms(2026, 12, 2, 12), "yandex_history", duo),
+        StoredPlayEvent("t_del", _ms(2026, 12, 1, 12), "platter", duo, "album_cov_should_not_leak"),
+        StoredPlayEvent("t_del", _ms(2026, 12, 2, 12), "yandex_history", duo, "album_cov_should_not_leak"),
         # Played again legitimately Dec 3 after removal -> counted fresh!
-        StoredPlayEvent("t_del", _ms(2026, 12, 3, 10), "platter", duo),
+        StoredPlayEvent("t_del", _ms(2026, 12, 3, 10), "platter", duo, "album_cov_should_not_leak"),
     ]
     hidden_map = {"t_del": HiddenEntry(removed_at_ms=_ms(2026, 12, 2, 15), removed_date="2026-12-02")}
     summary = compute_stats_summary(
         uid=777,
         events=events,
         baselines={"t_hidden_only": 9},
-        artist_avatars={},
+        artist_avatars={20: "artist_profile_20"},
         artist_names_lookup={},
         hidden_map={**hidden_map, "t_hidden_only": HiddenEntry(removed_at_ms=_ms(2026, 12, 2, 15), removed_date="2026-12-02")},
         tz_name="UTC",
@@ -76,6 +76,8 @@ def test_weighted_artist_streams_and_hidden_track_resurrection() -> None:
     by_id = {a.artist_id: a for a in summary.top_artists}
     assert by_id[10].weighted_streams == pytest.approx(0.7)
     assert by_id[20].weighted_streams == pytest.approx(0.3)
+    assert by_id[10].cover_uri is None  # never fall back to track/album cover
+    assert by_id[20].cover_uri == "artist_profile_20"
 
 
 def test_jwt_roundtrip_and_input_validation() -> None:

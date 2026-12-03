@@ -117,6 +117,37 @@ class AppPreferences(context: Context) {
             .apply()
     }
 
+    fun saveCachedArtistAvatars(uid: Long, avatars: Map<Long, String>) {
+        if (uid <= 0L) return
+        val existing = getCachedArtistAvatars(uid).toMutableMap()
+        avatars.forEach { (id, uri) ->
+            if (uri.isNotBlank()) existing[id] = uri
+        }
+        val strMap = existing.entries.take(500).associate { it.key.toString() to it.value }
+        prefs.edit()
+            .putLong(KEY_ARTIST_AVATARS_UID, uid)
+            .putString(KEY_ARTIST_AVATARS_JSON, json.encodeToString(strMap))
+            .apply()
+    }
+
+    fun getCachedArtistAvatars(expectedUid: Long): Map<Long, String> {
+        if (expectedUid <= 0L) return emptyMap()
+        if (prefs.getLong(KEY_ARTIST_AVATARS_UID, 0L) != expectedUid) return emptyMap()
+        val raw = prefs.getString(KEY_ARTIST_AVATARS_JSON, null) ?: return emptyMap()
+        val strMap = runCatching { json.decodeFromString<Map<String, String>>(raw) }.getOrDefault(emptyMap())
+        return strMap.entries.mapNotNull { (k, v) ->
+            val id = k.toLongOrNull() ?: return@mapNotNull null
+            if (v.isBlank()) null else id to v
+        }.toMap()
+    }
+
+    fun clearCachedArtistAvatars() {
+        prefs.edit()
+            .remove(KEY_ARTIST_AVATARS_UID)
+            .remove(KEY_ARTIST_AVATARS_JSON)
+            .apply()
+    }
+
     private fun readSettings(): AppSettings {
         val themeMode = prefs.getString(KEY_THEME_MODE, null)?.let { name ->
             ThemeMode.entries.firstOrNull { it.name == name }
@@ -152,5 +183,7 @@ class AppPreferences(context: Context) {
         const val KEY_HIDDEN_HISTORY_TS = "hidden_history_track_ts"
         const val KEY_CLOUD_STATS_UID = "cached_cloud_stats_uid"
         const val KEY_CLOUD_STATS_JSON = "cached_cloud_stats_json"
+        const val KEY_ARTIST_AVATARS_UID = "cached_artist_avatars_uid"
+        const val KEY_ARTIST_AVATARS_JSON = "cached_artist_avatars_json"
     }
 }
