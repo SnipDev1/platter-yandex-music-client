@@ -1,10 +1,12 @@
 package com.platter.music.data.repository
 
+import android.content.Context
 import com.platter.music.data.api.ArtistPageData
 import com.platter.music.data.api.GlobalSearchResults
 import com.platter.music.data.api.RotorBatch
 import com.platter.music.data.api.YandexMusicApi
 import com.platter.music.data.local.AppPreferences
+import com.platter.music.data.local.LocalAudioScanner
 import com.platter.music.data.local.OfflineDownloadManager
 import com.platter.music.data.local.PlatterDao
 import com.platter.music.data.local.SecureTokenStore
@@ -16,29 +18,60 @@ import com.platter.music.domain.model.LyricsResult
 import com.platter.music.domain.model.StreamSource
 import com.platter.music.domain.model.Track
 import com.platter.music.domain.model.WaveTuning
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 class MusicRepository(
+    private val context: Context,
     private val api: YandexMusicApi,
     private val dao: PlatterDao,
     private val tokenStore: SecureTokenStore,
     private val prefs: AppPreferences,
     val offlineManager: OfflineDownloadManager,
 ) {
+    private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val likeMutex = Mutex()
+
+    private val _likedTrackIds = MutableStateFlow<Set<String>>(emptySet())
+    val likedIdsFlow: StateFlow<Set<String>> = _likedTrackIds.asStateFlow()
+
+    private val _localDeviceTracks = MutableStateFlow<List<Track>>(emptyList())
+    val localDeviceTracksFlow: StateFlow<List<Track>> = _localDeviceTracks.asStateFlow()
+
     val cratesFlow: Flow<List<Crate>> = dao.observeCrates().map { list ->
         list.map { it.toDomain() }
     }
 
-    val likedIdsFlow: Flow<Set<String>> = dao.observeLikedTrackIds().map { it.toSet() }
     val dislikedIdsFlow: Flow<Set<String>> = dao.observeDislikedTrackIds().map { it.toSet() }
     val likedAlbumIdsFlow: Flow<Set<String>> = dao.observeLikedAlbumIds().map { it.toSet() }
     val offlineTrackIdsFlow: Flow<Set<String>> = offlineManager.offlineTrackIds.map { it.toSet() }
     val offlineTracksFlow: Flow<List<Track>> = dao.observeOfflineTracks().map { list ->
         list.map { it.toDomain() }
+    }
+
+    init {
+        repoScope.launch {
+            runCatching { dao.observeLikedTrackIds().first().toSet() }
+                .onSuccess { cached ->
+                    if (_likedTrackIds.value.isEmpty() && cached.isNotEmpty()) {
+                        _likedTrackIds.value = cached
+                    }
+                }
+        }
     }
 
     fun hasToken(): Boolean = !tokenStore.getToken().isNullOrBlank()
@@ -60,10 +93,18 @@ class MusicRepository(
     suspend fun logout() {
         tokenStore.clearToken()
         prefs.setAccountInfo(null)
+        _likedTrackIds.value = emptySet()
+        _localDeviceTracks.value = emptyList()
         offlineManager.clearAll()
         dao.clearAllCrateRefs()
         dao.clearAllCrates()
         dao.clearAllTracks()
+    }
+
+    suspend fun refreshLocalDeviceTracks(): List<Track> = withContext(Dispatchers.IO) {
+        val scanned = LocalAudioScanner.scanDeviceAudio(context)
+        _localDeviceTracks.value = scanned
+        scanned
     }
 
     suspend fun syncLibrary(): AccountInfo = coroutineScope {
@@ -72,6 +113,7 @@ class MusicRepository(
 
         val likedItemsDeferred = async { runCatching { api.getLikedTrackShortItems(account.uid) }.getOrDefault(emptyList()) }
         val dislikedIdsDeferred = async { runCatching { api.getDislikedTrackIds(account.uid) }.getOrDefault(emptySet()) }
+        val historyDeferred = async { runCatching { api.getListeningHistory(50) }.getOrDefault(emptyList()) }
         val userPlaylistsDeferred = async { runCatching { api.getUserPlaylists(account.uid) }.getOrDefault(emptyList()) }
         val smartPlaylistsDeferred = async { runCatching { api.getSmartPlaylists() }.getOrDefault(emptyList()) }
         val likedAlbumsDeferred = async { runCatching { api.getLikedAlbums(account.uid) }.getOrDefault(emptyList()) }
@@ -83,12 +125,14 @@ class MusicRepository(
         }
         val playCountById = likedItems.associate { it.id to it.playCount }
         val dislikedIds = dislikedIdsDeferred.await()
+        val historyTracks = historyDeferred.await()
         val userPlaylists = userPlaylistsDeferred.await()
         val smartPlaylists = smartPlaylistsDeferred.await()
         val likedAlbums = likedAlbumsDeferred.await()
         val likedArtists = likedArtistsDeferred.await()
 
         val likedNumericIds = likedShortIds.map { it.substringBefore(":") }.toSet()
+        _likedTrackIds.value = likedNumericIds
 
         val myWaveCrate = Crate(
             id = MY_WAVE_CRATE_ID,
@@ -105,6 +149,14 @@ class MusicRepository(
             trackCount = likedShortIds.size,
             ownerUid = account.uid,
         )
+        val historyCrate = Crate(
+            id = HISTORY_CRATE_ID,
+            type = CrateType.HISTORY,
+            title = "История",
+            subtitle = "Недавно прослушанные",
+            trackCount = historyTracks.size,
+            ownerUid = account.uid,
+        )
         val offlineCrate = Crate(
             id = OFFLINE_CRATE_ID,
             type = CrateType.OFFLINE,
@@ -115,6 +167,7 @@ class MusicRepository(
         val allCrates = buildList {
             add(myWaveCrate)
             add(likesCrate)
+            add(historyCrate)
             add(offlineCrate)
             addAll(smartPlaylists)
             addAll(userPlaylists)
@@ -124,6 +177,18 @@ class MusicRepository(
 
         dao.clearSyncedCrates()
         dao.upsertCrates(allCrates)
+
+        if (historyTracks.isNotEmpty()) {
+            dao.replaceCrateTracks(
+                HISTORY_CRATE_ID,
+                historyTracks.map { t ->
+                    t.copy(
+                        isLiked = likedNumericIds.contains(t.id),
+                        isDisliked = dislikedIds.contains(t.id),
+                    ).toEntity()
+                },
+            )
+        }
 
         // Hydrate initial liked tracks so the Likes list works right away offline too.
         if (likedShortIds.isNotEmpty()) {
@@ -154,13 +219,16 @@ class MusicRepository(
         if (crate.type == CrateType.OFFLINE) {
             return offlineTracksFlow.first()
         }
+        if (crate.type == CrateType.LOCAL_DEVICE) {
+            return _localDeviceTracks.value
+        }
         val cached = dao.getTracksForCrate(crate.id).map { it.toDomain() }
         if (cached.isEmpty()) return emptyList()
-        val likedIds = dao.observeLikedTrackIds().first().toSet()
+        val likedIds = _likedTrackIds.value
         val dislikedIds = dao.observeDislikedTrackIds().first().toSet()
         return cached.map { t ->
             t.copy(
-                isLiked = t.isLiked || likedIds.contains(t.id),
+                isLiked = likedIds.contains(t.id),
                 isDisliked = t.isDisliked || dislikedIds.contains(t.id),
             )
         }
@@ -168,12 +236,12 @@ class MusicRepository(
 
     suspend fun loadCrateTracks(crate: Crate): Pair<Crate, List<Track>> {
         val cached = dao.getTracksForCrate(crate.id).map { it.toDomain() }
-        val likedIds = dao.observeLikedTrackIds().first().toSet()
+        val likedIds = _likedTrackIds.value
         val dislikedIds = dao.observeDislikedTrackIds().first().toSet()
 
         fun decorate(list: List<Track>): List<Track> = list.map { t ->
             t.copy(
-                isLiked = t.isLiked || likedIds.contains(t.id),
+                isLiked = likedIds.contains(t.id),
                 isDisliked = t.isDisliked || dislikedIds.contains(t.id),
             )
         }
@@ -182,6 +250,19 @@ class MusicRepository(
             CrateType.OFFLINE -> {
                 val offline = offlineTracksFlow.first()
                 crate.copy(trackCount = offline.size) to decorate(offline)
+            }
+            CrateType.LOCAL_DEVICE -> {
+                val local = refreshLocalDeviceTracks()
+                crate.copy(trackCount = local.size) to local
+            }
+            CrateType.HISTORY -> {
+                val refreshed = runCatching { api.getListeningHistory(50) }.getOrNull()
+                if (refreshed != null) {
+                    dao.replaceCrateTracks(HISTORY_CRATE_ID, decorate(refreshed).map { it.toEntity() })
+                    crate.copy(trackCount = refreshed.size) to decorate(refreshed)
+                } else {
+                    crate to decorate(cached)
+                }
             }
             CrateType.LIKES -> {
                 val uid = prefs.settings.value.accountInfo?.uid ?: crate.ownerUid
@@ -192,6 +273,7 @@ class MusicRepository(
                             if (!short.albumId.isNullOrBlank()) "${short.id}:${short.albumId}" else short.id
                         }
                         val counts = items.associate { it.id to it.playCount }
+                        _likedTrackIds.value = items.mapTo(HashSet()) { it.id }
                         api.getTracksByIds(ids).map { t ->
                             t.copy(isLiked = true, playCount = counts[t.id] ?: t.playCount)
                         }
@@ -201,7 +283,7 @@ class MusicRepository(
                 }
                 if (refreshed != null) {
                     dao.replaceCrateTracks(crate.id, refreshed.map { it.toEntity() })
-                    crate.copy(trackCount = refreshed.size) to decorate(refreshed)
+                    crate.copy(trackCount = refreshed.size) to refreshed
                 } else {
                     crate to decorate(cached)
                 }
@@ -263,33 +345,54 @@ class MusicRepository(
     }
 
     suspend fun toggleLike(track: Track): Track {
-        val uid = prefs.settings.value.accountInfo?.uid ?: api.getAccountStatus().uid
-        val targetLiked = !track.isLiked
-        dao.updateLikeState(track.id, targetLiked)
-        return try {
-            if (targetLiked) {
-                api.likeTrack(uid, track.compositeId)
-                if (track.isDisliked) {
-                    api.undislikeTrack(uid, track.compositeId)
+        if (track.id.startsWith("local_")) return track
+        return likeMutex.withLock {
+            val uid = prefs.settings.value.accountInfo?.uid ?: api.getAccountStatus().uid
+            val currentlyLiked = _likedTrackIds.value.contains(track.id)
+            val targetLiked = !currentlyLiked
+
+            _likedTrackIds.update { if (targetLiked) it + track.id else it - track.id }
+            if (dao.getTrackById(track.id) == null) {
+                dao.upsertTracks(
+                    listOf(
+                        track.copy(
+                            isLiked = targetLiked,
+                            isDisliked = if (targetLiked) false else track.isDisliked,
+                        ).toEntity(),
+                    ),
+                )
+            } else {
+                dao.updateLikeState(track.id, targetLiked)
+                if (targetLiked) {
                     dao.updateDislikeState(track.id, false)
                 }
-            } else {
-                api.unlikeTrack(uid, track.compositeId)
             }
-            // Keep Likes crate in sync locally.
-            val currentLikes = dao.getTracksForCrate(LIKES_CRATE_ID).toMutableList()
-            if (targetLiked) {
-                if (currentLikes.none { it.id == track.id }) {
-                    currentLikes.add(0, track.copy(isLiked = true, isDisliked = false).toEntity())
+
+            try {
+                if (targetLiked) {
+                    api.likeTrack(uid, track.compositeId)
+                    if (track.isDisliked) {
+                        api.undislikeTrack(uid, track.compositeId)
+                    }
+                } else {
+                    api.unlikeTrack(uid, track.id)
                 }
-            } else {
-                currentLikes.removeAll { it.id == track.id }
+                // Keep Likes crate in sync locally.
+                val currentLikes = dao.getTracksForCrate(LIKES_CRATE_ID).toMutableList()
+                if (targetLiked) {
+                    if (currentLikes.none { it.id == track.id }) {
+                        currentLikes.add(0, track.copy(isLiked = true, isDisliked = false).toEntity())
+                    }
+                } else {
+                    currentLikes.removeAll { it.id == track.id }
+                }
+                dao.replaceCrateTracks(LIKES_CRATE_ID, currentLikes)
+                track.copy(isLiked = targetLiked, isDisliked = if (targetLiked) false else track.isDisliked)
+            } catch (t: Throwable) {
+                _likedTrackIds.update { if (currentlyLiked) it + track.id else it - track.id }
+                dao.updateLikeState(track.id, currentlyLiked)
+                throw t
             }
-            dao.replaceCrateTracks(LIKES_CRATE_ID, currentLikes)
-            track.copy(isLiked = targetLiked, isDisliked = if (targetLiked) false else track.isDisliked)
-        } catch (t: Throwable) {
-            dao.updateLikeState(track.id, track.isLiked)
-            throw t
         }
     }
 
@@ -317,23 +420,36 @@ class MusicRepository(
     }
 
     suspend fun toggleDislike(track: Track): Track {
+        if (track.id.startsWith("local_")) return track
         val uid = prefs.settings.value.accountInfo?.uid ?: api.getAccountStatus().uid
         val targetDisliked = !track.isDisliked
+        val wasLiked = _likedTrackIds.value.contains(track.id)
         dao.updateDislikeState(track.id, targetDisliked)
         return try {
             if (targetDisliked) {
                 api.dislikeTrack(uid, track.compositeId)
-                if (track.isLiked) {
-                    api.unlikeTrack(uid, track.compositeId)
+                if (wasLiked) {
+                    api.unlikeTrack(uid, track.id)
+                    _likedTrackIds.update { it - track.id }
                     dao.updateLikeState(track.id, false)
                 }
             } else {
                 api.undislikeTrack(uid, track.compositeId)
             }
-            track.copy(isDisliked = targetDisliked, isLiked = if (targetDisliked) false else track.isLiked)
+            track.copy(isDisliked = targetDisliked, isLiked = if (targetDisliked) false else wasLiked)
         } catch (t: Throwable) {
             dao.updateDislikeState(track.id, track.isDisliked)
             throw t
+        }
+    }
+
+    suspend fun recordPlayedInHistory(track: Track) {
+        if (track.id.startsWith("local_")) return
+        runCatching {
+            val current = dao.getTracksForCrate(HISTORY_CRATE_ID).toMutableList()
+            current.removeAll { it.id == track.id }
+            current.add(0, track.copy(isLiked = _likedTrackIds.value.contains(track.id)).toEntity())
+            dao.replaceCrateTracks(HISTORY_CRATE_ID, current.take(100))
         }
     }
 
@@ -394,6 +510,15 @@ class MusicRepository(
     ) = api.sendRotorFeedback(sessionId, type, trackCompositeId, totalPlayedSeconds, batchId)
 
     suspend fun resolvePlayableSource(track: Track): StreamSource {
+        if (!track.localUri.isNullOrBlank()) {
+            return StreamSource(
+                url = track.localUri,
+                codec = "local",
+                bitrate = 0,
+                quality = "local",
+                isOffline = true,
+            )
+        }
         val offline = offlineManager.getLocalFileIfReady(track.id)
         if (offline != null) {
             return StreamSource(
@@ -401,6 +526,16 @@ class MusicRepository(
                 codec = offline.codec,
                 bitrate = 0,
                 quality = "offline",
+                isOffline = true,
+            )
+        }
+        val localMatch = LocalAudioScanner.findMatchingLocalTrack(track, _localDeviceTracks.value)
+        if (localMatch?.localUri != null) {
+            return StreamSource(
+                url = localMatch.localUri,
+                codec = "local",
+                bitrate = 0,
+                quality = "local",
                 isOffline = true,
             )
         }
@@ -426,6 +561,7 @@ class MusicRepository(
         crate: Crate?,
         playId: String = java.util.UUID.randomUUID().toString(),
     ) {
+        if (track.id.startsWith("local_")) return
         val uid = prefs.settings.value.accountInfo?.uid ?: return
         val playlistId = if (crate?.ownerUid != null && crate.kind != null) {
             "${crate.ownerUid}:${crate.kind}"
@@ -453,6 +589,8 @@ class MusicRepository(
     companion object {
         const val MY_WAVE_CRATE_ID = "crate_my_wave"
         const val LIKES_CRATE_ID = "crate_likes"
+        const val HISTORY_CRATE_ID = "crate_history"
         const val OFFLINE_CRATE_ID = "crate_offline"
+        const val LOCAL_DEVICE_CRATE_ID = "crate_local_device"
     }
 }

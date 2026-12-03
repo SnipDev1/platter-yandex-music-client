@@ -54,6 +54,7 @@ class PlatterApp : Application() {
             prefs = preferences,
         )
         repository = MusicRepository(
+            context = this,
             api = api,
             dao = database.dao(),
             tokenStore = tokenStore,

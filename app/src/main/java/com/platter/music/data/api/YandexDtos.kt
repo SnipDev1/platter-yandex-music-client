@@ -347,3 +347,37 @@ data class QueueTrackRefDto(
     val albumId: String? = null,
     val from: String = "platter-android",
 )
+
+@Serializable
+data class MusicHistoryDto(
+    val historyTabs: List<MusicHistoryTabDto> = emptyList(),
+)
+
+@Serializable
+data class MusicHistoryTabDto(
+    val date: String? = null,
+    val items: List<MusicHistoryGroupDto> = emptyList(),
+)
+
+@Serializable
+data class MusicHistoryGroupDto(
+    val tracks: List<MusicHistoryItemDto> = emptyList(),
+)
+
+@Serializable
+data class MusicHistoryItemDto(
+    val type: String? = null,
+    val data: MusicHistoryItemDataDto? = null,
+)
+
+@Serializable
+data class MusicHistoryItemDataDto(
+    val itemId: MusicHistoryItemIdDto? = null,
+    val fullModel: TrackDto? = null,
+)
+
+@Serializable
+data class MusicHistoryItemIdDto(
+    val trackId: String? = null,
+    val albumId: String? = null,
+)

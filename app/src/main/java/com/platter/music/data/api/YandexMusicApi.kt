@@ -136,8 +136,9 @@ class YandexMusicApi(
         postFormRaw("/users/$uid/likes/tracks/add-multiple", form)
     }
 
-    suspend fun unlikeTrack(uid: Long, compositeId: String) = withContext(Dispatchers.IO) {
-        val form = FormBody.Builder().add("track-ids", compositeId).build()
+    suspend fun unlikeTrack(uid: Long, trackId: String) = withContext(Dispatchers.IO) {
+        val numericId = trackId.substringBefore(":")
+        val form = FormBody.Builder().add("track-ids", numericId).build()
         postFormRaw("/users/$uid/likes/tracks/remove", form)
     }
 
@@ -307,6 +308,51 @@ class YandexMusicApi(
     suspend fun getLikedArtists(uid: Long): List<Crate> = withContext(Dispatchers.IO) {
         val items = getJson<List<LikedArtistItemDto>>("/users/$uid/likes/artists")
         items.mapNotNull { it.artist?.toCrate() }
+    }
+
+    suspend fun getListeningHistory(fullModelsCount: Int = 50): List<Track> = withContext(Dispatchers.IO) {
+        val dto = getJson<MusicHistoryDto>(
+            path = "/music-history",
+            query = mapOf("fullModelsCount" to fullModelsCount.toString()),
+        )
+        val rawItems = dto.historyTabs
+            .flatMap { it.items }
+            .flatMap { it.tracks }
+            .filter { it.type == null || it.type == "track" }
+
+        val embeddedById = LinkedHashMap<String, Track>()
+        val orderedIds = ArrayList<String>()
+        val missingIds = ArrayList<String>()
+
+        for (item in rawItems) {
+            val fullTrack = item.data?.fullModel?.toDomain()
+            if (fullTrack != null) {
+                if (!embeddedById.containsKey(fullTrack.id)) {
+                    embeddedById[fullTrack.id] = fullTrack
+                    orderedIds += fullTrack.id
+                }
+            } else {
+                val idObj = item.data?.itemId
+                val tid = idObj?.trackId?.takeIf { it.isNotBlank() } ?: continue
+                val numericId = tid.substringBefore(":")
+                if (!embeddedById.containsKey(numericId) && orderedIds.none { it == numericId }) {
+                    orderedIds += numericId
+                    val reqId = if (!idObj.albumId.isNullOrBlank()) "$numericId:${idObj.albumId}" else numericId
+                    missingIds += reqId
+                }
+            }
+        }
+
+        if (missingIds.isNotEmpty()) {
+            val fetched = runCatching { getTracksByIds(missingIds.take(100)) }.getOrDefault(emptyList())
+            fetched.forEach { embeddedById[it.id] = it }
+        }
+
+        val seen = HashSet<String>()
+        orderedIds.mapNotNull { id ->
+            val t = embeddedById[id]
+            if (t != null && seen.add(t.id)) t else null
+        }
     }
 
     suspend fun getArtistTracks(artistId: Long): List<Track> = getArtistTracksPage(artistId, page = 0, pageSize = 50)

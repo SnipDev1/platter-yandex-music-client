@@ -222,6 +222,26 @@ class PlaybackController(
         connectService()
         startPositionTicker()
         observeSettingsForCrackle()
+        observeAuthoritativeLikes()
+    }
+
+    private fun observeAuthoritativeLikes() {
+        scope.launch {
+            repository.likedIdsFlow.collect { likedIds ->
+                _state.update { s ->
+                    val updatedQueue = s.queue.map { t ->
+                        val shouldLike = likedIds.contains(t.id)
+                        if (t.isLiked == shouldLike) t else t.copy(isLiked = shouldLike)
+                    }
+                    val updatedCurrent = s.currentTrack?.let { cur ->
+                        val shouldLike = likedIds.contains(cur.id)
+                        if (cur.isLiked == shouldLike) cur else cur.copy(isLiked = shouldLike)
+                    }
+                    s.copy(queue = updatedQueue, currentTrack = updatedCurrent)
+                }
+                syncServiceTrackState()
+            }
+        }
     }
 
     private fun connectService() {
@@ -804,7 +824,12 @@ class PlaybackController(
                 vinylSound.playNeedleDrop()
             }
 
-            fetchLyricsForTrack(track.id)
+            if (!track.id.startsWith("local_")) {
+                launch { repository.recordPlayedInHistory(track) }
+                fetchLyricsForTrack(track.id)
+            } else {
+                _state.update { it.copy(isLyricsLoading = false, lyricsResult = LyricsResult.Unavailable) }
+            }
             extractCoverAccent(track.coverUrl(300))
             maybePrefetchWave(index)
 
@@ -927,6 +952,7 @@ class PlaybackController(
     }
 
     private fun formatStreamBadge(codec: String, bitrate: Int, isOffline: Boolean): String {
+        if (codec.equals("local", ignoreCase = true)) return "Локальный"
         val prefix = if (isOffline) "Офлайн · " else ""
         val label = when {
             codec.contains("flac", ignoreCase = true) -> "FLAC"

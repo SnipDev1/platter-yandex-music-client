@@ -15,11 +15,14 @@ interface PlatterDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertCrates(crates: List<CrateEntity>)
 
-    @Query("DELETE FROM crates WHERE type NOT IN ('MY_WAVE', 'OFFLINE')")
+    @Query("DELETE FROM crates WHERE type NOT IN ('MY_WAVE', 'OFFLINE', 'LOCAL_DEVICE')")
     suspend fun clearSyncedCrates()
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTracks(tracks: List<TrackEntity>)
+
+    @Query("SELECT * FROM tracks WHERE id = :trackId LIMIT 1")
+    suspend fun getTrackById(trackId: String): TrackEntity?
 
     @Query("SELECT * FROM tracks WHERE id IN (:ids)")
     suspend fun getTracksByIds(ids: List<String>): List<TrackEntity>

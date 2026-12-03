@@ -26,12 +26,14 @@ data class Track(
     val available: Boolean = true,
     val isPopular: Boolean = false,
     val playCount: Int = 0,
+    val localUri: String? = null,
 ) {
     val compositeId: String
         get() = if (!albumId.isNullOrBlank()) "$id:$albumId" else id
 
     fun coverUrl(size: Int = 600): String? {
         val raw = coverUri?.takeIf { it.isNotBlank() } ?: return null
+        if (raw.startsWith("content://") || raw.startsWith("file://")) return raw
         val sized = raw.replace("%%", "${size}x${size}")
         return if (sized.startsWith("http://") || sized.startsWith("https://")) {
             sized
@@ -44,6 +46,8 @@ data class Track(
 enum class CrateType {
     MY_WAVE,
     LIKES,
+    HISTORY,
+    LOCAL_DEVICE,
     SMART_PLAYLIST,
     USER_PLAYLIST,
     ALBUM,
