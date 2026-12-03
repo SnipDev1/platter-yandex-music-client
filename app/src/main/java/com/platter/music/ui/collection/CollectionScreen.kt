@@ -1,8 +1,10 @@
 package com.platter.music.ui.collection
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -31,6 +33,8 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
@@ -64,7 +68,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -82,7 +88,7 @@ import com.platter.music.ui.components.RealisticFireOverlay
 import com.platter.music.ui.components.TopArtistsSection
 import com.platter.music.ui.components.likedPulseBorderAndTint
 import com.platter.music.ui.components.rememberLikedPulseAlphaState
-import com.platter.music.ui.theme.formatTrackCount
+import com.platter.music.ui.theme.LocalPlatterStrings
 
 @Composable
 fun CollectionScreen(
@@ -95,6 +101,7 @@ fun CollectionScreen(
     hasLocalPermission: Boolean,
     onRefreshSync: () -> Unit,
     onOpenCrate: (Crate) -> Unit,
+    onPlayCrate: (Crate) -> Unit = {},
     onOpenLocalDevice: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenSearch: () -> Unit = {},
@@ -102,14 +109,22 @@ fun CollectionScreen(
     onOpenArtist: (Long, String) -> Unit = { _, _ -> },
     onPlayMyWave: () -> Unit,
     onCreatePlaylist: (String) -> Unit,
+    onRenamePlaylist: (Crate, String) -> Unit = { _, _ -> },
+    onDeletePlaylist: (Crate) -> Unit = {},
     bottomContentPadding: Dp = 0.dp,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
+    val haptics = LocalHapticFeedback.current
     var showCreateDialog by remember { mutableStateOf(false) }
     var showAllAlbumsSheet by remember { mutableStateOf(false) }
     var showAllTopArtistsSheet by remember { mutableStateOf(false) }
     var newPlaylistTitle by remember { mutableStateOf("") }
+    var playlistActionTarget by remember { mutableStateOf<Crate?>(null) }
+    var playlistRenameTarget by remember { mutableStateOf<Crate?>(null) }
+    var renamePlaylistDraft by remember { mutableStateOf("") }
+    var playlistDeleteTarget by remember { mutableStateOf<Crate?>(null) }
 
     val myWaveCrate = crates.firstOrNull { it.type == CrateType.MY_WAVE }
     val likesCrate = crates.firstOrNull { it.type == CrateType.LIKES }
@@ -139,8 +154,8 @@ fun CollectionScreen(
                 ) {
                     if (likesCrate != null) {
                         QuickCollectionTile(
-                            title = likesCrate.title,
-                            subtitle = formatTrackCount(likesCrate.trackCount),
+                            title = strings.crateTitle(likesCrate),
+                            subtitle = strings.formatTrackCount(likesCrate.trackCount),
                             accent = LikedPink,
                             icon = { Icon(Icons.Rounded.Favorite, contentDescription = null, tint = LikedPink) },
                             onClick = { onOpenCrate(likesCrate) },
@@ -149,8 +164,8 @@ fun CollectionScreen(
                     }
                     if (historyCrate != null) {
                         QuickCollectionTile(
-                            title = historyCrate.title,
-                            subtitle = formatTrackCount(historyCrate.trackCount),
+                            title = strings.crateTitle(historyCrate),
+                            subtitle = strings.formatTrackCount(historyCrate.trackCount),
                             accent = colorScheme.primary,
                             icon = { Icon(Icons.Rounded.History, contentDescription = null, tint = colorScheme.primary) },
                             onClick = { onOpenCrate(historyCrate) },
@@ -158,8 +173,8 @@ fun CollectionScreen(
                         )
                     } else {
                         QuickCollectionTile(
-                            title = "История",
-                            subtitle = "Недавно прослушанные",
+                            title = strings.historyTitle,
+                            subtitle = strings.historySubtitle,
                             accent = colorScheme.primary,
                             icon = { Icon(Icons.Rounded.History, contentDescription = null, tint = colorScheme.primary) },
                             onClick = {
@@ -167,8 +182,8 @@ fun CollectionScreen(
                                     Crate(
                                         id = "crate_history",
                                         type = CrateType.HISTORY,
-                                        title = "История",
-                                        subtitle = "Недавно прослушанные",
+                                        title = strings.historyTitle,
+                                        subtitle = strings.historySubtitle,
                                     ),
                                 )
                             },
@@ -182,8 +197,8 @@ fun CollectionScreen(
                 ) {
                     if (offlineCrate != null) {
                         QuickCollectionTile(
-                            title = offlineCrate.title,
-                            subtitle = "$offlineCount на устройстве",
+                            title = strings.crateTitle(offlineCrate),
+                            subtitle = "$offlineCount ${strings.savedOfflineSuffix}",
                             accent = colorScheme.primary,
                             icon = { Icon(DownloadedTrayIconVector, contentDescription = null, tint = colorScheme.primary) },
                             onClick = { onOpenCrate(offlineCrate) },
@@ -191,8 +206,8 @@ fun CollectionScreen(
                         )
                     }
                     QuickCollectionTile(
-                        title = "На устройстве",
-                        subtitle = if (hasLocalPermission) formatTrackCount(localDeviceCount) else "Открыть файлы",
+                        title = strings.onDeviceTitle,
+                        subtitle = if (hasLocalPermission) strings.formatTrackCount(localDeviceCount) else strings.openFilesSubtitle,
                         accent = colorScheme.primary,
                         icon = { Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, tint = colorScheme.primary) },
                         onClick = onOpenLocalDevice,
@@ -222,12 +237,12 @@ fun CollectionScreen(
             ) {
                 Column {
                     Text(
-                        text = "МЕДИАТЕКА",
+                        text = strings.libraryHeader,
                         style = MaterialTheme.typography.labelSmall,
                         color = colorScheme.primary,
                     )
                     Text(
-                        text = "Коллекция",
+                        text = strings.collectionTitle,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = colorScheme.onBackground,
@@ -237,14 +252,14 @@ fun CollectionScreen(
                     IconButton(onClick = onOpenRecap) {
                         Icon(
                             Icons.Rounded.AutoAwesome,
-                            contentDescription = "Итоги прослушиваний",
+                            contentDescription = strings.recapTitle,
                             tint = colorScheme.primary,
                         )
                     }
                     IconButton(onClick = onOpenSearch) {
                         Icon(
                             Icons.Rounded.Search,
-                            contentDescription = "Поиск",
+                            contentDescription = strings.searchDesc,
                             tint = colorScheme.onBackground,
                         )
                     }
@@ -258,7 +273,7 @@ fun CollectionScreen(
                         } else {
                             Icon(
                                 Icons.Rounded.Refresh,
-                                contentDescription = "Синхронизировать",
+                                contentDescription = strings.syncDesc,
                                 tint = colorScheme.onBackground,
                             )
                         }
@@ -266,7 +281,7 @@ fun CollectionScreen(
                     IconButton(onClick = onOpenSettings) {
                         Icon(
                             Icons.Rounded.Settings,
-                            contentDescription = "Настройки",
+                            contentDescription = strings.settingsTitle,
                             tint = colorScheme.onBackground,
                         )
                     }
@@ -274,7 +289,7 @@ fun CollectionScreen(
             }
         }
 
-        // Hero: Моя волна + Quick Shelf (side-by-side in wide/landscape, stacked in portrait)
+        // Hero: My Vibe + Quick Shelf (side-by-side in wide/landscape, stacked in portrait)
         if (isWide) {
             item {
                 Row(
@@ -300,7 +315,7 @@ fun CollectionScreen(
         // Smart Playlists
         if (smartPlaylists.isNotEmpty()) {
             item {
-                SectionTitle("Для вас")
+                SectionTitle(strings.forYouSection)
                 Spacer(modifier = Modifier.height(10.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(smartPlaylists, key = { it.id }) { crate ->
@@ -321,7 +336,7 @@ fun CollectionScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                SectionTitle("Плейлисты (${userPlaylists.size})")
+                SectionTitle("${strings.playlistsSection} (${userPlaylists.size})")
                 Surface(
                     onClick = { showCreateDialog = true },
                     shape = RoundedCornerShape(10.dp),
@@ -339,7 +354,7 @@ fun CollectionScreen(
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Создать", fontSize = 12.sp, color = colorScheme.onSurface)
+                        Text(strings.create, fontSize = 12.sp, color = colorScheme.onSurface)
                     }
                 }
             }
@@ -357,6 +372,10 @@ fun CollectionScreen(
                                 CollectionCard(
                                     crate = crate,
                                     onClick = { onOpenCrate(crate) },
+                                    onLongClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        playlistActionTarget = crate
+                                    },
                                     modifier = Modifier.weight(1f),
                                 )
                             }
@@ -377,7 +396,7 @@ fun CollectionScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    SectionTitle("Альбомы (${albums.size})")
+                    SectionTitle("${strings.albumsSection} (${albums.size})")
                     Surface(
                         onClick = { showAllAlbumsSheet = true },
                         shape = RoundedCornerShape(10.dp),
@@ -395,7 +414,7 @@ fun CollectionScreen(
                                 modifier = Modifier.size(16.dp),
                             )
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Список", fontSize = 12.sp, color = colorScheme.onSurface)
+                            Text(strings.listLabel, fontSize = 12.sp, color = colorScheme.onSurface)
                         }
                     }
                 }
@@ -429,7 +448,7 @@ fun CollectionScreen(
         // Favorite Artists
         if (artists.isNotEmpty()) {
             item {
-                SectionTitle("Исполнители (${artists.size})")
+                SectionTitle("${strings.artistsSection} (${artists.size})")
                 Spacer(modifier = Modifier.height(10.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(artists, key = { it.id }) { crate ->
@@ -455,12 +474,12 @@ fun CollectionScreen(
         AlertDialog(
             onDismissRequest = { showCreateDialog = false },
             containerColor = colorScheme.surface,
-            title = { Text("Новый плейлист", color = colorScheme.onSurface) },
+            title = { Text(strings.newPlaylistTitle, color = colorScheme.onSurface) },
             text = {
                 OutlinedTextField(
                     value = newPlaylistTitle,
                     onValueChange = { newPlaylistTitle = it },
-                    label = { Text("Название плейлиста") },
+                    label = { Text(strings.playlistNameLabel) },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = colorScheme.primary,
@@ -481,12 +500,153 @@ fun CollectionScreen(
                         }
                     },
                 ) {
-                    Text("Создать", color = colorScheme.primary)
+                    Text(strings.create, color = colorScheme.primary)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showCreateDialog = false }) {
-                    Text("Отмена", color = colorScheme.onSurfaceVariant)
+                    Text(strings.cancel, color = colorScheme.onSurfaceVariant)
+                }
+            },
+        )
+    }
+
+    playlistActionTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { playlistActionTarget = null },
+            containerColor = colorScheme.surface,
+            title = {
+                Text(
+                    text = target.title,
+                    color = colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                playlistActionTarget = null
+                                onPlayCrate(target)
+                            }
+                            .padding(horizontal = 8.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = colorScheme.primary)
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(strings.playPlaylistAction, fontSize = 15.sp, color = colorScheme.onSurface)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                playlistActionTarget = null
+                                renamePlaylistDraft = target.title
+                                playlistRenameTarget = target
+                            }
+                            .padding(horizontal = 8.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.Edit, contentDescription = null, tint = colorScheme.onSurfaceVariant)
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(strings.renameAction, fontSize = 15.sp, color = colorScheme.onSurface)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                playlistActionTarget = null
+                                playlistDeleteTarget = target
+                            }
+                            .padding(horizontal = 8.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = colorScheme.error)
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(strings.deletePlaylistAction, fontSize = 15.sp, color = colorScheme.error)
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { playlistActionTarget = null }) {
+                    Text(strings.cancel, color = colorScheme.onSurfaceVariant)
+                }
+            },
+        )
+    }
+
+    playlistRenameTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { playlistRenameTarget = null },
+            containerColor = colorScheme.surface,
+            title = { Text(strings.renamePlaylistTitle, color = colorScheme.onSurface) },
+            text = {
+                OutlinedTextField(
+                    value = renamePlaylistDraft,
+                    onValueChange = { renamePlaylistDraft = it },
+                    label = { Text(strings.playlistNameLabel) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = colorScheme.primary,
+                        unfocusedBorderColor = colorScheme.outline,
+                        focusedTextColor = colorScheme.onSurface,
+                        unfocusedTextColor = colorScheme.onSurface,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val trimmed = renamePlaylistDraft.trim()
+                        if (trimmed.isNotEmpty() && trimmed != target.title) {
+                            onRenamePlaylist(target, trimmed)
+                        }
+                        playlistRenameTarget = null
+                    },
+                ) {
+                    Text(strings.apply, color = colorScheme.primary)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { playlistRenameTarget = null }) {
+                    Text(strings.cancel, color = colorScheme.onSurfaceVariant)
+                }
+            },
+        )
+    }
+
+    playlistDeleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { playlistDeleteTarget = null },
+            containerColor = colorScheme.surface,
+            title = { Text(strings.deletePlaylistTitle, color = colorScheme.onSurface) },
+            text = {
+                Text(
+                    "${target.title}\n\n${strings.deletePlaylistBody}",
+                    color = colorScheme.onSurfaceVariant,
+                    fontSize = 14.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        playlistDeleteTarget = null
+                        onDeletePlaylist(target)
+                    },
+                ) {
+                    Text(strings.delete, color = colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { playlistDeleteTarget = null }) {
+                    Text(strings.cancel, color = colorScheme.onSurfaceVariant)
                 }
             },
         )
@@ -514,6 +674,7 @@ internal fun AllAlbumsSheet(
     onDismiss: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var query by remember { mutableStateOf("") }
     val filteredAlbums = remember(albums, query) {
@@ -542,25 +703,25 @@ internal fun AllAlbumsSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Альбомы (${filteredAlbums.size})",
+                    text = "${strings.albumsSection} (${filteredAlbums.size})",
                     fontSize = 18.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = colorScheme.onSurface,
                 )
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Закрыть", tint = colorScheme.onSurfaceVariant)
+                    Icon(Icons.Rounded.Close, contentDescription = strings.close, tint = colorScheme.onSurfaceVariant)
                 }
             }
             Spacer(modifier = Modifier.height(6.dp))
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("Фильтр по названию или автору", fontSize = 13.sp) },
+                placeholder = { Text(strings.filterByTitleOrAuthor, fontSize = 13.sp) },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 trailingIcon = {
                     if (query.isNotEmpty()) {
                         IconButton(onClick = { query = "" }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Очистить")
+                            Icon(Icons.Rounded.Close, contentDescription = strings.clear)
                         }
                     }
                 },
@@ -578,7 +739,7 @@ internal fun AllAlbumsSheet(
             if (filteredAlbums.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        text = "Ничего не найдено",
+                        text = strings.nothingFound,
                         color = colorScheme.onSurfaceVariant,
                         fontSize = 14.sp,
                     )
@@ -641,6 +802,7 @@ internal fun AllAlbumsSheet(
                                             style = FireStyle.POPULAR_RED,
                                             subtle = true,
                                             edgeToEdge = true,
+                                            animate = false,
                                         )
                                     }
                                 }
@@ -664,7 +826,7 @@ internal fun AllAlbumsSheet(
                                         )
                                     }
                                     Text(
-                                        text = formatTrackCount(album.trackCount),
+                                        text = strings.formatTrackCount(album.trackCount),
                                         fontSize = 11.sp,
                                         color = colorScheme.primary,
                                     )
@@ -683,6 +845,7 @@ private fun HeroWaveCard(
     onClick: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -729,7 +892,7 @@ private fun HeroWaveCard(
                     }
                     Spacer(modifier = Modifier.width(14.dp))
                     Text(
-                        text = "Моя волна",
+                        text = strings.myWaveTitle,
                         fontSize = 19.sp,
                         fontWeight = FontWeight.Bold,
                         color = colorScheme.onSurface,
@@ -737,7 +900,7 @@ private fun HeroWaveCard(
                 }
                 Icon(
                     Icons.Rounded.PlayArrow,
-                    contentDescription = "Запустить Мою волну",
+                    contentDescription = strings.startMyWaveDesc,
                     tint = colorScheme.primary,
                     modifier = Modifier.size(30.dp),
                 )
@@ -795,21 +958,28 @@ private fun QuickCollectionTile(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun CollectionCard(
     crate: Crate,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null,
     isLiked: Boolean = crate.isLiked,
     isPopular: Boolean = crate.isPopular,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
     val isPulsingLiked = crate.type == CrateType.ALBUM && isLiked
     val pulseAlphaState = rememberLikedPulseAlphaState(enabled = isPulsingLiked)
     val cardBorder = if (isPulsingLiked) null else BorderStroke(1.dp, colorScheme.outline)
+    val crateDisplayTitle = strings.crateTitle(crate)
 
     Column(
-        modifier = modifier.clickable { onClick() },
+        modifier = modifier.combinedClickable(
+            onClick = onClick,
+            onLongClick = onLongClick,
+        ),
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth().graphicsLayer { clip = false }) {
             val coverWidth = maxWidth
@@ -832,7 +1002,7 @@ fun CollectionCard(
                     if (coverUrl != null) {
                         AsyncImage(
                             model = coverUrl,
-                            contentDescription = crate.title,
+                            contentDescription = crateDisplayTitle,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
                         )
@@ -864,7 +1034,7 @@ fun CollectionCard(
                             .padding(8.dp),
                     ) {
                         Text(
-                            text = formatTrackCount(crate.trackCount),
+                            text = strings.formatTrackCount(crate.trackCount),
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White,
                         )
@@ -882,12 +1052,13 @@ fun CollectionCard(
                         .graphicsLayer { clip = false },
                     style = FireStyle.POPULAR_RED,
                     subtle = true,
+                    animate = false,
                 )
             }
         }
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = crate.title,
+            text = crateDisplayTitle,
             fontSize = 14.sp,
             fontWeight = FontWeight.SemiBold,
             color = colorScheme.onBackground,

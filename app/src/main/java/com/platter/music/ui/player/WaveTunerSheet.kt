@@ -34,7 +34,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.WaveTuning
+import com.platter.music.ui.theme.LocalPlatterStrings
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -44,6 +46,7 @@ fun WaveTunerSheet(
     onDismiss: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
     var mood by remember { mutableStateOf(currentTuning.moodEnergy) }
     var diversity by remember { mutableStateOf(currentTuning.diversity) }
     var language by remember { mutableStateOf(currentTuning.language) }
@@ -63,14 +66,14 @@ fun WaveTunerSheet(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
-                text = "МОЯ ВОЛНА",
+                text = strings.crateTypeLabel(CrateType.MY_WAVE),
                 style = MaterialTheme.typography.labelSmall,
                 color = colorScheme.primary,
                 textAlign = TextAlign.Center,
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Настройки рекомендаций",
+                text = strings.waveTunerRecSettings,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = colorScheme.onSurface,
@@ -78,7 +81,7 @@ fun WaveTunerSheet(
             )
 
             Spacer(modifier = Modifier.height(18.dp))
-            Text("Настроение", fontSize = 13.sp, color = colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+            Text(strings.waveTunerMood, fontSize = 13.sp, color = colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
             Spacer(modifier = Modifier.height(8.dp))
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
@@ -86,11 +89,11 @@ fun WaveTunerSheet(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 val moods = listOf(
-                    null to "Любое",
-                    "active" to "Бодрое",
-                    "fun" to "Весёлое",
-                    "calm" to "Спокойное",
-                    "sad" to "Грустное",
+                    null to strings.moodAny,
+                    "active" to strings.moodActive,
+                    "fun" to strings.moodFun,
+                    "calm" to strings.moodCalm,
+                    "sad" to strings.moodSad,
                 )
                 moods.forEach { (value, label) ->
                     TunerChip(label = label, selected = mood == value, onClick = { mood = value })
@@ -98,7 +101,7 @@ fun WaveTunerSheet(
             }
 
             Spacer(modifier = Modifier.height(16.dp))
-            Text("Характер", fontSize = 13.sp, color = colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+            Text(strings.waveTunerDiversity, fontSize = 13.sp, color = colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
             Spacer(modifier = Modifier.height(8.dp))
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
@@ -106,10 +109,10 @@ fun WaveTunerSheet(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 val diversities = listOf(
-                    null to "Авто",
-                    "favorite" to "Любимое",
-                    "popular" to "Популярное",
-                    "discover" to "Незнакомое",
+                    null to strings.divAuto,
+                    "favorite" to strings.divFavorite,
+                    "popular" to strings.divPopular,
+                    "discover" to strings.divDiscover,
                 )
                 diversities.forEach { (value, label) ->
                     TunerChip(label = label, selected = diversity == value, onClick = { diversity = value })
@@ -117,7 +120,7 @@ fun WaveTunerSheet(
             }
 
             Spacer(modifier = Modifier.height(16.dp))
-            Text("Язык вокала", fontSize = 13.sp, color = colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+            Text(strings.waveTunerVocalLang, fontSize = 13.sp, color = colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
             Spacer(modifier = Modifier.height(8.dp))
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
@@ -125,10 +128,10 @@ fun WaveTunerSheet(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 val langs = listOf(
-                    null to "Любой",
-                    "russian" to "Русский",
-                    "not-russian" to "Иностранный",
-                    "without-words" to "Без слов",
+                    null to strings.vocalAny,
+                    "russian" to strings.vocalRussian,
+                    "not-russian" to strings.vocalForeign,
+                    "without-words" to strings.vocalInstrumental,
                 )
                 langs.forEach { (value, label) ->
                     TunerChip(label = label, selected = language == value, onClick = { language = value })
@@ -154,7 +157,7 @@ fun WaveTunerSheet(
                         contentColor = colorScheme.onPrimary,
                     ),
                 ) {
-                    Text("Применить", fontWeight = FontWeight.SemiBold)
+                    Text(strings.apply, fontWeight = FontWeight.SemiBold)
                 }
             }
             Spacer(modifier = Modifier.height(14.dp))

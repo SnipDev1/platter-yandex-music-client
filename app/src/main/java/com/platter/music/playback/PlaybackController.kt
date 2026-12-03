@@ -14,13 +14,14 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.palette.graphics.Palette
-import coil.ImageLoader
+import coil.Coil
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import com.platter.music.PlatterApp
 import com.platter.music.data.api.YnisonRemoteState
 import com.platter.music.data.api.YnisonSyncClient
 import com.platter.music.data.local.AppPreferences
+import com.platter.music.data.local.PlaybackResumeSnapshot
 import com.platter.music.data.repository.MusicRepository
 import com.platter.music.domain.ListeningStatsCalculator
 import com.platter.music.domain.model.Crate
@@ -29,6 +30,10 @@ import com.platter.music.domain.model.LyricsResult
 import com.platter.music.domain.model.RepeatMode
 import com.platter.music.domain.model.Track
 import com.platter.music.domain.model.WaveTuning
+import com.platter.music.ui.theme.EnglishStrings
+import com.platter.music.ui.theme.PlatterStrings
+import com.platter.music.ui.theme.RussianStrings
+import com.platter.music.ui.theme.resolveEffectiveRussian
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -162,6 +167,30 @@ fun computeQueueAfterRemoval(
     )
 }
 
+fun computeQueueWithPlayNext(
+    queue: List<Track>,
+    currentIndex: Int,
+    track: Track,
+): Pair<List<Track>, Int> {
+    if (queue.isEmpty() || currentIndex !in queue.indices) {
+        return listOf(track) to 0
+    }
+    val insertAt = (currentIndex + 1).coerceIn(0, queue.size)
+    val updated = queue.toMutableList().apply { add(insertAt, track) }
+    return updated to currentIndex
+}
+
+fun computeQueueWithAddToQueue(
+    queue: List<Track>,
+    currentIndex: Int,
+    track: Track,
+): Pair<List<Track>, Int> {
+    if (queue.isEmpty() || currentIndex !in queue.indices) {
+        return listOf(track) to 0
+    }
+    return (queue + track) to currentIndex
+}
+
 class PlaybackController(
     private val app: PlatterApp,
     private val repository: MusicRepository,
@@ -172,7 +201,6 @@ class PlaybackController(
 ) {
     private val context = app
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val imageLoader = ImageLoader(context)
 
     private val _state = MutableStateFlow(PlayerState())
     val state: StateFlow<PlayerState> = _state.asStateFlow()
@@ -180,7 +208,14 @@ class PlaybackController(
     private val _positionMs = MutableStateFlow(0L)
     val positionMsFlow: StateFlow<Long> = _positionMs.asStateFlow()
 
-    private fun livePositionMs(): Long = mediaController?.currentPosition?.coerceAtLeast(0L) ?: _positionMs.value
+    private fun livePositionMs(): Long {
+        val controller = mediaController
+        val track = _state.value.currentTrack
+        if (controller != null && track != null && controller.currentMediaItem?.mediaId == track.id) {
+            return controller.currentPosition.coerceAtLeast(0L)
+        }
+        return _positionMs.value
+    }
 
     private var mediaController: MediaController? = null
     private val controllerReady = CompletableDeferred<MediaController>()
@@ -207,6 +242,10 @@ class PlaybackController(
 
     @Volatile
     private var lastLocalActionTsMs: Long = 0L
+
+    private var lastLocalPersistClockMs: Long = 0L
+    private var lastRemotePersistClockMs: Long = 0L
+    private var latestKnownSnapshotAtMs: Long = 0L
 
     private inline fun <T> runPlaybackCatching(block: () -> T): Result<T> = try {
         Result.success(block())
@@ -251,22 +290,101 @@ class PlaybackController(
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            val s = currentStrings()
+            val prefix = if (s.isRussian) "Ошибка воспроизведения" else "Playback error"
             _state.update {
                 it.copy(
                     isPlaying = false,
                     isBuffering = false,
-                    errorMessage = "Ошибка воспроизведения: ${error.localizedMessage ?: error.errorCodeName}",
+                    errorMessage = "$prefix: ${error.localizedMessage ?: error.errorCodeName}",
                 )
             }
             updateCracklePlayback()
         }
     }
 
+    private fun currentStrings(): PlatterStrings =
+        if (resolveEffectiveRussian(prefs.settings.value.appLanguage)) RussianStrings else EnglishStrings
+
+    fun persistLocalSnapshotNow() {
+        persistPlaybackSnapshot(pushRemote = false)
+    }
+
     init {
         connectService()
+        restoreLocalSnapshotOnBoot()
         startPositionTicker()
         observeSettingsForCrackle()
         observeAuthoritativeLikes()
+    }
+
+    private fun restoreLocalSnapshotOnBoot() {
+        scope.launch {
+            val snap = runPlaybackCatching { repository.getLocalPlaybackSnapshot() }.getOrNull() ?: return@launch
+            if (_state.value.currentTrack == null) {
+                applyPlaybackSnapshot(snap)
+            }
+        }
+    }
+
+    private fun applyPlaybackSnapshot(snap: PlaybackResumeSnapshot) {
+        if (snap.queue.isEmpty() || snap.currentIndex !in snap.queue.indices) return
+        val targetTrack = snap.queue[snap.currentIndex]
+        val dur = targetTrack.durationMs.takeIf { it > 0L } ?: 0L
+        val pos = snap.positionMs.coerceIn(0L, dur.coerceAtLeast(snap.positionMs))
+        latestKnownSnapshotAtMs = maxOf(latestKnownSnapshotAtMs, snap.updatedAtMs)
+        originalQueue = snap.queue
+        _positionMs.value = pos
+        _state.update { s ->
+            s.copy(
+                activeCrate = snap.crate,
+                queue = snap.queue,
+                currentIndex = snap.currentIndex,
+                currentTrack = targetTrack,
+                positionMs = pos,
+                durationMs = dur,
+                isPlaying = false,
+                isTonearmOnRecord = false,
+                isBuffering = false,
+                isScrubbing = false,
+                previousCoverUrl = null,
+                errorMessage = null,
+                repeatMode = snap.repeatMode,
+                isShuffleEnabled = snap.isShuffle,
+            )
+        }
+        syncServiceTrackState()
+        extractCoverAccent(targetTrack.coverUrl(300))
+        if (!targetTrack.id.startsWith("local_")) {
+            fetchLyricsForTrack(targetTrack.id)
+        }
+    }
+
+    private fun persistPlaybackSnapshot(pushRemote: Boolean) {
+        val s = _state.value
+        val crate = s.activeCrate ?: return
+        if (s.queue.isEmpty() || s.currentIndex !in s.queue.indices) return
+        val pos = livePositionMs()
+        val nowWall = System.currentTimeMillis()
+        latestKnownSnapshotAtMs = maxOf(latestKnownSnapshotAtMs, nowWall)
+        val clockNow = SystemClock.elapsedRealtime()
+        lastLocalPersistClockMs = clockNow
+        if (pushRemote) {
+            lastRemotePersistClockMs = clockNow
+        }
+        scope.launch {
+            runCatching {
+                repository.savePlaybackState(
+                    crate = crate,
+                    queue = s.queue,
+                    currentIndex = s.currentIndex,
+                    positionMs = pos,
+                    repeatMode = s.repeatMode,
+                    isShuffle = s.isShuffleEnabled,
+                    pushRemote = pushRemote,
+                )
+            }
+        }
     }
 
     private fun observeAuthoritativeLikes() {
@@ -325,13 +443,22 @@ class PlaybackController(
                 val s = _state.value
                 val track = s.currentTrack
                 if (controller != null && !s.isScrubbing && track != null) {
-                    val pos = controller.currentPosition.coerceAtLeast(0L)
-                    val dur = controller.duration.takeIf { it > 0L } ?: track.durationMs
-                    if (pos != _positionMs.value) {
+                    val isBoundToCurrent = controller.currentMediaItem?.mediaId == track.id
+                    val pos = if (isBoundToCurrent) controller.currentPosition.coerceAtLeast(0L) else _positionMs.value
+                    val dur = (if (isBoundToCurrent) controller.duration.takeIf { it > 0L } else null) ?: track.durationMs
+                    if (isBoundToCurrent && pos != _positionMs.value) {
                         _positionMs.value = pos
                     }
                     if (dur != s.durationMs) {
                         _state.update { it.copy(durationMs = dur) }
+                    }
+                    if (s.isPlaying) {
+                        val clockNow = SystemClock.elapsedRealtime()
+                        val shouldRemote = clockNow - lastRemotePersistClockMs >= 20_000L
+                        val shouldLocal = shouldRemote || (clockNow - lastLocalPersistClockMs >= 10_000L)
+                        if (shouldLocal) {
+                            persistPlaybackSnapshot(pushRemote = shouldRemote)
+                        }
                     }
                     if (s.isPlaying && !milestoneScrobbleSent && !track.id.startsWith("local_")) {
                         val liveRun = if (lastPlayingTickMs > 0L) {
@@ -346,7 +473,7 @@ class PlaybackController(
                             lastFlushedPlayedMs = totalPlayedMs
                             val pid = currentPlayId ?: UUID.randomUUID().toString().also { currentPlayId = it }
                             val crate = s.activeCrate
-                            val fromCache = s.streamBadge.startsWith("Офлайн")
+                            val fromCache = s.streamBadge.startsWith("Offline") || s.streamBadge.startsWith("Офлайн")
                             launch {
                                 repository.recordPlayedInHistory(
                                     track = track,
@@ -378,36 +505,44 @@ class PlaybackController(
                 applyRemoteYnisonState(remote)
             }
         }
-        if (_state.value.currentTrack == null) {
-            scope.launch {
-                delay(450L)
-                if (_state.value.currentTrack != null) return@launch
-                val cloud = runPlaybackCatching { repository.fetchLatestCloudQueue() }.getOrNull() ?: return@launch
-                if (_state.value.currentTrack != null) return@launch
-                val (crate, safeIdx, hydrated) = cloud
-                val targetTrack = hydrated[safeIdx]
-                originalQueue = hydrated
-                _positionMs.value = 0L
-                _state.update { s ->
-                    s.copy(
-                        activeCrate = crate,
-                        queue = hydrated,
-                        currentIndex = safeIdx,
-                        currentTrack = targetTrack,
-                        positionMs = 0L,
-                        durationMs = targetTrack.durationMs,
-                        isPlaying = false,
-                        isTonearmOnRecord = false,
-                        isBuffering = false,
-                        previousCoverUrl = null,
-                        errorMessage = null,
-                    )
-                }
-                syncServiceTrackState()
-                extractCoverAccent(targetTrack.coverUrl(300))
-                if (!targetTrack.id.startsWith("local_")) {
-                    fetchLyricsForTrack(targetTrack.id)
-                }
+        scope.launch {
+            if (_state.value.currentTrack == null) {
+                restoreLocalSnapshotOnBoot()
+            }
+            val serverSnap = runPlaybackCatching { repository.fetchCloudPlaybackState() }.getOrNull()
+            if (serverSnap != null && !_state.value.isPlaying &&
+                (_state.value.currentTrack == null || serverSnap.updatedAtMs > latestKnownSnapshotAtMs)
+            ) {
+                applyPlaybackSnapshot(serverSnap)
+                return@launch
+            }
+            delay(450L)
+            if (_state.value.currentTrack != null) return@launch
+            val cloud = runPlaybackCatching { repository.fetchLatestCloudQueue() }.getOrNull() ?: return@launch
+            if (_state.value.currentTrack != null) return@launch
+            val (crate, safeIdx, hydrated) = cloud
+            val targetTrack = hydrated[safeIdx]
+            originalQueue = hydrated
+            _positionMs.value = 0L
+            _state.update { s ->
+                s.copy(
+                    activeCrate = crate,
+                    queue = hydrated,
+                    currentIndex = safeIdx,
+                    currentTrack = targetTrack,
+                    positionMs = 0L,
+                    durationMs = targetTrack.durationMs,
+                    isPlaying = false,
+                    isTonearmOnRecord = false,
+                    isBuffering = false,
+                    previousCoverUrl = null,
+                    errorMessage = null,
+                )
+            }
+            syncServiceTrackState()
+            extractCoverAccent(targetTrack.coverUrl(300))
+            if (!targetTrack.id.startsWith("local_")) {
+                fetchLyricsForTrack(targetTrack.id)
             }
         }
     }
@@ -491,8 +626,8 @@ class PlaybackController(
                     "RADIO" -> CrateType.MY_WAVE
                     else -> CrateType.USER_PLAYLIST
                 },
-                title = targetTrack.albumTitle?.takeIf { it.isNotBlank() } ?: "Яндекс Музыка",
-                subtitle = "Синхронизировано",
+                title = targetTrack.albumTitle?.takeIf { it.isNotBlank() } ?: currentStrings().yandexMusic,
+                subtitle = currentStrings().synced,
                 coverUri = targetTrack.coverUri,
                 trackCount = hydrated.size,
             )
@@ -574,7 +709,7 @@ class PlaybackController(
 
     fun playWave(
         seeds: List<String> = listOf("user:onyourwave"),
-        title: String = "Моя волна",
+        title: String = currentStrings().myWaveTitle,
         tuning: WaveTuning = _state.value.waveTuning,
     ) {
         if (_state.value.currentTrack != null) {
@@ -590,12 +725,13 @@ class PlaybackController(
         loadJob = scope.launch {
             _state.update { it.copy(isBuffering = true, errorMessage = null, waveTuning = tuning) }
             runPlaybackCatching {
+                val s = currentStrings()
                 val batch = repository.startWave(combinedSeeds)
                 val waveCrate = Crate(
                     id = if (baseSeed == "user:onyourwave") MusicRepository.MY_WAVE_CRATE_ID else "wave_$baseSeed",
                     type = if (baseSeed == "user:onyourwave") CrateType.MY_WAVE else CrateType.CUSTOM_WAVE,
                     title = title,
-                    subtitle = "Персональные рекомендации",
+                    subtitle = s.myWavePersonalSubtitle,
                     coverUri = batch.tracks.firstOrNull()?.coverUri,
                     trackCount = batch.tracks.size,
                     seeds = combinedSeeds,
@@ -617,13 +753,16 @@ class PlaybackController(
                     loadAndPlayIndex(0, playNeedleDrop = true)
                     cloudQueueId = repository.syncQueue(waveCrate, batch.tracks, 0)
                 } else {
-                    _state.update { it.copy(isBuffering = false, errorMessage = "Не удалось подобрать треки для волны") }
+                    val emptyMsg = if (s.isRussian) "Не удалось подобрать треки для волны" else "Could not find tracks for My Vibe"
+                    _state.update { it.copy(isBuffering = false, errorMessage = emptyMsg) }
                 }
             }.onFailure { err ->
+                val s = currentStrings()
+                val failMsg = if (s.isRussian) "Ошибка запуска Моей волны" else "Failed to start My Vibe"
                 _state.update {
                     it.copy(
                         isBuffering = false,
-                        errorMessage = err.localizedMessage ?: "Ошибка запуска Моей волны",
+                        errorMessage = err.localizedMessage ?: failMsg,
                     )
                 }
             }
@@ -712,7 +851,7 @@ class PlaybackController(
                         track = track,
                         totalPlayedSeconds = playedSec,
                         endPositionSeconds = posSec,
-                        fromCache = s.streamBadge.startsWith("Офлайн"),
+                        fromCache = s.streamBadge.startsWith("Offline") || s.streamBadge.startsWith("Офлайн"),
                         crate = s.activeCrate,
                         playId = pid,
                     )
@@ -722,6 +861,7 @@ class PlaybackController(
             _positionMs.value = livePos
             _state.update { it.copy(positionMs = livePos, isTonearmOnRecord = false, isPlaying = false) }
             updateCracklePlayback()
+            persistPlaybackSnapshot(pushRemote = true)
             if (notifyYnison && track != null && !track.id.startsWith("local_")) {
                 ynisonClient.publishPlayingStatus(
                     positionMs = livePos,
@@ -754,6 +894,7 @@ class PlaybackController(
         mediaController?.seekTo(clamped)
         _positionMs.value = clamped
         _state.update { it.copy(positionMs = clamped) }
+        persistPlaybackSnapshot(pushRemote = true)
         if (s.currentTrack != null && !s.currentTrack.id.startsWith("local_")) {
             ynisonClient.publishPlayingStatus(positionMs = clamped, durationMs = dur, paused = !s.isPlaying)
         }
@@ -851,6 +992,7 @@ class PlaybackController(
             controller.play()
         }
         updateCracklePlayback()
+        persistPlaybackSnapshot(pushRemote = true)
         if (s.currentTrack != null && !s.currentTrack.id.startsWith("local_")) {
             ynisonClient.publishPlayingStatus(
                 positionMs = clamped,
@@ -978,6 +1120,49 @@ class PlaybackController(
             scope.launch {
                 s.activeCrate?.let { c -> cloudQueueId = repository.syncQueue(c, res.queue, res.newCurrentIndex) }
             }
+            persistPlaybackSnapshot(pushRemote = true)
+        }
+    }
+
+    fun playNext(track: Track) {
+        mutateQueueWithTrack(track, insertNext = true)
+    }
+
+    fun addToQueue(track: Track) {
+        mutateQueueWithTrack(track, insertNext = false)
+    }
+
+    private fun mutateQueueWithTrack(track: Track, insertNext: Boolean) {
+        val s = _state.value
+        if (s.queue.isEmpty() || s.currentTrack == null) {
+            val crate = Crate(
+                id = "queue_adhoc",
+                type = CrateType.USER_PLAYLIST,
+                title = track.albumTitle?.takeIf { it.isNotBlank() } ?: track.title,
+                subtitle = track.artists,
+                coverUri = track.coverUri,
+                trackCount = 1,
+            )
+            playCrate(crate, listOf(track), startIndex = 0)
+            return
+        }
+        val (updatedQueue, idx) = if (insertNext) {
+            computeQueueWithPlayNext(s.queue, s.currentIndex, track)
+        } else {
+            computeQueueWithAddToQueue(s.queue, s.currentIndex, track)
+        }
+        originalQueue = if (insertNext) {
+            computeQueueWithPlayNext(originalQueue.ifEmpty { s.queue }, s.currentIndex, track).first
+        } else {
+            originalQueue.ifEmpty { s.queue } + track
+        }
+        _state.update { cur -> cur.copy(queue = updatedQueue, currentIndex = idx) }
+        syncServiceTrackState()
+        persistPlaybackSnapshot(pushRemote = true)
+        s.activeCrate?.let { crate ->
+            scope.launch {
+                cloudQueueId = repository.syncQueue(crate, updatedQueue, idx)
+            }
         }
     }
 
@@ -985,6 +1170,7 @@ class PlaybackController(
         val s = _state.value
         if (s.queue.size <= 1) {
             _state.update { it.copy(isShuffleEnabled = !it.isShuffleEnabled) }
+            persistPlaybackSnapshot(pushRemote = true)
             return
         }
         val targetShuffle = !s.isShuffleEnabled
@@ -1017,6 +1203,7 @@ class PlaybackController(
         }
         syncServiceTrackState()
         val updatedState = _state.value
+        persistPlaybackSnapshot(pushRemote = true)
         updatedState.activeCrate?.let { crate ->
             scope.launch {
                 cloudQueueId = repository.syncQueue(crate, updatedState.queue, updatedState.currentIndex)
@@ -1034,6 +1221,7 @@ class PlaybackController(
             cur.copy(repeatMode = next)
         }
         syncServiceTrackState()
+        persistPlaybackSnapshot(pushRemote = true)
     }
 
     fun toggleLikeCurrent() {
@@ -1167,7 +1355,7 @@ class PlaybackController(
                     track = track,
                     totalPlayedSeconds = playedSec,
                     endPositionSeconds = endSec,
-                    fromCache = s.streamBadge.startsWith("Офлайн"),
+                    fromCache = s.streamBadge.startsWith("Offline") || s.streamBadge.startsWith("Офлайн"),
                     crate = s.activeCrate,
                     playId = pid,
                 )
@@ -1239,6 +1427,7 @@ class PlaybackController(
             }
             extractCoverAccent(track.coverUrl(300))
             maybePrefetchWave(index)
+            persistPlaybackSnapshot(pushRemote = true)
 
             val sourceResult = runPlaybackCatching { repository.resolvePlayableSource(track) }
             sourceResult.onSuccess { source ->
@@ -1291,12 +1480,13 @@ class PlaybackController(
                     )
                 }
             }.onFailure { err ->
+                val failMsg = if (currentStrings().isRussian) "Не удалось загрузить аудиопоток" else "Failed to load audio stream"
                 _state.update {
                     it.copy(
                         isBuffering = false,
                         isPlaying = false,
                         isTonearmOnRecord = false,
-                        errorMessage = err.localizedMessage ?: "Не удалось загрузить аудиопоток",
+                        errorMessage = err.localizedMessage ?: failMsg,
                     )
                 }
             }
@@ -1351,7 +1541,7 @@ class PlaybackController(
                         .data(coverUrl)
                         .allowHardware(false)
                         .build()
-                    val result = imageLoader.execute(req) as? SuccessResult ?: return@runCatching null
+                    val result = Coil.imageLoader(context).execute(req) as? SuccessResult ?: return@runCatching null
                     val bitmap: Bitmap = (result.drawable as? BitmapDrawable)?.bitmap ?: return@runCatching null
                     val palette = Palette.from(bitmap).generate()
                     val primary = palette.getVibrantColor(
@@ -1377,8 +1567,9 @@ class PlaybackController(
     }
 
     private fun formatStreamBadge(codec: String, bitrate: Int, isOffline: Boolean): String {
-        if (codec.equals("local", ignoreCase = true)) return "Локальный"
-        val prefix = if (isOffline) "Офлайн · " else ""
+        val s = currentStrings()
+        if (codec.equals("local", ignoreCase = true)) return s.localBadge
+        val prefix = if (isOffline) s.offlineBadgePrefix else ""
         val label = when {
             codec.contains("flac", ignoreCase = true) -> "FLAC"
             codec.contains("aac", ignoreCase = true) -> "AAC"

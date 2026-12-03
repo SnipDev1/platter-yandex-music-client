@@ -1,6 +1,7 @@
 package com.platter.music.ui.components
 
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.Typeface
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -77,6 +78,7 @@ import com.platter.music.domain.MonthlyBucket
 import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.domain.TrackListeningStats
 import com.platter.music.domain.model.Track
+import com.platter.music.ui.theme.LocalPlatterStrings
 import java.util.Locale
 
 private fun formatRibbonCount(count: Int): String = when {
@@ -116,12 +118,15 @@ fun PlayCountCornerRibbon(
     compact: Boolean = false,
     corner: RibbonCorner = RibbonCorner.TOP_END,
 ) {
+    val strings = LocalPlatterStrings.current
     val (topCol, botCol, textCol) = remember(count) { ribbonColorsForCount(count) }
     val countStr = remember(count) { formatRibbonCount(count) }
-    val periodWatermark = remember(period) { period.shortLabel.lowercase(Locale.getDefault()) }
+    val periodWatermark = remember(period, strings.isRussian) {
+        strings.statsPeriodShort(period).lowercase(Locale.getDefault())
+    }
     val countPaint = remember(textCol, compact) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textAlign = Paint.Align.CENTER
+            textAlign = Paint.Align.LEFT
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             color = textCol.toArgb()
             if (textCol == Color.White) {
@@ -131,11 +136,12 @@ fun PlayCountCornerRibbon(
     }
     val periodBgPaint = remember(textCol) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textAlign = Paint.Align.CENTER
+            textAlign = Paint.Align.LEFT
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             color = textCol.copy(alpha = 0.25f).toArgb()
         }
     }
+    val textBounds = remember { Rect() }
 
     Box(
         modifier = modifier
@@ -147,8 +153,8 @@ fun PlayCountCornerRibbon(
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = this.size.width
-            val outerEdge = w * 0.21f
-            val innerEdge = w * 0.69f
+            val outerEdge = w * 0.26f
+            val innerEdge = w * 0.75f
             val fold = w * 0.055f
 
             fun mx(xFromRightCornerSpace: Float): Float =
@@ -194,26 +200,35 @@ fun PlayCountCornerRibbon(
             val cy = midOffset * 0.5f
             val rotDeg = if (corner == RibbonCorner.TOP_END) 45f else -45f
 
+            fun drawCentered(paint: Paint, txt: String, targetX: Float, targetY: Float, canvas: android.graphics.Canvas) {
+                paint.getTextBounds(txt, 0, txt.length, textBounds)
+                canvas.drawText(
+                    txt,
+                    targetX - textBounds.exactCenterX(),
+                    targetY - textBounds.exactCenterY(),
+                    paint,
+                )
+            }
+
             clipPath(ribbonPath) {
                 drawPath(
                     path = ribbonPath,
                     brush = Brush.linearGradient(colors = listOf(topCol, botCol)),
                 )
 
-                // Period watermark integrated across the ribbon background (upper/lower & flanking stamps)
+                // Period watermark integrated across the ribbon background using true glyph bounds
                 drawIntoCanvas { canvas ->
                     canvas.nativeCanvas.save()
                     canvas.nativeCanvas.rotate(rotDeg, cx, cy)
-                    periodBgPaint.textSize = (w * 0.135f).coerceAtLeast(3.8.dp.toPx())
-                    val pBaseline = cy - (periodBgPaint.ascent() + periodBgPaint.descent()) * 0.5f
-                    val wingX = w * 0.25f
+                    periodBgPaint.textSize = (w * 0.13f).coerceAtLeast(3.8.dp.toPx())
+                    val wingX = w * 0.22f
                     val bandY = w * 0.088f
-                    canvas.nativeCanvas.drawText(periodWatermark, cx - wingX, pBaseline - bandY, periodBgPaint)
-                    canvas.nativeCanvas.drawText(periodWatermark, cx + wingX, pBaseline - bandY, periodBgPaint)
-                    canvas.nativeCanvas.drawText(periodWatermark, cx - wingX, pBaseline + bandY, periodBgPaint)
-                    canvas.nativeCanvas.drawText(periodWatermark, cx + wingX, pBaseline + bandY, periodBgPaint)
-                    canvas.nativeCanvas.drawText(periodWatermark, cx, pBaseline - w * 0.105f, periodBgPaint)
-                    canvas.nativeCanvas.drawText(periodWatermark, cx, pBaseline + w * 0.105f, periodBgPaint)
+                    drawCentered(periodBgPaint, periodWatermark, cx - wingX, cy - bandY, canvas.nativeCanvas)
+                    drawCentered(periodBgPaint, periodWatermark, cx + wingX, cy - bandY, canvas.nativeCanvas)
+                    drawCentered(periodBgPaint, periodWatermark, cx - wingX, cy + bandY, canvas.nativeCanvas)
+                    drawCentered(periodBgPaint, periodWatermark, cx + wingX, cy + bandY, canvas.nativeCanvas)
+                    drawCentered(periodBgPaint, periodWatermark, cx, cy - w * 0.102f, canvas.nativeCanvas)
+                    drawCentered(periodBgPaint, periodWatermark, cx, cy + w * 0.102f, canvas.nativeCanvas)
                     canvas.nativeCanvas.restore()
                 }
             }
@@ -232,20 +247,19 @@ fun PlayCountCornerRibbon(
                 strokeWidth = 0.8.dp.toPx(),
             )
 
-            // Large centered play count on top of the ribbon watermark
+            // Large visually-centered play count inside the diagonal band
             drawIntoCanvas { canvas ->
                 canvas.nativeCanvas.save()
                 canvas.nativeCanvas.rotate(rotDeg, cx, cy)
                 countPaint.textSize = when {
-                    compact && countStr.length >= 4 -> w * 0.18f
-                    compact && countStr.length == 3 -> w * 0.21f
-                    compact -> w * 0.245f
-                    countStr.length >= 4 -> w * 0.20f
-                    countStr.length == 3 -> w * 0.235f
-                    else -> w * 0.27f
+                    compact && countStr.length >= 4 -> w * 0.175f
+                    compact && countStr.length == 3 -> w * 0.205f
+                    compact -> w * 0.24f
+                    countStr.length >= 4 -> w * 0.195f
+                    countStr.length == 3 -> w * 0.23f
+                    else -> w * 0.265f
                 }
-                val baseline = cy - (countPaint.ascent() + countPaint.descent()) * 0.5f
-                canvas.nativeCanvas.drawText(countStr, cx, baseline, countPaint)
+                drawCentered(countPaint, countStr, cx, cy, canvas.nativeCanvas)
                 canvas.nativeCanvas.restore()
             }
         }
@@ -324,9 +338,10 @@ fun MonthlyStreamsChart(
         }
         val highlighted = buckets.getOrNull(selectedIdx)?.takeIf { it.count > 0.0 }
         if (highlighted != null) {
+            val strings = LocalPlatterStrings.current
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = highlighted.monthName,
+                text = strings.monthFull(highlighted.monthIndex),
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = colorScheme.primary,
@@ -343,10 +358,12 @@ fun TrackStatsSheet(
     track: Track,
     stats: TrackListeningStats?,
     fallbackAllTimeCount: Int,
+    audioStreamBadge: String? = null,
     onOpenRecap: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val monthCount = stats?.monthCount ?: 0
     val yearCount = stats?.yearCount ?: 0
@@ -415,7 +432,7 @@ fun TrackStatsSheet(
                             modifier = Modifier.size(14.dp),
                         )
                         Text(
-                            text = "Итоги",
+                            text = strings.recapTitle,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = colorScheme.primary,
@@ -423,8 +440,17 @@ fun TrackStatsSheet(
                     }
                 }
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Закрыть", tint = colorScheme.onSurfaceVariant)
+                    Icon(Icons.Rounded.Close, contentDescription = strings.close, tint = colorScheme.onSurfaceVariant)
                 }
+            }
+
+            if (!audioStreamBadge.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = strings.localizedStreamBadge(audioStreamBadge),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colorScheme.primary,
+                )
             }
 
             Spacer(modifier = Modifier.height(14.dp))
@@ -433,15 +459,15 @@ fun TrackStatsSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                StatPeriodTile(label = "За месяц", count = monthCount, modifier = Modifier.weight(1f))
-                StatPeriodTile(label = "За год", count = yearCount, modifier = Modifier.weight(1f))
-                StatPeriodTile(label = "За всё время", count = allTimeCount, modifier = Modifier.weight(1f))
+                StatPeriodTile(label = strings.statsMonthFull, count = monthCount, modifier = Modifier.weight(1f))
+                StatPeriodTile(label = strings.statsYearFull, count = yearCount, modifier = Modifier.weight(1f))
+                StatPeriodTile(label = strings.statsAllTimeFull, count = allTimeCount, modifier = Modifier.weight(1f))
             }
 
             Spacer(modifier = Modifier.height(16.dp))
 
             Text(
-                text = "ПРОСЛУШИВАНИЯ ПО МЕСЯЦАМ",
+                text = strings.monthlyPlaysCaps,
                 style = MaterialTheme.typography.labelSmall,
                 color = colorScheme.primary,
             )
@@ -458,7 +484,7 @@ fun TrackStatsSheet(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "Послушайте трек в Platter или ЯМ, чтобы появилась помесячная статистика",
+                        text = strings.noMonthlyStatsHint,
                         fontSize = 12.sp,
                         color = colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -516,6 +542,7 @@ fun TopArtistsSection(
 ) {
     if (snapshot.topArtists.isEmpty()) return
     val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
     var expandedArtistId by remember(snapshot) { mutableStateOf(snapshot.topArtists.firstOrNull()?.artistId) }
 
     Surface(
@@ -532,12 +559,12 @@ fun TopArtistsSection(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "СТАТИСТИКА",
+                        text = strings.statsCaps,
                         style = MaterialTheme.typography.labelSmall,
                         color = colorScheme.primary,
                     )
                     Text(
-                        text = "Топ исполнителей",
+                        text = strings.topArtistsTitle,
                         fontSize = 19.sp,
                         fontWeight = FontWeight.Bold,
                         color = colorScheme.onSurface,
@@ -572,7 +599,7 @@ fun TopArtistsSection(
                                 modifier = Modifier.size(14.dp),
                             )
                             Text(
-                                text = "Итоги",
+                                text = strings.recapTitle,
                                 color = colorScheme.primary,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -581,7 +608,7 @@ fun TopArtistsSection(
                     }
                     if (snapshot.topArtists.size > 5) {
                         TextButton(onClick = onShowAll) {
-                            Text("Все (${snapshot.topArtists.size})", color = colorScheme.primary, fontSize = 12.sp)
+                            Text("${strings.allCountPrefix} (${snapshot.topArtists.size})", color = colorScheme.primary, fontSize = 12.sp)
                         }
                     }
                 }
@@ -589,7 +616,7 @@ fun TopArtistsSection(
 
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Взвешенные прослушивания: сольный трек даёт 1.0, фит распределяется 0.7 / 0.3.",
+                text = strings.weightedStreamsHint,
                 fontSize = 11.5.sp,
                 lineHeight = 15.sp,
                 color = colorScheme.onSurfaceVariant,
@@ -601,8 +628,8 @@ fun TopArtistsSection(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("#", fontSize = 11.sp, color = colorScheme.onSurfaceVariant, modifier = Modifier.width(24.dp))
-                Text("Исполнитель", fontSize = 11.sp, color = colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                Text("Прослушивания", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
+                Text(strings.artistColumn, fontSize = 11.sp, color = colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                Text(strings.streamsColumn, fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
             }
             HorizontalDivider(
                 modifier = Modifier.padding(vertical = 8.dp),
@@ -717,6 +744,7 @@ fun AllTopArtistsSheet(
     onDismiss: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var expandedArtistId by remember(snapshot) { mutableStateOf(snapshot.topArtists.firstOrNull()?.artistId) }
 
@@ -740,12 +768,12 @@ fun AllTopArtistsSheet(
             ) {
                 Column {
                     Text(
-                        text = "СТАТИСТИКА",
+                        text = strings.statsCaps,
                         style = MaterialTheme.typography.labelSmall,
                         color = colorScheme.primary,
                     )
                     Text(
-                        text = "Топ исполнителей",
+                        text = strings.topArtistsTitle,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
                         color = colorScheme.onSurface,
@@ -759,7 +787,7 @@ fun AllTopArtistsSheet(
                     }
                 }
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Закрыть", tint = colorScheme.onSurfaceVariant)
+                    Icon(Icons.Rounded.Close, contentDescription = strings.close, tint = colorScheme.onSurfaceVariant)
                 }
             }
             Spacer(modifier = Modifier.height(10.dp))

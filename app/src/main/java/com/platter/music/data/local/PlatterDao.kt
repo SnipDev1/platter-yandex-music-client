@@ -12,6 +12,12 @@ interface PlatterDao {
     @Query("SELECT * FROM crates ORDER BY sortOrder ASC, title ASC")
     fun observeCrates(): Flow<List<CrateEntity>>
 
+    @Query("SELECT sortOrder FROM crates WHERE id = :crateId LIMIT 1")
+    suspend fun getCrateSortOrder(crateId: String): Int?
+
+    @Query("UPDATE crates SET title = :title WHERE id = :crateId")
+    suspend fun updateCrateTitle(crateId: String, title: String)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertCrates(crates: List<CrateEntity>)
 

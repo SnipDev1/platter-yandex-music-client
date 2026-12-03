@@ -1,6 +1,10 @@
 package com.platter.music
 
 import android.app.Application
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
 import com.platter.music.data.api.PlatterStatsApi
 import com.platter.music.data.api.YandexMusicApi
 import com.platter.music.data.api.YnisonSyncClient
@@ -13,7 +17,23 @@ import com.platter.music.playback.PlaybackController
 import com.platter.music.playback.ScrubAudioBuffer
 import com.platter.music.playback.VinylSoundEngine
 
-class PlatterApp : Application() {
+class PlatterApp : Application(), ImageLoaderFactory {
+    override fun newImageLoader(): ImageLoader =
+        ImageLoader.Builder(this)
+            .memoryCache {
+                MemoryCache.Builder(this)
+                    .maxSizePercent(0.25)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(cacheDir.resolve("image_cache"))
+                    .maxSizeBytes(128L * 1024L * 1024L)
+                    .build()
+            }
+            .crossfade(false)
+            .build()
+
     lateinit var tokenStore: SecureTokenStore
         private set
     lateinit var preferences: AppPreferences

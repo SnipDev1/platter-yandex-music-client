@@ -1001,7 +1001,7 @@ private fun VinylDiscVisual(
             if (!coverUrl.isNullOrBlank()) {
                 AsyncImage(
                     model = coverUrl,
-                    contentDescription = "Обложка трека",
+                    contentDescription = com.platter.music.ui.theme.LocalPlatterStrings.current.coverDesc,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )

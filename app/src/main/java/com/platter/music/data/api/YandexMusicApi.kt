@@ -384,6 +384,19 @@ class YandexMusicApi(
         dto.toCrate(CrateType.USER_PLAYLIST)
     }
 
+    suspend fun renamePlaylist(uid: Long, kind: Int, newTitle: String): Crate = withContext(Dispatchers.IO) {
+        val form = FormBody.Builder()
+            .add("value", newTitle.trim())
+            .build()
+        val dto = postFormJson<PlaylistDto>("/users/$uid/playlists/$kind/name", form)
+        dto.toCrate(CrateType.USER_PLAYLIST)
+    }
+
+    suspend fun deletePlaylist(uid: Long, kind: Int): Unit = withContext(Dispatchers.IO) {
+        val form = FormBody.Builder().build()
+        postFormRaw("/users/$uid/playlists/$kind/delete", form)
+    }
+
     suspend fun insertTrackToPlaylist(
         uid: Long,
         kind: Int,

@@ -43,8 +43,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.platter.music.data.local.AppSettings
+import com.platter.music.domain.model.AppLanguage
 import com.platter.music.domain.model.AudioQuality
 import com.platter.music.domain.model.ThemeMode
+import com.platter.music.ui.theme.LocalPlatterStrings
 
 @Composable
 fun SettingsScreen(
@@ -55,6 +57,7 @@ fun SettingsScreen(
     onCheckUpdates: () -> Unit,
     onOpenRecap: () -> Unit = {},
     onSelectThemeMode: (ThemeMode) -> Unit,
+    onSelectLanguage: (AppLanguage) -> Unit = {},
     onSelectQuality: (AudioQuality) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
     onToggleNeedleSound: (Boolean) -> Unit,
@@ -65,6 +68,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
     var confirmClearCloud by remember { mutableStateOf(false) }
 
     Box(
@@ -81,7 +85,7 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Text(
-            text = "НАСТРОЙКИ",
+            text = strings.settingsCaps,
             style = MaterialTheme.typography.labelSmall,
             color = colorScheme.primary,
         )
@@ -102,20 +106,20 @@ fun SettingsScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(acc.displayName, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                         Text(
-                            text = if (acc.hasPlus) "Яндекс Плюс активен · Lossless доступен" else "Базовый аккаунт",
+                            text = if (acc.hasPlus) strings.plusActiveLossless else strings.basicAccount,
                             fontSize = 12.sp,
                             color = if (acc.hasPlus) colorScheme.primary else colorScheme.onSurfaceVariant,
                         )
                     }
                     TextButton(onClick = onLogout) {
-                        Text("Выйти", color = colorScheme.error)
+                        Text(strings.logOut, color = colorScheme.error)
                     }
                 }
             }
         }
 
         // Theme selector
-        Text("Тема оформления", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Text(strings.themeSection, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         Surface(
             shape = RoundedCornerShape(12.dp),
             color = colorScheme.surfaceVariant,
@@ -135,7 +139,38 @@ fun SettingsScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = mode.label,
+                            text = strings.themeLabel(mode),
+                            fontSize = 13.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Language selector
+        Text(strings.languageSection, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = colorScheme.surfaceVariant,
+            border = BorderStroke(1.dp, colorScheme.outline),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(modifier = Modifier.padding(4.dp)) {
+                AppLanguage.entries.forEach { lang ->
+                    val selected = settings.appLanguage == lang
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(if (selected) colorScheme.primary else Color.Transparent)
+                            .clickable { onSelectLanguage(lang) }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = strings.languageLabel(lang),
                             fontSize = 13.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                             color = if (selected) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
@@ -146,7 +181,7 @@ fun SettingsScreen(
         }
 
         // Audio Quality selector
-        Text("Качество звука", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Text(strings.audioQualitySection, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             AudioQuality.entries.forEach { quality ->
                 Surface(
@@ -169,7 +204,7 @@ fun SettingsScreen(
                             onClick = { onSelectQuality(quality) },
                             colors = RadioButtonDefaults.colors(selectedColor = colorScheme.primary),
                         )
-                        Text(quality.label, fontSize = 14.sp, color = colorScheme.onSurface)
+                        Text(strings.qualityLabel(quality), fontSize = 14.sp, color = colorScheme.onSurface)
                     }
                 }
             }
@@ -177,20 +212,20 @@ fun SettingsScreen(
 
         // Tactile & Sound toggles
         SettingToggleRow(
-            title = "Виброотклик",
-            subtitle = "Тактильная отдача при перемотке и управлении",
+            title = strings.hapticsTitle,
+            subtitle = strings.hapticsSubtitle,
             checked = settings.hapticsEnabled,
             onCheckedChange = onToggleHaptics,
         )
         SettingToggleRow(
-            title = "Звуки проигрывателя",
-            subtitle = "Звук иглы и эффект перемотки",
+            title = strings.deckSoundsTitle,
+            subtitle = strings.deckSoundsSubtitle,
             checked = settings.needleSoundEnabled,
             onCheckedChange = onToggleNeedleSound,
         )
         SettingToggleRow(
-            title = "Фоновый шум винила",
-            subtitle = "Лёгкий треск во время воспроизведения",
+            title = strings.vinylCrackleTitle,
+            subtitle = strings.vinylCrackleSubtitle,
             checked = settings.vinylCrackleEnabled,
             onCheckedChange = onToggleCrackle,
         )
@@ -203,9 +238,9 @@ fun SettingsScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Column {
-                Text("Скачанные треки", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text(strings.downloadedTracksTitle, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 Text(
-                    text = "%.1f МБ на устройстве".format(mb),
+                    text = strings.mbOnDevice.format(mb),
                     fontSize = 12.sp,
                     color = colorScheme.onSurfaceVariant,
                 )
@@ -216,7 +251,7 @@ fun SettingsScreen(
                 border = BorderStroke(1.dp, colorScheme.outline),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.onSurface),
             ) {
-                Text("Очистить")
+                Text(strings.clear)
             }
         }
 
@@ -227,9 +262,9 @@ fun SettingsScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                Text("Итоги прослушиваний", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text(strings.listeningRecapTitle, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 Text(
-                    text = "Карточка с топом треков и артистов за месяц, год и всё время",
+                    text = strings.listeningRecapSubtitle,
                     fontSize = 12.sp,
                     color = colorScheme.onSurfaceVariant,
                 )
@@ -239,7 +274,7 @@ fun SettingsScreen(
                 border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.65f)),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary),
             ) {
-                Text("Открыть")
+                Text(strings.open)
             }
         }
 
@@ -250,9 +285,9 @@ fun SettingsScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                Text("Облачная статистика", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text(strings.cloudStatsTitle, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 Text(
-                    text = "Счётчики прослушиваний и топ артистов на сервере",
+                    text = strings.cloudStatsSubtitle,
                     fontSize = 12.sp,
                     color = colorScheme.onSurfaceVariant,
                 )
@@ -262,7 +297,7 @@ fun SettingsScreen(
                 border = BorderStroke(1.dp, colorScheme.error.copy(alpha = 0.65f)),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.error),
             ) {
-                Text("Сбросить")
+                Text(strings.reset)
             }
         }
 
@@ -273,9 +308,9 @@ fun SettingsScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Column {
-                Text("Обновления", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text(strings.updatesTitle, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 Text(
-                    text = "Версия $currentVersion",
+                    text = "${strings.versionPrefix} $currentVersion",
                     fontSize = 12.sp,
                     color = colorScheme.onSurfaceVariant,
                 )
@@ -293,7 +328,7 @@ fun SettingsScreen(
                         color = colorScheme.primary,
                     )
                 } else {
-                    Text("Проверить")
+                    Text(strings.checkUpdates)
                 }
             }
         }
@@ -306,10 +341,10 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { confirmClearCloud = false },
             containerColor = colorScheme.surface,
-            title = { Text("Сбросить статистику?", color = colorScheme.onSurface) },
+            title = { Text(strings.resetStatsDialogTitle, color = colorScheme.onSurface) },
             text = {
                 Text(
-                    "Все сохранённые счётчики прослушиваний, графики по месяцам и топ артистов будут удалены с сервера и устройства.",
+                    strings.resetStatsDialogBody,
                     color = colorScheme.onSurfaceVariant,
                     fontSize = 14.sp,
                 )
@@ -321,12 +356,12 @@ fun SettingsScreen(
                         onClearCloudStats()
                     },
                 ) {
-                    Text("Удалить", color = colorScheme.error)
+                    Text(strings.delete, color = colorScheme.error)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { confirmClearCloud = false }) {
-                    Text("Отмена", color = colorScheme.onSurfaceVariant)
+                    Text(strings.cancel, color = colorScheme.onSurfaceVariant)
                 }
             },
         )

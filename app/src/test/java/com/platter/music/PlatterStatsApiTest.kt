@@ -101,4 +101,67 @@ class PlatterStatsApiTest {
             server.shutdown()
         }
     }
+
+    @Test
+    fun `put and get playback state round-trips crate, queue, and resume position`() = runTest {
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setBody("""{"status":"ok","updated_at_ms":1796285000000,"applied":true}"""))
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {
+                  "exists": true,
+                  "uid": 777,
+                  "device_id": "platter-dev-1",
+                  "updated_at_ms": 1796285000000,
+                  "position_ms": 94500,
+                  "current_index": 1,
+                  "repeat_mode": "ALL",
+                  "is_shuffle": true,
+                  "crate": {
+                    "id": "alb_55",
+                    "type": "ALBUM",
+                    "title": "1989 (Taylor's Version)",
+                    "subtitle": "Taylor Swift",
+                    "track_count": 2
+                  },
+                  "queue": [
+                    {"id": "10", "album_id": "55", "title": "Welcome To New York", "artists": "Taylor Swift", "duration_ms": 212000},
+                    {"id": "20", "album_id": "55", "title": "Blank Space", "artists": "Taylor Swift", "duration_ms": 231000}
+                  ]
+                }
+                """.trimIndent(),
+            ),
+        )
+        server.start()
+        try {
+            val api = PlatterStatsApi(OkHttpClient(), baseUrl = server.url("/").toString())
+            val ack = api.putPlaybackState(
+                jwt = "jwt.abc",
+                payload = CloudPlaybackStateUpsertRequest(
+                    deviceId = "platter-dev-1",
+                    updatedAtMs = 1796285000000L,
+                    positionMs = 94500L,
+                    currentIndex = 1,
+                    repeatMode = "ALL",
+                    isShuffle = true,
+                    crate = CloudPlaybackCrateDto(id = "alb_55", type = "ALBUM", title = "1989 (Taylor's Version)"),
+                    queue = listOf(
+                        CloudPlaybackTrackDto(id = "10", title = "Welcome To New York"),
+                        CloudPlaybackTrackDto(id = "20", title = "Blank Space"),
+                    ),
+                ),
+            )
+            assertTrue(ack.applied)
+            val remote = api.getPlaybackState("jwt.abc")
+            assertTrue(remote.exists)
+            assertEquals(94500L, remote.positionMs)
+            assertEquals(1, remote.currentIndex)
+            assertEquals("Blank Space", remote.queue[1].title)
+            assertEquals("PUT", server.takeRequest().method)
+            assertEquals("/v1/playback/state", server.takeRequest().path)
+        } finally {
+            server.shutdown()
+        }
+    }
 }

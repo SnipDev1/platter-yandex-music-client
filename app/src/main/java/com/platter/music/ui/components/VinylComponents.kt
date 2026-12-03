@@ -69,6 +69,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.ui.theme.LocalPlatterDeckColors
+import com.platter.music.ui.theme.LocalPlatterStrings
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.exp
@@ -83,10 +84,11 @@ fun LikeHeartButton(
     modifier: Modifier = Modifier.size(36.dp),
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
     IconButton(onClick = onClick, modifier = modifier) {
         Icon(
             imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-            contentDescription = if (isLiked) "Убрать лайк" else "Мне нравится",
+            contentDescription = if (isLiked) strings.unlikeDesc else strings.likeDesc,
             tint = if (isLiked) LikedPink else colorScheme.onSurfaceVariant,
             modifier = Modifier.size(20.dp),
         )
@@ -273,9 +275,16 @@ fun RealisticFireOverlay(
     subtle: Boolean = false,
     featherBottom: Boolean = true,
     edgeToEdge: Boolean = false,
+    animate: Boolean = true,
 ) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        AgslFireOverlay(
+    when {
+        !animate -> StaticFireGlowOverlay(
+            modifier = modifier,
+            style = style,
+            subtle = subtle,
+            featherBottom = featherBottom,
+        )
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> AgslFireOverlay(
             modifier = modifier,
             style = style,
             energyProvider = energyProvider,
@@ -283,14 +292,45 @@ fun RealisticFireOverlay(
             featherBottom = featherBottom,
             edgeToEdge = edgeToEdge,
         )
-    } else {
-        FallbackCanvasFireOverlay(
+        else -> FallbackCanvasFireOverlay(
             modifier = modifier,
             style = style,
             energyProvider = energyProvider,
             subtle = subtle,
             featherBottom = featherBottom,
             edgeToEdge = edgeToEdge,
+        )
+    }
+}
+
+@Composable
+private fun StaticFireGlowOverlay(
+    modifier: Modifier,
+    style: FireStyle,
+    subtle: Boolean,
+    featherBottom: Boolean,
+) {
+    val midColor = if (style == FireStyle.PERSONAL_BLUE) Color(0x702979FF) else Color(0x70FF3D1A)
+    val baseColor = if (style == FireStyle.PERSONAL_BLUE) Color(0xAA44CCFF) else Color(0xAAFF7A18)
+    val scale = if (subtle) 0.72f else 1.0f
+    Canvas(modifier = modifier) {
+        drawRect(
+            brush = if (featherBottom) {
+                Brush.verticalGradient(
+                    0.00f to Color.Transparent,
+                    0.38f to Color.Transparent,
+                    0.74f to midColor.copy(alpha = 0.52f * scale),
+                    0.91f to baseColor.copy(alpha = 0.78f * scale),
+                    1.00f to Color.Transparent,
+                )
+            } else {
+                Brush.verticalGradient(
+                    0.00f to Color.Transparent,
+                    0.42f to Color.Transparent,
+                    0.74f to midColor.copy(alpha = 0.52f * scale),
+                    1.00f to baseColor.copy(alpha = 0.78f * scale),
+                )
+            },
         )
     }
 }
@@ -534,13 +574,14 @@ fun CrossedHeartIcon(
     tint: Color,
     modifier: Modifier = Modifier.size(24.dp),
 ) {
+    val strings = LocalPlatterStrings.current
     Box(
         modifier = modifier.graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             imageVector = if (isDisliked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-            contentDescription = "Не нравится",
+            contentDescription = strings.dislikeDesc,
             tint = tint,
             modifier = Modifier.fillMaxSize(),
         )
@@ -583,6 +624,7 @@ fun VinylTrackCover(
     onCyclePlayStatsPeriod: (() -> Unit)? = null,
     onLongPressPlayStats: (() -> Unit)? = null,
     audioEnergyProvider: () -> Float = { 0f },
+    animateEffects: Boolean = isActive,
     modifier: Modifier = Modifier,
 ) {
     val resolvedFire = when {
@@ -593,6 +635,7 @@ fun VinylTrackCover(
     val context = LocalContext.current
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
+    val strings = LocalPlatterStrings.current
     val totalWidth = size * 1.46f
     val discDiameter = size * 0.93f
     val discLeftOffset = size * 0.525f
@@ -722,7 +765,7 @@ fun VinylTrackCover(
             modifier = Modifier.size(size),
             shape = RoundedCornerShape(3.dp),
             color = colorScheme.surfaceVariant,
-            shadowElevation = 5.dp,
+            shadowElevation = if (isActive) 5.dp else 0.dp,
             border = BorderStroke(
                 width = if (isActive) 1.dp else 0.6.dp,
                 color = if (isActive) colorScheme.primary else colorScheme.outline.copy(alpha = 0.6f),
@@ -732,7 +775,7 @@ fun VinylTrackCover(
                 if (imageModel != null) {
                     AsyncImage(
                         model = imageModel,
-                        contentDescription = "Обложка трека",
+                        contentDescription = strings.coverDesc,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -788,6 +831,7 @@ fun VinylTrackCover(
                     style = resolvedFire,
                     energyProvider = if (isActive) audioEnergyProvider else { { 0f } },
                     subtle = true,
+                    animate = animateEffects,
                 )
             }
         }

@@ -31,6 +31,10 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.platter.music.MainActivity
 import com.platter.music.PlatterApp
 import com.platter.music.R
+import com.platter.music.ui.theme.EnglishStrings
+import com.platter.music.ui.theme.PlatterStrings
+import com.platter.music.ui.theme.RussianStrings
+import com.platter.music.ui.theme.resolveEffectiveRussian
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -177,14 +181,21 @@ class PlatterPlaybackService : MediaSessionService() {
         session.setCustomLayout(buildCustomButtons(track?.isLiked == true, track?.isDisliked == true))
     }
 
+    private fun currentStrings(): PlatterStrings {
+        val lang = (application as PlatterApp).preferences.settings.value.appLanguage
+        return if (resolveEffectiveRussian(lang)) RussianStrings else EnglishStrings
+    }
+
     private fun buildCustomButtons(isLiked: Boolean, isDisliked: Boolean): List<CommandButton> {
+        val s = currentStrings()
         val likeBtn = CommandButton.Builder()
-            .setDisplayName(if (isLiked) "Убрать лайк" else "Мне нравится")
+            .setDisplayName(if (isLiked) s.unlikeDesc else s.likeDesc)
             .setIconResId(if (isLiked) R.drawable.ic_media_heart_filled else R.drawable.ic_media_heart_outline)
             .setSessionCommand(CMD_TOGGLE_LIKE)
             .build()
+        val removeDislikeLabel = if (s.isRussian) "Убрать дизлайк" else "Remove dislike"
         val dislikeBtn = CommandButton.Builder()
-            .setDisplayName(if (isDisliked) "Убрать дизлайк" else "Не нравится")
+            .setDisplayName(if (isDisliked) removeDislikeLabel else s.dislikeDesc)
             .setIconResId(if (isDisliked) R.drawable.ic_media_dislike_filled else R.drawable.ic_media_dislike_outline)
             .setSessionCommand(CMD_TOGGLE_DISLIKE)
             .build()

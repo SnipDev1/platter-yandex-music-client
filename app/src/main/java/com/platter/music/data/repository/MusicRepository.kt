@@ -8,6 +8,7 @@ import com.platter.music.data.api.CloudBaselineCountDto
 import com.platter.music.data.api.CloudHiddenTrackDto
 import com.platter.music.data.api.CloudHistoryRecordDto
 import com.platter.music.data.api.CloudPlayEventDto
+import com.platter.music.data.api.CloudPlaybackStateUpsertRequest
 import com.platter.music.data.api.CloudStatsSummaryDto
 import com.platter.music.data.api.CloudSyncSnapshotRequest
 import com.platter.music.data.api.GlobalSearchResults
@@ -15,11 +16,13 @@ import com.platter.music.data.api.PlatterStatsApi
 import com.platter.music.data.api.RotorBatch
 import com.platter.music.data.api.StatsApiException
 import com.platter.music.data.api.YandexMusicApi
+import com.platter.music.data.api.toCloudPlaybackDto
 import com.platter.music.data.local.AppPreferences
 import com.platter.music.data.local.LocalAudioScanner
 import com.platter.music.data.local.OfflineDownloadManager
 import com.platter.music.data.local.PlatterDao
 import com.platter.music.data.local.PlayEventEntity
+import com.platter.music.data.local.PlaybackResumeSnapshot
 import com.platter.music.data.local.SecureTokenStore
 import com.platter.music.data.local.toEntity
 import com.platter.music.domain.ArtistListeningStats
@@ -34,6 +37,7 @@ import com.platter.music.domain.model.ArtistRef
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.LyricsResult
+import com.platter.music.domain.model.RepeatMode
 import com.platter.music.domain.model.StreamSource
 import com.platter.music.domain.model.Track
 import com.platter.music.domain.model.WaveTuning
@@ -523,6 +527,7 @@ class MusicRepository(
         prefs.clearHiddenHistoryTracks()
         prefs.clearCachedCloudStats()
         prefs.clearCachedArtistAvatars()
+        prefs.clearPlaybackResumeSnapshot()
         offlineManager.clearAll()
         dao.clearPlayEvents()
         dao.clearAllCrateRefs()
@@ -691,20 +696,20 @@ class MusicRepository(
         account
     }
 
-    suspend fun getCachedCrateTracks(crate: Crate): List<Track> {
+    suspend fun getCachedCrateTracks(crate: Crate): List<Track> = withContext(Dispatchers.IO) {
         if (crate.type == CrateType.OFFLINE) {
-            return offlineTracksFlow.first()
+            return@withContext offlineTracksFlow.first()
         }
         if (crate.type == CrateType.LOCAL_DEVICE) {
-            return _localDeviceTracks.value
+            return@withContext _localDeviceTracks.value
         }
         val cached = dao.getTracksForCrate(crate.id).map { it.toDomain() }
         val hidden = if (crate.type == CrateType.HISTORY) prefs.getHiddenHistoryTrackIds() else emptySet()
         val visible = if (hidden.isEmpty()) cached else cached.filterNot { it.id in hidden }
-        if (visible.isEmpty()) return emptyList()
+        if (visible.isEmpty()) return@withContext emptyList()
         val likedIds = _likedTrackIds.value
         val dislikedIds = dao.observeDislikedTrackIds().first().toSet()
-        return visible.map { t ->
+        visible.map { t ->
             t.copy(
                 isLiked = likedIds.contains(t.id),
                 isDisliked = t.isDisliked || dislikedIds.contains(t.id),
@@ -712,7 +717,7 @@ class MusicRepository(
         }
     }
 
-    suspend fun loadCrateTracks(crate: Crate): Pair<Crate, List<Track>> {
+    suspend fun loadCrateTracks(crate: Crate): Pair<Crate, List<Track>> = withContext(Dispatchers.IO) {
         val cached = dao.getTracksForCrate(crate.id).map { it.toDomain() }
         val likedIds = _likedTrackIds.value
         val dislikedIds = dao.observeDislikedTrackIds().first().toSet()
@@ -724,7 +729,7 @@ class MusicRepository(
             )
         }
 
-        return when (crate.type) {
+        when (crate.type) {
             CrateType.OFFLINE -> {
                 val offline = offlineTracksFlow.first()
                 crate.copy(trackCount = offline.size) to decorate(offline)
@@ -814,13 +819,13 @@ class MusicRepository(
                         null
                     }
                 } else {
-                    if (cached.isEmpty()) error("Не удалось определить идентификатор плейлиста")
+                    if (cached.isEmpty()) error("Playlist identifier unavailable")
                     null
                 }
                 if (refreshed != null) {
                     val (updatedCrate, tracks) = refreshed
                     val mergedCrate = updatedCrate.copy(id = crate.id, type = crate.type)
-                    dao.upsertCrates(listOf(mergedCrate.toEntity(sortOrder = 10)))
+                    upsertCratePreservingOrder(mergedCrate, defaultSortOrder = 20)
                     dao.replaceCrateTracks(crate.id, tracks.map { it.toEntity() })
                     mergedCrate to decorate(tracks)
                 } else {
@@ -1107,14 +1112,35 @@ class MusicRepository(
         }
     }
 
-    suspend fun createPlaylist(title: String): Crate {
+    private suspend fun upsertCratePreservingOrder(crate: Crate, defaultSortOrder: Int = 20) {
+        val sortOrder = dao.getCrateSortOrder(crate.id) ?: defaultSortOrder
+        dao.upsertCrates(listOf(crate.toEntity(sortOrder = sortOrder)))
+    }
+
+    suspend fun createPlaylist(title: String): Crate = withContext(Dispatchers.IO) {
         val uid = prefs.settings.value.accountInfo?.uid ?: api.getAccountStatus().uid
         val created = api.createPlaylist(uid, title)
         dao.upsertCrates(listOf(created.toEntity(sortOrder = 20)))
-        return created
+        created
     }
 
-    suspend fun addTrackToPlaylist(crate: Crate, track: Track): Crate {
+    suspend fun renamePlaylist(crate: Crate, newTitle: String): Crate = withContext(Dispatchers.IO) {
+        val uid = crate.ownerUid ?: prefs.settings.value.accountInfo?.uid ?: error("No UID")
+        val kind = crate.kind ?: error("Not a playlist")
+        val renamed = api.renamePlaylist(uid, kind, newTitle).copy(id = crate.id, type = crate.type)
+        upsertCratePreservingOrder(renamed, defaultSortOrder = 20)
+        renamed
+    }
+
+    suspend fun deletePlaylist(crate: Crate) = withContext(Dispatchers.IO) {
+        val uid = crate.ownerUid ?: prefs.settings.value.accountInfo?.uid ?: error("No UID")
+        val kind = crate.kind ?: error("Not a playlist")
+        api.deletePlaylist(uid, kind)
+        dao.clearCrateRefs(crate.id)
+        dao.deleteCrateById(crate.id)
+    }
+
+    suspend fun addTrackToPlaylist(crate: Crate, track: Track): Crate = withContext(Dispatchers.IO) {
         val uid = crate.ownerUid ?: prefs.settings.value.accountInfo?.uid ?: error("No UID")
         val kind = crate.kind ?: error("Not a playlist")
         val updated = api.insertTrackToPlaylist(
@@ -1125,13 +1151,13 @@ class MusicRepository(
             albumId = track.albumId,
             at = 0,
         ).copy(id = crate.id)
-        dao.upsertCrates(listOf(updated.toEntity(sortOrder = 20)))
+        upsertCratePreservingOrder(updated, defaultSortOrder = 20)
         val existing = dao.getTracksForCrate(crate.id)
         dao.replaceCrateTracks(crate.id, listOf(track.toEntity()) + existing)
-        return updated
+        updated
     }
 
-    suspend fun removeTrackFromPlaylist(crate: Crate, index: Int): Crate {
+    suspend fun removeTrackFromPlaylist(crate: Crate, index: Int): Crate = withContext(Dispatchers.IO) {
         val uid = crate.ownerUid ?: prefs.settings.value.accountInfo?.uid ?: error("No UID")
         val kind = crate.kind ?: error("Not a playlist")
         val updated = api.removeTrackFromPlaylist(
@@ -1140,13 +1166,103 @@ class MusicRepository(
             revision = crate.revision,
             index = index,
         ).copy(id = crate.id)
-        dao.upsertCrates(listOf(updated.toEntity(sortOrder = 20)))
+        upsertCratePreservingOrder(updated, defaultSortOrder = 20)
         val existing = dao.getTracksForCrate(crate.id).toMutableList()
         if (index in existing.indices) {
             existing.removeAt(index)
             dao.replaceCrateTracks(crate.id, existing)
         }
-        return updated
+        updated
+    }
+
+    fun getKnownArtistAvatarUrl(artistId: Long, size: Int = 150): String? {
+        val raw = lastArtistAvatars[artistId] ?: return null
+        val sized = raw.replace("%%", "${size}x${size}")
+        return if (sized.startsWith("http://") || sized.startsWith("https://")) sized else "https://$sized"
+    }
+
+    suspend fun getLocalPlaybackSnapshot(): PlaybackResumeSnapshot? = withContext(Dispatchers.IO) {
+        val uid = prefs.settings.value.accountInfo?.uid
+        prefs.getPlaybackResumeSnapshot(expectedUid = uid)
+    }
+
+    suspend fun savePlaybackState(
+        crate: Crate,
+        queue: List<Track>,
+        currentIndex: Int,
+        positionMs: Long,
+        repeatMode: RepeatMode,
+        isShuffle: Boolean,
+        pushRemote: Boolean,
+    ) = withContext(Dispatchers.IO) {
+        val uid = prefs.settings.value.accountInfo?.uid ?: return@withContext
+        if (queue.isEmpty() || currentIndex !in queue.indices) return@withContext
+        val start = (currentIndex - 20).coerceAtLeast(0)
+        val end = (start + 80).coerceAtMost(queue.size)
+        val windowQueue = queue.subList(start, end)
+        val windowIdx = (currentIndex - start).coerceIn(0, windowQueue.lastIndex)
+        val nowMs = System.currentTimeMillis()
+        val deviceId = prefs.getOrCreateDeviceId()
+
+        val localSnapshot = PlaybackResumeSnapshot(
+            uid = uid,
+            deviceId = deviceId,
+            updatedAtMs = nowMs,
+            positionMs = positionMs.coerceAtLeast(0L),
+            currentIndex = windowIdx,
+            repeatMode = repeatMode,
+            isShuffle = isShuffle,
+            crate = crate,
+            queue = windowQueue,
+        )
+        prefs.savePlaybackResumeSnapshot(localSnapshot)
+
+        if (!pushRemote || crate.type == CrateType.LOCAL_DEVICE) return@withContext
+        val curTrack = queue[currentIndex]
+        if (curTrack.id.startsWith("local_") || !curTrack.localUri.isNullOrBlank()) return@withContext
+
+        val cloudTracks = windowQueue.filterNot { it.id.startsWith("local_") || !it.localUri.isNullOrBlank() }
+        if (cloudTracks.isEmpty()) return@withContext
+        val cloudIdx = cloudTracks.indexOfFirst { it.id == curTrack.id }.coerceAtLeast(0)
+        withStatsJwt { jwt, _ ->
+            statsApi.putPlaybackState(
+                jwt = jwt,
+                payload = CloudPlaybackStateUpsertRequest(
+                    deviceId = deviceId,
+                    updatedAtMs = nowMs,
+                    positionMs = positionMs.coerceAtLeast(0L),
+                    currentIndex = cloudIdx,
+                    repeatMode = repeatMode.name,
+                    isShuffle = isShuffle,
+                    crate = crate.toCloudPlaybackDto(),
+                    queue = cloudTracks.map { it.toCloudPlaybackDto() },
+                ),
+            )
+        }
+    }
+
+    suspend fun fetchCloudPlaybackState(): PlaybackResumeSnapshot? = withContext(Dispatchers.IO) {
+        val remote = withStatsJwt { jwt, _ -> statsApi.getPlaybackState(jwt) } ?: return@withContext null
+        if (!remote.exists || remote.crate == null || remote.queue.isEmpty()) return@withContext null
+        val likedIds = _likedTrackIds.value
+        val tracks = remote.queue.map { dto ->
+            dto.toDomain().let { t ->
+                t.copy(isLiked = t.isLiked || likedIds.contains(t.id))
+            }
+        }
+        val safeIdx = remote.currentIndex.coerceIn(0, tracks.lastIndex)
+        val repeat = RepeatMode.entries.firstOrNull { it.name == remote.repeatMode } ?: RepeatMode.OFF
+        PlaybackResumeSnapshot(
+            uid = remote.uid,
+            deviceId = remote.deviceId,
+            updatedAtMs = remote.updatedAtMs,
+            positionMs = remote.positionMs.coerceAtLeast(0L),
+            currentIndex = safeIdx,
+            repeatMode = repeat,
+            isShuffle = remote.isShuffle,
+            crate = remote.crate.toDomain(),
+            queue = tracks,
+        )
     }
 
     suspend fun startWave(seeds: List<String>, queue: List<String> = emptyList()): RotorBatch =

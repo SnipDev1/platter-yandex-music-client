@@ -3,6 +3,8 @@ package com.platter.music
 import com.platter.music.domain.model.RepeatMode
 import com.platter.music.domain.model.Track
 import com.platter.music.playback.PlayerState
+import com.platter.music.playback.computeQueueWithAddToQueue
+import com.platter.music.playback.computeQueueWithPlayNext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -46,5 +48,18 @@ class QueueModesTest {
             listOf(0 to "1", 1 to "2"),
             state.upcomingTracks(5).map { it.first to it.second.id },
         )
+    }
+
+    @Test
+    fun `playNext inserts directly after currentIndex and addToQueue appends at end`() {
+        val inserted = Track(id = "99", title = "Next", artists = "A99")
+        val (nextQ, idx1) = computeQueueWithPlayNext(sampleQueue(), currentIndex = 0, track = inserted)
+        assertEquals(0, idx1)
+        assertEquals(listOf("1", "99", "2", "3"), nextQ.map { it.id })
+
+        val appended = Track(id = "100", title = "Last", artists = "A100")
+        val (appendedQ, idx2) = computeQueueWithAddToQueue(nextQ, currentIndex = 1, track = appended)
+        assertEquals(1, idx2)
+        assertEquals(listOf("1", "99", "2", "3", "100"), appendedQ.map { it.id })
     }
 }

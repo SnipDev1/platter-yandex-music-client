@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.platter.music.ui.theme.LocalPlatterDeckColors
+import com.platter.music.ui.theme.LocalPlatterStrings
 
 private const val YANDEX_OAUTH_URL =
     "https://oauth.yandex.ru/authorize?response_type=token&client_id=23cabbbdc6cd418abb4b39c32c41195d"
@@ -70,6 +71,7 @@ fun AuthScreen(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
+    val strings = LocalPlatterStrings.current
     var showWebView by remember { mutableStateOf(false) }
     var showManualInput by remember { mutableStateOf(false) }
     var manualToken by remember { mutableStateOf("") }
@@ -135,7 +137,7 @@ fun AuthScreen(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "Музыкальный плеер с синхронизацией\nЯндекс Музыки",
+                    text = strings.authTagline,
                     fontSize = 14.sp,
                     lineHeight = 20.sp,
                     textAlign = TextAlign.Center,
@@ -171,7 +173,7 @@ fun AuthScreen(
                     } else {
                         Icon(Icons.AutoMirrored.Rounded.Login, contentDescription = null)
                         Spacer(modifier = Modifier.size(10.dp))
-                        Text("Войти через Яндекс ID", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text(strings.signInYandexId, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
 
@@ -186,7 +188,7 @@ fun AuthScreen(
                     )
                     Spacer(modifier = Modifier.size(6.dp))
                     Text(
-                        text = if (showManualInput) "Скрыть ручной ввод токена" else "Ввести OAuth-токен вручную",
+                        text = if (showManualInput) strings.hideManualToken else strings.enterManualToken,
                         color = colorScheme.onSurfaceVariant,
                         fontSize = 13.sp,
                     )
@@ -205,7 +207,7 @@ fun AuthScreen(
                             OutlinedTextField(
                                 value = manualToken,
                                 onValueChange = { manualToken = it },
-                                label = { Text("OAuth-токен Яндекс Музыки") },
+                                label = { Text(strings.oauthTokenLabel) },
                                 placeholder = { Text("y0_AgAAA...") },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
@@ -226,7 +228,7 @@ fun AuthScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 border = BorderStroke(1.dp, colorScheme.outline),
                             ) {
-                                Text("Подключить аккаунт", color = colorScheme.onSurface)
+                                Text(strings.connectAccount, color = colorScheme.onSurface)
                             }
                         }
                     }
@@ -286,6 +288,7 @@ private fun YandexOAuthWebView(
     onClose: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
     var captured by remember { mutableStateOf(false) }
 
     Column(
@@ -303,14 +306,14 @@ private fun YandexOAuthWebView(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = "Вход в Яндекс ID",
+                text = strings.yandexIdLoginTitle,
                 color = colorScheme.onSurface,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 15.sp,
                 modifier = Modifier.padding(start = 8.dp),
             )
             IconButton(onClick = onClose) {
-                Icon(Icons.Rounded.Close, contentDescription = "Закрыть", tint = colorScheme.onSurface)
+                Icon(Icons.Rounded.Close, contentDescription = strings.close, tint = colorScheme.onSurface)
             }
         }
 

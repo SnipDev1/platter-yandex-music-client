@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.platter.music.data.api.LrcParser
 import com.platter.music.domain.model.LyricsResult
+import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.formatDurationMs
 
 /**
@@ -53,6 +54,7 @@ fun LyricsOverlay(
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
 
     Surface(
         modifier = modifier
@@ -149,7 +151,7 @@ fun LyricsOverlay(
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
-                                text = "Текст песни недоступен",
+                                text = strings.lyricsUnavailable,
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = colorScheme.onSurface,
@@ -157,7 +159,7 @@ fun LyricsOverlay(
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "Для этого трека Яндекс Музыка не предоставила текст",
+                                text = strings.lyricsUnavailableSub,
                                 fontSize = 13.sp,
                                 color = colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,

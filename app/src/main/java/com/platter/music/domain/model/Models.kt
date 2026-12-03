@@ -107,6 +107,12 @@ enum class ThemeMode(val label: String) {
     DARK("Тёмная"),
 }
 
+enum class AppLanguage {
+    SYSTEM,
+    ENGLISH,
+    RUSSIAN,
+}
+
 enum class RepeatMode {
     OFF,
     ALL,

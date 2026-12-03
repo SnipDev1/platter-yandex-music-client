@@ -73,6 +73,7 @@ import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.VinylTrackCover
 import com.platter.music.ui.components.likedPulseBorderAndTint
 import com.platter.music.ui.components.rememberLikedPulseAlphaState
+import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.formatDurationMs
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -108,6 +109,7 @@ fun ArtistScreen(
     BackHandler(onBack = onBack)
 
     val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
     val haptics = LocalHapticFeedback.current
     var showAllAlbumsSheet by remember { mutableStateOf(false) }
     var compactTracks by remember { mutableStateOf(false) }
@@ -135,7 +137,7 @@ fun ArtistScreen(
             IconButton(onClick = onBack) {
                 Icon(
                     Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Назад",
+                    contentDescription = strings.back,
                     tint = colorScheme.onBackground,
                 )
             }
@@ -203,7 +205,7 @@ fun ArtistScreen(
 
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "ИСПОЛНИТЕЛЬ",
+                            text = strings.artistCaps,
                             style = MaterialTheme.typography.labelSmall,
                             color = colorScheme.primary,
                         )
@@ -229,7 +231,7 @@ fun ArtistScreen(
                         ) {
                             Icon(Icons.Rounded.Radio, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Волна по артисту", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text(strings.waveByArtistCta, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -245,7 +247,7 @@ fun ArtistScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = "Альбомы и синглы (${albums.size})",
+                            text = "${strings.albumsAndSinglesTitle} (${albums.size})",
                             fontSize = 16.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = colorScheme.onBackground,
@@ -267,7 +269,7 @@ fun ArtistScreen(
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Список", fontSize = 12.sp, color = colorScheme.onSurface)
+                                Text(strings.listLabel, fontSize = 12.sp, color = colorScheme.onSurface)
                             }
                         }
                     }
@@ -295,7 +297,7 @@ fun ArtistScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = "Треки (${tracks.size})",
+                            text = "${strings.tracksTitle} (${tracks.size})",
                             fontSize = 16.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = colorScheme.onBackground,
@@ -318,7 +320,7 @@ fun ArtistScreen(
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
-                                    text = if (compactTracks) "Карточки" else "Компактно",
+                                    text = if (compactTracks) strings.cardsLabel else strings.compactLabel,
                                     fontSize = 12.sp,
                                     color = colorScheme.onSurface,
                                 )
@@ -360,12 +362,12 @@ fun ArtistScreen(
                         border = border,
                     ) {
                         Box(modifier = Modifier.fillMaxWidth()) {
-                            if (isLiked) {
+                            if (isLiked && isCurrent) {
                                 FloatingHeartsOverlay(
                                     modifier = Modifier.matchParentSize(),
                                     heartCount = 4,
                                     intensity = 0.52f,
-                                    beatProvider = if (isCurrent) beatPulseProvider else { { 0f } },
+                                    beatProvider = beatPulseProvider,
                                 )
                             }
                             Row(
@@ -435,7 +437,7 @@ fun ArtistScreen(
                                     color = colorScheme.primary,
                                 )
                             } else {
-                                Text("Загрузить ещё треки", color = colorScheme.onSurface)
+                                Text(strings.loadMoreTracks, color = colorScheme.onSurface)
                             }
                         }
                     }
@@ -447,7 +449,7 @@ fun ArtistScreen(
             if (similar.isNotEmpty()) {
                 item {
                     Text(
-                        text = "Похожие исполнители",
+                        text = strings.similarArtistsTitle,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = colorScheme.onBackground,

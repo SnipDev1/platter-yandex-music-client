@@ -18,6 +18,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import com.platter.music.domain.model.AppLanguage
 
 @Immutable
 data class PlatterDeckColors(
@@ -133,6 +134,7 @@ private val PlatterTypography = Typography(
 @Composable
 fun PlatterTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    appLanguage: AppLanguage = AppLanguage.SYSTEM,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
@@ -144,8 +146,12 @@ fun PlatterTheme(
         else -> FallbackLightScheme
     }
     val deckColors = if (darkTheme) DarkDeckColors else LightDeckColors
+    val strings = if (resolveEffectiveRussian(appLanguage)) RussianStrings else EnglishStrings
 
-    CompositionLocalProvider(LocalPlatterDeckColors provides deckColors) {
+    CompositionLocalProvider(
+        LocalPlatterDeckColors provides deckColors,
+        LocalPlatterStrings provides strings,
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = PlatterTypography,

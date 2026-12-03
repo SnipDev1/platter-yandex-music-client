@@ -1,5 +1,6 @@
 package com.platter.music.ui.player
 
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -42,10 +43,15 @@ import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.ViewCarousel
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -55,12 +61,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -95,8 +103,8 @@ import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.VinylTrackCover
 import com.platter.music.ui.components.likedPulseBorderAndTint
 import com.platter.music.ui.components.rememberLikedPulseAlphaState
+import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.formatDurationMs
-import com.platter.music.ui.theme.formatTrackCount
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -136,11 +144,19 @@ fun RecordCrateSheet(
     onLongPressTrack: (Track) -> Unit,
     onStartWaveFromCrate: (Crate) -> Unit,
     onRemoveTrack: ((Int, Track) -> Unit)? = null,
+    onRenamePlaylist: ((Crate, String) -> Unit)? = null,
+    onDeletePlaylist: ((Crate) -> Unit)? = null,
+    onWillDismiss: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val strings = LocalPlatterStrings.current
     var searchQuery by remember { mutableStateOf("") }
     var compactListMode by remember { mutableStateOf(false) }
+    var showPlaylistMenu by remember { mutableStateOf(false) }
+    var showRenameDialog by remember { mutableStateOf(false) }
+    var renameDraft by remember(crate.id, crate.title) { mutableStateOf(crate.title) }
+    var confirmDeletePlaylist by remember { mutableStateOf(false) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
     var entered by remember { mutableStateOf(false) }
     var isDismissing by remember { mutableStateOf(false) }
@@ -148,6 +164,7 @@ fun RecordCrateSheet(
         if (!isDismissing) {
             isDismissing = true
             entered = false
+            onWillDismiss()
             scope.launch {
                 delay(175L)
                 onDismiss()
@@ -287,12 +304,12 @@ fun RecordCrateSheet(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = headerLabel ?: crateTypeLabel(crate.type),
+                                    text = headerLabel ?: strings.crateTypeLabel(crate.type),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = colorScheme.primary,
                                 )
                                 Text(
-                                    text = crate.title,
+                                    text = strings.crateTitle(crate),
                                     fontSize = 20.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = colorScheme.onBackground,
@@ -300,7 +317,7 @@ fun RecordCrateSheet(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = formatTrackCount(filteredTracks.size),
+                                    text = strings.formatTrackCount(filteredTracks.size),
                                     fontSize = 12.sp,
                                     color = colorScheme.onSurfaceVariant,
                                 )
@@ -318,7 +335,7 @@ fun RecordCrateSheet(
                                 IconButton(onClick = { onStartWaveFromCrate(crate) }) {
                                     Icon(
                                         Icons.Rounded.Radio,
-                                        contentDescription = "Волна по плейлисту",
+                                        contentDescription = strings.waveFromPlaylistDesc,
                                         tint = colorScheme.primary,
                                     )
                                 }
@@ -328,7 +345,7 @@ fun RecordCrateSheet(
                                 IconButton(onClick = { onDownloadCrate(tracks) }) {
                                     Icon(
                                         Icons.Rounded.Download,
-                                        contentDescription = "Скачать все треки",
+                                        contentDescription = strings.downloadAllDesc,
                                         tint = colorScheme.onBackground,
                                     )
                                 }
@@ -337,9 +354,47 @@ fun RecordCrateSheet(
                             IconButton(onClick = { compactListMode = !compactListMode }) {
                                 Icon(
                                     imageVector = if (compactListMode) Icons.Rounded.ViewCarousel else Icons.AutoMirrored.Rounded.FormatListBulleted,
-                                    contentDescription = "Переключить отображение",
+                                    contentDescription = strings.toggleViewDesc,
                                     tint = colorScheme.onBackground,
                                 )
+                            }
+
+                            if (!fromTop && crate.type == CrateType.USER_PLAYLIST && (onRenamePlaylist != null || onDeletePlaylist != null)) {
+                                Box {
+                                    IconButton(onClick = { showPlaylistMenu = true }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.MoreVert,
+                                            contentDescription = strings.playlistsSection,
+                                            tint = colorScheme.onBackground,
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = showPlaylistMenu,
+                                        onDismissRequest = { showPlaylistMenu = false },
+                                    ) {
+                                        if (onRenamePlaylist != null) {
+                                            DropdownMenuItem(
+                                                text = { Text(strings.renameAction) },
+                                                leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                                                onClick = {
+                                                    showPlaylistMenu = false
+                                                    renameDraft = crate.title
+                                                    showRenameDialog = true
+                                                },
+                                            )
+                                        }
+                                        if (onDeletePlaylist != null) {
+                                            DropdownMenuItem(
+                                                text = { Text(strings.deletePlaylistAction, color = colorScheme.error) },
+                                                leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = colorScheme.error) },
+                                                onClick = {
+                                                    showPlaylistMenu = false
+                                                    confirmDeletePlaylist = true
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -347,14 +402,14 @@ fun RecordCrateSheet(
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        placeholder = { Text("Поиск треков…", fontSize = 13.sp) },
+                        placeholder = { Text(strings.searchTracksPlaceholder, fontSize = 13.sp) },
                         leadingIcon = {
                             Icon(Icons.Rounded.Search, contentDescription = null, tint = colorScheme.onSurfaceVariant)
                         },
                         trailingIcon = {
                             if (searchQuery.isNotEmpty()) {
                                 IconButton(onClick = { searchQuery = "" }) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "Очистить", tint = colorScheme.onSurfaceVariant)
+                                    Icon(Icons.Rounded.Close, contentDescription = strings.clear, tint = colorScheme.onSurfaceVariant)
                                 }
                             }
                         },
@@ -386,7 +441,7 @@ fun RecordCrateSheet(
                             }
                             filteredTracks.isEmpty() -> {
                                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    Text("Здесь пока нет треков", color = colorScheme.onSurfaceVariant)
+                                    Text(strings.noTracksHereYet, color = colorScheme.onSurfaceVariant)
                                 }
                             }
                             compactListMode -> {
@@ -487,6 +542,70 @@ fun RecordCrateSheet(
             }
         }
     }
+
+    if (showRenameDialog) {
+        AlertDialog(
+            onDismissRequest = { showRenameDialog = false },
+            containerColor = colorScheme.surface,
+            title = { Text(strings.renamePlaylistTitle, color = colorScheme.onSurface) },
+            text = {
+                OutlinedTextField(
+                    value = renameDraft,
+                    onValueChange = { renameDraft = it },
+                    label = { Text(strings.playlistNameLabel) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = colorScheme.primary,
+                        unfocusedBorderColor = colorScheme.outline,
+                        focusedTextColor = colorScheme.onSurface,
+                        unfocusedTextColor = colorScheme.onSurface,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val trimmed = renameDraft.trim()
+                        if (trimmed.isNotEmpty()) {
+                            showRenameDialog = false
+                            onRenamePlaylist?.invoke(crate, trimmed)
+                        }
+                    },
+                ) {
+                    Text(strings.apply, color = colorScheme.primary)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRenameDialog = false }) {
+                    Text(strings.cancel, color = colorScheme.onSurfaceVariant)
+                }
+            },
+        )
+    }
+
+    if (confirmDeletePlaylist) {
+        AlertDialog(
+            onDismissRequest = { confirmDeletePlaylist = false },
+            containerColor = colorScheme.surface,
+            title = { Text(strings.deletePlaylistTitle, color = colorScheme.onSurface) },
+            text = { Text(strings.deletePlaylistBody, color = colorScheme.onSurfaceVariant) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDeletePlaylist = false
+                        onDeletePlaylist?.invoke(crate)
+                    },
+                ) {
+                    Text(strings.delete, color = colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeletePlaylist = false }) {
+                    Text(strings.cancel, color = colorScheme.onSurfaceVariant)
+                }
+            },
+        )
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -512,9 +631,11 @@ private fun TrackCardsList(
     onRemove: (Int) -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
     val listState = rememberLazyListState()
     val haptics = LocalHapticFeedback.current
     var lastHapticIdx by remember { mutableIntStateOf(-1) }
+    var lastHapticAtMs by remember { mutableLongStateOf(0L) }
     val itemKeys = remember(tracks) {
         val counts = HashMap<String, Int>(tracks.size)
         tracks.map { t ->
@@ -525,7 +646,13 @@ private fun TrackCardsList(
     }
 
     LaunchedEffect(listState.firstVisibleItemIndex) {
-        if (lastHapticIdx != -1 && lastHapticIdx != listState.firstVisibleItemIndex && hapticsEnabled) {
+        val now = SystemClock.uptimeMillis()
+        if (lastHapticIdx != -1 &&
+            lastHapticIdx != listState.firstVisibleItemIndex &&
+            hapticsEnabled &&
+            now - lastHapticAtMs >= 55L
+        ) {
+            lastHapticAtMs = now
             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         }
         lastHapticIdx = listState.firstVisibleItemIndex
@@ -606,15 +733,14 @@ private fun TrackCardsList(
                         shape = RoundedCornerShape(16.dp),
                         color = cardColor,
                         border = borderStroke,
-                        shadowElevation = if (isCurrent) 10.dp else 4.dp,
                     ) {
                         Box(modifier = Modifier.fillMaxWidth()) {
-                            if (isLiked) {
+                            if (isLiked && isCurrent) {
                                 FloatingHeartsOverlay(
                                     modifier = Modifier.matchParentSize(),
                                     heartCount = 4,
                                     intensity = 0.58f,
-                                    beatProvider = if (isCurrent) beatPulseProvider else { { 0f } },
+                                    beatProvider = beatPulseProvider,
                                 )
                             }
                             Row(
@@ -650,7 +776,7 @@ private fun TrackCardsList(
                                         if (offlineTrackIds.contains(track.id)) {
                                             Icon(
                                                 imageVector = DownloadedTrayIconVector,
-                                                contentDescription = "Скачан",
+                                                contentDescription = strings.downloadedBadgeDesc,
                                                 tint = colorScheme.primary,
                                                 modifier = Modifier.size(13.dp),
                                             )
@@ -712,6 +838,7 @@ private fun CompactTrackList(
     onRemove: (Int) -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
     val haptics = LocalHapticFeedback.current
     val itemKeys = remember(tracks) {
         val counts = HashMap<String, Int>(tracks.size)
@@ -770,13 +897,13 @@ private fun CompactTrackList(
                     color = if (isCurrent) colorScheme.surfaceVariant else colorScheme.surface,
                     border = border,
                 ) {
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        if (isLiked) {
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                        if (isLiked && isCurrent) {
                             FloatingHeartsOverlay(
                                 modifier = Modifier.matchParentSize(),
                                 heartCount = 4,
                                 intensity = 0.52f,
-                                beatProvider = if (isCurrent) beatPulseProvider else { { 0f } },
+                                beatProvider = beatPulseProvider,
                             )
                         }
                         Row(
@@ -823,7 +950,7 @@ private fun CompactTrackList(
                             if (offlineTrackIds.contains(track.id)) {
                                 Icon(
                                     imageVector = DownloadedTrayIconVector,
-                                    contentDescription = "Скачан",
+                                    contentDescription = strings.downloadedBadgeDesc,
                                     tint = colorScheme.primary,
                                     modifier = Modifier
                                         .padding(end = 4.dp)
@@ -840,7 +967,7 @@ private fun CompactTrackList(
                                 IconButton(onClick = { onRemove(idx) }, modifier = Modifier.size(34.dp)) {
                                     Icon(
                                         Icons.Rounded.DeleteOutline,
-                                        contentDescription = "Удалить трек",
+                                        contentDescription = strings.removeTrackDesc,
                                         tint = colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(18.dp),
                                     )
@@ -866,6 +993,7 @@ private fun SwipeToRemoveWrapper(
         Box(modifier = modifier) { content() }
         return
     }
+    val strings = LocalPlatterStrings.current
     val currentOnRemove by rememberUpdatedState(onRemove)
     val dismissState = rememberSwipeToDismissBoxState(
         confirmValueChange = { value ->
@@ -897,12 +1025,12 @@ private fun SwipeToRemoveWrapper(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = "Удалить",
+                        contentDescription = strings.delete,
                         tint = Color.White,
                         modifier = Modifier.size(20.dp),
                     )
                     Text(
-                        text = "Удалить",
+                        text = strings.delete,
                         color = Color.White,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -912,18 +1040,4 @@ private fun SwipeToRemoveWrapper(
         },
         content = { content() },
     )
-}
-
-fun crateTypeLabel(type: CrateType): String = when (type) {
-    CrateType.MY_WAVE -> "МОЯ ВОЛНА"
-    CrateType.CUSTOM_WAVE -> "ВОЛНА"
-    CrateType.LIKES -> "МНЕ НРАВИТСЯ"
-    CrateType.HISTORY -> "ИСТОРИЯ"
-    CrateType.LOCAL_DEVICE -> "НА УСТРОЙСТВЕ"
-    CrateType.SMART_PLAYLIST -> "ПОДБОРКА ЯНДЕКСА"
-    CrateType.USER_PLAYLIST -> "ПЛЕЙЛИСТ"
-    CrateType.ALBUM -> "АЛЬБОМ"
-    CrateType.ARTIST -> "ИСПОЛНИТЕЛЬ"
-    CrateType.OFFLINE -> "СКАЧАННЫЕ"
-    CrateType.SEARCH -> "ПОИСК"
 }

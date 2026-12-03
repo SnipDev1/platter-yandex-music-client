@@ -2,16 +2,36 @@ package com.platter.music.data.local
 
 import android.content.Context
 import com.platter.music.domain.model.AccountInfo
+import com.platter.music.domain.model.AppLanguage
 import com.platter.music.domain.model.AudioQuality
+import com.platter.music.domain.model.Crate
+import com.platter.music.domain.model.RepeatMode
 import com.platter.music.domain.model.ThemeMode
+import com.platter.music.domain.model.Track
+import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
+@Serializable
+data class PlaybackResumeSnapshot(
+    val uid: Long,
+    val deviceId: String,
+    val updatedAtMs: Long,
+    val positionMs: Long,
+    val currentIndex: Int,
+    val repeatMode: RepeatMode = RepeatMode.OFF,
+    val isShuffle: Boolean = false,
+    val crate: Crate,
+    val queue: List<Track>,
+)
+
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val appLanguage: AppLanguage = AppLanguage.SYSTEM,
     val audioQuality: AudioQuality = AudioQuality.LOSSLESS,
     val hapticsEnabled: Boolean = true,
     val needleSoundEnabled: Boolean = true,
@@ -29,6 +49,11 @@ class AppPreferences(context: Context) {
     fun setThemeMode(mode: ThemeMode) {
         prefs.edit().putString(KEY_THEME_MODE, mode.name).apply()
         _settings.value = _settings.value.copy(themeMode = mode)
+    }
+
+    fun setAppLanguage(language: AppLanguage) {
+        prefs.edit().putString(KEY_APP_LANGUAGE, language.name).apply()
+        _settings.value = _settings.value.copy(appLanguage = language)
     }
 
     fun setAudioQuality(quality: AudioQuality) {
@@ -148,10 +173,45 @@ class AppPreferences(context: Context) {
             .apply()
     }
 
+    fun getOrCreateDeviceId(): String {
+        val existing = prefs.getString(KEY_DEVICE_ID, null)?.takeIf { it.isNotBlank() }
+        if (existing != null) return existing
+        val generated = "platter-${UUID.randomUUID()}"
+        prefs.edit().putString(KEY_DEVICE_ID, generated).apply()
+        return generated
+    }
+
+    fun savePlaybackResumeSnapshot(snapshot: PlaybackResumeSnapshot) {
+        if (snapshot.uid <= 0L || snapshot.queue.isEmpty()) return
+        prefs.edit()
+            .putLong(KEY_RESUME_UID, snapshot.uid)
+            .putString(KEY_RESUME_JSON, json.encodeToString(snapshot))
+            .apply()
+    }
+
+    fun getPlaybackResumeSnapshot(expectedUid: Long? = null): PlaybackResumeSnapshot? {
+        val raw = prefs.getString(KEY_RESUME_JSON, null) ?: return null
+        val snap = runCatching { json.decodeFromString<PlaybackResumeSnapshot>(raw) }.getOrNull() ?: return null
+        if (expectedUid != null && expectedUid > 0L && snap.uid != expectedUid) return null
+        if (snap.queue.isEmpty() || snap.currentIndex !in snap.queue.indices) return null
+        return snap
+    }
+
+    fun clearPlaybackResumeSnapshot() {
+        prefs.edit()
+            .remove(KEY_RESUME_UID)
+            .remove(KEY_RESUME_JSON)
+            .apply()
+    }
+
     private fun readSettings(): AppSettings {
         val themeMode = prefs.getString(KEY_THEME_MODE, null)?.let { name ->
             ThemeMode.entries.firstOrNull { it.name == name }
         } ?: ThemeMode.SYSTEM
+
+        val appLanguage = prefs.getString(KEY_APP_LANGUAGE, null)?.let { name ->
+            AppLanguage.entries.firstOrNull { it.name == name }
+        } ?: AppLanguage.SYSTEM
 
         val quality = prefs.getString(KEY_QUALITY, null)?.let { name ->
             AudioQuality.entries.firstOrNull { it.name == name }
@@ -163,6 +223,7 @@ class AppPreferences(context: Context) {
 
         return AppSettings(
             themeMode = themeMode,
+            appLanguage = appLanguage,
             audioQuality = quality,
             hapticsEnabled = prefs.getBoolean(KEY_HAPTICS, true),
             needleSoundEnabled = prefs.getBoolean(KEY_NEEDLE_SOUND, true),
@@ -174,6 +235,7 @@ class AppPreferences(context: Context) {
     private companion object {
         const val PREFS_NAME = "platter_app_prefs"
         const val KEY_THEME_MODE = "theme_mode"
+        const val KEY_APP_LANGUAGE = "app_language"
         const val KEY_QUALITY = "audio_quality"
         const val KEY_HAPTICS = "haptics_enabled"
         const val KEY_NEEDLE_SOUND = "needle_sound_enabled"
@@ -185,5 +247,8 @@ class AppPreferences(context: Context) {
         const val KEY_CLOUD_STATS_JSON = "cached_cloud_stats_json"
         const val KEY_ARTIST_AVATARS_UID = "cached_artist_avatars_uid"
         const val KEY_ARTIST_AVATARS_JSON = "cached_artist_avatars_json"
+        const val KEY_DEVICE_ID = "platter_device_id"
+        const val KEY_RESUME_UID = "playback_resume_uid"
+        const val KEY_RESUME_JSON = "playback_resume_json"
     }
 }

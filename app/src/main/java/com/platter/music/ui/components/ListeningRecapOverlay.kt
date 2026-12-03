@@ -93,15 +93,15 @@ import com.platter.music.domain.RecapArtistEntry
 import com.platter.music.domain.RecapTrackEntry
 import com.platter.music.domain.model.Track
 import com.platter.music.ui.theme.LocalPlatterDeckColors
+import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.PlatterDeckColors
+import com.platter.music.ui.theme.PlatterStrings
 import java.io.File
 import java.io.FileOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-
-private val RECAP_SLIDE_TITLES = listOf("Ритм", "Исполнитель", "Треки", "Постер")
 
 @Composable
 fun ListeningRecapOverlay(
@@ -122,9 +122,11 @@ fun ListeningRecapOverlay(
 
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
+    val strings = LocalPlatterStrings.current
+    val slideTitles = strings.recapSlideTitles
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val pagerState = rememberPagerState(initialPage = 0, pageCount = { RECAP_SLIDE_TITLES.size })
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { slideTitles.size })
     var isSharing by remember { mutableStateOf(false) }
 
     fun triggerShare() {
@@ -134,6 +136,7 @@ fun ListeningRecapOverlay(
             shareRecapSummary(
                 context = context,
                 recap = recap,
+                strings = strings,
                 bgColor = colorScheme.background.toArgb(),
                 surfaceColor = colorScheme.surface.toArgb(),
                 surfaceVariantColor = colorScheme.surfaceVariant.toArgb(),
@@ -233,7 +236,7 @@ fun ListeningRecapOverlay(
                             .widthIn(max = 780.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        RECAP_SLIDE_TITLES.forEachIndexed { idx, label ->
+                        slideTitles.forEachIndexed { idx, label ->
                             val selected = pagerState.currentPage == idx
                             val passed = pagerState.currentPage >= idx
                             Column(
@@ -373,19 +376,19 @@ fun ListeningRecapOverlay(
                                 if (pagerState.currentPage > 0) {
                                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null, modifier = Modifier.size(16.dp), tint = colorScheme.onSurface)
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Назад", color = colorScheme.onSurface, fontSize = 13.sp)
+                                    Text(strings.back, color = colorScheme.onSurface, fontSize = 13.sp)
                                 } else {
-                                    Text("Закрыть", color = colorScheme.onSurface, fontSize = 13.sp)
+                                    Text(strings.close, color = colorScheme.onSurface, fontSize = 13.sp)
                                 }
                             }
 
                             Text(
-                                text = "${pagerState.currentPage + 1} / ${RECAP_SLIDE_TITLES.size}",
+                                text = "${pagerState.currentPage + 1} / ${slideTitles.size}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = colorScheme.onSurfaceVariant,
                             )
 
-                            if (pagerState.currentPage < RECAP_SLIDE_TITLES.lastIndex) {
+                            if (pagerState.currentPage < slideTitles.lastIndex) {
                                 Button(
                                     onClick = {
                                         scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
@@ -396,7 +399,7 @@ fun ListeningRecapOverlay(
                                     ),
                                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                                 ) {
-                                    Text("Далее", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(strings.recapNextCta, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, modifier = Modifier.size(16.dp))
                                 }
@@ -412,7 +415,7 @@ fun ListeningRecapOverlay(
                                 ) {
                                     Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text(if (isSharing) "Готовим…" else "Поделиться", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(if (isSharing) strings.recapPreparing else strings.recapShareCta, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
@@ -426,6 +429,7 @@ fun ListeningRecapOverlay(
 @Composable
 private fun RecapTitleBadge() {
     val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Surface(
             shape = CircleShape,
@@ -438,8 +442,8 @@ private fun RecapTitleBadge() {
             }
         }
         Column {
-            Text("ИТОГИ PLATTER", style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
-            Text("Ваша статистика", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = colorScheme.onBackground)
+            Text(strings.recapHeaderCaps, style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
+            Text(strings.recapYourStats, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = colorScheme.onBackground)
         }
     }
 }
@@ -452,18 +456,19 @@ private fun RecapHeaderActions(
     onDismiss: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (canShare) {
             IconButton(onClick = onShare, enabled = !isSharing) {
                 if (isSharing) {
                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = colorScheme.primary)
                 } else {
-                    Icon(Icons.Rounded.Share, contentDescription = "Поделиться итогами", tint = colorScheme.primary)
+                    Icon(Icons.Rounded.Share, contentDescription = strings.recapShareChooserTitle, tint = colorScheme.primary)
                 }
             }
         }
         IconButton(onClick = onDismiss) {
-            Icon(Icons.Rounded.Close, contentDescription = "Закрыть", tint = colorScheme.onBackground)
+            Icon(Icons.Rounded.Close, contentDescription = strings.close, tint = colorScheme.onBackground)
         }
     }
 }
@@ -475,6 +480,7 @@ private fun RecapPeriodSwitcher(
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = colorScheme.surfaceVariant,
@@ -494,7 +500,7 @@ private fun RecapPeriodSwitcher(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = period.fullLabel,
+                        text = strings.statsPeriodFull(period),
                         fontSize = 12.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                         color = if (selected) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
@@ -513,6 +519,7 @@ private fun RecapEmptyState(
     onStartWave: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = colorScheme.surface,
@@ -526,7 +533,7 @@ private fun RecapEmptyState(
             Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(42.dp))
             Spacer(modifier = Modifier.height(12.dp))
             Text(
-                text = "Пока недостаточно прослушиваний",
+                text = strings.recapEmptyTitle,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
                 color = colorScheme.onSurface,
@@ -534,7 +541,7 @@ private fun RecapEmptyState(
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Послушайте треки в Platter или Яндекс Музыке, и здесь появятся ваши итоги.",
+                text = strings.recapEmptyBody,
                 fontSize = 13.sp,
                 color = colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -543,14 +550,14 @@ private fun RecapEmptyState(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (selectedPeriod != PlayStatsPeriod.ALL_TIME) {
                     OutlinedButton(onClick = onTryAllTime, border = BorderStroke(1.dp, colorScheme.outline)) {
-                        Text("За всё время", color = colorScheme.onSurface)
+                        Text(strings.statsAllTimeFull, color = colorScheme.onSurface)
                     }
                 }
                 Button(
                     onClick = onStartWave,
                     colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary),
                 ) {
-                    Text("Моя волна")
+                    Text(strings.myWaveTitle)
                 }
             }
         }
@@ -564,6 +571,7 @@ private fun RecapOverviewSlide(
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
     val heroCard: @Composable (Modifier) -> Unit = { m ->
         Surface(
             modifier = m,
@@ -583,12 +591,12 @@ private fun RecapOverviewSlide(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = recap.periodRangeLabel.uppercase(),
+                        text = strings.localizedPeriodRange(recap.period, recap.periodRangeLabel).uppercase(),
                         style = MaterialTheme.typography.labelSmall,
                         color = colorScheme.primary,
                     )
                     Text(
-                        text = ListeningRecapCalculator.formatPlaysRu(recap.totalPlays),
+                        text = strings.formatPlaysCount(recap.totalPlays),
                         fontSize = if (isLandscape) 26.sp else 30.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = colorScheme.onSurface,
@@ -596,7 +604,7 @@ private fun RecapOverviewSlide(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Icon(Icons.Rounded.Schedule, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(16.dp))
                         Text(
-                            text = "≈ ${ListeningRecapCalculator.formatListeningTimeRu(recap.estimatedMinutes)} с музыкой",
+                            text = strings.formatRecapTimePhrase(recap.estimatedMinutes),
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Medium,
                             color = colorScheme.onSurfaceVariant,
@@ -609,8 +617,8 @@ private fun RecapOverviewSlide(
                             border = BorderStroke(1.dp, colorScheme.outline),
                         ) {
                             Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                                Text(vibe.title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colorScheme.primary)
-                                Text(vibe.subtitle, fontSize = 11.5.sp, color = colorScheme.onSurfaceVariant)
+                                Text(strings.vibeTitle(vibe), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colorScheme.primary)
+                                Text(strings.vibeSubtitle(vibe), fontSize = 11.5.sp, color = colorScheme.onSurfaceVariant)
                             }
                         }
                     }
@@ -622,10 +630,10 @@ private fun RecapOverviewSlide(
     val detailsCard: @Composable (Modifier) -> Unit = { m ->
         Column(modifier = m, verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                RecapMetricTile("Треков", recap.uniqueTracks.toString(), Modifier.weight(1f))
-                RecapMetricTile("Исполнителей", recap.uniqueArtists.toString(), Modifier.weight(1f))
-                val thirdLabel = if (recap.peakMonth != null) "Пик" else "Дней"
-                val thirdValue = recap.peakMonth?.monthName ?: recap.activeDays.coerceAtLeast(1).toString()
+                RecapMetricTile(strings.recapMetricsTracks, recap.uniqueTracks.toString(), Modifier.weight(1f))
+                RecapMetricTile(strings.recapMetricsArtists, recap.uniqueArtists.toString(), Modifier.weight(1f))
+                val thirdLabel = if (recap.peakMonth != null) strings.recapMetricsPeak else strings.recapMetricsDays
+                val thirdValue = recap.peakMonth?.let { strings.monthFull(it.monthIndex) } ?: recap.activeDays.coerceAtLeast(1).toString()
                 RecapMetricTile(thirdLabel, thirdValue, Modifier.weight(1f))
             }
             if (recap.monthlyActivity.any { it.count > 0.0 }) {
@@ -637,7 +645,7 @@ private fun RecapOverviewSlide(
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
                         Text(
-                            text = "АКТИВНОСТЬ ПО МЕСЯЦАМ",
+                            text = strings.recapMonthlyActivityCaps,
                             style = MaterialTheme.typography.labelSmall,
                             color = colorScheme.primary,
                         )
@@ -721,10 +729,11 @@ private fun RecapTopArtistSlide(
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
     val top = recap.topArtists.firstOrNull()
     if (top == null) {
         Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("Пока недостаточно данных об исполнителях", color = colorScheme.onSurfaceVariant)
+            Text(strings.recapNoArtistData, color = colorScheme.onSurfaceVariant)
         }
         return
     }
@@ -740,7 +749,7 @@ private fun RecapTopArtistSlide(
                 modifier = Modifier.padding(18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text("АРТИСТ №1", style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
+                Text(strings.recapTopArtistCaps, style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
                 Spacer(modifier = Modifier.height(10.dp))
                 Surface(
                     shape = CircleShape,
@@ -772,7 +781,7 @@ private fun RecapTopArtistSlide(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "${ListeningStatsCalculator.formatWeightedStreams(top.weightedStreams)} взвеш. прослушиваний · ${top.sharePercent}%",
+                    text = strings.formatArtistStreamsLine(ListeningStatsCalculator.formatWeightedStreams(top.weightedStreams), top.sharePercent),
                     fontSize = 12.5.sp,
                     color = colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -784,7 +793,7 @@ private fun RecapTopArtistSlide(
                         border = BorderStroke(1.dp, colorScheme.outline),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     ) {
-                        Text("К артисту", fontSize = 12.sp, color = colorScheme.onSurface)
+                        Text(strings.recapToArtist, fontSize = 12.sp, color = colorScheme.onSurface)
                     }
                     Button(
                         onClick = { onStartWave(top.artistId, top.name) },
@@ -793,7 +802,7 @@ private fun RecapTopArtistSlide(
                     ) {
                         Icon(Icons.Rounded.Radio, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Волна", fontSize = 12.sp)
+                        Text(strings.recapWaveShort, fontSize = 12.sp)
                     }
                 }
             }
@@ -808,7 +817,7 @@ private fun RecapTopArtistSlide(
             border = BorderStroke(1.dp, colorScheme.outline),
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("ТОП ИСПОЛНИТЕЛЕЙ", style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
+                Text(strings.recapTopArtistsCaps, style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
                 recap.topArtists.forEach { art ->
                     RecapArtistRow(art = art, onClick = { onOpenArtist(art.artistId, art.name) })
                 }
@@ -906,10 +915,11 @@ private fun RecapTopTracksSlide(
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
     val top = recap.topTracks.firstOrNull()
     if (top == null) {
         Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("Пока нет прослушанных треков за период", color = colorScheme.onSurfaceVariant)
+            Text(strings.recapNoTracksPeriod, color = colorScheme.onSurfaceVariant)
         }
         return
     }
@@ -925,7 +935,7 @@ private fun RecapTopTracksSlide(
                 modifier = Modifier.padding(18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text("ТРЕК №1", style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
+                Text(strings.recapTopTrackCaps, style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
                 Spacer(modifier = Modifier.height(10.dp))
                 VinylTrackCover(
                     coverUrl = top.coverUrl,
@@ -948,7 +958,7 @@ private fun RecapTopTracksSlide(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "${top.artists} · ${ListeningRecapCalculator.formatPlaysRu(top.plays)}",
+                    text = "${top.artists} · ${strings.formatPlaysCount(top.plays)}",
                     fontSize = 12.5.sp,
                     color = colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -964,7 +974,7 @@ private fun RecapTopTracksSlide(
                     ) {
                         Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Включить", fontSize = 12.5.sp)
+                        Text(strings.recapPlayCta, fontSize = 12.5.sp)
                     }
                 }
             }
@@ -979,7 +989,7 @@ private fun RecapTopTracksSlide(
             border = BorderStroke(1.dp, colorScheme.outline),
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("ТОП ТРЕКОВ", style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
+                Text(strings.recapTopTracksCaps, style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
                 recap.topTracks.forEach { entry ->
                     Row(
                         modifier = Modifier
@@ -1072,6 +1082,7 @@ private fun RecapPosterSlide(
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
     val topTrack = recap.topTracks.firstOrNull()
     val topArtist = recap.topArtists.firstOrNull()
 
@@ -1104,8 +1115,8 @@ private fun RecapPosterSlide(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Column {
-                            Text("PLATTER · ${recap.period.fullLabel.uppercase()}", style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
-                            Text(recap.periodRangeLabel, fontSize = 12.sp, color = colorScheme.onSurfaceVariant)
+                            Text("PLATTER · ${strings.statsPeriodFull(recap.period).uppercase()}", style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
+                            Text(strings.localizedPeriodRange(recap.period, recap.periodRangeLabel), fontSize = 12.sp, color = colorScheme.onSurfaceVariant)
                         }
                         Canvas(modifier = Modifier.size(34.dp)) {
                             val c = Offset(size.width / 2f, size.height / 2f)
@@ -1139,14 +1150,14 @@ private fun RecapPosterSlide(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "${ListeningRecapCalculator.formatPlaysRu(recap.totalPlays)} · ${ListeningRecapCalculator.formatListeningTimeRu(recap.estimatedMinutes)}",
+                                text = "${strings.formatPlaysCount(recap.totalPlays)} · ${strings.formatListeningTime(recap.estimatedMinutes)}",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = colorScheme.primary,
                             )
                             if (topArtist != null) {
                                 Text(
-                                    text = "Топ артист: ${topArtist.name}",
+                                    text = "${strings.recapTopArtistLabel}: ${topArtist.name}",
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = colorScheme.onSurface,
@@ -1156,7 +1167,7 @@ private fun RecapPosterSlide(
                             }
                             if (topTrack != null) {
                                 Text(
-                                    text = "Топ трек: ${topTrack.title}",
+                                    text = "${strings.recapTopTrackLabel}: ${topTrack.title}",
                                     fontSize = 12.5.sp,
                                     color = colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -1168,7 +1179,7 @@ private fun RecapPosterSlide(
 
                     if (recap.topTracks.isNotEmpty()) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("ГЛАВНЫЕ ТРЕКИ", style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
+                            Text(strings.recapKeyTracksCaps, style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
                             recap.topTracks.take(3).forEach { entry ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -1197,11 +1208,11 @@ private fun RecapPosterSlide(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        RecapMetricTile("Треков", recap.uniqueTracks.toString(), Modifier.weight(1f))
-                        RecapMetricTile("Артистов", recap.uniqueArtists.toString(), Modifier.weight(1f))
+                        RecapMetricTile(strings.recapMetricsTracks, recap.uniqueTracks.toString(), Modifier.weight(1f))
+                        RecapMetricTile(strings.recapMetricsArtists, recap.uniqueArtists.toString(), Modifier.weight(1f))
                         recap.timeOfDayVibe?.let {
-                            RecapMetricTile("Вайб", it.title.substringBefore(' '), Modifier.weight(1f))
-                        } ?: RecapMetricTile("Дней", recap.activeDays.coerceAtLeast(1).toString(), Modifier.weight(1f))
+                            RecapMetricTile(strings.recapMetricsVibe, strings.vibeTitle(it).substringBefore(' '), Modifier.weight(1f))
+                        } ?: RecapMetricTile(strings.recapMetricsDays, recap.activeDays.coerceAtLeast(1).toString(), Modifier.weight(1f))
                     }
                 }
             }
@@ -1227,14 +1238,14 @@ private fun RecapPosterSlide(
             ) {
                 Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(34.dp))
                 Text(
-                    text = "Карточка готова!",
+                    text = strings.recapCardReady,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                     color = colorScheme.onSurface,
                     textAlign = TextAlign.Center,
                 )
                 Text(
-                    text = "Отправьте постер с итогами в любой мессенджер.",
+                    text = strings.recapCardShareHint,
                     fontSize = 12.5.sp,
                     color = colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -1246,7 +1257,7 @@ private fun RecapPosterSlide(
                 ) {
                     Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(if (isSharing) "Создаём картинку…" else "Поделиться карточкой")
+                    Text(if (isSharing) strings.recapCreatingPoster else strings.recapShareCardCta)
                 }
             }
         }
@@ -1266,6 +1277,7 @@ private fun RecapPosterSlide(
 private suspend fun shareRecapSummary(
     context: Context,
     recap: ListeningRecap,
+    strings: PlatterStrings,
     bgColor: Int,
     surfaceColor: Int,
     surfaceVariantColor: Int,
@@ -1294,17 +1306,20 @@ private suspend fun shareRecapSummary(
         null
     }
 
+    val localizedPeriod = strings.statsPeriodFull(recap.period)
+    val localizedRange = strings.localizedPeriodRange(recap.period, recap.periodRangeLabel)
     val summaryText = buildString {
-        appendLine("Итоги Platter · ${recap.period.fullLabel} (${recap.periodRangeLabel})")
-        appendLine("${ListeningRecapCalculator.formatPlaysRu(recap.totalPlays)} · ≈ ${ListeningRecapCalculator.formatListeningTimeRu(recap.estimatedMinutes)}")
-        recap.topArtists.firstOrNull()?.let { appendLine("Артист №1: ${it.name}") }
-        recap.topTracks.firstOrNull()?.let { appendLine("Трек №1: ${it.title} — ${it.artists} (${it.plays})") }
+        appendLine("Platter · $localizedPeriod ($localizedRange)")
+        appendLine("${strings.formatPlaysCount(recap.totalPlays)} · ≈ ${strings.formatListeningTime(recap.estimatedMinutes)}")
+        recap.topArtists.firstOrNull()?.let { appendLine("${strings.recapTopArtistLabel}: ${it.name}") }
+        recap.topTracks.firstOrNull()?.let { appendLine("${strings.recapTopTrackLabel}: ${it.title} — ${it.artists} (${it.plays})") }
     }.trim()
 
     val imageUri = withContext(Dispatchers.IO) {
         runCatching {
             val bmp = renderRecapPosterBitmap(
                 recap = recap,
+                strings = strings,
                 coverBitmap = coverBitmap,
                 bgColor = bgColor,
                 surfaceColor = surfaceColor,
@@ -1337,11 +1352,12 @@ private suspend fun shareRecapSummary(
             putExtra(Intent.EXTRA_TEXT, summaryText)
         }
     }
-    context.startActivity(Intent.createChooser(sendIntent, "Поделиться итогами Platter"))
+    context.startActivity(Intent.createChooser(sendIntent, strings.recapShareChooserTitle))
 }
 
 private fun renderRecapPosterBitmap(
     recap: ListeningRecap,
+    strings: PlatterStrings,
     coverBitmap: Bitmap?,
     bgColor: Int,
     surfaceColor: Int,
@@ -1397,8 +1413,8 @@ private fun renderRecapPosterBitmap(
         textSize = 32f
     }
 
-    c.drawText("PLATTER · ${recap.period.fullLabel.uppercase()}", 118f, 154f, labelPaint)
-    c.drawText(recap.periodRangeLabel, 118f, 206f, subPaint)
+    c.drawText("PLATTER · ${strings.statsPeriodFull(recap.period).uppercase()}", 118f, 154f, labelPaint)
+    c.drawText(strings.localizedPeriodRange(recap.period, recap.periodRangeLabel), 118f, 206f, subPaint)
 
     // Vinyl disc emblem top-right
     val discCx = w - 168f
@@ -1408,9 +1424,9 @@ private fun renderRecapPosterBitmap(
     c.drawCircle(discCx, discCy, 5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = surfaceColor })
 
     // Hero number
-    c.drawText(ListeningRecapCalculator.formatPlaysRu(recap.totalPlays), 118f, 314f, titlePaint)
+    c.drawText(strings.formatPlaysCount(recap.totalPlays), 118f, 314f, titlePaint)
     c.drawText(
-        "≈ ${ListeningRecapCalculator.formatListeningTimeRu(recap.estimatedMinutes)} · ${recap.uniqueTracks} треков · ${recap.uniqueArtists} артистов",
+        strings.formatRecapPosterHeroSub(recap.estimatedMinutes, recap.uniqueTracks, recap.uniqueArtists),
         118f,
         368f,
         subPaint,
@@ -1446,18 +1462,18 @@ private fun renderRecapPosterBitmap(
     }
     var spotY = 505f
     if (topArtist != null) {
-        c.drawText("Артист №1", 374f, spotY, labelPaint)
+        c.drawText(strings.recapTopArtistLabel, 374f, spotY, labelPaint)
         spotY += 46f
         c.drawText(ellipsize(topArtist.name, 22), 374f, spotY, bodyBold)
         spotY += 52f
     }
     if (topTrack != null) {
-        c.drawText(ellipsize("Трек №1: ${topTrack.title}", 28), 374f, spotY, subPaint)
+        c.drawText(ellipsize("${strings.recapTopTrackLabel}: ${topTrack.title}", 28), 374f, spotY, subPaint)
     }
 
     // Top 5 Tracks list
     var y = 748f
-    c.drawText("ГЛАВНЫЕ ТРЕКИ ПЕРИОДА", 118f, y, labelPaint)
+    c.drawText(strings.recapKeyTracksCaps, 118f, y, labelPaint)
     y += 56f
     recap.topTracks.take(5).forEach { tr ->
         c.drawText("${tr.rank}. ${ellipsize("${tr.title} — ${tr.artists}", 36)}", 118f, y, bodyBold.apply { textSize = 33f })
@@ -1474,8 +1490,8 @@ private fun renderRecapPosterBitmap(
     recap.timeOfDayVibe?.let { vibe ->
         val vibeRect = RectF(118f, h - 220f, w - 118f, h - 116f)
         c.drawRoundRect(vibeRect, 24f, 24f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = surfaceVariantColor })
-        c.drawText(vibe.title, 152f, h - 174f, labelPaint)
-        c.drawText(ellipsize(vibe.subtitle, 46), 152f, h - 134f, subPaint)
+        c.drawText(strings.vibeTitle(vibe), 152f, h - 174f, labelPaint)
+        c.drawText(ellipsize(strings.vibeSubtitle(vibe), 46), 152f, h - 134f, subPaint)
     }
 
     return bmp

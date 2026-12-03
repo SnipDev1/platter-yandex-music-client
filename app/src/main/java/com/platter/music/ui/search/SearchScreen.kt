@@ -64,12 +64,12 @@ import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.Track
 import com.platter.music.ui.collection.CollectionCard
-import com.platter.music.ui.components.FloatingHeartsOverlay
 import com.platter.music.ui.components.LikeHeartButton
 import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.VinylTrackCover
 import com.platter.music.ui.components.likedPulseBorderAndTint
 import com.platter.music.ui.components.rememberLikedPulseAlphaState
+import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.formatDurationMs
 import kotlinx.coroutines.delay
 
@@ -99,6 +99,7 @@ fun SearchScreen(
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
     val haptics = LocalHapticFeedback.current
     var query by remember { mutableStateOf("") }
     var selectedType by remember { mutableStateOf("all") }
@@ -133,21 +134,21 @@ fun SearchScreen(
             ) {
                 Icon(
                     Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Закрыть поиск",
+                    contentDescription = strings.close,
                     tint = colorScheme.onBackground,
                 )
             }
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("Поиск музыки, артистов, альбомов…", fontSize = 14.sp) },
+                placeholder = { Text(strings.searchMusicPlaceholder, fontSize = 14.sp) },
                 leadingIcon = {
                     Icon(Icons.Rounded.Search, contentDescription = null, tint = colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                 },
                 trailingIcon = {
                     if (query.isNotEmpty()) {
                         IconButton(onClick = { query = "" }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Очистить", tint = colorScheme.onSurfaceVariant)
+                            Icon(Icons.Rounded.Close, contentDescription = strings.clear, tint = colorScheme.onSurfaceVariant)
                         }
                     }
                 },
@@ -168,11 +169,11 @@ fun SearchScreen(
         Spacer(modifier = Modifier.height(10.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val filters = listOf(
-                "all" to "Всё",
-                "track" to "Треки",
-                "artist" to "Исполнители",
-                "album" to "Альбомы",
-                "playlist" to "Плейлисты",
+                "all" to strings.filterAll,
+                "track" to strings.filterTracks,
+                "artist" to strings.filterArtists,
+                "album" to strings.filterAlbums,
+                "playlist" to strings.filterPlaylists,
             )
             items(filters) { (key, label) ->
                 val selected = selectedType == key
@@ -218,7 +219,7 @@ fun SearchScreen(
                         )
                         Spacer(modifier = Modifier.height(10.dp))
                         Text(
-                            text = "Введите минимум 2 символа для поиска",
+                            text = strings.typeMinCharsSearch,
                             color = colorScheme.onSurfaceVariant,
                             fontSize = 13.sp,
                         )
@@ -234,7 +235,7 @@ fun SearchScreen(
                     if (results.artists.isNotEmpty()) {
                         item {
                             Text(
-                                text = "ИСПОЛНИТЕЛИ",
+                                text = strings.artistsCaps,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = colorScheme.primary,
                             )
@@ -291,7 +292,7 @@ fun SearchScreen(
                     if (results.tracks.isNotEmpty()) {
                         item {
                             Text(
-                                text = "ТРЕКИ",
+                                text = strings.tracksCaps,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = colorScheme.primary,
                             )
@@ -327,13 +328,6 @@ fun SearchScreen(
                                 },
                             ) {
                                 Box(modifier = Modifier.fillMaxWidth()) {
-                                    if (isLiked) {
-                                        FloatingHeartsOverlay(
-                                            modifier = Modifier.matchParentSize(),
-                                            heartCount = 4,
-                                            intensity = 0.50f,
-                                        )
-                                    }
                                     Row(
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -375,7 +369,7 @@ fun SearchScreen(
                                         IconButton(onClick = { onStartWaveByTrack(track) }, modifier = Modifier.size(34.dp)) {
                                             Icon(
                                                 Icons.Rounded.Radio,
-                                                contentDescription = "Волна по треку",
+                                                contentDescription = strings.waveByTrackDesc,
                                                 tint = colorScheme.primary,
                                                 modifier = Modifier.size(18.dp),
                                             )
@@ -393,7 +387,7 @@ fun SearchScreen(
                     if (results.albums.isNotEmpty()) {
                         item {
                             Text(
-                                text = "АЛЬБОМЫ",
+                                text = strings.albumsCaps,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = colorScheme.primary,
                             )
@@ -415,7 +409,7 @@ fun SearchScreen(
                     if (results.playlists.isNotEmpty()) {
                         item {
                             Text(
-                                text = "ПЛЕЙЛИСТЫ",
+                                text = strings.playlistsCaps,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = colorScheme.primary,
                             )
@@ -443,7 +437,7 @@ fun SearchScreen(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
-                                    text = "Ничего не найдено",
+                                    text = strings.nothingFound,
                                     color = colorScheme.onSurfaceVariant,
                                 )
                             }

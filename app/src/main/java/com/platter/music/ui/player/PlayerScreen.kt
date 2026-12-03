@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -37,19 +36,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Search
@@ -57,19 +50,14 @@ import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Waves
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -82,20 +70,16 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
 import com.platter.music.domain.ListeningStatsSnapshot
 import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.domain.model.ArtistRef
@@ -105,12 +89,13 @@ import com.platter.music.domain.model.RepeatMode
 import com.platter.music.domain.model.Track
 import com.platter.music.domain.model.WaveTuning
 import com.platter.music.playback.PlayerState
+import com.platter.music.ui.components.ArtistPickerDialog
 import com.platter.music.ui.components.CrossedHeartIcon
-import com.platter.music.ui.components.DownloadedTrayIconVector
 import com.platter.music.ui.components.FireStyle
 import com.platter.music.ui.components.FloatingHeartsOverlay
 import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.VinylTrackCover
+import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.formatDurationMs
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -191,13 +176,13 @@ fun PlayerScreen(
     onOpenArtist: (Long, String) -> Unit,
     onOpenAlbum: (Track) -> Unit,
     onLongPressTrack: (Track) -> Unit,
+    onOpenTrackMenu: (Track) -> Unit = onLongPressTrack,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
     val haptics = LocalHapticFeedback.current
     var showLyrics by remember { mutableStateOf(false) }
-    var showTrackActions by remember { mutableStateOf(false) }
-    var showAddToPlaylistDialog by remember { mutableStateOf(false) }
     var showArtistPickerFor by remember { mutableStateOf<List<ArtistRef>?>(null) }
 
     val blurDp by animateDpAsState(targetValue = if (showLyrics) 10.dp else 0.dp, label = "deckBlur")
@@ -210,12 +195,7 @@ fun PlayerScreen(
         else -> null
     }
 
-    val sourceHeader = when {
-        activeCrate?.type == CrateType.MY_WAVE || activeCrate?.type == CrateType.CUSTOM_WAVE -> activeCrate.title
-        !track?.albumTitle.isNullOrBlank() -> track!!.albumTitle!!
-        activeCrate != null -> activeCrate.title
-        else -> "Плеер"
-    }
+    val sourceHeader = strings.playerSourceHeader(track?.albumTitle, activeCrate)
 
     val upcoming = remember(playerState.queue, playerState.currentIndex, playerState.repeatMode) {
         playerState.upcomingTracks(4)
@@ -233,7 +213,7 @@ fun PlayerScreen(
         if (activeCrate != null) {
             onOpenQueue()
         } else {
-            onStartWave(listOf("user:onyourwave"), "Моя волна", playerState.waveTuning)
+            onStartWave(listOf("user:onyourwave"), strings.myWaveTitle, playerState.waveTuning)
         }
     }
 
@@ -427,7 +407,7 @@ fun PlayerScreen(
                             playerState = playerState,
                             showLyrics = showLyrics,
                             compact = compactLandscape,
-                            onOpenActions = { showTrackActions = true },
+                            onOpenActions = { track?.let(onOpenTrackMenu) },
                             onPrev = onPrev,
                             onTogglePlayPause = onTogglePlayPause,
                             onNext = onNext,
@@ -514,7 +494,7 @@ fun PlayerScreen(
                     playerState = playerState,
                     showLyrics = showLyrics,
                     compact = false,
-                    onOpenActions = { showTrackActions = true },
+                    onOpenActions = { track?.let(onOpenTrackMenu) },
                     onPrev = onPrev,
                     onTogglePlayPause = onTogglePlayPause,
                     onNext = onNext,
@@ -524,54 +504,6 @@ fun PlayerScreen(
                 Spacer(modifier = Modifier.height(6.dp))
             }
         }
-    }
-
-    if (showTrackActions && track != null) {
-        TrackActionsSheet(
-            track = track,
-            isShuffleEnabled = playerState.isShuffleEnabled,
-            repeatMode = playerState.repeatMode,
-            isOffline = offlineTrackIds.contains(track.id),
-            onToggleShuffle = onToggleShuffle,
-            onCycleRepeat = onCycleRepeat,
-            onOpenAlbum = {
-                showTrackActions = false
-                onOpenAlbum(track)
-            },
-            onOpenArtists = {
-                showTrackActions = false
-                openTrackArtist(track.artistRefs)
-            },
-            onStartWave = {
-                showTrackActions = false
-                onStartWave(listOf("track:${track.id}"), "Волна: ${track.title}", playerState.waveTuning)
-            },
-            onAddToPlaylist = {
-                showTrackActions = false
-                showAddToPlaylistDialog = true
-            },
-            onDownload = {
-                showTrackActions = false
-                onDownloadTrack(track)
-            },
-            onOpenRecap = {
-                showTrackActions = false
-                onOpenRecap()
-            },
-            onDismiss = { showTrackActions = false },
-        )
-    }
-
-    if (showAddToPlaylistDialog && track != null) {
-        AddToPlaylistSheet(
-            track = track,
-            playlists = userPlaylists,
-            onPickPlaylist = { playlist ->
-                showAddToPlaylistDialog = false
-                onAddToPlaylist(playlist, track)
-            },
-            onDismiss = { showAddToPlaylistDialog = false },
-        )
     }
 
     showArtistPickerFor?.let { artists ->
@@ -696,9 +628,10 @@ private fun PlayerTrackHeader(
     onToggleLike: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
-            text = track?.title ?: "Выберите трек",
+            text = track?.title ?: strings.chooseTrack,
             fontSize = if (compact) 18.sp else 20.sp,
             fontWeight = FontWeight.Bold,
             color = colorScheme.onBackground,
@@ -716,7 +649,7 @@ private fun PlayerTrackHeader(
         ) {
             val refs = track?.artistRefs.orEmpty()
             Text(
-                text = track?.artists ?: "Откройте коллекцию или запустите Мою волну",
+                text = track?.artists ?: strings.openCollectionOrWave,
                 fontSize = if (compact) 13.sp else 14.sp,
                 color = if (refs.isNotEmpty()) colorScheme.primary else colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -746,7 +679,7 @@ private fun PlayerTrackHeader(
             ) {
                 Icon(
                     imageVector = if (isTrackLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                    contentDescription = "Мне нравится",
+                    contentDescription = strings.likeDesc,
                     tint = if (isTrackLiked) LikedPink else colorScheme.onBackground,
                     modifier = Modifier.size(if (compact) 21.dp else 24.dp),
                 )
@@ -763,6 +696,7 @@ private fun PlayerSeekSection(
     onSeekToMs: (Long) -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
     val livePositionMs by positionMsFlow.collectAsStateWithLifecycle()
     var sliderDragProgress by remember { mutableFloatStateOf(-1f) }
     val resolvedPosMs = if (playerState.isScrubbing) playerState.scrubPositionMs else livePositionMs
@@ -816,7 +750,7 @@ private fun PlayerSeekSection(
                     if (playerState.isShuffleEnabled) {
                         Icon(
                             Icons.Rounded.Shuffle,
-                            contentDescription = "Перемешивание включено",
+                            contentDescription = strings.shuffleOnDesc,
                             tint = colorScheme.primary,
                             modifier = Modifier.size(14.dp),
                         )
@@ -828,7 +762,7 @@ private fun PlayerSeekSection(
                             } else {
                                 Icons.Rounded.Repeat
                             },
-                            contentDescription = "Повтор включён",
+                            contentDescription = strings.repeatOnDesc,
                             tint = colorScheme.primary,
                             modifier = Modifier.size(14.dp),
                         )
@@ -858,6 +792,7 @@ private fun PlayerTransportRow(
     onToggleLyrics: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
     val sideBtnSize = if (compact) 42.dp else 48.dp
     val playSize = if (compact) 58.dp else 72.dp
     val playIconSize = if (compact) 30.dp else 36.dp
@@ -877,7 +812,7 @@ private fun PlayerTransportRow(
         ) {
             Icon(
                 Icons.Rounded.MoreHoriz,
-                contentDescription = "Действия с треком и очередью",
+                contentDescription = strings.trackActionsDesc,
                 tint = if (playerState.isShuffleEnabled || playerState.repeatMode != RepeatMode.OFF) {
                     colorScheme.primary
                 } else {
@@ -897,7 +832,7 @@ private fun PlayerTransportRow(
             ) {
                 Icon(
                     Icons.Rounded.SkipPrevious,
-                    contentDescription = "Предыдущий трек",
+                    contentDescription = strings.prevTrackDesc,
                     tint = colorScheme.onBackground,
                     modifier = Modifier.size(skipIconSize),
                 )
@@ -920,7 +855,7 @@ private fun PlayerTransportRow(
                     } else {
                         Icon(
                             imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (playerState.isPlaying) "Пауза" else "Воспроизвести",
+                            contentDescription = if (playerState.isPlaying) strings.pauseDesc else strings.playDesc,
                             tint = colorScheme.onPrimary,
                             modifier = Modifier.size(playIconSize),
                         )
@@ -935,7 +870,7 @@ private fun PlayerTransportRow(
             ) {
                 Icon(
                     Icons.Rounded.SkipNext,
-                    contentDescription = "Следующий трек",
+                    contentDescription = strings.nextTrackDesc,
                     tint = if (playerState.hasNextTrack) {
                         colorScheme.onBackground
                     } else {
@@ -952,258 +887,9 @@ private fun PlayerTransportRow(
         ) {
             Icon(
                 Icons.Rounded.Lyrics,
-                contentDescription = "Текст песни",
+                contentDescription = strings.lyricsDesc,
                 tint = if (showLyrics) colorScheme.primary else colorScheme.onSurfaceVariant,
             )
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun TrackActionsSheet(
-    track: Track,
-    isShuffleEnabled: Boolean,
-    repeatMode: RepeatMode,
-    isOffline: Boolean,
-    onToggleShuffle: () -> Unit,
-    onCycleRepeat: () -> Unit,
-    onOpenAlbum: () -> Unit,
-    onOpenArtists: () -> Unit,
-    onStartWave: () -> Unit,
-    onAddToPlaylist: () -> Unit,
-    onDownload: () -> Unit,
-    onOpenRecap: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = colorScheme.surface,
-        contentColor = colorScheme.onSurface,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 18.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            // Track preview header card
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.7f)),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Surface(
-                        modifier = Modifier.size(48.dp),
-                        shape = RoundedCornerShape(10.dp),
-                        color = colorScheme.surfaceVariant,
-                    ) {
-                        val url = track.coverUrl(200)
-                        if (url != null) {
-                            AsyncImage(
-                                model = url,
-                                contentDescription = track.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        } else {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Rounded.Album, contentDescription = null, tint = colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = track.title,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = track.artists,
-                            fontSize = 13.sp,
-                            color = colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-
-            // Modern 2-column Shuffle & Repeat toggle pills
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                ModeTogglePill(
-                    icon = Icons.Rounded.Shuffle,
-                    label = if (isShuffleEnabled) "Перемешать: Вкл" else "Перемешать",
-                    active = isShuffleEnabled,
-                    onClick = onToggleShuffle,
-                    modifier = Modifier.weight(1f),
-                )
-                val repeatLabel = when (repeatMode) {
-                    RepeatMode.OFF -> "Повтор: Выкл"
-                    RepeatMode.ALL -> "Повтор: Всё"
-                    RepeatMode.ONE -> "Повтор: Трек"
-                }
-                ModeTogglePill(
-                    icon = if (repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                    label = repeatLabel,
-                    active = repeatMode != RepeatMode.OFF,
-                    onClick = onCycleRepeat,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-
-            // Action tiles
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.6f)),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column {
-                    if (!track.albumId.isNullOrBlank()) {
-                        ActionSheetRow(
-                            icon = Icons.Rounded.Album,
-                            title = "Открыть альбом",
-                            subtitle = track.albumTitle,
-                            onClick = onOpenAlbum,
-                        )
-                    }
-                    if (track.artistRefs.isNotEmpty()) {
-                        ActionSheetRow(
-                            icon = Icons.Rounded.Person,
-                            title = if (track.artistRefs.size > 1) "Исполнители" else "К исполнителю",
-                            subtitle = track.artists,
-                            onClick = onOpenArtists,
-                        )
-                    }
-                    ActionSheetRow(
-                        icon = Icons.Rounded.Radio,
-                        title = "Волна по треку",
-                        accentTint = true,
-                        onClick = onStartWave,
-                    )
-                    ActionSheetRow(
-                        icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                        title = "Добавить в плейлист",
-                        onClick = onAddToPlaylist,
-                    )
-                    ActionSheetRow(
-                        icon = if (isOffline) DownloadedTrayIconVector else Icons.Rounded.Download,
-                        title = if (isOffline) "Уже скачан на устройство" else "Скачать офлайн",
-                        accentTint = isOffline,
-                        onClick = onDownload,
-                    )
-                    ActionSheetRow(
-                        icon = Icons.Rounded.AutoAwesome,
-                        title = "Итоги прослушиваний",
-                        accentTint = true,
-                        onClick = onOpenRecap,
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-        }
-    }
-}
-
-@Composable
-private fun ModeTogglePill(
-    icon: ImageVector,
-    label: String,
-    active: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    Surface(
-        onClick = onClick,
-        modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
-        color = if (active) colorScheme.primary.copy(alpha = 0.16f) else colorScheme.surfaceVariant,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (active) colorScheme.primary else colorScheme.outline,
-        ),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (active) colorScheme.primary else colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = label,
-                fontSize = 13.sp,
-                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (active) colorScheme.primary else colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-@Composable
-private fun ActionSheetRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String? = null,
-    accentTint: Boolean = false,
-    onClick: () -> Unit,
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (accentTint) colorScheme.primary else colorScheme.onSurface,
-            modifier = Modifier.size(21.dp),
-        )
-        Spacer(modifier = Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                color = colorScheme.onSurface,
-            )
-            if (!subtitle.isNullOrBlank()) {
-                Text(
-                    text = subtitle,
-                    fontSize = 12.sp,
-                    color = colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
         }
     }
 }
@@ -1229,6 +915,7 @@ private fun TopQueueBar(
     compact: Boolean = false,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1246,7 +933,7 @@ private fun TopQueueBar(
             ) {
                 Icon(
                     Icons.Rounded.Waves,
-                    contentDescription = "Настройки Моей волны",
+                    contentDescription = strings.waveSettingsDesc,
                     tint = if (crate?.type == CrateType.MY_WAVE || crate?.type == CrateType.CUSTOM_WAVE) {
                         colorScheme.primary
                     } else {
@@ -1273,7 +960,7 @@ private fun TopQueueBar(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (crate != null) "Очередь · $sourceHeader" else "Запустить Мою волну",
+                            text = if (crate != null) "${strings.queueLabel} · $sourceHeader" else strings.startMyWaveCta,
                             fontSize = if (compact) 11.5.sp else 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = colorScheme.onSurface,
@@ -1282,9 +969,9 @@ private fun TopQueueBar(
                         )
                         Text(
                             text = if (crate != null && totalCount > 0) {
-                                "Трек ${(currentIndex + 1).coerceAtLeast(1)} из $totalCount · потяните вниз"
+                                strings.queuePositionSubline(currentIndex, totalCount)
                             } else {
-                                "Нажмите, чтобы включить рекомендации"
+                                strings.tapToEnableRecs
                             },
                             fontSize = if (compact) 9.5.sp else 10.sp,
                             color = colorScheme.onSurfaceVariant,
@@ -1294,7 +981,7 @@ private fun TopQueueBar(
                     }
                     Icon(
                         Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = "Открыть очередь",
+                        contentDescription = strings.openQueueDesc,
                         tint = colorScheme.primary,
                         modifier = Modifier.size(if (compact) 18.dp else 20.dp),
                     )
@@ -1307,7 +994,7 @@ private fun TopQueueBar(
             ) {
                 Icon(
                     Icons.Rounded.Search,
-                    contentDescription = "Поиск",
+                    contentDescription = strings.searchDesc,
                     tint = colorScheme.onBackground,
                     modifier = Modifier.size(if (compact) 19.dp else 21.dp),
                 )
@@ -1369,121 +1056,11 @@ private fun TopQueueBar(
                             onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                             onLongPressPlayStats = { onOpenTrackStats(nextTrack) },
                             audioEnergyProvider = audioEnergyProvider,
+                            animateEffects = false,
                         )
                     }
                 }
             }
         }
     }
-}
-
-@Composable
-fun ArtistPickerDialog(
-    artists: List<ArtistRef>,
-    onSelectArtist: (ArtistRef) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = colorScheme.surface,
-        title = { Text("Исполнители", color = colorScheme.onSurface) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                artists.forEach { ref ->
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelectArtist(ref) },
-                        shape = RoundedCornerShape(10.dp),
-                        color = colorScheme.surfaceVariant,
-                        border = BorderStroke(1.dp, colorScheme.outline),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                Icons.Rounded.Person,
-                                contentDescription = null,
-                                tint = colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = ref.name,
-                                color = colorScheme.onSurface,
-                                fontSize = 15.sp,
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Закрыть", color = colorScheme.primary)
-            }
-        },
-    )
-}
-
-@Composable
-private fun AddToPlaylistSheet(
-    track: Track,
-    playlists: List<Crate>,
-    onPickPlaylist: (Crate) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = colorScheme.surface,
-        title = {
-            Text(
-                text = "Добавить «${track.title}» в плейлист",
-                color = colorScheme.onSurface,
-                fontSize = 17.sp,
-            )
-        },
-        text = {
-            if (playlists.isEmpty()) {
-                Text(
-                    text = "Сначала создайте плейлист во вкладке «Коллекция».",
-                    color = colorScheme.onSurfaceVariant,
-                )
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    playlists.forEach { playlist ->
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onPickPlaylist(playlist) },
-                            shape = RoundedCornerShape(10.dp),
-                            color = colorScheme.surfaceVariant,
-                            border = BorderStroke(1.dp, colorScheme.outline),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(playlist.title, color = colorScheme.onSurface, fontSize = 14.sp)
-                                Text(
-                                    "${playlist.trackCount}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Закрыть", color = colorScheme.primary)
-            }
-        },
-    )
 }

@@ -5,6 +5,10 @@ import com.platter.music.domain.ArtistListeningStats
 import com.platter.music.domain.ListeningStatsSnapshot
 import com.platter.music.domain.MonthlyBucket
 import com.platter.music.domain.TrackListeningStats
+import com.platter.music.domain.model.ArtistRef
+import com.platter.music.domain.model.Crate
+import com.platter.music.domain.model.CrateType
+import com.platter.music.domain.model.Track
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -165,6 +169,131 @@ data class CloudStatsSummaryDto(
     )
 }
 
+@Serializable
+data class CloudPlaybackCrateDto(
+    val id: String,
+    val type: String,
+    val title: String,
+    val subtitle: String = "",
+    @SerialName("cover_uri") val coverUri: String? = null,
+    @SerialName("track_count") val trackCount: Int = 0,
+    @SerialName("owner_uid") val ownerUid: Long? = null,
+    val kind: Int? = null,
+    val revision: Int = 1,
+    val seeds: List<String> = emptyList(),
+    @SerialName("is_popular") val isPopular: Boolean = false,
+    @SerialName("is_liked") val isLiked: Boolean = false,
+) {
+    fun toDomain(): Crate = Crate(
+        id = id,
+        type = CrateType.entries.firstOrNull { it.name == type } ?: CrateType.USER_PLAYLIST,
+        title = title,
+        subtitle = subtitle,
+        coverUri = coverUri,
+        trackCount = trackCount,
+        ownerUid = ownerUid,
+        kind = kind,
+        revision = revision,
+        seeds = seeds,
+        isPopular = isPopular,
+        isLiked = isLiked,
+    )
+}
+
+@Serializable
+data class CloudPlaybackTrackDto(
+    val id: String,
+    @SerialName("album_id") val albumId: String? = null,
+    val title: String,
+    val artists: String = "",
+    @SerialName("artist_refs") val artistRefs: List<CloudArtistRefDto> = emptyList(),
+    @SerialName("album_title") val albumTitle: String? = null,
+    @SerialName("duration_ms") val durationMs: Long = 0L,
+    @SerialName("cover_uri") val coverUri: String? = null,
+    @SerialName("is_liked") val isLiked: Boolean = false,
+    @SerialName("is_disliked") val isDisliked: Boolean = false,
+    @SerialName("is_popular") val isPopular: Boolean = false,
+    @SerialName("play_count") val playCount: Int = 0,
+) {
+    fun toDomain(): Track = Track(
+        id = id,
+        albumId = albumId,
+        title = title,
+        artists = artists,
+        artistRefs = artistRefs.map { ArtistRef(id = it.id, name = it.name) },
+        albumTitle = albumTitle,
+        durationMs = durationMs,
+        coverUri = coverUri,
+        isLiked = isLiked,
+        isDisliked = isDisliked,
+        isPopular = isPopular,
+        playCount = playCount,
+    )
+}
+
+@Serializable
+data class CloudPlaybackStateUpsertRequest(
+    @SerialName("device_id") val deviceId: String,
+    @SerialName("updated_at_ms") val updatedAtMs: Long,
+    @SerialName("position_ms") val positionMs: Long,
+    @SerialName("current_index") val currentIndex: Int,
+    @SerialName("repeat_mode") val repeatMode: String = "OFF",
+    @SerialName("is_shuffle") val isShuffle: Boolean = false,
+    val crate: CloudPlaybackCrateDto,
+    val queue: List<CloudPlaybackTrackDto>,
+)
+
+@Serializable
+data class CloudPlaybackStateAckDto(
+    val status: String = "ok",
+    @SerialName("updated_at_ms") val updatedAtMs: Long = 0L,
+    val applied: Boolean = true,
+)
+
+@Serializable
+data class CloudPlaybackStateResponseDto(
+    val exists: Boolean = false,
+    val uid: Long = 0L,
+    @SerialName("device_id") val deviceId: String = "",
+    @SerialName("updated_at_ms") val updatedAtMs: Long = 0L,
+    @SerialName("position_ms") val positionMs: Long = 0L,
+    @SerialName("current_index") val currentIndex: Int = 0,
+    @SerialName("repeat_mode") val repeatMode: String = "OFF",
+    @SerialName("is_shuffle") val isShuffle: Boolean = false,
+    val crate: CloudPlaybackCrateDto? = null,
+    val queue: List<CloudPlaybackTrackDto> = emptyList(),
+)
+
+fun Crate.toCloudPlaybackDto(): CloudPlaybackCrateDto = CloudPlaybackCrateDto(
+    id = id,
+    type = type.name,
+    title = title,
+    subtitle = subtitle,
+    coverUri = coverUri,
+    trackCount = trackCount,
+    ownerUid = ownerUid,
+    kind = kind,
+    revision = revision,
+    seeds = seeds.take(30),
+    isPopular = isPopular,
+    isLiked = isLiked,
+)
+
+fun Track.toCloudPlaybackDto(): CloudPlaybackTrackDto = CloudPlaybackTrackDto(
+    id = id,
+    albumId = albumId,
+    title = title,
+    artists = artists,
+    artistRefs = artistRefs.take(25).map { CloudArtistRefDto(id = it.id, name = it.name) },
+    albumTitle = albumTitle,
+    durationMs = durationMs.coerceAtLeast(0L),
+    coverUri = coverUri,
+    isLiked = isLiked,
+    isDisliked = isDisliked,
+    isPopular = isPopular,
+    playCount = playCount.coerceAtLeast(0),
+)
+
 class PlatterStatsApi(
     private val httpClient: OkHttpClient,
     baseUrl: String = BuildConfig.STATS_SERVER_URL,
@@ -260,6 +389,28 @@ class PlatterStatsApi(
                 throw StatsApiException(resp.code, "HTTP ${resp.code}")
             }
         }
+    }
+
+    suspend fun getPlaybackState(jwt: String): CloudPlaybackStateResponseDto =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url("$normalizedBaseUrl/v1/playback/state")
+                .header("Authorization", "Bearer $jwt")
+                .get()
+                .build()
+            executeAndDecode(req)
+        }
+
+    suspend fun putPlaybackState(
+        jwt: String,
+        payload: CloudPlaybackStateUpsertRequest,
+    ): CloudPlaybackStateAckDto = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url("$normalizedBaseUrl/v1/playback/state")
+            .header("Authorization", "Bearer $jwt")
+            .put(json.encodeToString(payload).toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        executeAndDecode(req)
     }
 
     private inline fun <reified T> executeAndDecode(request: Request): T {

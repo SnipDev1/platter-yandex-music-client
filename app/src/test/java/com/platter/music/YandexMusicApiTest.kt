@@ -3,8 +3,10 @@ package com.platter.music.data.api
 import com.platter.music.domain.model.AudioQuality
 import com.platter.music.domain.model.Track
 import kotlinx.coroutines.test.runTest
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -493,30 +495,31 @@ class YandexMusicApiTest {
 
     @Test
     fun `getArtistAvatars reads artist page portrait and ignores album covers`() = runTest {
-        server.enqueue(
-            MockResponse().setBody(
-                """
-                {
-                  "result": {
-                    "artist": {"id": 42, "name": "Тестовый Артист", "cover": {"uri": "avatars.yandex.net/get-music-content/42/portrait/%%"}},
-                    "albums": [{"id": 900, "title": "Альбом", "coverUri": "wrong.album.cover/%%"}]
-                  }
-                }
-                """.trimIndent(),
-            ),
-        )
-        server.enqueue(
-            MockResponse().setBody(
-                """
-                {
-                  "result": {
-                    "artist": {"id": 43, "name": "Без Аватарки"},
-                    "albums": [{"id": 901, "title": "Чужой альбом", "coverUri": "should.never.be.used/%%"}]
-                  }
-                }
-                """.trimIndent(),
-            ),
-        )
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                "/artists/42/brief-info" -> MockResponse().setBody(
+                    """
+                    {
+                      "result": {
+                        "artist": {"id": 42, "name": "Тестовый Артист", "cover": {"uri": "avatars.yandex.net/get-music-content/42/portrait/%%"}},
+                        "albums": [{"id": 900, "title": "Альбом", "coverUri": "wrong.album.cover/%%"}]
+                      }
+                    }
+                    """.trimIndent(),
+                )
+                "/artists/43/brief-info" -> MockResponse().setBody(
+                    """
+                    {
+                      "result": {
+                        "artist": {"id": 43, "name": "Без Аватарки"},
+                        "albums": [{"id": 901, "title": "Чужой альбом", "coverUri": "should.never.be.used/%%"}]
+                      }
+                    }
+                    """.trimIndent(),
+                )
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
 
         val avatars = api.getArtistAvatars(listOf(42L, 43L))
         assertEquals(1, avatars.size)
