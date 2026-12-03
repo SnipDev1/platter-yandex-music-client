@@ -20,8 +20,10 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -30,17 +32,21 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -82,6 +88,7 @@ fun CollectionScreen(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     var showCreateDialog by remember { mutableStateOf(false) }
+    var showAllAlbumsSheet by remember { mutableStateOf(false) }
     var newPlaylistTitle by remember { mutableStateOf("") }
 
     val myWaveCrate = crates.firstOrNull { it.type == CrateType.MY_WAVE }
@@ -297,7 +304,33 @@ fun CollectionScreen(
         // Saved Albums
         if (albums.isNotEmpty()) {
             item {
-                SectionTitle("Альбомы (${albums.size})")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    SectionTitle("Альбомы (${albums.size})")
+                    Surface(
+                        onClick = { showAllAlbumsSheet = true },
+                        shape = RoundedCornerShape(10.dp),
+                        color = colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, colorScheme.outline),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.FormatListBulleted,
+                                contentDescription = null,
+                                tint = colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Список", fontSize = 12.sp, color = colorScheme.onSurface)
+                        }
+                    }
+                }
                 Spacer(modifier = Modifier.height(10.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(albums, key = { it.id }) { crate ->
@@ -368,6 +401,182 @@ fun CollectionScreen(
                 }
             },
         )
+    }
+
+    if (showAllAlbumsSheet) {
+        AllAlbumsSheet(
+            albums = albums,
+            likedAlbumIds = likedAlbumIds,
+            onSelectAlbum = { album ->
+                showAllAlbumsSheet = false
+                onOpenCrate(album)
+            },
+            onDismiss = { showAllAlbumsSheet = false },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AllAlbumsSheet(
+    albums: List<Crate>,
+    likedAlbumIds: Set<String>,
+    onSelectAlbum: (Crate) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var query by remember { mutableStateOf("") }
+    val filteredAlbums = remember(albums, query) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) albums
+        else albums.filter {
+            it.title.lowercase().contains(q) || it.subtitle.lowercase().contains(q)
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(540.dp)
+                .padding(horizontal = 16.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Альбомы (${filteredAlbums.size})",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colorScheme.onSurface,
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Закрыть", tint = colorScheme.onSurfaceVariant)
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("Фильтр по названию или автору", fontSize = 13.sp) },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { query = "" }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Очистить")
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = colorScheme.primary,
+                    unfocusedBorderColor = colorScheme.outline,
+                    focusedTextColor = colorScheme.onSurface,
+                    unfocusedTextColor = colorScheme.onSurface,
+                ),
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            if (filteredAlbums.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "Ничего не найдено",
+                        color = colorScheme.onSurfaceVariant,
+                        fontSize = 14.sp,
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(filteredAlbums, key = { it.id }) { album ->
+                        val isLiked = album.isLiked || likedAlbumIds.contains(album.id)
+                        val likedPulse = rememberLikedPulseAlpha(isLiked)
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelectAlbum(album) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            border = BorderStroke(
+                                width = if (isLiked) 1.5.dp else 1.dp,
+                                color = if (isLiked) LikedPink.copy(alpha = likedPulse) else colorScheme.outline,
+                            ),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(54.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(colorScheme.surfaceVariant),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    val coverUrl = album.coverUrl(200)
+                                    if (coverUrl != null) {
+                                        AsyncImage(
+                                            model = coverUrl,
+                                            contentDescription = album.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    } else {
+                                        Icon(
+                                            Icons.Rounded.Album,
+                                            contentDescription = null,
+                                            tint = colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(26.dp),
+                                        )
+                                    }
+                                    if (album.isPopular) {
+                                        RealisticFireOverlay(modifier = Modifier.fillMaxSize())
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = album.title,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (album.subtitle.isNotBlank()) {
+                                        Text(
+                                            text = album.subtitle,
+                                            fontSize = 12.sp,
+                                            color = colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Text(
+                                        text = formatTrackCount(album.trackCount),
+                                        fontSize = 11.sp,
+                                        color = colorScheme.primary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

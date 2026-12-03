@@ -74,7 +74,10 @@ fun ArtistScreen(
     activeTrackId: String?,
     likedTrackIds: Set<String>,
     likedAlbumIds: Set<String>,
+    personalTopTrackIds: Set<String> = emptySet(),
     hapticsEnabled: Boolean,
+    audioEnergyProvider: () -> Float = { 0f },
+    beatPulseProvider: () -> Float = { 0f },
     onBack: () -> Unit,
     onPlayTrack: (Int, List<Track>) -> Unit,
     onStartWaveByArtist: (Long, String) -> Unit,
@@ -267,13 +270,14 @@ fun ArtistScreen(
                             if (isLiked) {
                                 FloatingHeartsOverlay(
                                     modifier = Modifier.matchParentSize(),
-                                    heartCount = 6,
-                                    intensity = 0.75f,
+                                    heartCount = 4,
+                                    intensity = 0.52f,
+                                    beatProvider = if (isCurrent) beatPulseProvider else { { 0f } },
                                 )
                             }
                             Row(
                                 modifier = Modifier
-                                    .background(if (isLiked) LikedPink.copy(alpha = 0.06f * pulseAlpha) else Color.Transparent)
+                                    .background(if (isLiked) LikedPink.copy(alpha = 0.05f * pulseAlpha) else Color.Transparent)
                                     .padding(10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -282,7 +286,9 @@ fun ArtistScreen(
                                     size = 50.dp,
                                     isActive = isCurrent,
                                     isPopular = track.isPopular,
+                                    isPersonalTop = personalTopTrackIds.contains(track.id),
                                     playCount = track.playCount,
+                                    audioEnergyProvider = audioEnergyProvider,
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {

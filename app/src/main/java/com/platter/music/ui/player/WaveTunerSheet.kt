@@ -26,8 +26,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.platter.music.domain.model.WaveTuning
@@ -55,11 +57,13 @@ fun WaveTunerSheet(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
                 text = "МОЯ ВОЛНА",
                 style = MaterialTheme.typography.labelSmall,
                 color = colorScheme.primary,
+                textAlign = TextAlign.Center,
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
@@ -67,13 +71,15 @@ fun WaveTunerSheet(
                 fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = colorScheme.onSurface,
+                textAlign = TextAlign.Center,
             )
 
             Spacer(modifier = Modifier.height(18.dp))
-            Text("Настроение", fontSize = 13.sp, color = colorScheme.onSurfaceVariant)
+            Text("Настроение", fontSize = 13.sp, color = colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
             Spacer(modifier = Modifier.height(8.dp))
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 val moods = listOf(
@@ -89,10 +95,11 @@ fun WaveTunerSheet(
             }
 
             Spacer(modifier = Modifier.height(16.dp))
-            Text("Характер", fontSize = 13.sp, color = colorScheme.onSurfaceVariant)
+            Text("Характер", fontSize = 13.sp, color = colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
             Spacer(modifier = Modifier.height(8.dp))
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 val diversities = listOf(
@@ -107,10 +114,11 @@ fun WaveTunerSheet(
             }
 
             Spacer(modifier = Modifier.height(16.dp))
-            Text("Язык вокала", fontSize = 13.sp, color = colorScheme.onSurfaceVariant)
+            Text("Язык вокала", fontSize = 13.sp, color = colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
             Spacer(modifier = Modifier.height(8.dp))
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 val langs = listOf(

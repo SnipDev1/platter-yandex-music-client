@@ -83,8 +83,13 @@ fun LikeHeartButton(
     }
 }
 
+enum class FireStyle {
+    POPULAR_RED,
+    PERSONAL_BLUE,
+}
+
 /**
- * Smooth pulsing alpha [0.30..0.92] used for liked tracks and albums, returning 0f without
+ * Calm pulsing alpha [0.22..0.72] used for liked tracks and albums, returning 0f without
  * allocating animation work when [enabled] is false.
  */
 @Composable
@@ -92,10 +97,10 @@ fun rememberLikedPulseAlpha(enabled: Boolean): Float {
     if (!enabled) return 0f
     val transition = rememberInfiniteTransition(label = "likedPulse")
     val alpha by transition.animateFloat(
-        initialValue = 0.30f,
-        targetValue = 0.92f,
+        initialValue = 0.22f,
+        targetValue = 0.72f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1350, easing = LinearEasing),
+            animation = tween(durationMillis = 2400, easing = LinearEasing),
             repeatMode = RepeatMode.Reverse,
         ),
         label = "likedPulseAlpha",
@@ -115,26 +120,27 @@ private data class HeartParticleSpec(
 )
 
 /**
- * Floating translucent pink hearts rising smoothly inside liked track cards and player deck.
+ * Calm floating pink hearts rising softly and gently pulsing with the live beat.
  */
 @Composable
 fun FloatingHeartsOverlay(
     modifier: Modifier = Modifier,
     heartCount: Int = 8,
-    intensity: Float = 1f,
+    intensity: Float = 0.85f,
+    beatProvider: () -> Float = { 0f },
 ) {
     val particles = remember(heartCount) {
         List(heartCount) { i ->
             val seed = (i * 37 + 13) % 100
             HeartParticleSpec(
                 xFrac = 0.08f + ((i + 0.5f) / heartCount.coerceAtLeast(1)) * 0.84f,
-                speed = 0.20f + (seed % 7) * 0.032f,
+                speed = 0.075f + (seed % 6) * 0.009f,
                 phase = (i * 0.6180339f) % 1f,
-                sizeDp = 9f + (seed % 5) * 2.2f,
-                swayDp = 6f + (seed % 4) * 3.5f,
-                swayFreq = 2.0f + (seed % 3) * 0.6f,
-                maxTiltDeg = if (i % 2 == 0) 14f else -14f,
-                peakAlpha = (0.20f + (seed % 4) * 0.055f),
+                sizeDp = 8.5f + (seed % 5) * 1.8f,
+                swayDp = 3.5f + (seed % 4) * 1.2f,
+                swayFreq = 1.05f + (seed % 3) * 0.22f,
+                maxTiltDeg = if (i % 2 == 0) 9f else -9f,
+                peakAlpha = (0.11f + (seed % 4) * 0.025f),
             )
         }
     }
@@ -151,11 +157,18 @@ fun FloatingHeartsOverlay(
     }
 
     var timeSec by remember { mutableFloatStateOf(0f) }
+    var smoothedBeat by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
         val startNanos = System.nanoTime()
         while (true) {
             withFrameNanos { nanos ->
-                timeSec = ((nanos - startNanos) / 1_000_000_000.0).toFloat() % 1000f
+                timeSec = ((nanos - startNanos) / 1_000_000_000.0).toFloat()
+                val rawBeat = beatProvider().coerceIn(0f, 1f)
+                smoothedBeat = if (rawBeat > smoothedBeat) {
+                    smoothedBeat + (rawBeat - smoothedBeat) * 0.45f
+                } else {
+                    smoothedBeat * 0.90f
+                }
             }
         }
     }
@@ -165,16 +178,19 @@ fun FloatingHeartsOverlay(
         val h = size.height
         if (w <= 1f || h <= 1f) return@Canvas
         val t = timeSec
+        val beat = smoothedBeat
+        val beatScale = 1f + beat * 0.18f
+        val beatAlpha = 1f + beat * 0.42f
         particles.forEach { p ->
             val life = (p.phase + t * p.speed) % 1f
-            val fadeIn = (life / 0.18f).coerceIn(0f, 1f)
-            val fadeOut = ((1f - life) / 0.26f).coerceIn(0f, 1f)
-            val alpha = (fadeIn * fadeOut * p.peakAlpha * intensity).coerceIn(0f, 0.55f)
-            if (alpha <= 0.01f) return@forEach
+            val fadeIn = (life / 0.20f).coerceIn(0f, 1f)
+            val fadeOut = ((1f - life) / 0.28f).coerceIn(0f, 1f)
+            val alpha = (fadeIn * fadeOut * p.peakAlpha * intensity * beatAlpha).coerceIn(0f, 0.42f)
+            if (alpha <= 0.008f) return@forEach
 
             val cx = w * p.xFrac + sin(t * p.swayFreq + p.phase * 6.28f) * p.swayDp.dp.toPx()
             val cy = h * (1.06f - life * 1.14f)
-            val halfSize = (p.sizeDp.dp.toPx() * (0.85f + 0.22f * life)) * 0.5f
+            val halfSize = (p.sizeDp.dp.toPx() * (0.85f + 0.18f * life) * beatScale) * 0.5f
             val tilt = sin(t * p.swayFreq * 0.8f + p.phase * 4f) * p.maxTiltDeg
 
             withTransform({
@@ -192,78 +208,104 @@ fun FloatingHeartsOverlay(
 }
 
 /**
- * Realistic animated flame overlay clipped to popular tracks and albums.
+ * Calm audio-reactive animated flame overlay supporting Red (popular) and Blue (personal top).
  */
 @Composable
-fun RealisticFireOverlay(modifier: Modifier = Modifier) {
+fun RealisticFireOverlay(
+    modifier: Modifier = Modifier,
+    style: FireStyle = FireStyle.POPULAR_RED,
+    energyProvider: () -> Float = { 0f },
+) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        AgslFireOverlay(modifier = modifier)
+        AgslFireOverlay(modifier = modifier, style = style, energyProvider = energyProvider)
     } else {
-        FallbackCanvasFireOverlay(modifier = modifier)
+        FallbackCanvasFireOverlay(modifier = modifier, style = style, energyProvider = energyProvider)
     }
 }
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 @Composable
-private fun AgslFireOverlay(modifier: Modifier = Modifier) {
+private fun AgslFireOverlay(
+    modifier: Modifier = Modifier,
+    style: FireStyle,
+    energyProvider: () -> Float,
+) {
     val shader = remember { RuntimeShader(FIRE_AGSL_SHADER) }
     var timeSec by remember { mutableFloatStateOf(0f) }
+    var smoothedEnergy by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(Unit) {
         val startNanos = System.nanoTime()
         while (true) {
             withFrameNanos { nanos ->
-                timeSec = ((nanos - startNanos) / 1_000_000_000.0).toFloat() % 1000f
+                timeSec = ((nanos - startNanos) / 1_000_000_000.0).toFloat()
+                val raw = energyProvider().coerceIn(0f, 1f)
+                smoothedEnergy += (raw - smoothedEnergy) * 0.14f
             }
         }
     }
 
+    val paletteVal = if (style == FireStyle.PERSONAL_BLUE) 1f else 0f
     Canvas(modifier = modifier) {
         if (size.width <= 1f || size.height <= 1f) return@Canvas
         shader.setFloatUniform("iResolution", size.width, size.height)
         shader.setFloatUniform("iTime", timeSec)
+        shader.setFloatUniform("iEnergy", smoothedEnergy)
+        shader.setFloatUniform("iPalette", paletteVal)
         drawRect(brush = ShaderBrush(shader))
     }
 }
 
 @Composable
-private fun FallbackCanvasFireOverlay(modifier: Modifier = Modifier) {
+private fun FallbackCanvasFireOverlay(
+    modifier: Modifier = Modifier,
+    style: FireStyle,
+    energyProvider: () -> Float,
+) {
     var timeSec by remember { mutableFloatStateOf(0f) }
+    var smoothedEnergy by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
         val startNanos = System.nanoTime()
         while (true) {
             withFrameNanos { nanos ->
-                timeSec = ((nanos - startNanos) / 1_000_000_000.0).toFloat() % 1000f
+                timeSec = ((nanos - startNanos) / 1_000_000_000.0).toFloat()
+                val raw = energyProvider().coerceIn(0f, 1f)
+                smoothedEnergy += (raw - smoothedEnergy) * 0.14f
             }
         }
     }
 
+    val midColor = if (style == FireStyle.PERSONAL_BLUE) Color(0x552979FF) else Color(0x55E53935)
+    val baseColor = if (style == FireStyle.PERSONAL_BLUE) Color(0x8864D8FF) else Color(0x88FF7028)
+    val coreColor = if (style == FireStyle.PERSONAL_BLUE) Color(0x99BEEFFF) else Color(0x99FFD56A)
+
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val flicker = 0.85f + 0.15f * sin(timeSec * 7.5f)
+        val energyBoost = 0.72f + 0.35f * smoothedEnergy
+        val flicker = (0.90f + 0.10f * sin(timeSec * 3.4f)) * energyBoost
         drawRect(
             brush = Brush.verticalGradient(
                 0.00f to Color.Transparent,
-                0.45f to Color(0x28FF5A14),
-                0.78f to Color(0x88FF6D1A).copy(alpha = 0.52f * flicker),
-                1.00f to Color(0xCCFFD147).copy(alpha = 0.78f * flicker),
+                0.52f to Color.Transparent,
+                0.78f to midColor.copy(alpha = (0.36f * flicker).coerceAtMost(0.55f)),
+                1.00f to baseColor.copy(alpha = (0.58f * flicker).coerceAtMost(0.75f)),
             ),
         )
-        for (i in 0..4) {
-            val phase = timeSec * (2.6f + i * 0.45f) + i * 1.4f
-            val cx = w * (0.14f + i * 0.18f) + w * 0.04f * sin(phase)
-            val tongueR = w * (0.20f + 0.04f * sin(phase * 1.3f))
+        for (i in 0..3) {
+            val phase = timeSec * (1.25f + i * 0.25f) + i * 1.57f
+            val cx = w * (0.16f + i * 0.22f) + w * 0.03f * sin(phase)
+            val tongueR = w * (0.18f + 0.03f * sin(phase * 1.1f))
             drawCircle(
                 brush = Brush.radialGradient(
-                    0.0f to Color(0xAAFFE270),
-                    0.5f to Color(0x77FF5712),
+                    0.0f to coreColor.copy(alpha = 0.55f * energyBoost.coerceAtMost(1f)),
+                    0.55f to midColor.copy(alpha = 0.38f),
                     1.0f to Color.Transparent,
-                    center = Offset(cx, h * 0.92f),
+                    center = Offset(cx, h * 0.94f),
                     radius = tongueR,
                 ),
                 radius = tongueR,
-                center = Offset(cx, h * 0.92f),
+                center = Offset(cx, h * 0.94f),
             )
         }
     }
@@ -272,9 +314,13 @@ private fun FallbackCanvasFireOverlay(modifier: Modifier = Modifier) {
 private const val FIRE_AGSL_SHADER = """
 uniform float2 iResolution;
 uniform float iTime;
+uniform float iEnergy;
+uniform float iPalette;
 
 float hash(float2 p) {
-    return fract(sin(dot(p, float2(127.1, 311.7))) * 43758.5453123);
+    float3 p3 = fract(float3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
 }
 
 float noise(float2 p) {
@@ -293,7 +339,7 @@ float fbm(float2 p) {
     float amp = 0.5;
     for (int i = 0; i < 4; i++) {
         v += amp * noise(p);
-        p = p * 2.04 + float2(1.7, 9.2);
+        p = p * 2.02 + float2(1.7, 9.2);
         amp *= 0.5;
     }
     return v;
@@ -302,26 +348,28 @@ float fbm(float2 p) {
 half4 main(float2 fragCoord) {
     float2 uv = fragCoord / max(iResolution, float2(1.0, 1.0));
     float fromBottom = clamp(uv.y, 0.0, 1.0);
-    float edgeMask = smoothstep(0.18, 1.0, abs(uv.x - 0.5) * 2.0);
-    float riseBase = pow(fromBottom, 2.2) + edgeMask * pow(fromBottom, 1.35) * 0.42;
+    float edgeDist = clamp((uv.x - 0.5) * 2.0, -1.0, 1.0);
+    float edgeMask = edgeDist * edgeDist;
 
-    float2 q = float2(uv.x * 5.2, (1.0 - uv.y) * 4.2 - iTime * 2.45);
+    float energyBoost = 0.78 + 0.38 * clamp(iEnergy, 0.0, 1.0);
+    float riseBase = pow(fromBottom, 2.35) + edgeMask * pow(fromBottom, 1.55) * 0.34;
+
+    float2 q = float2(uv.x * 4.4, (1.0 - uv.y) * 3.8 - iTime * 1.15);
     float n1 = fbm(q);
-    float n2 = fbm(q * 1.85 + float2(n1 * 1.15, -iTime * 1.7));
-    float flame = riseBase * (0.50 + 0.94 * n1 * (0.65 + 0.55 * n2));
-    float centerSoft = 1.0 - smoothstep(0.20, 0.80, 1.0 - uv.y) * (1.0 - edgeMask * 0.68);
-    float intensity = clamp((flame - 0.34) * 1.65 * centerSoft, 0.0, 1.0);
+    float n2 = fbm(q * 1.75 + float2(n1 * 0.9, -iTime * 0.85));
+    float flame = riseBase * (0.48 + 0.86 * n1 * (0.68 + 0.45 * n2)) * energyBoost;
+    float centerSoft = 1.0 - smoothstep(0.24, 0.84, 1.0 - uv.y) * (1.0 - edgeMask * 0.62);
+    float intensity = clamp((flame - 0.36) * 1.45 * centerSoft, 0.0, 1.0);
 
-    float3 red = float3(0.88, 0.14, 0.03);
-    float3 orange = float3(1.00, 0.44, 0.06);
-    float3 gold = float3(1.00, 0.82, 0.22);
-    float3 whiteHot = float3(1.00, 0.97, 0.84);
+    // Palette 0 = Calm Crimson/Amber Popular Flame; Palette 1 = Calm Sapphire/Cyan Personal Top Flame
+    float3 lowCol = mix(float3(0.84, 0.09, 0.03), float3(0.07, 0.24, 0.88), iPalette);
+    float3 midCol = mix(float3(0.98, 0.34, 0.05), float3(0.18, 0.58, 1.00), iPalette);
+    float3 highCol = mix(float3(1.00, 0.76, 0.22), float3(0.68, 0.92, 1.00), iPalette);
 
-    float3 col = mix(red, orange, smoothstep(0.05, 0.45, intensity));
-    col = mix(col, gold, smoothstep(0.45, 0.78, intensity));
-    col = mix(col, whiteHot, smoothstep(0.78, 1.0, intensity));
+    float3 col = mix(lowCol, midCol, smoothstep(0.06, 0.52, intensity));
+    col = mix(col, highCol, smoothstep(0.52, 1.0, intensity));
 
-    float alpha = clamp(intensity * 0.86, 0.0, 0.88);
+    float alpha = clamp(intensity * 0.68, 0.0, 0.72);
     return half4(col * alpha, alpha);
 }
 """
@@ -383,9 +431,16 @@ fun VinylTrackCover(
     size: Dp,
     isActive: Boolean = false,
     isPopular: Boolean = false,
+    isPersonalTop: Boolean = false,
     playCount: Int = 0,
+    audioEnergyProvider: () -> Float = { 0f },
     modifier: Modifier = Modifier,
 ) {
+    val resolvedFire = when {
+        isPersonalTop -> FireStyle.PERSONAL_BLUE
+        isPopular -> FireStyle.POPULAR_RED
+        else -> null
+    }
     val context = LocalContext.current
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
@@ -546,8 +601,12 @@ fun VinylTrackCover(
                     }
                 }
 
-                if (isPopular) {
-                    RealisticFireOverlay(modifier = Modifier.fillMaxSize())
+                if (resolvedFire != null) {
+                    RealisticFireOverlay(
+                        modifier = Modifier.fillMaxSize(),
+                        style = resolvedFire,
+                        energyProvider = if (isActive) audioEnergyProvider else { { 0f } },
+                    )
                 }
 
                 Box(

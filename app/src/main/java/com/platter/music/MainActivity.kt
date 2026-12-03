@@ -194,10 +194,13 @@ private fun PlatterRoot(app: PlatterApp) {
     val crates by app.repository.cratesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val likedTrackIds by app.repository.likedIdsFlow.collectAsStateWithLifecycle(initialValue = emptySet())
     val likedAlbumIds by app.repository.likedAlbumIdsFlow.collectAsStateWithLifecycle(initialValue = emptySet())
+    val personalTopTrackIds by app.repository.personalTopIdsFlow.collectAsStateWithLifecycle(initialValue = emptySet())
     val localDeviceTracks by app.repository.localDeviceTracksFlow.collectAsStateWithLifecycle()
     val offlineIds by app.repository.offlineTrackIdsFlow.collectAsStateWithLifecycle(initialValue = emptySet())
     val downloadProgress by app.offlineManager.progress.collectAsStateWithLifecycle()
     val offlineBytes by app.offlineManager.totalOfflineBytes.collectAsStateWithLifecycle(initialValue = 0L)
+    val energyProvider = remember(app) { { app.scrubAudioBuffer.liveAudioEnergy } }
+    val beatProvider = remember(app) { { app.scrubAudioBuffer.liveBeatPulse } }
 
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -558,10 +561,13 @@ private fun PlatterRoot(app: PlatterApp) {
                                 userPlaylists = crates.filter { it.type == CrateType.USER_PLAYLIST },
                                 likedTrackIds = likedTrackIds,
                                 likedAlbumIds = likedAlbumIds,
+                                personalTopTrackIds = personalTopTrackIds,
                                 offlineTrackIds = offlineIds,
                                 downloadProgress = downloadProgress,
                                 lastAnimatedSwapEpoch = lastAnimatedSwapEpoch,
                                 onSwapEpochAnimated = { lastAnimatedSwapEpoch = it },
+                                audioEnergyProvider = energyProvider,
+                                beatPulseProvider = beatProvider,
                                 onTogglePlayPause = { app.playbackController.togglePlayPause() },
                                 onBeginScrub = { app.playbackController.beginPlatterScrub() },
                                 onScrubPosition = { ms -> app.playbackController.updateScrubPosition(ms) },
@@ -667,7 +673,9 @@ private fun PlatterRoot(app: PlatterApp) {
                             isSearching = isSearching,
                             likedTrackIds = likedTrackIds,
                             likedAlbumIds = likedAlbumIds,
+                            personalTopTrackIds = personalTopTrackIds,
                             hapticsEnabled = settings.hapticsEnabled,
+                            audioEnergyProvider = energyProvider,
                             onSearch = { q, type ->
                                 scope.launch {
                                     isSearching = true
@@ -788,7 +796,10 @@ private fun PlatterRoot(app: PlatterApp) {
                 activeTrackId = playerState.currentTrack?.id,
                 likedTrackIds = likedTrackIds,
                 likedAlbumIds = likedAlbumIds,
+                personalTopTrackIds = personalTopTrackIds,
                 hapticsEnabled = settings.hapticsEnabled,
+                audioEnergyProvider = energyProvider,
+                beatPulseProvider = beatProvider,
                 onBack = { openedArtistId = null },
                 onPlayTrack = { idx, list ->
                     val artistCrate = Crate(
@@ -833,9 +844,12 @@ private fun PlatterRoot(app: PlatterApp) {
             activeTrackId = playerState.currentTrack?.id,
             likedTrackIds = likedTrackIds,
             likedAlbumIds = likedAlbumIds,
+            personalTopTrackIds = personalTopTrackIds,
             offlineTrackIds = offlineIds,
             downloadProgress = downloadProgress,
             hapticsEnabled = settings.hapticsEnabled,
+            audioEnergyProvider = energyProvider,
+            beatPulseProvider = beatProvider,
             onSelectTrack = { index, tracks ->
                 app.playbackController.playCrate(crate, tracks, index)
             },

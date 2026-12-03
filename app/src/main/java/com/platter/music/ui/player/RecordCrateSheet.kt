@@ -84,9 +84,12 @@ fun RecordCrateSheet(
     activeTrackId: String?,
     likedTrackIds: Set<String>,
     likedAlbumIds: Set<String>,
+    personalTopTrackIds: Set<String> = emptySet(),
     offlineTrackIds: Set<String>,
     downloadProgress: Map<String, Float>,
     hapticsEnabled: Boolean,
+    audioEnergyProvider: () -> Float = { 0f },
+    beatPulseProvider: () -> Float = { 0f },
     onSelectTrack: (Int, List<Track>) -> Unit,
     onDownloadCrate: (List<Track>) -> Unit,
     onDownloadTrack: (Track) -> Unit,
@@ -235,7 +238,10 @@ fun RecordCrateSheet(
                         tracks = filteredTracks,
                         activeTrackId = activeTrackId,
                         likedTrackIds = likedTrackIds,
+                        personalTopTrackIds = personalTopTrackIds,
                         hapticsEnabled = hapticsEnabled,
+                        audioEnergyProvider = audioEnergyProvider,
+                        beatPulseProvider = beatPulseProvider,
                         canRemove = onRemoveFromUserPlaylist != null && searchQuery.isBlank(),
                         onSelect = { idx ->
                             val originalIdx = tracks.indexOfFirst { it.id == filteredTracks[idx].id }
@@ -252,7 +258,10 @@ fun RecordCrateSheet(
                         tracks = filteredTracks,
                         activeTrackId = activeTrackId,
                         likedTrackIds = likedTrackIds,
+                        personalTopTrackIds = personalTopTrackIds,
                         hapticsEnabled = hapticsEnabled,
+                        audioEnergyProvider = audioEnergyProvider,
+                        beatPulseProvider = beatPulseProvider,
                         onSelect = { idx ->
                             val originalIdx = tracks.indexOfFirst { it.id == filteredTracks[idx].id }
                                 .takeIf { it >= 0 } ?: idx
@@ -273,7 +282,10 @@ private fun TrackCardsList(
     tracks: List<Track>,
     activeTrackId: String?,
     likedTrackIds: Set<String>,
+    personalTopTrackIds: Set<String>,
     hapticsEnabled: Boolean,
+    audioEnergyProvider: () -> Float,
+    beatPulseProvider: () -> Float,
     onSelect: (Int) -> Unit,
     onToggleLike: (Track) -> Unit,
     onLongPress: (Track) -> Unit,
@@ -352,8 +364,9 @@ private fun TrackCardsList(
                         if (isLiked) {
                             FloatingHeartsOverlay(
                                 modifier = Modifier.matchParentSize(),
-                                heartCount = 7,
-                                intensity = 0.85f,
+                                heartCount = 4,
+                                intensity = 0.58f,
+                                beatProvider = if (isCurrent) beatPulseProvider else { { 0f } },
                             )
                         }
                         Row(
@@ -362,7 +375,7 @@ private fun TrackCardsList(
                                 .background(
                                     Brush.horizontalGradient(
                                         listOf(
-                                            if (isLiked) LikedPink.copy(alpha = 0.09f * pulseAlpha) else Color.Transparent,
+                                            if (isLiked) LikedPink.copy(alpha = 0.06f * pulseAlpha) else Color.Transparent,
                                             colorScheme.onSurface.copy(alpha = 0.02f),
                                         ),
                                     ),
@@ -375,7 +388,9 @@ private fun TrackCardsList(
                                 size = 76.dp,
                                 isActive = isCurrent,
                                 isPopular = track.isPopular,
+                                isPersonalTop = personalTopTrackIds.contains(track.id),
                                 playCount = track.playCount,
+                                audioEnergyProvider = audioEnergyProvider,
                             )
 
                             Spacer(modifier = Modifier.width(14.dp))
@@ -424,7 +439,10 @@ private fun CompactTrackList(
     tracks: List<Track>,
     activeTrackId: String?,
     likedTrackIds: Set<String>,
+    personalTopTrackIds: Set<String>,
     hapticsEnabled: Boolean,
+    audioEnergyProvider: () -> Float,
+    beatPulseProvider: () -> Float,
     canRemove: Boolean,
     onSelect: (Int) -> Unit,
     onToggleLike: (Track) -> Unit,
@@ -468,13 +486,14 @@ private fun CompactTrackList(
                     if (isLiked) {
                         FloatingHeartsOverlay(
                             modifier = Modifier.matchParentSize(),
-                            heartCount = 6,
-                            intensity = 0.75f,
+                            heartCount = 4,
+                            intensity = 0.52f,
+                            beatProvider = if (isCurrent) beatPulseProvider else { { 0f } },
                         )
                     }
                     Row(
                         modifier = Modifier
-                            .background(if (isLiked) LikedPink.copy(alpha = 0.06f * pulseAlpha) else Color.Transparent)
+                            .background(if (isLiked) LikedPink.copy(alpha = 0.05f * pulseAlpha) else Color.Transparent)
                             .padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -489,7 +508,9 @@ private fun CompactTrackList(
                             size = 46.dp,
                             isActive = isCurrent,
                             isPopular = track.isPopular,
+                            isPersonalTop = personalTopTrackIds.contains(track.id),
                             playCount = track.playCount,
+                            audioEnergyProvider = audioEnergyProvider,
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {

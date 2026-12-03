@@ -93,6 +93,7 @@ import com.platter.music.domain.model.Track
 import com.platter.music.domain.model.WaveTuning
 import com.platter.music.playback.PlayerState
 import com.platter.music.ui.components.CrossedHeartIcon
+import com.platter.music.ui.components.FireStyle
 import com.platter.music.ui.components.FloatingHeartsOverlay
 import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.VinylTrackCover
@@ -106,10 +107,13 @@ fun PlayerScreen(
     userPlaylists: List<Crate>,
     likedTrackIds: Set<String>,
     likedAlbumIds: Set<String>,
+    personalTopTrackIds: Set<String> = emptySet(),
     offlineTrackIds: Set<String>,
     downloadProgress: Map<String, Float>,
     lastAnimatedSwapEpoch: Int,
     onSwapEpochAnimated: (Int) -> Unit,
+    audioEnergyProvider: () -> Float = { 0f },
+    beatPulseProvider: () -> Float = { 0f },
     onTogglePlayPause: () -> Unit,
     onBeginScrub: () -> Unit,
     onScrubPosition: (Long) -> Unit,
@@ -156,6 +160,11 @@ fun PlayerScreen(
     val track = playerState.currentTrack
     val activeCrate = playerState.activeCrate
     val isTrackLiked = track != null && likedTrackIds.contains(track.id)
+    val currentFireStyle = when {
+        track != null && personalTopTrackIds.contains(track.id) -> FireStyle.PERSONAL_BLUE
+        track?.isPopular == true -> FireStyle.POPULAR_RED
+        else -> null
+    }
 
     val sourceHeader = when {
         activeCrate?.type == CrateType.MY_WAVE || activeCrate?.type == CrateType.CUSTOM_WAVE -> activeCrate.title
@@ -172,8 +181,9 @@ fun PlayerScreen(
         if (isTrackLiked) {
             FloatingHeartsOverlay(
                 modifier = Modifier.fillMaxSize(),
-                heartCount = 10,
-                intensity = 0.55f,
+                heartCount = 8,
+                intensity = 0.72f,
+                beatProvider = beatPulseProvider,
             )
         }
 
@@ -233,8 +243,9 @@ fun PlayerScreen(
                     accentColor = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary,
                     isPlaying = playerState.isPlaying,
                     isTonearmOnRecord = playerState.isTonearmOnRecord,
-                    isTrackLiked = isTrackLiked,
-                    isTrackPopular = track?.isPopular == true,
+                    fireStyle = currentFireStyle,
+                    audioEnergyProvider = audioEnergyProvider,
+                    beatPulseProvider = beatPulseProvider,
                     progress = displayProgress,
                     durationMs = playerState.durationMs,
                     positionMs = displayPositionMs,
@@ -494,7 +505,7 @@ fun PlayerScreen(
         }
 
         // Extra breathing space lifting controls comfortably above the Queue tray
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
         // Peeking Active Queue Bar with Upcoming Animated Disc Covers + Title Ribbons
         PeekingQueueBar(
@@ -502,6 +513,8 @@ fun PlayerScreen(
             currentIndex = playerState.currentIndex,
             totalCount = playerState.queue.size,
             upcoming = upcoming,
+            personalTopTrackIds = personalTopTrackIds,
+            audioEnergyProvider = audioEnergyProvider,
             onSelectUpcomingIndex = onSelectQueueIndex,
             onExpand = {
                 if (activeCrate != null) {
@@ -559,9 +572,12 @@ fun PlayerScreen(
             activeTrackId = track?.id,
             likedTrackIds = likedTrackIds,
             likedAlbumIds = likedAlbumIds,
+            personalTopTrackIds = personalTopTrackIds,
             offlineTrackIds = offlineTrackIds,
             downloadProgress = downloadProgress,
             hapticsEnabled = hapticsEnabled,
+            audioEnergyProvider = audioEnergyProvider,
+            beatPulseProvider = beatPulseProvider,
             onSelectTrack = { idx, _ ->
                 onSelectQueueIndex(idx)
             },
@@ -852,6 +868,8 @@ private fun PeekingQueueBar(
     currentIndex: Int,
     totalCount: Int,
     upcoming: List<Pair<Int, Track>>,
+    personalTopTrackIds: Set<String>,
+    audioEnergyProvider: () -> Float,
     onSelectUpcomingIndex: (Int) -> Unit,
     onExpand: () -> Unit,
 ) {
@@ -870,7 +888,6 @@ private fun PeekingQueueBar(
             LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .offset(y = 6.dp)
                     .zIndex(0f),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 contentPadding = PaddingValues(horizontal = 12.dp),
@@ -880,10 +897,9 @@ private fun PeekingQueueBar(
                     items = upcoming,
                     key = { (idx, track) -> "${idx}_${track.id}" },
                 ) { (idx, nextTrack) ->
-                    Box(
+                    Column(
                         modifier = Modifier
-                            .width(67.dp)
-                            .height(46.dp)
+                            .width(68.dp)
                             .animateItem(
                                 fadeInSpec = tween(240),
                                 fadeOutSpec = tween(200),
@@ -893,20 +909,14 @@ private fun PeekingQueueBar(
                                 ),
                             )
                             .clickable { onSelectUpcomingIndex(idx) },
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        VinylTrackCover(
-                            coverUrl = nextTrack.coverUrl(200),
-                            size = 46.dp,
-                            isPopular = nextTrack.isPopular,
-                            playCount = nextTrack.playCount,
-                        )
                         Box(
                             modifier = Modifier
-                                .align(Alignment.BottomStart)
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(bottomStart = 3.dp, bottomEnd = 6.dp))
-                                .background(Color.Black.copy(alpha = 0.68f))
-                                .padding(horizontal = 4.dp, vertical = 1.5.dp),
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(Color.Black.copy(alpha = 0.76f))
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
                         ) {
                             Text(
                                 text = nextTrack.title,
@@ -918,6 +928,16 @@ private fun PeekingQueueBar(
                                 modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
                             )
                         }
+                        Spacer(modifier = Modifier.height(3.dp))
+                        VinylTrackCover(
+                            coverUrl = nextTrack.coverUrl(200),
+                            size = 44.dp,
+                            isPopular = nextTrack.isPopular,
+                            isPersonalTop = personalTopTrackIds.contains(nextTrack.id),
+                            playCount = nextTrack.playCount,
+                            audioEnergyProvider = audioEnergyProvider,
+                            modifier = Modifier.offset(y = 4.dp),
+                        )
                     }
                 }
             }

@@ -38,7 +38,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -60,7 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import com.platter.music.ui.components.FloatingHeartsOverlay
+import com.platter.music.ui.components.FireStyle
 import com.platter.music.ui.components.RealisticFireOverlay
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.PlatterDeckColors
@@ -90,8 +89,9 @@ fun TurntableDeck(
     accentColor: Color,
     isPlaying: Boolean,
     isTonearmOnRecord: Boolean,
-    isTrackLiked: Boolean = false,
-    isTrackPopular: Boolean = false,
+    fireStyle: FireStyle? = null,
+    audioEnergyProvider: () -> Float = { 0f },
+    beatPulseProvider: () -> Float = { 0f },
     progress: Float,
     durationMs: Long,
     positionMs: Long,
@@ -124,6 +124,8 @@ fun TurntableDeck(
     var platterAngleDeg by remember { mutableFloatStateOf(0f) }
     var angularVelocityDegPerSec by remember { mutableFloatStateOf(0f) }
     var dragMode by remember { mutableStateOf(DragMode.NONE) }
+    var displayBeat by remember { mutableFloatStateOf(0f) }
+    var displayEnergy by remember { mutableFloatStateOf(0f) }
 
     // Scrubbing & inertial coast state (single rotating reference dot on the disc)
     var isCoastingScrub by remember { mutableStateOf(false) }
@@ -200,6 +202,16 @@ fun TurntableDeck(
                         } else if (!latestIsPlaying) {
                             angularVelocityDegPerSec = 0f
                         }
+                    }
+
+                    if (latestIsPlaying) {
+                        val b = beatPulseProvider().coerceIn(0f, 1f)
+                        val e = audioEnergyProvider().coerceIn(0f, 1f)
+                        displayBeat = if (b > displayBeat) displayBeat + (b - displayBeat) * 0.60f else displayBeat * 0.88f
+                        displayEnergy += (e - displayEnergy) * 0.16f
+                    } else {
+                        displayBeat *= 0.84f
+                        displayEnergy *= 0.84f
                     }
                 }
                 lastNanos = nanos
@@ -548,16 +560,17 @@ fun TurntableDeck(
                     }
                 }
 
-                // Strobe LED indicator bottom-left
+                // Beat-reactive Strobe LED indicator bottom-left
                 val ledCenter = Offset(size.width * 0.11f, size.height * 0.86f)
+                val beat = if (isPlaying) displayBeat else 0f
                 drawCircle(
-                    color = if (isPlaying) colorScheme.primary.copy(alpha = 0.35f) else Color.Transparent,
-                    radius = 9.dp.toPx(),
+                    color = if (isPlaying) colorScheme.primary.copy(alpha = (0.18f + 0.58f * beat).coerceAtMost(0.85f)) else Color.Transparent,
+                    radius = (7.dp + 8.dp * beat).toPx(),
                     center = ledCenter,
                 )
                 drawCircle(
                     color = if (isPlaying) colorScheme.primary else colorScheme.outline,
-                    radius = 3.2.dp.toPx(),
+                    radius = (3.1.dp + 1.5.dp * beat).toPx(),
                     center = ledCenter,
                 )
             }
@@ -575,21 +588,6 @@ fun TurntableDeck(
                     )
                     .clip(RoundedCornerShape(26.dp)),
             ) {
-                if (isTrackLiked) {
-                    FloatingHeartsOverlay(
-                        modifier = Modifier.fillMaxSize(),
-                        heartCount = 12,
-                        intensity = 0.85f,
-                    )
-                }
-                if (isTrackPopular) {
-                    RealisticFireOverlay(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .alpha(0.58f),
-                    )
-                }
-
                 val innerOffsetX = -widthPx * 0.02f
                 val innerOffsetY = -heightPx * 0.04f
 
@@ -682,6 +680,8 @@ fun TurntableDeck(
                         scrubDotRadiusFrac = scrubAnchorRadiusFrac,
                         scrubDotLocalAngleDeg = scrubAnchorLocalAngleDeg,
                         scrubDotAlpha = scrubDotAlpha,
+                        fireStyle = fireStyle,
+                        audioEnergyProvider = { displayEnergy },
                     )
                 }
             }
@@ -819,6 +819,8 @@ private fun VinylDiscVisual(
     scrubDotRadiusFrac: Float = 0.68f,
     scrubDotLocalAngleDeg: Float = 0f,
     scrubDotAlpha: Float = 0f,
+    fireStyle: FireStyle? = null,
+    audioEnergyProvider: () -> Float = { 0f },
 ) {
     val density = LocalDensity.current
     val surfaceVariant = MaterialTheme.colorScheme.surfaceVariant
@@ -919,6 +921,13 @@ private fun VinylDiscVisual(
                     contentDescription = "Обложка трека",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
+                )
+            }
+            if (fireStyle != null) {
+                RealisticFireOverlay(
+                    modifier = Modifier.fillMaxSize(),
+                    style = fireStyle,
+                    energyProvider = audioEnergyProvider,
                 )
             }
         }
