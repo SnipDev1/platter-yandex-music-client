@@ -20,16 +20,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -43,14 +44,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.platter.music.data.api.GlobalSearchResults
+import com.platter.music.domain.ListeningStatsSnapshot
+import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.Track
@@ -71,8 +78,13 @@ fun SearchScreen(
     likedTrackIds: Set<String>,
     likedAlbumIds: Set<String>,
     personalTopTrackIds: Set<String> = emptySet(),
+    playStatsPeriod: PlayStatsPeriod = PlayStatsPeriod.MONTH,
+    listeningStats: ListeningStatsSnapshot = ListeningStatsSnapshot.EMPTY,
     hapticsEnabled: Boolean,
     audioEnergyProvider: () -> Float = { 0f },
+    onCyclePlayStatsPeriod: () -> Unit = {},
+    onOpenTrackStats: (Track) -> Unit = {},
+    onClose: () -> Unit = {},
     onSearch: (query: String, type: String) -> Unit,
     onPlayTrack: (Track, List<Track>) -> Unit,
     onOpenCrate: (Crate) -> Unit,
@@ -98,77 +110,110 @@ fun SearchScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 14.dp),
     ) {
         Spacer(modifier = Modifier.height(6.dp))
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            placeholder = { Text("Треки, альбомы, исполнители, плейлисты…", fontSize = 14.sp) },
-            leadingIcon = {
-                Icon(Icons.Rounded.Search, contentDescription = null, tint = colorScheme.onSurfaceVariant)
-            },
-            trailingIcon = {
-                if (query.isNotEmpty()) {
-                    IconButton(onClick = { query = "" }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Очистить", tint = colorScheme.onSurfaceVariant)
-                    }
-                }
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(14.dp),
+        Row(
             modifier = Modifier.fillMaxWidth(),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = colorScheme.surface,
-                unfocusedContainerColor = colorScheme.surface,
-                focusedBorderColor = colorScheme.primary,
-                unfocusedBorderColor = colorScheme.outline,
-                focusedTextColor = colorScheme.onSurface,
-                unfocusedTextColor = colorScheme.onSurface,
-            ),
-        )
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            IconButton(
+                onClick = onClose,
+                modifier = Modifier.size(38.dp),
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Закрыть поиск",
+                    tint = colorScheme.onBackground,
+                )
+            }
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("Поиск музыки, артистов, альбомов…", fontSize = 14.sp) },
+                leadingIcon = {
+                    Icon(Icons.Rounded.Search, contentDescription = null, tint = colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { query = "" }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Очистить", tint = colorScheme.onSurfaceVariant)
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier.weight(1f),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    unfocusedContainerColor = colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    focusedBorderColor = colorScheme.primary.copy(alpha = 0.7f),
+                    unfocusedBorderColor = Color.Transparent,
+                    focusedTextColor = colorScheme.onSurface,
+                    unfocusedTextColor = colorScheme.onSurface,
+                ),
+            )
+        }
 
         Spacer(modifier = Modifier.height(10.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val filters = listOf(
                 "all" to "Всё",
                 "track" to "Треки",
+                "artist" to "Исполнители",
                 "album" to "Альбомы",
                 "playlist" to "Плейлисты",
-                "artist" to "Исполнители",
             )
             items(filters) { (key, label) ->
                 val selected = selectedType == key
-                FilterChip(
-                    selected = selected,
+                Surface(
                     onClick = { selectedType = key },
-                    label = { Text(label, fontSize = 13.sp) },
-                    border = BorderStroke(1.dp, if (selected) colorScheme.primary else colorScheme.outline),
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = colorScheme.primary.copy(alpha = 0.2f),
-                        selectedLabelColor = colorScheme.onSurface,
-                        containerColor = colorScheme.surface,
-                        labelColor = colorScheme.onSurfaceVariant,
-                    ),
-                )
+                    shape = CircleShape,
+                    color = if (selected) colorScheme.primary else colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 12.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (selected) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    )
+                }
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        if (isSearching) {
+            Spacer(modifier = Modifier.height(6.dp))
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp)
+                    .clip(CircleShape),
+                color = colorScheme.primary,
+                trackColor = colorScheme.surfaceVariant,
+            )
+        } else {
+            Spacer(modifier = Modifier.height(8.dp))
+        }
 
         when {
             query.trim().length < 2 -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        text = "Введите минимум 2 символа для поиска по Яндекс Музыке",
-                        color = colorScheme.onSurfaceVariant,
-                        fontSize = 13.sp,
-                    )
-                }
-            }
-            isSearching -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = colorScheme.primary)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                            modifier = Modifier.size(44.dp),
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = "Введите минимум 2 символа для поиска",
+                            color = colorScheme.onSurfaceVariant,
+                            fontSize = 13.sp,
+                        )
+                    }
                 }
             }
             results != null -> {
@@ -177,6 +222,63 @@ fun SearchScreen(
                     contentPadding = PaddingValues(vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    if (results.artists.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = "ИСПОЛНИТЕЛИ",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colorScheme.primary,
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                items(results.artists, key = { it.id }) { artist ->
+                                    Column(
+                                        modifier = Modifier
+                                            .width(86.dp)
+                                            .clickable {
+                                                artist.ownerUid?.let { aid -> onOpenArtist(aid, artist.title) }
+                                            },
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(66.dp)
+                                                .clip(CircleShape)
+                                                .background(colorScheme.surfaceVariant),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            val url = artist.coverUrl(200)
+                                            if (url != null) {
+                                                AsyncImage(
+                                                    model = url,
+                                                    contentDescription = artist.title,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                )
+                                            } else {
+                                                Icon(
+                                                    Icons.Rounded.Person,
+                                                    contentDescription = null,
+                                                    tint = colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(5.dp))
+                                        Text(
+                                            text = artist.title,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = colorScheme.onSurface,
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     if (results.tracks.isNotEmpty()) {
                         item {
                             Text(
@@ -200,33 +302,38 @@ fun SearchScreen(
                                             onLongPressTrack(track)
                                         },
                                     ),
-                                shape = RoundedCornerShape(12.dp),
-                                color = colorScheme.surface,
-                                border = BorderStroke(
-                                    width = if (isLiked) 1.4.dp else 1.dp,
-                                    color = if (isLiked) LikedPink.copy(alpha = pulseAlpha) else colorScheme.outline,
-                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                color = colorScheme.surfaceVariant.copy(alpha = 0.42f),
+                                border = if (isLiked) {
+                                    BorderStroke(1.2.dp, LikedPink.copy(alpha = pulseAlpha))
+                                } else {
+                                    BorderStroke(0.6.dp, colorScheme.outline.copy(alpha = 0.35f))
+                                },
                             ) {
                                 Box(modifier = Modifier.fillMaxWidth()) {
                                     if (isLiked) {
                                         FloatingHeartsOverlay(
                                             modifier = Modifier.matchParentSize(),
                                             heartCount = 4,
-                                            intensity = 0.52f,
+                                            intensity = 0.50f,
                                         )
                                     }
                                     Row(
                                         modifier = Modifier
-                                            .background(if (isLiked) LikedPink.copy(alpha = 0.05f * pulseAlpha) else Color.Transparent)
-                                            .padding(10.dp),
+                                            .background(if (isLiked) LikedPink.copy(alpha = 0.04f * pulseAlpha) else Color.Transparent)
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         VinylTrackCover(
                                             coverUrl = track.coverUrl(200),
-                                            size = 50.dp,
+                                            size = 48.dp,
                                             isPopular = track.isPopular,
                                             isPersonalTop = personalTopTrackIds.contains(track.id),
-                                            playCount = track.playCount,
+                                            playCount = listeningStats.countFor(track.id, playStatsPeriod, track.playCount),
+                                            playStatsPeriod = playStatsPeriod,
+                                            showCornerRibbon = true,
+                                            onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
+                                            onLongPressPlayStats = { onOpenTrackStats(track) },
                                             audioEnergyProvider = audioEnergyProvider,
                                         )
                                         Spacer(modifier = Modifier.width(12.dp))
@@ -251,12 +358,12 @@ fun SearchScreen(
                                                 },
                                             )
                                         }
-                                        IconButton(onClick = { onStartWaveByTrack(track) }) {
+                                        IconButton(onClick = { onStartWaveByTrack(track) }, modifier = Modifier.size(34.dp)) {
                                             Icon(
                                                 Icons.Rounded.Radio,
                                                 contentDescription = "Волна по треку",
                                                 tint = colorScheme.primary,
-                                                modifier = Modifier.size(19.dp),
+                                                modifier = Modifier.size(18.dp),
                                             )
                                         }
                                         LikeHeartButton(
@@ -269,45 +376,66 @@ fun SearchScreen(
                         }
                     }
 
-                    val crates = results.albums + results.playlists + results.artists
-                    if (crates.isNotEmpty()) {
+                    if (results.albums.isNotEmpty()) {
                         item {
-                            Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "АЛЬБОМЫ, ПЛЕЙЛИСТЫ И ИСПОЛНИТЕЛИ",
+                                text = "АЛЬБОМЫ",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = colorScheme.primary,
                             )
-                            Spacer(modifier = Modifier.height(10.dp))
+                            Spacer(modifier = Modifier.height(8.dp))
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                items(crates, key = { it.id }) { crate ->
+                                items(results.albums, key = { it.id }) { album ->
                                     CollectionCard(
-                                        crate = crate,
-                                        isLiked = crate.type == CrateType.ALBUM && (crate.isLiked || likedAlbumIds.contains(crate.id)),
-                                        isPopular = crate.isPopular,
-                                        onClick = {
-                                            if (crate.type == CrateType.ARTIST && crate.ownerUid != null) {
-                                                onOpenArtist(crate.ownerUid, crate.title)
-                                            } else {
-                                                onOpenCrate(crate)
-                                            }
-                                        },
-                                        modifier = Modifier.width(150.dp),
+                                        crate = album,
+                                        isLiked = album.isLiked || likedAlbumIds.contains(album.id),
+                                        isPopular = album.isPopular,
+                                        onClick = { onOpenCrate(album) },
+                                        modifier = Modifier.width(148.dp),
                                     )
                                 }
                             }
                         }
                     }
 
-                    if (results.tracks.isEmpty() && crates.isEmpty()) {
+                    if (results.playlists.isNotEmpty()) {
                         item {
                             Text(
-                                text = "Ничего не найдено",
-                                color = colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 24.dp),
+                                text = "ПЛЕЙЛИСТЫ",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colorScheme.primary,
                             )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                items(results.playlists, key = { it.id }) { pl ->
+                                    CollectionCard(
+                                        crate = pl,
+                                        isLiked = false,
+                                        isPopular = false,
+                                        onClick = { onOpenCrate(pl) },
+                                        modifier = Modifier.width(148.dp),
+                                    )
+                                }
+                            }
                         }
                     }
+
+                    if (results.tracks.isEmpty() && results.albums.isEmpty() && results.playlists.isEmpty() && results.artists.isEmpty()) {
+                        item {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 32.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "Ничего не найдено",
+                                    color = colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                    item { Spacer(modifier = Modifier.height(18.dp)) }
                 }
             }
         }

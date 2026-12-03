@@ -27,8 +27,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Radio
+import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -39,6 +41,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,8 +58,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.platter.music.data.api.ArtistPageData
+import com.platter.music.domain.ListeningStatsSnapshot
+import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.Track
+import com.platter.music.ui.collection.AllAlbumsSheet
 import com.platter.music.ui.collection.CollectionCard
 import com.platter.music.ui.components.FloatingHeartsOverlay
 import com.platter.music.ui.components.LikeHeartButton
@@ -75,9 +84,13 @@ fun ArtistScreen(
     likedTrackIds: Set<String>,
     likedAlbumIds: Set<String>,
     personalTopTrackIds: Set<String> = emptySet(),
+    playStatsPeriod: PlayStatsPeriod = PlayStatsPeriod.MONTH,
+    listeningStats: ListeningStatsSnapshot = ListeningStatsSnapshot.EMPTY,
     hapticsEnabled: Boolean,
     audioEnergyProvider: () -> Float = { 0f },
     beatPulseProvider: () -> Float = { 0f },
+    onCyclePlayStatsPeriod: () -> Unit = {},
+    onOpenTrackStats: (Track) -> Unit = {},
     onBack: () -> Unit,
     onPlayTrack: (Int, List<Track>) -> Unit,
     onStartWaveByArtist: (Long, String) -> Unit,
@@ -91,6 +104,8 @@ fun ArtistScreen(
 
     val colorScheme = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
+    var showAllAlbumsSheet by remember { mutableStateOf(false) }
+    var compactTracks by remember { mutableStateOf(false) }
     val displayTitle = pageData?.name ?: artistName
     val avatarUrl = pageData?.coverUri?.let { raw ->
         val sized = raw.replace("%%", "400x400")
@@ -209,12 +224,38 @@ fun ArtistScreen(
             val albums = pageData?.albums.orEmpty()
             if (albums.isNotEmpty()) {
                 item {
-                    Text(
-                        text = "Альбомы и синглы (${albums.size})",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colorScheme.onBackground,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "Альбомы и синглы (${albums.size})",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colorScheme.onBackground,
+                        )
+                        Surface(
+                            onClick = { showAllAlbumsSheet = true },
+                            shape = RoundedCornerShape(10.dp),
+                            color = colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, colorScheme.outline),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.FormatListBulleted,
+                                    contentDescription = null,
+                                    tint = colorScheme.primary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Список", fontSize = 12.sp, color = colorScheme.onSurface)
+                            }
+                        }
+                    }
                     Spacer(modifier = Modifier.height(10.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(albums, key = { it.id }) { album ->
@@ -233,12 +274,42 @@ fun ArtistScreen(
             // Tracks
             if (tracks.isNotEmpty()) {
                 item {
-                    Text(
-                        text = "Треки",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colorScheme.onBackground,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "Треки (${tracks.size})",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colorScheme.onBackground,
+                        )
+                        Surface(
+                            onClick = { compactTracks = !compactTracks },
+                            shape = RoundedCornerShape(10.dp),
+                            color = colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, colorScheme.outline),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    if (compactTracks) Icons.Rounded.ViewAgenda else Icons.AutoMirrored.Rounded.FormatListBulleted,
+                                    contentDescription = null,
+                                    tint = colorScheme.primary,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = if (compactTracks) "Карточки" else "Компактно",
+                                    fontSize = 12.sp,
+                                    color = colorScheme.onSurface,
+                                )
+                            }
+                        }
+                    }
                 }
 
                 itemsIndexed(tracks, key = { idx, t -> "${t.id}_$idx" }) { idx, track ->
@@ -278,16 +349,28 @@ fun ArtistScreen(
                             Row(
                                 modifier = Modifier
                                     .background(if (isLiked) LikedPink.copy(alpha = 0.05f * pulseAlpha) else Color.Transparent)
-                                    .padding(10.dp),
+                                    .padding(horizontal = 10.dp, vertical = if (compactTracks) 6.dp else 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
+                                if (compactTracks) {
+                                    Text(
+                                        text = "${idx + 1}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isCurrent) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.width(24.dp),
+                                    )
+                                }
                                 VinylTrackCover(
                                     coverUrl = track.coverUrl(200),
-                                    size = 50.dp,
+                                    size = if (compactTracks) 42.dp else 54.dp,
                                     isActive = isCurrent,
                                     isPopular = track.isPopular,
                                     isPersonalTop = personalTopTrackIds.contains(track.id),
-                                    playCount = track.playCount,
+                                    playCount = listeningStats.countFor(track.id, playStatsPeriod, track.playCount),
+                                    playStatsPeriod = playStatsPeriod,
+                                    showCornerRibbon = true,
+                                    onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
+                                    onLongPressPlayStats = { onOpenTrackStats(track) },
                                     audioEnergyProvider = audioEnergyProvider,
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
@@ -403,5 +486,17 @@ fun ArtistScreen(
 
             item { Spacer(modifier = Modifier.height(24.dp)) }
         }
+    }
+
+    if (showAllAlbumsSheet) {
+        AllAlbumsSheet(
+            albums = pageData?.albums.orEmpty(),
+            likedAlbumIds = likedAlbumIds,
+            onSelectAlbum = { album ->
+                showAllAlbumsSheet = false
+                onOpenAlbum(album)
+            },
+            onDismiss = { showAllAlbumsSheet = false },
+        )
     }
 }

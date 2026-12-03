@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -57,17 +58,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.platter.music.domain.ListeningStatsSnapshot
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
+import com.platter.music.ui.components.AllTopArtistsSheet
 import com.platter.music.ui.components.FireStyle
 import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.RealisticFireOverlay
+import com.platter.music.ui.components.TopArtistsSection
 import com.platter.music.ui.components.rememberLikedPulseAlpha
 import com.platter.music.ui.theme.formatTrackCount
 
@@ -75,6 +80,7 @@ import com.platter.music.ui.theme.formatTrackCount
 fun CollectionScreen(
     crates: List<Crate>,
     likedAlbumIds: Set<String>,
+    listeningStats: ListeningStatsSnapshot = ListeningStatsSnapshot.EMPTY,
     isSyncing: Boolean,
     offlineCount: Int,
     localDeviceCount: Int,
@@ -83,6 +89,8 @@ fun CollectionScreen(
     onOpenCrate: (Crate) -> Unit,
     onOpenLocalDevice: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenSearch: () -> Unit = {},
+    onOpenArtist: (Long, String) -> Unit = { _, _ -> },
     onPlayMyWave: () -> Unit,
     onCreatePlaylist: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -90,6 +98,7 @@ fun CollectionScreen(
     val colorScheme = MaterialTheme.colorScheme
     var showCreateDialog by remember { mutableStateOf(false) }
     var showAllAlbumsSheet by remember { mutableStateOf(false) }
+    var showAllTopArtistsSheet by remember { mutableStateOf(false) }
     var newPlaylistTitle by remember { mutableStateOf("") }
 
     val myWaveCrate = crates.firstOrNull { it.type == CrateType.MY_WAVE }
@@ -126,6 +135,13 @@ fun CollectionScreen(
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onOpenSearch) {
+                        Icon(
+                            Icons.Rounded.Search,
+                            contentDescription = "Поиск",
+                            tint = colorScheme.onBackground,
+                        )
+                    }
                     IconButton(onClick = onRefreshSync, enabled = !isSyncing) {
                         if (isSyncing) {
                             CircularProgressIndicator(
@@ -347,6 +363,17 @@ fun CollectionScreen(
             }
         }
 
+        // Top Artists analytics card
+        if (listeningStats.topArtists.isNotEmpty()) {
+            item {
+                TopArtistsSection(
+                    snapshot = listeningStats,
+                    onOpenArtist = onOpenArtist,
+                    onShowAll = { showAllTopArtistsSheet = true },
+                )
+            }
+        }
+
         // Favorite Artists
         if (artists.isNotEmpty()) {
             item {
@@ -361,6 +388,14 @@ fun CollectionScreen(
         }
 
         item { Spacer(modifier = Modifier.height(24.dp)) }
+    }
+
+    if (showAllTopArtistsSheet) {
+        AllTopArtistsSheet(
+            snapshot = listeningStats,
+            onOpenArtist = onOpenArtist,
+            onDismiss = { showAllTopArtistsSheet = false },
+        )
     }
 
     if (showCreateDialog) {
@@ -419,7 +454,7 @@ fun CollectionScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AllAlbumsSheet(
+internal fun AllAlbumsSheet(
     albums: List<Crate>,
     likedAlbumIds: Set<String>,
     onSelectAlbum: (Crate) -> Unit,
@@ -736,64 +771,71 @@ fun CollectionCard(
     Column(
         modifier = modifier.clickable { onClick() },
     ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(132.dp),
-            shape = RoundedCornerShape(14.dp),
-            color = colorScheme.surface,
-            border = cardBorder,
-        ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                val coverUrl = crate.coverUrl(400)
-                if (coverUrl != null) {
-                    AsyncImage(
-                        model = coverUrl,
-                        contentDescription = crate.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
+        Box(modifier = Modifier.fillMaxWidth().graphicsLayer { clip = false }) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(132.dp),
+                shape = RoundedCornerShape(14.dp),
+                color = colorScheme.surface,
+                border = cardBorder,
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    val coverUrl = crate.coverUrl(400)
+                    if (coverUrl != null) {
+                        AsyncImage(
+                            model = coverUrl,
+                            contentDescription = crate.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(colorScheme.surfaceVariant),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Rounded.Album,
+                                contentDescription = null,
+                                tint = colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(38.dp),
+                            )
+                        }
+                    }
+
                     Box(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .background(colorScheme.surfaceVariant),
-                        contentAlignment = Alignment.Center,
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f)),
+                                ),
+                            )
+                            .padding(8.dp),
                     ) {
-                        Icon(
-                            Icons.Rounded.Album,
-                            contentDescription = null,
-                            tint = colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(38.dp),
+                        Text(
+                            text = formatTrackCount(crate.trackCount),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
                         )
                     }
                 }
+            }
 
-                if (crate.type == CrateType.ALBUM && isPopular) {
-                    RealisticFireOverlay(
-                        modifier = Modifier.fillMaxSize(),
-                        style = FireStyle.POPULAR_RED,
-                        subtle = true,
-                    )
-                }
-
-                Box(
+            if (crate.type == CrateType.ALBUM && isPopular) {
+                RealisticFireOverlay(
                     modifier = Modifier
-                        .align(Alignment.BottomStart)
+                        .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f)),
-                            ),
-                        )
-                        .padding(8.dp),
-                ) {
-                    Text(
-                        text = formatTrackCount(crate.trackCount),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White,
-                    )
-                }
+                        .offset(y = 7.dp)
+                        .height(78.dp)
+                        .graphicsLayer { clip = false },
+                    style = FireStyle.POPULAR_RED,
+                    subtle = true,
+                )
             }
         }
         Spacer(modifier = Modifier.height(6.dp))

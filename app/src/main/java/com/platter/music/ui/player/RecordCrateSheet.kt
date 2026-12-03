@@ -60,7 +60,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.platter.music.domain.ListeningStatsSnapshot
 import com.platter.music.domain.PersonalTopCalculator
+import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.Track
@@ -87,11 +89,15 @@ fun RecordCrateSheet(
     likedAlbumIds: Set<String>,
     personalTopTrackIds: Set<String> = emptySet(),
     playScores: Map<String, Int> = emptyMap(),
+    playStatsPeriod: PlayStatsPeriod = PlayStatsPeriod.MONTH,
+    listeningStats: ListeningStatsSnapshot = ListeningStatsSnapshot.EMPTY,
     offlineTrackIds: Set<String>,
     downloadProgress: Map<String, Float>,
     hapticsEnabled: Boolean,
     audioEnergyProvider: () -> Float = { 0f },
     beatPulseProvider: () -> Float = { 0f },
+    onCyclePlayStatsPeriod: () -> Unit = {},
+    onOpenTrackStats: (Track) -> Unit = {},
     onSelectTrack: (Int, List<Track>) -> Unit,
     onDownloadCrate: (List<Track>) -> Unit,
     onDownloadTrack: (Track) -> Unit,
@@ -248,10 +254,14 @@ fun RecordCrateSheet(
                         activeTrackId = activeTrackId,
                         likedTrackIds = likedTrackIds,
                         personalTopTrackIds = effectivePersonalTopIds,
+                        playStatsPeriod = playStatsPeriod,
+                        listeningStats = listeningStats,
                         hapticsEnabled = hapticsEnabled,
                         audioEnergyProvider = audioEnergyProvider,
                         beatPulseProvider = beatPulseProvider,
                         canRemove = onRemoveFromUserPlaylist != null && searchQuery.isBlank(),
+                        onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
+                        onOpenTrackStats = onOpenTrackStats,
                         onSelect = { idx ->
                             val originalIdx = tracks.indexOfFirst { it.id == filteredTracks[idx].id }
                                 .takeIf { it >= 0 } ?: idx
@@ -268,9 +278,13 @@ fun RecordCrateSheet(
                         activeTrackId = activeTrackId,
                         likedTrackIds = likedTrackIds,
                         personalTopTrackIds = effectivePersonalTopIds,
+                        playStatsPeriod = playStatsPeriod,
+                        listeningStats = listeningStats,
                         hapticsEnabled = hapticsEnabled,
                         audioEnergyProvider = audioEnergyProvider,
                         beatPulseProvider = beatPulseProvider,
+                        onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
+                        onOpenTrackStats = onOpenTrackStats,
                         onSelect = { idx ->
                             val originalIdx = tracks.indexOfFirst { it.id == filteredTracks[idx].id }
                                 .takeIf { it >= 0 } ?: idx
@@ -292,9 +306,13 @@ private fun TrackCardsList(
     activeTrackId: String?,
     likedTrackIds: Set<String>,
     personalTopTrackIds: Set<String>,
+    playStatsPeriod: PlayStatsPeriod,
+    listeningStats: ListeningStatsSnapshot,
     hapticsEnabled: Boolean,
     audioEnergyProvider: () -> Float,
     beatPulseProvider: () -> Float,
+    onCyclePlayStatsPeriod: () -> Unit,
+    onOpenTrackStats: (Track) -> Unit,
     onSelect: (Int) -> Unit,
     onToggleLike: (Track) -> Unit,
     onLongPress: (Track) -> Unit,
@@ -398,7 +416,11 @@ private fun TrackCardsList(
                                 isActive = isCurrent,
                                 isPopular = track.isPopular,
                                 isPersonalTop = personalTopTrackIds.contains(track.id),
-                                playCount = track.playCount,
+                                playCount = listeningStats.countFor(track.id, playStatsPeriod, track.playCount),
+                                playStatsPeriod = playStatsPeriod,
+                                showCornerRibbon = true,
+                                onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
+                                onLongPressPlayStats = { onOpenTrackStats(track) },
                                 audioEnergyProvider = audioEnergyProvider,
                             )
 
@@ -449,10 +471,14 @@ private fun CompactTrackList(
     activeTrackId: String?,
     likedTrackIds: Set<String>,
     personalTopTrackIds: Set<String>,
+    playStatsPeriod: PlayStatsPeriod,
+    listeningStats: ListeningStatsSnapshot,
     hapticsEnabled: Boolean,
     audioEnergyProvider: () -> Float,
     beatPulseProvider: () -> Float,
     canRemove: Boolean,
+    onCyclePlayStatsPeriod: () -> Unit,
+    onOpenTrackStats: (Track) -> Unit,
     onSelect: (Int) -> Unit,
     onToggleLike: (Track) -> Unit,
     onLongPress: (Track) -> Unit,
@@ -518,7 +544,11 @@ private fun CompactTrackList(
                             isActive = isCurrent,
                             isPopular = track.isPopular,
                             isPersonalTop = personalTopTrackIds.contains(track.id),
-                            playCount = track.playCount,
+                            playCount = listeningStats.countFor(track.id, playStatsPeriod, track.playCount),
+                            playStatsPeriod = playStatsPeriod,
+                            showCornerRibbon = true,
+                            onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
+                            onLongPressPlayStats = { onOpenTrackStats(track) },
                             audioEnergyProvider = audioEnergyProvider,
                         )
                         Spacer(modifier = Modifier.width(12.dp))

@@ -1,0 +1,679 @@
+package com.platter.music.ui.components
+
+import android.graphics.Paint
+import android.graphics.Typeface
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.platter.music.domain.ArtistListeningStats
+import com.platter.music.domain.ListeningStatsCalculator
+import com.platter.music.domain.ListeningStatsSnapshot
+import com.platter.music.domain.MonthlyBucket
+import com.platter.music.domain.PlayStatsPeriod
+import com.platter.music.domain.TrackListeningStats
+import com.platter.music.domain.model.Track
+import java.util.Locale
+
+private val LavenderHighlight = Color(0xFFA9A2FF)
+private val LavenderBar = Color(0xFF5D4BBF)
+private val EmptyMonthCircle = Color(0xFF3E3E44)
+
+private fun formatRibbonCount(count: Int): String = when {
+    count >= 10_000 -> "${count / 1000}K"
+    count >= 1_000 -> String.format(Locale.US, "%.1fK", count / 1000f)
+    else -> count.toString()
+}
+
+private fun ribbonColorsForCount(count: Int): Triple<Color, Color, Color> = when {
+    count >= 100 -> Triple(Color(0xFFB46BFF), Color(0xFF6929B0), Color.White) // Royal Amethyst
+    count >= 40 -> Triple(Color(0xFFFF5252), Color(0xFFA31515), Color.White)  // Ruby Crimson
+    count >= 15 -> Triple(Color(0xFFF6CB47), Color(0xFFB37D0D), Color(0xFF1D1402)) // Metallic Gold
+    count >= 5 -> Triple(Color(0xFFAEC0D4), Color(0xFF5C6C7E), Color(0xFF0E141B))  // Brushed Silver
+    count >= 1 -> Triple(Color(0xFFC98A54), Color(0xFF7D4B24), Color.White)   // Warm Bronze
+    else -> Triple(Color(0xFF4A4A54), Color(0xFF2D2D34), Color(0xFFD0D0DA))   // Graphite
+}
+
+/**
+ * Realistic diagonal corner ribbon placed at TopEnd of a cover or turntable deck.
+ * Color shifts with [count]; tapping cycles [period] and long-pressing opens full statistics.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun PlayCountCornerRibbon(
+    count: Int,
+    period: PlayStatsPeriod,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 54.dp,
+    compact: Boolean = false,
+) {
+    val (topCol, botCol, textCol) = remember(count) { ribbonColorsForCount(count) }
+    val countStr = remember(count) { formatRibbonCount(count) }
+    val countPaint = remember(textCol, compact) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            color = textCol.toArgb()
+        }
+    }
+    val periodPaint = remember(textCol) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            color = textCol.copy(alpha = 0.88f).toArgb()
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            ),
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = this.size.width
+            val h = this.size.height
+            val outerEdge = w * 0.24f
+            val innerEdge = w * 0.64f
+            val fold = w * 0.055f
+
+            // Subtle folded underside flaps behind the ribbon corners
+            val leftFold = Path().apply {
+                moveTo(w - innerEdge - fold, 0f)
+                lineTo(w - innerEdge, 0f)
+                lineTo(w - innerEdge, fold)
+                close()
+            }
+            val rightFold = Path().apply {
+                moveTo(w, innerEdge - fold)
+                lineTo(w, innerEdge)
+                lineTo(w - fold, innerEdge - fold)
+                close()
+            }
+            val flapCol = Color.Black.copy(alpha = 0.45f)
+            drawPath(leftFold, color = flapCol)
+            drawPath(rightFold, color = flapCol)
+
+            // Soft drop shadow
+            val shadowPath = Path().apply {
+                moveTo(w - innerEdge, 1.5.dp.toPx())
+                lineTo(w - outerEdge, 1.5.dp.toPx())
+                lineTo(w - 1.5.dp.toPx(), outerEdge)
+                lineTo(w - 1.5.dp.toPx(), innerEdge)
+                close()
+            }
+            drawPath(shadowPath, color = Color.Black.copy(alpha = 0.34f))
+
+            // Main diagonal ribbon band
+            val ribbonPath = Path().apply {
+                moveTo(w - innerEdge, 0f)
+                lineTo(w - outerEdge, 0f)
+                lineTo(w, outerEdge)
+                lineTo(w, innerEdge)
+                close()
+            }
+            drawPath(
+                path = ribbonPath,
+                brush = Brush.linearGradient(colors = listOf(topCol, botCol)),
+            )
+
+            // Specular seam highlights along top & bottom edges of the band
+            drawLine(
+                color = Color.White.copy(alpha = 0.32f),
+                start = androidx.compose.ui.geometry.Offset(w - outerEdge, 0.7.dp.toPx()),
+                end = androidx.compose.ui.geometry.Offset(w - 0.7.dp.toPx(), outerEdge),
+                strokeWidth = 0.8.dp.toPx(),
+            )
+            drawLine(
+                color = Color.Black.copy(alpha = 0.25f),
+                start = androidx.compose.ui.geometry.Offset(w - innerEdge, 0.7.dp.toPx()),
+                end = androidx.compose.ui.geometry.Offset(w - 0.7.dp.toPx(), innerEdge),
+                strokeWidth = 0.8.dp.toPx(),
+            )
+
+            // Center point along the +45 degree strip
+            val midOffset = (outerEdge + innerEdge) * 0.5f
+            val cx = w - midOffset * 0.5f
+            val cy = midOffset * 0.5f
+
+            drawIntoCanvas { canvas ->
+                canvas.nativeCanvas.save()
+                canvas.nativeCanvas.rotate(45f, cx, cy)
+                countPaint.textSize = if (compact) {
+                    w * if (countStr.length > 3) 0.17f else 0.20f
+                } else {
+                    w * if (countStr.length > 3) 0.185f else 0.225f
+                }
+                val baseline = cy - (countPaint.ascent() + countPaint.descent()) * 0.35f
+                if (compact) {
+                    canvas.nativeCanvas.drawText(countStr, cx, baseline, countPaint)
+                } else {
+                    canvas.nativeCanvas.drawText(countStr, cx, baseline - w * 0.03f, countPaint)
+                    periodPaint.textSize = w * 0.11f
+                    canvas.nativeCanvas.drawText(
+                        period.shortLabel.uppercase(Locale.getDefault()),
+                        cx,
+                        baseline + w * 0.085f,
+                        periodPaint,
+                    )
+                }
+                canvas.nativeCanvas.restore()
+            }
+        }
+    }
+}
+
+/**
+ * Monthly vertical pill-bar chart matching the reference dark purple/lavender aesthetic.
+ */
+@Composable
+fun MonthlyStreamsChart(
+    buckets: List<MonthlyBucket>,
+    modifier: Modifier = Modifier,
+) {
+    if (buckets.isEmpty()) return
+    val defaultPeakIdx = remember(buckets) {
+        val best = buckets.indices.maxByOrNull { buckets[it].count } ?: 0
+        if (buckets[best].count > 0.0) best else -1
+    }
+    var selectedIdx by remember(buckets) { mutableIntStateOf(defaultPeakIdx) }
+    val maxVal = remember(buckets) { buckets.maxOf { it.count }.coerceAtLeast(1.0) }
+    val maxBarDp = 96.dp
+    val barWidthDp = if (buckets.size >= 11) 18.dp else 22.dp
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            buckets.forEachIndexed { idx, bucket ->
+                val isSelected = idx == selectedIdx && bucket.count > 0.0
+                val pillColor = when {
+                    bucket.count <= 0.0 -> EmptyMonthCircle
+                    isSelected -> LavenderHighlight
+                    else -> LavenderBar
+                }
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(enabled = bucket.count > 0.0) { selectedIdx = idx },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    if (bucket.count > 0.0) {
+                        Text(
+                            text = ListeningStatsCalculator.formatWeightedStreams(bucket.count),
+                            fontSize = 11.sp,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (isSelected) LavenderHighlight else Color.White.copy(alpha = 0.88f),
+                            maxLines = 1,
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        val frac = (bucket.count / maxVal).toFloat().coerceIn(0f, 1f)
+                        val pillHeight = barWidthDp + (maxBarDp - barWidthDp) * frac
+                        Box(
+                            modifier = Modifier
+                                .width(barWidthDp)
+                                .height(pillHeight)
+                                .clip(CircleShape)
+                                .background(pillColor),
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(barWidthDp)
+                                .clip(CircleShape)
+                                .background(EmptyMonthCircle),
+                        )
+                    }
+                }
+            }
+        }
+        val highlighted = buckets.getOrNull(selectedIdx)?.takeIf { it.count > 0.0 }
+        if (highlighted != null) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = highlighted.monthName,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = LavenderHighlight,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TrackStatsSheet(
+    track: Track,
+    stats: TrackListeningStats?,
+    fallbackAllTimeCount: Int,
+    onDismiss: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val monthCount = stats?.monthCount ?: 0
+    val yearCount = stats?.yearCount ?: 0
+    val allTimeCount = maxOf(stats?.allTimeCount ?: 0, fallbackAllTimeCount)
+    val buckets = stats?.monthlyBuckets.orEmpty()
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Color(0xFF141418),
+        contentColor = Color.White,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                VinylTrackCover(
+                    coverUrl = track.coverUrl(200),
+                    size = 54.dp,
+                    isPopular = track.isPopular,
+                    playCount = allTimeCount,
+                )
+                Spacer(modifier = Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = track.title,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = track.artists,
+                        fontSize = 13.sp,
+                        color = Color.White.copy(alpha = 0.7f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Закрыть", tint = Color.White.copy(alpha = 0.7f))
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                StatPeriodTile(label = "За месяц", count = monthCount, modifier = Modifier.weight(1f))
+                StatPeriodTile(label = "За год", count = yearCount, modifier = Modifier.weight(1f))
+                StatPeriodTile(label = "За всё время", count = allTimeCount, modifier = Modifier.weight(1f))
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Text(
+                text = "Прослушивания по месяцам",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = LavenderHighlight,
+            )
+            if (buckets.isNotEmpty() && buckets.any { it.count > 0.0 }) {
+                MonthlyStreamsChart(
+                    buckets = buckets,
+                    modifier = Modifier.padding(top = 4.dp, bottom = 18.dp),
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 22.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "Послушайте трек в Platter или ЯМ, чтобы появилась помесячная статистика",
+                        fontSize = 12.sp,
+                        color = colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+        }
+    }
+}
+
+@Composable
+private fun StatPeriodTile(
+    label: String,
+    count: Int,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(12.dp),
+        color = Color(0xFF1F1F26),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = count.toString(),
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                color = LavenderHighlight,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = label,
+                fontSize = 11.sp,
+                color = Color.White.copy(alpha = 0.72f),
+            )
+        }
+    }
+}
+
+/**
+ * Top Artists section with weighted streams explanation and expandable monthly pill-bar charts.
+ */
+@Composable
+fun TopArtistsSection(
+    snapshot: ListeningStatsSnapshot,
+    onOpenArtist: (Long, String) -> Unit,
+    onShowAll: () -> Unit,
+) {
+    if (snapshot.topArtists.isEmpty()) return
+    val colorScheme = MaterialTheme.colorScheme
+    var expandedArtistId by remember(snapshot) { mutableStateOf(snapshot.topArtists.firstOrNull()?.artistId) }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = Color(0xFF141418),
+        border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.55f)),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Top artists",
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = LavenderHighlight,
+                    )
+                    if (snapshot.periodRangeLabel.isNotBlank()) {
+                        Text(
+                            text = snapshot.periodRangeLabel,
+                            fontSize = 12.sp,
+                            color = LavenderHighlight.copy(alpha = 0.85f),
+                        )
+                    }
+                }
+                if (snapshot.topArtists.size > 5) {
+                    TextButton(onClick = onShowAll) {
+                        Text("Все (${snapshot.topArtists.size})", color = LavenderHighlight, fontSize = 12.sp)
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Топ строится по взвешенным прослушиваниям: сольный трек даёт 1.0, фит распределяется 0.7 / 0.3.",
+                fontSize = 11.5.sp,
+                lineHeight = 15.sp,
+                color = Color.White.copy(alpha = 0.68f),
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("#", fontSize = 11.sp, color = Color.White.copy(alpha = 0.55f), modifier = Modifier.width(24.dp))
+                Text("Исполнитель", fontSize = 11.sp, color = Color.White.copy(alpha = 0.55f), modifier = Modifier.weight(1f))
+                Text("Прослушивания", fontSize = 11.sp, color = Color.White.copy(alpha = 0.55f))
+            }
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = 8.dp),
+                color = Color.White.copy(alpha = 0.08f),
+            )
+
+            snapshot.topArtists.take(5).forEachIndexed { idx, artist ->
+                TopArtistRow(
+                    rank = idx + 1,
+                    artist = artist,
+                    expanded = expandedArtistId == artist.artistId,
+                    onToggleExpand = {
+                        expandedArtistId = if (expandedArtistId == artist.artistId) null else artist.artistId
+                    },
+                    onOpenArtist = { onOpenArtist(artist.artistId, artist.name) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TopArtistRow(
+    rank: Int,
+    artist: ArtistListeningStats,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+    onOpenArtist: () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onToggleExpand() }
+                .padding(vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = rank.toString(),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color.White.copy(alpha = 0.75f),
+                modifier = Modifier.width(24.dp),
+            )
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF27272E))
+                    .clickable { onOpenArtist() },
+                contentAlignment = Alignment.Center,
+            ) {
+                val url = artist.coverUri?.let { raw ->
+                    val sized = raw.replace("%%", "200x200")
+                    if (sized.startsWith("http")) sized else "https://$sized"
+                }
+                if (url != null) {
+                    AsyncImage(
+                        model = url,
+                        contentDescription = artist.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Icon(Icons.Rounded.Person, contentDescription = null, tint = Color.White.copy(alpha = 0.6f))
+                }
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Text(
+                text = artist.name,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable { onOpenArtist() },
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = ListeningStatsCalculator.formatWeightedStreams(artist.weightedStreams),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Icon(
+                imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.7f),
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        AnimatedVisibility(visible = expanded) {
+            MonthlyStreamsChart(
+                buckets = artist.monthlyBuckets,
+                modifier = Modifier.padding(top = 2.dp, bottom = 10.dp),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AllTopArtistsSheet(
+    snapshot: ListeningStatsSnapshot,
+    onOpenArtist: (Long, String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var expandedArtistId by remember(snapshot) { mutableStateOf(snapshot.topArtists.firstOrNull()?.artistId) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Color(0xFF141418),
+        contentColor = Color.White,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(560.dp)
+                .padding(horizontal = 16.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column {
+                    Text(
+                        text = "Top artists",
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = LavenderHighlight,
+                    )
+                    if (snapshot.periodRangeLabel.isNotBlank()) {
+                        Text(
+                            text = snapshot.periodRangeLabel,
+                            fontSize = 12.sp,
+                            color = LavenderHighlight.copy(alpha = 0.85f),
+                        )
+                    }
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Закрыть", tint = Color.White.copy(alpha = 0.7f))
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 24.dp),
+            ) {
+                itemsIndexed(snapshot.topArtists, key = { _, a -> a.artistId }) { idx, artist ->
+                    TopArtistRow(
+                        rank = idx + 1,
+                        artist = artist,
+                        expanded = expandedArtistId == artist.artistId,
+                        onToggleExpand = {
+                            expandedArtistId = if (expandedArtistId == artist.artistId) null else artist.artistId
+                        },
+                        onOpenArtist = {
+                            onDismiss()
+                            onOpenArtist(artist.artistId, artist.name)
+                        },
+                    )
+                }
+            }
+        }
+    }
+}

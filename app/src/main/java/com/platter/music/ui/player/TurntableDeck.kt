@@ -59,7 +59,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.ui.components.FireStyle
+import com.platter.music.ui.components.PlayCountCornerRibbon
 import com.platter.music.ui.components.RealisticFireOverlay
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.PlatterDeckColors
@@ -90,6 +92,10 @@ fun TurntableDeck(
     isPlaying: Boolean,
     isTonearmOnRecord: Boolean,
     fireStyle: FireStyle? = null,
+    playCount: Int = 0,
+    playStatsPeriod: PlayStatsPeriod = PlayStatsPeriod.MONTH,
+    onCyclePlayStatsPeriod: (() -> Unit)? = null,
+    onLongPressPlayStats: (() -> Unit)? = null,
     audioEnergyProvider: () -> Float = { 0f },
     beatPulseProvider: () -> Float = { 0f },
     progress: Float,
@@ -791,6 +797,27 @@ fun TurntableDeck(
                         .padding(end = 20.dp, bottom = 22.dp),
                 )
             }
+
+            // 5. Realistic diagonal Play Count corner ribbon in TopEnd of plinth
+            if (onCyclePlayStatsPeriod != null || playCount > 0) {
+                val plinthTopDp = with(density) { (heightPx * 0.04f).toDp() }
+                val plinthEndDp = with(density) { (widthPx * 0.02f).toDp() }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = plinthTopDp, end = plinthEndDp)
+                        .clip(RoundedCornerShape(topEnd = 26.dp)),
+                ) {
+                    PlayCountCornerRibbon(
+                        count = playCount,
+                        period = playStatsPeriod,
+                        onClick = { onCyclePlayStatsPeriod?.invoke() },
+                        onLongClick = { onLongPressPlayStats?.invoke() },
+                        size = 58.dp,
+                        compact = false,
+                    )
+                }
+            }
         }
     }
 }
@@ -927,9 +954,12 @@ private fun VinylDiscVisual(
         if (fireStyle != null) {
             Box(
                 modifier = Modifier
-                    .padding(start = labelOffsetX, top = labelOffsetY)
-                    .size(labelDiameterDp)
-                    .clip(CircleShape),
+                    .padding(
+                        start = (labelOffsetX - 6.dp).coerceAtLeast(0.dp),
+                        top = labelOffsetY,
+                    )
+                    .size(width = labelDiameterDp + 12.dp, height = labelDiameterDp + 12.dp)
+                    .graphicsLayer { clip = false },
             ) {
                 RealisticFireOverlay(
                     modifier = Modifier.fillMaxSize(),

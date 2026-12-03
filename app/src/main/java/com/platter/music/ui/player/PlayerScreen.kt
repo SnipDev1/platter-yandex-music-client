@@ -38,7 +38,7 @@ import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Pause
@@ -47,9 +47,11 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -85,6 +87,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
+import com.platter.music.domain.ListeningStatsSnapshot
+import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.domain.model.ArtistRef
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
@@ -109,10 +113,16 @@ fun PlayerScreen(
     likedAlbumIds: Set<String>,
     personalTopTrackIds: Set<String> = emptySet(),
     playScores: Map<String, Int> = emptyMap(),
+    playStatsPeriod: PlayStatsPeriod = PlayStatsPeriod.MONTH,
+    listeningStats: ListeningStatsSnapshot = ListeningStatsSnapshot.EMPTY,
     offlineTrackIds: Set<String>,
     downloadProgress: Map<String, Float>,
     lastAnimatedSwapEpoch: Int,
     onSwapEpochAnimated: (Int) -> Unit,
+    onCyclePlayStatsPeriod: () -> Unit = {},
+    onOpenTrackStats: (Track) -> Unit = {},
+    onOpenWaveTuner: () -> Unit = {},
+    onOpenSearch: () -> Unit = {},
     audioEnergyProvider: () -> Float = { 0f },
     beatPulseProvider: () -> Float = { 0f },
     onTogglePlayPause: () -> Unit,
@@ -194,24 +204,30 @@ fun PlayerScreen(
                 .padding(horizontal = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-        // Source / album / wave header
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 4.dp, bottom = 4.dp)
-                .clickable(enabled = activeCrate != null) { showCrateDrawer = true },
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = sourceHeader,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = colorScheme.onBackground,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        // Top Queue Bar ([Wave]  [Очередь]  [Search]) + Upcoming Disc Covers
+        TopQueueBar(
+            crate = activeCrate,
+            sourceHeader = sourceHeader,
+            currentIndex = playerState.currentIndex,
+            totalCount = playerState.queue.size,
+            upcoming = upcoming,
+            personalTopTrackIds = personalTopTrackIds,
+            playStatsPeriod = playStatsPeriod,
+            listeningStats = listeningStats,
+            audioEnergyProvider = audioEnergyProvider,
+            onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
+            onOpenTrackStats = onOpenTrackStats,
+            onOpenWaveTuner = onOpenWaveTuner,
+            onOpenSearch = onOpenSearch,
+            onSelectUpcomingIndex = onSelectQueueIndex,
+            onExpand = {
+                if (activeCrate != null) {
+                    showCrateDrawer = true
+                } else {
+                    onStartWave(listOf("user:onyourwave"), "Моя волна", playerState.waveTuning)
+                }
+            },
+        )
 
         // Center Stage: TurntableDeck + Matching-bounds Translucent Lyrics Overlay
         Box(
@@ -238,6 +254,10 @@ fun PlayerScreen(
                     isPlaying = playerState.isPlaying,
                     isTonearmOnRecord = playerState.isTonearmOnRecord,
                     fireStyle = currentFireStyle,
+                    playCount = if (track != null) listeningStats.countFor(track.id, playStatsPeriod, track.playCount) else 0,
+                    playStatsPeriod = playStatsPeriod,
+                    onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
+                    onLongPressPlayStats = { track?.let(onOpenTrackStats) },
                     audioEnergyProvider = audioEnergyProvider,
                     beatPulseProvider = beatPulseProvider,
                     progress = displayProgress,
@@ -498,26 +518,7 @@ fun PlayerScreen(
             }
         }
 
-        // Extra breathing space lifting controls comfortably above the Queue tray
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // Peeking Active Queue Bar with Upcoming Animated Disc Covers + Title Ribbons
-        PeekingQueueBar(
-            crate = activeCrate,
-            currentIndex = playerState.currentIndex,
-            totalCount = playerState.queue.size,
-            upcoming = upcoming,
-            personalTopTrackIds = personalTopTrackIds,
-            audioEnergyProvider = audioEnergyProvider,
-            onSelectUpcomingIndex = onSelectQueueIndex,
-            onExpand = {
-                if (activeCrate != null) {
-                    showCrateDrawer = true
-                } else {
-                    onStartWave(listOf("user:onyourwave"), "Моя волна", playerState.waveTuning)
-                }
-            },
-        )
+        Spacer(modifier = Modifier.height(6.dp))
         }
     }
 
@@ -568,11 +569,15 @@ fun PlayerScreen(
             likedAlbumIds = likedAlbumIds,
             personalTopTrackIds = personalTopTrackIds,
             playScores = playScores,
+            playStatsPeriod = playStatsPeriod,
+            listeningStats = listeningStats,
             offlineTrackIds = offlineTrackIds,
             downloadProgress = downloadProgress,
             hapticsEnabled = hapticsEnabled,
             audioEnergyProvider = audioEnergyProvider,
             beatPulseProvider = beatPulseProvider,
+            onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
+            onOpenTrackStats = onOpenTrackStats,
             onSelectTrack = { idx, _ ->
                 onSelectQueueIndex(idx)
             },
@@ -858,13 +863,20 @@ private fun ActionSheetRow(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PeekingQueueBar(
+private fun TopQueueBar(
     crate: Crate?,
+    sourceHeader: String,
     currentIndex: Int,
     totalCount: Int,
     upcoming: List<Pair<Int, Track>>,
     personalTopTrackIds: Set<String>,
+    playStatsPeriod: PlayStatsPeriod,
+    listeningStats: ListeningStatsSnapshot,
     audioEnergyProvider: () -> Float,
+    onCyclePlayStatsPeriod: () -> Unit,
+    onOpenTrackStats: (Track) -> Unit,
+    onOpenWaveTuner: () -> Unit,
+    onOpenSearch: () -> Unit,
     onSelectUpcomingIndex: (Int) -> Unit,
     onExpand: () -> Unit,
 ) {
@@ -872,20 +884,99 @@ private fun PeekingQueueBar(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(top = 2.dp, bottom = 2.dp)
             .pointerInput(Unit) {
                 detectVerticalDragGestures { _, dragAmount ->
-                    if (dragAmount < -18f) onExpand()
+                    if (dragAmount > 18f) onExpand()
                 }
             },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        if (upcoming.isNotEmpty()) {
-            LazyRow(
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            IconButton(
+                onClick = onOpenWaveTuner,
+                modifier = Modifier.size(36.dp),
+            ) {
+                Icon(
+                    Icons.Rounded.Waves,
+                    contentDescription = "Настройки Моей волны",
+                    tint = if (crate?.type == CrateType.MY_WAVE || crate?.type == CrateType.CUSTOM_WAVE) {
+                        colorScheme.primary
+                    } else {
+                        colorScheme.onBackground
+                    },
+                    modifier = Modifier.size(21.dp),
+                )
+            }
+
+            Surface(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .zIndex(0f),
+                    .weight(1f)
+                    .clickable { onExpand() },
+                shape = RoundedCornerShape(16.dp),
+                color = colorScheme.surface.copy(alpha = 0.88f),
+                border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.85f)),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (crate != null) "Очередь · $sourceHeader" else "Запустить Мою волну",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = if (crate != null && totalCount > 0) {
+                                "Трек ${(currentIndex + 1).coerceAtLeast(1)} из $totalCount · потяните вниз"
+                            } else {
+                                "Нажмите, чтобы включить рекомендации"
+                            },
+                            fontSize = 10.sp,
+                            color = colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Icon(
+                        Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = "Открыть очередь",
+                        tint = colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+
+            IconButton(
+                onClick = onOpenSearch,
+                modifier = Modifier.size(36.dp),
+            ) {
+                Icon(
+                    Icons.Rounded.Search,
+                    contentDescription = "Поиск",
+                    tint = colorScheme.onBackground,
+                    modifier = Modifier.size(21.dp),
+                )
+            }
+        }
+
+        if (upcoming.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(6.dp))
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                contentPadding = PaddingValues(horizontal = 12.dp),
+                contentPadding = PaddingValues(horizontal = 6.dp),
                 userScrollEnabled = false,
             ) {
                 items(
@@ -894,7 +985,7 @@ private fun PeekingQueueBar(
                 ) { (idx, nextTrack) ->
                     Column(
                         modifier = Modifier
-                            .width(68.dp)
+                            .width(66.dp)
                             .animateItem(
                                 fadeInSpec = tween(240),
                                 fadeOutSpec = tween(200),
@@ -910,7 +1001,7 @@ private fun PeekingQueueBar(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(5.dp))
-                                .background(Color.Black.copy(alpha = 0.76f))
+                                .background(Color.Black.copy(alpha = 0.72f))
                                 .padding(horizontal = 4.dp, vertical = 2.dp),
                         ) {
                             Text(
@@ -926,60 +1017,18 @@ private fun PeekingQueueBar(
                         Spacer(modifier = Modifier.height(3.dp))
                         VinylTrackCover(
                             coverUrl = nextTrack.coverUrl(200),
-                            size = 44.dp,
+                            size = 40.dp,
                             isPopular = nextTrack.isPopular,
                             isPersonalTop = personalTopTrackIds.contains(nextTrack.id),
-                            playCount = nextTrack.playCount,
+                            playCount = listeningStats.countFor(nextTrack.id, playStatsPeriod, nextTrack.playCount),
+                            playStatsPeriod = playStatsPeriod,
+                            showCornerRibbon = true,
+                            onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
+                            onLongPressPlayStats = { onOpenTrackStats(nextTrack) },
                             audioEnergyProvider = audioEnergyProvider,
-                            modifier = Modifier.offset(y = 4.dp),
                         )
                     }
                 }
-            }
-        }
-
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .zIndex(1f)
-                .clickable { onExpand() },
-            shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
-            color = colorScheme.surface.copy(alpha = 0.94f),
-            border = BorderStroke(1.dp, colorScheme.outline),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (crate != null) "Очередь · ${crate.title}" else "Запустить Мою волну",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = if (crate != null && totalCount > 0) {
-                            "Трек ${(currentIndex + 1).coerceAtLeast(1)} из $totalCount · потяните вверх"
-                        } else {
-                            "Нажмите, чтобы включить рекомендации"
-                        },
-                        fontSize = 11.sp,
-                        color = colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Icon(
-                    Icons.Rounded.KeyboardArrowUp,
-                    contentDescription = "Открыть список треков",
-                    tint = colorScheme.primary,
-                )
             }
         }
     }
