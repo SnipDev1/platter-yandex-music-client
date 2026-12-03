@@ -55,6 +55,7 @@ import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.Track
 import com.platter.music.ui.collection.CollectionCard
+import com.platter.music.ui.components.FloatingHeartsOverlay
 import com.platter.music.ui.components.LikeHeartButton
 import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.VinylTrackCover
@@ -183,7 +184,7 @@ fun SearchScreen(
                             )
                         }
                         items(results.tracks, key = { it.id }) { track ->
-                            val isLiked = track.isLiked || likedTrackIds.contains(track.id)
+                            val isLiked = likedTrackIds.contains(track.id)
                             val pulseAlpha = rememberLikedPulseAlpha(enabled = isLiked)
                             Surface(
                                 modifier = Modifier
@@ -204,52 +205,61 @@ fun SearchScreen(
                                     color = if (isLiked) LikedPink.copy(alpha = pulseAlpha) else colorScheme.outline,
                                 ),
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .background(if (isLiked) LikedPink.copy(alpha = 0.06f * pulseAlpha) else Color.Transparent)
-                                        .padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    VinylTrackCover(
-                                        coverUrl = track.coverUrl(200),
-                                        size = 50.dp,
-                                        isPopular = track.isPopular,
-                                        playCount = track.playCount,
-                                    )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = track.title,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        val firstArtist = track.artistRefs.firstOrNull()
-                                        Text(
-                                            text = "${track.artists} · ${formatDurationMs(track.durationMs)}",
-                                            fontSize = 12.sp,
-                                            color = if (firstArtist != null) colorScheme.primary else colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.clickable(enabled = firstArtist != null) {
-                                                firstArtist?.let { onOpenArtist(it.id, it.name) }
-                                            },
+                                Box(modifier = Modifier.fillMaxWidth()) {
+                                    if (isLiked) {
+                                        FloatingHeartsOverlay(
+                                            modifier = Modifier.matchParentSize(),
+                                            heartCount = 6,
+                                            intensity = 0.75f,
                                         )
                                     }
-                                    IconButton(onClick = { onStartWaveByTrack(track) }) {
-                                        Icon(
-                                            Icons.Rounded.Radio,
-                                            contentDescription = "Волна по треку",
-                                            tint = colorScheme.primary,
-                                            modifier = Modifier.size(19.dp),
+                                    Row(
+                                        modifier = Modifier
+                                            .background(if (isLiked) LikedPink.copy(alpha = 0.06f * pulseAlpha) else Color.Transparent)
+                                            .padding(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        VinylTrackCover(
+                                            coverUrl = track.coverUrl(200),
+                                            size = 50.dp,
+                                            isPopular = track.isPopular,
+                                            playCount = track.playCount,
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = track.title,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            val firstArtist = track.artistRefs.firstOrNull()
+                                            Text(
+                                                text = "${track.artists} · ${formatDurationMs(track.durationMs)}",
+                                                fontSize = 12.sp,
+                                                color = if (firstArtist != null) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.clickable(enabled = firstArtist != null) {
+                                                    firstArtist?.let { onOpenArtist(it.id, it.name) }
+                                                },
+                                            )
+                                        }
+                                        IconButton(onClick = { onStartWaveByTrack(track) }) {
+                                            Icon(
+                                                Icons.Rounded.Radio,
+                                                contentDescription = "Волна по треку",
+                                                tint = colorScheme.primary,
+                                                modifier = Modifier.size(19.dp),
+                                            )
+                                        }
+                                        LikeHeartButton(
+                                            isLiked = isLiked,
+                                            onClick = { onToggleLikeTrack(track) },
                                         )
                                     }
-                                    LikeHeartButton(
-                                        isLiked = isLiked,
-                                        onClick = { onToggleLikeTrack(track) },
-                                    )
                                 }
                             }
                         }

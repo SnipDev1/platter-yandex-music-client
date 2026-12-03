@@ -44,10 +44,12 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
@@ -99,6 +101,94 @@ fun rememberLikedPulseAlpha(enabled: Boolean): Float {
         label = "likedPulseAlpha",
     )
     return alpha
+}
+
+private data class HeartParticleSpec(
+    val xFrac: Float,
+    val speed: Float,
+    val phase: Float,
+    val sizeDp: Float,
+    val swayDp: Float,
+    val swayFreq: Float,
+    val maxTiltDeg: Float,
+    val peakAlpha: Float,
+)
+
+/**
+ * Floating translucent pink hearts rising smoothly inside liked track cards and player deck.
+ */
+@Composable
+fun FloatingHeartsOverlay(
+    modifier: Modifier = Modifier,
+    heartCount: Int = 8,
+    intensity: Float = 1f,
+) {
+    val particles = remember(heartCount) {
+        List(heartCount) { i ->
+            val seed = (i * 37 + 13) % 100
+            HeartParticleSpec(
+                xFrac = 0.08f + ((i + 0.5f) / heartCount.coerceAtLeast(1)) * 0.84f,
+                speed = 0.20f + (seed % 7) * 0.032f,
+                phase = (i * 0.6180339f) % 1f,
+                sizeDp = 9f + (seed % 5) * 2.2f,
+                swayDp = 6f + (seed % 4) * 3.5f,
+                swayFreq = 2.0f + (seed % 3) * 0.6f,
+                maxTiltDeg = if (i % 2 == 0) 14f else -14f,
+                peakAlpha = (0.20f + (seed % 4) * 0.055f),
+            )
+        }
+    }
+
+    val heartPath = remember {
+        Path().apply {
+            moveTo(0f, -0.24f)
+            cubicTo(-0.34f, -0.64f, -1.0f, -0.22f, -1.0f, 0.22f)
+            cubicTo(-1.0f, 0.56f, -0.52f, 0.84f, 0f, 1.0f)
+            cubicTo(0.52f, 0.84f, 1.0f, 0.56f, 1.0f, 0.22f)
+            cubicTo(1.0f, -0.22f, 0.34f, -0.64f, 0f, -0.24f)
+            close()
+        }
+    }
+
+    var timeSec by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        val startNanos = System.nanoTime()
+        while (true) {
+            withFrameNanos { nanos ->
+                timeSec = ((nanos - startNanos) / 1_000_000_000.0).toFloat() % 1000f
+            }
+        }
+    }
+
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        if (w <= 1f || h <= 1f) return@Canvas
+        val t = timeSec
+        particles.forEach { p ->
+            val life = (p.phase + t * p.speed) % 1f
+            val fadeIn = (life / 0.18f).coerceIn(0f, 1f)
+            val fadeOut = ((1f - life) / 0.26f).coerceIn(0f, 1f)
+            val alpha = (fadeIn * fadeOut * p.peakAlpha * intensity).coerceIn(0f, 0.55f)
+            if (alpha <= 0.01f) return@forEach
+
+            val cx = w * p.xFrac + sin(t * p.swayFreq + p.phase * 6.28f) * p.swayDp.dp.toPx()
+            val cy = h * (1.06f - life * 1.14f)
+            val halfSize = (p.sizeDp.dp.toPx() * (0.85f + 0.22f * life)) * 0.5f
+            val tilt = sin(t * p.swayFreq * 0.8f + p.phase * 4f) * p.maxTiltDeg
+
+            withTransform({
+                translate(left = cx, top = cy)
+                rotate(degrees = tilt, pivot = Offset.Zero)
+                scale(scaleX = halfSize, scaleY = halfSize, pivot = Offset.Zero)
+            }) {
+                drawPath(
+                    path = heartPath,
+                    color = LikedPink.copy(alpha = alpha),
+                )
+            }
+        }
+    }
 }
 
 /**

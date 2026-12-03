@@ -93,7 +93,9 @@ import com.platter.music.domain.model.Track
 import com.platter.music.domain.model.WaveTuning
 import com.platter.music.playback.PlayerState
 import com.platter.music.ui.components.CrossedHeartIcon
+import com.platter.music.ui.components.FloatingHeartsOverlay
 import com.platter.music.ui.components.LikedPink
+import com.platter.music.ui.components.VinylTrackCover
 import com.platter.music.ui.theme.formatDurationMs
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -153,7 +155,7 @@ fun PlayerScreen(
     val blurDp by animateDpAsState(targetValue = if (showLyrics) 10.dp else 0.dp, label = "deckBlur")
     val track = playerState.currentTrack
     val activeCrate = playerState.activeCrate
-    val isTrackLiked = track?.let { it.isLiked || likedTrackIds.contains(it.id) } == true
+    val isTrackLiked = track != null && likedTrackIds.contains(track.id)
 
     val sourceHeader = when {
         activeCrate?.type == CrateType.MY_WAVE || activeCrate?.type == CrateType.CUSTOM_WAVE -> activeCrate.title
@@ -163,15 +165,24 @@ fun PlayerScreen(
     }
 
     val upcoming = remember(playerState.queue, playerState.currentIndex, playerState.repeatMode) {
-        playerState.upcomingTracks(5)
+        playerState.upcomingTracks(4)
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
+    Box(modifier = modifier.fillMaxSize()) {
+        if (isTrackLiked) {
+            FloatingHeartsOverlay(
+                modifier = Modifier.fillMaxSize(),
+                heartCount = 10,
+                intensity = 0.55f,
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
         // Status dot centered ABOVE source / album / wave label
         Column(
             modifier = Modifier
@@ -222,6 +233,8 @@ fun PlayerScreen(
                     accentColor = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary,
                     isPlaying = playerState.isPlaying,
                     isTonearmOnRecord = playerState.isTonearmOnRecord,
+                    isTrackLiked = isTrackLiked,
+                    isTrackPopular = track?.isPopular == true,
                     progress = displayProgress,
                     durationMs = playerState.durationMs,
                     positionMs = displayPositionMs,
@@ -298,7 +311,7 @@ fun PlayerScreen(
 
             IconButton(
                 onClick = onToggleDislike,
-                enabled = track != null,
+                enabled = track != null && !track.id.startsWith("local_"),
             ) {
                 CrossedHeartIcon(
                     isDisliked = track?.isDisliked == true,
@@ -308,7 +321,7 @@ fun PlayerScreen(
 
             IconButton(
                 onClick = onToggleLike,
-                enabled = track != null,
+                enabled = track != null && !track.id.startsWith("local_"),
             ) {
                 Icon(
                     imageVector = if (isTrackLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
@@ -483,7 +496,7 @@ fun PlayerScreen(
         // Extra breathing space lifting controls comfortably above the Queue tray
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Peeking Active Queue Bar with Upcoming Animated Cover Strip
+        // Peeking Active Queue Bar with Upcoming Animated Disc Covers + Title Ribbons
         PeekingQueueBar(
             crate = activeCrate,
             currentIndex = playerState.currentIndex,
@@ -498,6 +511,7 @@ fun PlayerScreen(
                 }
             },
         )
+        }
     }
 
     if (showTrackActions && track != null) {
@@ -831,6 +845,7 @@ private fun ActionSheetRow(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PeekingQueueBar(
     crate: Crate?,
@@ -858,16 +873,17 @@ private fun PeekingQueueBar(
                     .offset(y = 6.dp)
                     .zIndex(0f),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                contentPadding = PaddingValues(horizontal = 18.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp),
                 userScrollEnabled = false,
             ) {
                 items(
                     items = upcoming,
                     key = { (idx, track) -> "${idx}_${track.id}" },
                 ) { (idx, nextTrack) ->
-                    Surface(
+                    Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .width(67.dp)
+                            .height(46.dp)
                             .animateItem(
                                 fadeInSpec = tween(240),
                                 fadeOutSpec = tween(200),
@@ -877,28 +893,30 @@ private fun PeekingQueueBar(
                                 ),
                             )
                             .clickable { onSelectUpcomingIndex(idx) },
-                        shape = RoundedCornerShape(9.dp),
-                        color = colorScheme.surfaceVariant,
-                        border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.85f)),
-                        shadowElevation = 4.dp,
                     ) {
-                        val cover = nextTrack.coverUrl(200)
-                        if (cover != null) {
-                            AsyncImage(
-                                model = cover,
-                                contentDescription = nextTrack.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
+                        VinylTrackCover(
+                            coverUrl = nextTrack.coverUrl(200),
+                            size = 46.dp,
+                            isPopular = nextTrack.isPopular,
+                            playCount = nextTrack.playCount,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(bottomStart = 3.dp, bottomEnd = 6.dp))
+                                .background(Color.Black.copy(alpha = 0.68f))
+                                .padding(horizontal = 4.dp, vertical = 1.5.dp),
+                        ) {
+                            Text(
+                                text = nextTrack.title,
+                                fontSize = 9.sp,
+                                lineHeight = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color.White,
+                                maxLines = 1,
+                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
                             )
-                        } else {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.Rounded.Album,
-                                    contentDescription = null,
-                                    tint = colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
                         }
                     }
                 }

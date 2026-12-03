@@ -55,6 +55,7 @@ import com.platter.music.data.api.ArtistPageData
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.Track
 import com.platter.music.ui.collection.CollectionCard
+import com.platter.music.ui.components.FloatingHeartsOverlay
 import com.platter.music.ui.components.LikeHeartButton
 import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.VinylTrackCover
@@ -239,7 +240,7 @@ fun ArtistScreen(
 
                 itemsIndexed(tracks, key = { idx, t -> "${t.id}_$idx" }) { idx, track ->
                     val isCurrent = track.id == activeTrackId
-                    val isLiked = track.isLiked || likedTrackIds.contains(track.id)
+                    val isLiked = likedTrackIds.contains(track.id)
                     val pulseAlpha = rememberLikedPulseAlpha(enabled = isLiked)
                     val border = when {
                         isLiked -> BorderStroke(1.4.dp, LikedPink.copy(alpha = pulseAlpha))
@@ -262,41 +263,50 @@ fun ArtistScreen(
                         color = if (isCurrent) colorScheme.surfaceVariant else colorScheme.surface,
                         border = border,
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .background(if (isLiked) LikedPink.copy(alpha = 0.06f * pulseAlpha) else Color.Transparent)
-                                .padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            VinylTrackCover(
-                                coverUrl = track.coverUrl(200),
-                                size = 50.dp,
-                                isActive = isCurrent,
-                                isPopular = track.isPopular,
-                                playCount = track.playCount,
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = track.title,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = if (isCurrent) colorScheme.primary else colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = "${track.artists} · ${formatDurationMs(track.durationMs)}",
-                                    fontSize = 12.sp,
-                                    color = colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            if (isLiked) {
+                                FloatingHeartsOverlay(
+                                    modifier = Modifier.matchParentSize(),
+                                    heartCount = 6,
+                                    intensity = 0.75f,
                                 )
                             }
-                            LikeHeartButton(
-                                isLiked = isLiked,
-                                onClick = { onToggleLikeTrack(track) },
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .background(if (isLiked) LikedPink.copy(alpha = 0.06f * pulseAlpha) else Color.Transparent)
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                VinylTrackCover(
+                                    coverUrl = track.coverUrl(200),
+                                    size = 50.dp,
+                                    isActive = isCurrent,
+                                    isPopular = track.isPopular,
+                                    playCount = track.playCount,
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = track.title,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (isCurrent) colorScheme.primary else colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "${track.artists} · ${formatDurationMs(track.durationMs)}",
+                                        fontSize = 12.sp,
+                                        color = colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                LikeHeartButton(
+                                    isLiked = isLiked,
+                                    onClick = { onToggleLikeTrack(track) },
+                                )
+                            }
                         }
                     }
                 }

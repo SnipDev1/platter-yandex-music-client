@@ -7,7 +7,6 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -24,7 +23,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -40,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -61,6 +60,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.platter.music.ui.components.FloatingHeartsOverlay
+import com.platter.music.ui.components.RealisticFireOverlay
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.PlatterDeckColors
 import kotlinx.coroutines.launch
@@ -89,6 +90,8 @@ fun TurntableDeck(
     accentColor: Color,
     isPlaying: Boolean,
     isTonearmOnRecord: Boolean,
+    isTrackLiked: Boolean = false,
+    isTrackPopular: Boolean = false,
     progress: Float,
     durationMs: Long,
     positionMs: Long,
@@ -572,6 +575,21 @@ fun TurntableDeck(
                     )
                     .clip(RoundedCornerShape(26.dp)),
             ) {
+                if (isTrackLiked) {
+                    FloatingHeartsOverlay(
+                        modifier = Modifier.fillMaxSize(),
+                        heartCount = 12,
+                        intensity = 0.85f,
+                    )
+                }
+                if (isTrackPopular) {
+                    RealisticFireOverlay(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .alpha(0.58f),
+                    )
+                }
+
                 val innerOffsetX = -widthPx * 0.02f
                 val innerOffsetY = -heightPx * 0.04f
 
@@ -761,27 +779,17 @@ fun TurntableDeck(
                 )
             }
 
-            // 4. Audio Quality Badge bottom-right on the turntable plinth
+            // 4. Audio Quality plain text bottom-right on the turntable plinth
             if (streamBadge.isNotBlank()) {
                 val isFlac = streamBadge.contains("FLAC")
-                Surface(
+                Text(
+                    text = streamBadge,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (isFlac) colorScheme.primary else colorScheme.onSurfaceVariant,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(end = 18.dp, bottom = 22.dp),
-                    shape = RoundedCornerShape(7.dp),
-                    color = colorScheme.surface.copy(alpha = 0.88f),
-                    border = BorderStroke(
-                        1.dp,
-                        if (isFlac) colorScheme.primary.copy(alpha = 0.7f) else colorScheme.outline,
-                    ),
-                ) {
-                    Text(
-                        text = streamBadge,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (isFlac) colorScheme.primary else colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                    )
-                }
+                        .padding(end = 20.dp, bottom = 22.dp),
+                )
             }
         }
     }

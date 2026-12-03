@@ -25,9 +25,12 @@ import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -67,8 +70,12 @@ fun CollectionScreen(
     likedAlbumIds: Set<String>,
     isSyncing: Boolean,
     offlineCount: Int,
+    localDeviceCount: Int,
+    hasLocalPermission: Boolean,
     onRefreshSync: () -> Unit,
     onOpenCrate: (Crate) -> Unit,
+    onOpenLocalDevice: () -> Unit,
+    onOpenSettings: () -> Unit,
     onPlayMyWave: () -> Unit,
     onCreatePlaylist: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -79,6 +86,7 @@ fun CollectionScreen(
 
     val myWaveCrate = crates.firstOrNull { it.type == CrateType.MY_WAVE }
     val likesCrate = crates.firstOrNull { it.type == CrateType.LIKES }
+    val historyCrate = crates.firstOrNull { it.type == CrateType.HISTORY }
     val offlineCrate = crates.firstOrNull { it.type == CrateType.OFFLINE }
     val smartPlaylists = crates.filter { it.type == CrateType.SMART_PLAYLIST }
     val userPlaylists = crates.filter { it.type == CrateType.USER_PLAYLIST }
@@ -109,17 +117,26 @@ fun CollectionScreen(
                         color = colorScheme.onBackground,
                     )
                 }
-                IconButton(onClick = onRefreshSync, enabled = !isSyncing) {
-                    if (isSyncing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                            color = colorScheme.primary,
-                        )
-                    } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onRefreshSync, enabled = !isSyncing) {
+                        if (isSyncing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = colorScheme.primary,
+                            )
+                        } else {
+                            Icon(
+                                Icons.Rounded.Refresh,
+                                contentDescription = "Синхронизировать",
+                                tint = colorScheme.onBackground,
+                            )
+                        }
+                    }
+                    IconButton(onClick = onOpenSettings) {
                         Icon(
-                            Icons.Rounded.Refresh,
-                            contentDescription = "Синхронизировать",
+                            Icons.Rounded.Settings,
+                            contentDescription = "Настройки",
                             tint = colorScheme.onBackground,
                         )
                     }
@@ -135,29 +152,72 @@ fun CollectionScreen(
             )
         }
 
-        // Quick Shelf: Мне нравится + Скачанные
+        // Quick 2x2 Shelf: Мне нравится + История / Скачанные + На устройстве
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                if (likesCrate != null) {
-                    QuickCollectionTile(
-                        title = likesCrate.title,
-                        subtitle = formatTrackCount(likesCrate.trackCount),
-                        accent = colorScheme.primary,
-                        icon = { Icon(Icons.Rounded.Favorite, contentDescription = null, tint = colorScheme.primary) },
-                        onClick = { onOpenCrate(likesCrate) },
-                        modifier = Modifier.weight(1f),
-                    )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (likesCrate != null) {
+                        QuickCollectionTile(
+                            title = likesCrate.title,
+                            subtitle = formatTrackCount(likesCrate.trackCount),
+                            accent = LikedPink,
+                            icon = { Icon(Icons.Rounded.Favorite, contentDescription = null, tint = LikedPink) },
+                            onClick = { onOpenCrate(likesCrate) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    if (historyCrate != null) {
+                        QuickCollectionTile(
+                            title = historyCrate.title,
+                            subtitle = formatTrackCount(historyCrate.trackCount),
+                            accent = colorScheme.primary,
+                            icon = { Icon(Icons.Rounded.History, contentDescription = null, tint = colorScheme.primary) },
+                            onClick = { onOpenCrate(historyCrate) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    } else {
+                        QuickCollectionTile(
+                            title = "История",
+                            subtitle = "Недавно прослушанные",
+                            accent = colorScheme.primary,
+                            icon = { Icon(Icons.Rounded.History, contentDescription = null, tint = colorScheme.primary) },
+                            onClick = {
+                                onOpenCrate(
+                                    Crate(
+                                        id = "crate_history",
+                                        type = CrateType.HISTORY,
+                                        title = "История",
+                                        subtitle = "Недавно прослушанные",
+                                    ),
+                                )
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
-                if (offlineCrate != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (offlineCrate != null) {
+                        QuickCollectionTile(
+                            title = offlineCrate.title,
+                            subtitle = "$offlineCount на устройстве",
+                            accent = colorScheme.primary,
+                            icon = { Icon(Icons.Rounded.CloudOff, contentDescription = null, tint = colorScheme.primary) },
+                            onClick = { onOpenCrate(offlineCrate) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                     QuickCollectionTile(
-                        title = offlineCrate.title,
-                        subtitle = "$offlineCount на устройстве",
+                        title = "На устройстве",
+                        subtitle = if (hasLocalPermission) formatTrackCount(localDeviceCount) else "Открыть файлы",
                         accent = colorScheme.primary,
-                        icon = { Icon(Icons.Rounded.CloudOff, contentDescription = null, tint = colorScheme.primary) },
-                        onClick = { onOpenCrate(offlineCrate) },
+                        icon = { Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, tint = colorScheme.primary) },
+                        onClick = onOpenLocalDevice,
                         modifier = Modifier.weight(1f),
                     )
                 }

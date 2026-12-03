@@ -7,6 +7,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -33,10 +34,10 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -72,6 +73,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.platter.music.data.api.ArtistPageData
 import com.platter.music.data.api.GlobalSearchResults
+import com.platter.music.data.local.LocalAudioScanner
+import com.platter.music.data.repository.MusicRepository
 import com.platter.music.data.update.AppUpdater
 import com.platter.music.data.update.ReleaseUpdate
 import com.platter.music.domain.model.ArtistRef
@@ -95,7 +98,6 @@ import kotlinx.coroutines.launch
 private enum class PlatterTab(val title: String, val icon: ImageVector) {
     PLAYER("Плеер", Icons.Rounded.Album),
     COLLECTION("Коллекция", Icons.Rounded.LibraryMusic),
-    SETTINGS("Настройки", Icons.Rounded.Settings),
 }
 
 class MainActivity : ComponentActivity() {
@@ -155,10 +157,14 @@ private fun PlatterRoot(app: PlatterApp) {
 
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { PlatterTab.entries.size })
     var showSearch by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
     var showWaveTuner by remember { mutableStateOf(false) }
     var longPressArtistsFor by remember { mutableStateOf<List<ArtistRef>?>(null) }
     var isSyncing by remember { mutableStateOf(false) }
     var lastAnimatedSwapEpoch by remember { mutableIntStateOf(0) }
+
+    var hasAudioPermission by remember { mutableStateOf(LocalAudioScanner.hasAudioPermission(context)) }
+    var pendingOpenLocalAfterPermission by remember { mutableStateOf(false) }
 
     var openedCrate by remember { mutableStateOf<Crate?>(null) }
     var openedCrateTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
@@ -188,12 +194,44 @@ private fun PlatterRoot(app: PlatterApp) {
     val crates by app.repository.cratesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val likedTrackIds by app.repository.likedIdsFlow.collectAsStateWithLifecycle(initialValue = emptySet())
     val likedAlbumIds by app.repository.likedAlbumIdsFlow.collectAsStateWithLifecycle(initialValue = emptySet())
+    val localDeviceTracks by app.repository.localDeviceTracksFlow.collectAsStateWithLifecycle()
     val offlineIds by app.repository.offlineTrackIdsFlow.collectAsStateWithLifecycle(initialValue = emptySet())
     val downloadProgress by app.offlineManager.progress.collectAsStateWithLifecycle()
     val offlineBytes by app.offlineManager.totalOfflineBytes.collectAsStateWithLifecycle(initialValue = 0L)
 
-    // Silent update check on startup
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        hasAudioPermission = granted || LocalAudioScanner.hasAudioPermission(context)
+        if (hasAudioPermission) {
+            scope.launch {
+                val tracks = app.repository.refreshLocalDeviceTracks()
+                if (pendingOpenLocalAfterPermission) {
+                    pendingOpenLocalAfterPermission = false
+                    val localCrate = Crate(
+                        id = MusicRepository.LOCAL_DEVICE_CRATE_ID,
+                        type = CrateType.LOCAL_DEVICE,
+                        title = "На устройстве",
+                        subtitle = "Локальные аудиофайлы",
+                        trackCount = tracks.size,
+                    )
+                    openedCrate = localCrate
+                    openedCrateTracks = tracks
+                }
+            }
+        } else {
+            pendingOpenLocalAfterPermission = false
+            scope.launch {
+                snackbarHostState.showSnackbar("Нужен доступ к аудиофайлам для локальных треков")
+            }
+        }
+    }
+
+    // Silent update check + local media scan on startup
     LaunchedEffect(Unit) {
+        if (hasAudioPermission) {
+            launch { app.repository.refreshLocalDeviceTracks() }
+        }
         runCatching { AppUpdater.checkLatestRelease(BuildConfig.VERSION_NAME) }
             .onSuccess { if (it != null) availableUpdate = it }
     }
@@ -328,6 +366,23 @@ private fun PlatterRoot(app: PlatterApp) {
         openCrate(crate)
     }
 
+    fun openLocalDeviceCrate() {
+        val localCrate = Crate(
+            id = MusicRepository.LOCAL_DEVICE_CRATE_ID,
+            type = CrateType.LOCAL_DEVICE,
+            title = "На устройстве",
+            subtitle = "Локальные аудиофайлы",
+            trackCount = localDeviceTracks.size,
+        )
+        if (!LocalAudioScanner.hasAudioPermission(context)) {
+            pendingOpenLocalAfterPermission = true
+            audioPermissionLauncher.launch(LocalAudioScanner.requiredAudioPermission())
+            return
+        }
+        hasAudioPermission = true
+        openCrate(localCrate)
+    }
+
     fun toggleLikeAlbum(crate: Crate) {
         scope.launch {
             runCatching { app.repository.toggleLikeAlbum(crate) }
@@ -405,17 +460,17 @@ private fun PlatterRoot(app: PlatterApp) {
             .systemBarsPadding(),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top Bar: [My Wave Settings]  [Player | Collection | Settings (with icons)]  [Search]
+            // Compact Adaptive Top Bar: [My Wave]  [Player | Collection]  [Search]
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 IconButton(
                     onClick = { showWaveTuner = true },
-                    modifier = Modifier.size(40.dp),
+                    modifier = Modifier.size(36.dp),
                 ) {
                     Icon(
                         Icons.Rounded.Waves,
@@ -425,43 +480,44 @@ private fun PlatterRoot(app: PlatterApp) {
                         } else {
                             colorScheme.onBackground
                         },
+                        modifier = Modifier.size(22.dp),
                     )
                 }
 
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(8.dp))
 
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = colorScheme.surface,
                     border = BorderStroke(1.dp, colorScheme.outline),
                     modifier = Modifier.weight(1f),
                 ) {
-                    Row(modifier = Modifier.padding(4.dp)) {
+                    Row(modifier = Modifier.padding(3.dp)) {
                         PlatterTab.entries.forEachIndexed { index, tab ->
                             val selected = !showSearch && pagerState.currentPage == index
-                            Column(
+                            Row(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(11.dp))
                                     .background(if (selected) colorScheme.primary else Color.Transparent)
                                     .clickable {
                                         showSearch = false
                                         scope.launch { pagerState.animateScrollToPage(index) }
                                     }
-                                    .padding(vertical = 5.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center,
+                                    .padding(vertical = 6.dp, horizontal = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
                             ) {
                                 Icon(
                                     imageVector = tab.icon,
                                     contentDescription = tab.title,
                                     tint = if (selected) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp),
+                                    modifier = Modifier.size(16.dp),
                                 )
-                                Spacer(modifier = Modifier.height(2.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = tab.title,
-                                    fontSize = 10.sp,
+                                    fontSize = 12.sp,
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                     color = if (selected) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -472,16 +528,17 @@ private fun PlatterRoot(app: PlatterApp) {
                     }
                 }
 
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(8.dp))
 
                 IconButton(
                     onClick = { showSearch = !showSearch },
-                    modifier = Modifier.size(40.dp),
+                    modifier = Modifier.size(36.dp),
                 ) {
                     Icon(
                         Icons.Rounded.Search,
                         contentDescription = "Поиск",
                         tint = if (showSearch) colorScheme.primary else colorScheme.onBackground,
+                        modifier = Modifier.size(22.dp),
                     )
                 }
             }
@@ -563,6 +620,8 @@ private fun PlatterRoot(app: PlatterApp) {
                                 likedAlbumIds = likedAlbumIds,
                                 isSyncing = isSyncing,
                                 offlineCount = offlineIds.size,
+                                localDeviceCount = localDeviceTracks.size,
+                                hasLocalPermission = hasAudioPermission,
                                 onRefreshSync = {
                                     scope.launch {
                                         isSyncing = true
@@ -570,10 +629,15 @@ private fun PlatterRoot(app: PlatterApp) {
                                             .onFailure { err ->
                                                 snackbarHostState.showSnackbar(err.localizedMessage ?: "Ошибка синхронизации")
                                             }
+                                        if (hasAudioPermission) {
+                                            app.repository.refreshLocalDeviceTracks()
+                                        }
                                         isSyncing = false
                                     }
                                 },
                                 onOpenCrate = ::openCrate,
+                                onOpenLocalDevice = ::openLocalDeviceCrate,
+                                onOpenSettings = { showSettings = true },
                                 onPlayMyWave = {
                                     app.playbackController.playWave()
                                     scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
@@ -585,45 +649,6 @@ private fun PlatterRoot(app: PlatterApp) {
                                             .onFailure { err ->
                                                 snackbarHostState.showSnackbar(err.localizedMessage ?: "Ошибка создания")
                                             }
-                                    }
-                                },
-                            )
-                        }
-
-                        PlatterTab.SETTINGS -> {
-                            SettingsScreen(
-                                settings = settings,
-                                offlineBytes = offlineBytes,
-                                currentVersion = BuildConfig.VERSION_NAME,
-                                isCheckingUpdate = isCheckingUpdate,
-                                onCheckUpdates = {
-                                    scope.launch {
-                                        isCheckingUpdate = true
-                                        runCatching { AppUpdater.checkLatestRelease(BuildConfig.VERSION_NAME) }
-                                            .onSuccess { update ->
-                                                if (update != null) {
-                                                    availableUpdate = update
-                                                } else {
-                                                    snackbarHostState.showSnackbar("Установлена последняя версия (${BuildConfig.VERSION_NAME})")
-                                                }
-                                            }
-                                            .onFailure {
-                                                snackbarHostState.showSnackbar("Не удалось проверить обновления")
-                                            }
-                                        isCheckingUpdate = false
-                                    }
-                                },
-                                onSelectThemeMode = { app.preferences.setThemeMode(it) },
-                                onSelectQuality = { app.preferences.setAudioQuality(it) },
-                                onToggleHaptics = { app.preferences.setHapticsEnabled(it) },
-                                onToggleNeedleSound = { app.preferences.setNeedleSoundEnabled(it) },
-                                onToggleCrackle = { app.preferences.setVinylCrackleEnabled(it) },
-                                onClearOffline = { scope.launch { app.offlineManager.clearAll() } },
-                                onLogout = {
-                                    scope.launch {
-                                        app.playbackController.liftTonearm()
-                                        app.repository.logout()
-                                        isAuthenticated = false
                                     }
                                 },
                             )
@@ -676,6 +701,77 @@ private fun PlatterRoot(app: PlatterApp) {
                             onLongPressTrack = ::handleLongPressTrack,
                         )
                     }
+                }
+            }
+        }
+
+        // Fullscreen Settings Page overlay opened from Collection
+        if (showSettings) {
+            BackHandler { showSettings = false }
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = colorScheme.background,
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(onClick = { showSettings = false }) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Назад",
+                                tint = colorScheme.onBackground,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Настройки",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colorScheme.onBackground,
+                        )
+                    }
+                    SettingsScreen(
+                        settings = settings,
+                        offlineBytes = offlineBytes,
+                        currentVersion = BuildConfig.VERSION_NAME,
+                        isCheckingUpdate = isCheckingUpdate,
+                        onCheckUpdates = {
+                            scope.launch {
+                                isCheckingUpdate = true
+                                runCatching { AppUpdater.checkLatestRelease(BuildConfig.VERSION_NAME) }
+                                    .onSuccess { update ->
+                                        if (update != null) {
+                                            showSettings = false
+                                            availableUpdate = update
+                                        } else {
+                                            snackbarHostState.showSnackbar("Установлена последняя версия (${BuildConfig.VERSION_NAME})")
+                                        }
+                                    }
+                                    .onFailure {
+                                        snackbarHostState.showSnackbar("Не удалось проверить обновления")
+                                    }
+                                isCheckingUpdate = false
+                            }
+                        },
+                        onSelectThemeMode = { app.preferences.setThemeMode(it) },
+                        onSelectQuality = { app.preferences.setAudioQuality(it) },
+                        onToggleHaptics = { app.preferences.setHapticsEnabled(it) },
+                        onToggleNeedleSound = { app.preferences.setNeedleSoundEnabled(it) },
+                        onToggleCrackle = { app.preferences.setVinylCrackleEnabled(it) },
+                        onClearOffline = { scope.launch { app.offlineManager.clearAll() } },
+                        onLogout = {
+                            scope.launch {
+                                showSettings = false
+                                app.playbackController.liftTonearm()
+                                app.repository.logout()
+                                isAuthenticated = false
+                            }
+                        },
+                    )
                 }
             }
         }
