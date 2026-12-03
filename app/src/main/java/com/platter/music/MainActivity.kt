@@ -2,6 +2,7 @@ package com.platter.music
 
 import android.Manifest
 import android.content.ContentResolver
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -80,6 +81,9 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import com.platter.music.playback.RoomNoticeType
+import com.platter.music.playback.RoomSyncRules
+import com.platter.music.ui.components.ListeningRoomSheet
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -278,6 +282,7 @@ class MainActivity : ComponentActivity() {
         }
 
         val app = application as PlatterApp
+        handleRoomIntent(app, intent)
 
         setContent {
             val settings by app.preferences.settings.collectAsStateWithLifecycle()
@@ -316,6 +321,17 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         applyPreferredHighRefreshRate()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleRoomIntent(application as PlatterApp, intent)
+    }
+
+    private fun handleRoomIntent(app: PlatterApp, intent: Intent?) {
+        val raw = intent?.dataString ?: return
+        app.playbackController.queuePendingRoomJoinCode(raw)
     }
 
     override fun onStop() {
@@ -357,6 +373,8 @@ private fun PlatterRoot(
     var showSettings by remember { mutableStateOf(false) }
     var showWaveTuner by remember { mutableStateOf(false) }
     var showRecap by remember { mutableStateOf(false) }
+    var showListeningRoom by remember { mutableStateOf(false) }
+    var roomPrefillCode by remember { mutableStateOf<String?>(null) }
     var recapPeriod by remember { mutableStateOf(PlayStatsPeriod.MONTH) }
     var recapTracksMap by remember { mutableStateOf<Map<String, Track>>(emptyMap()) }
     var recapPlayEvents by remember { mutableStateOf<List<PlayEventEntity>>(emptyList()) }
@@ -434,6 +452,39 @@ private fun PlatterRoot(
 
     val settings by app.preferences.settings.collectAsStateWithLifecycle()
     val playerState by app.playbackController.state.collectAsStateWithLifecycle()
+    val roomState by app.playbackController.roomState.collectAsStateWithLifecycle()
+    val pendingRoomJoinCode by app.playbackController.pendingRoomJoinCode.collectAsStateWithLifecycle()
+    val isGuestLocked = roomState.isActive && !roomState.isHost
+
+    LaunchedEffect(isAuthenticated, pendingRoomJoinCode) {
+        if (isAuthenticated && pendingRoomJoinCode != null) {
+            roomPrefillCode = app.playbackController.consumePendingRoomJoinCode()
+            showListeningRoom = true
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        app.playbackController.roomNotices.collect { notice ->
+            val msg = when (notice.type) {
+                RoomNoticeType.LOCAL_TRACK_BLOCKED -> strings.roomLocalTrackBlockedMsg
+                RoomNoticeType.GUEST_CONTROLS_LOCKED -> strings.roomGuestControlsLockedMsg
+                RoomNoticeType.GUEST_QUEUE_DISABLED -> strings.roomGuestQueueDisabledMsg
+                RoomNoticeType.GUEST_ENQUEUED -> strings.roomGuestEnqueuedMsg(
+                    notice.actor ?: "Guest",
+                    notice.detail.orEmpty(),
+                )
+                RoomNoticeType.HOST_TRANSFERRED -> strings.roomHostTransferredMsg(
+                    notice.actor ?: strings.roomHostBadge,
+                )
+                RoomNoticeType.ROOM_CLOSED_HOST_LEFT -> strings.roomClosedHostLeftMsg
+                RoomNoticeType.ROOM_CLOSED_HOST_TIMEOUT -> strings.roomClosedHostTimeoutMsg
+                RoomNoticeType.ROOM_NOT_FOUND -> strings.roomNotFoundMsg
+                RoomNoticeType.ROOM_UNAVAILABLE -> strings.syncFailedMsg
+                RoomNoticeType.ERROR -> notice.detail ?: strings.syncFailedMsg
+            }
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
     val crates by app.repository.cratesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val likedTrackIds by app.repository.likedIdsFlow.collectAsStateWithLifecycle(initialValue = emptySet())
     val likedAlbumIds by app.repository.likedAlbumIdsFlow.collectAsStateWithLifecycle(initialValue = emptySet())
@@ -905,6 +956,8 @@ private fun PlatterRoot(
                                 onCyclePlayStatsPeriod = cycleStatsPeriod,
                                 onOpenTrackStats = { statsTrack = it },
                                 onOpenRecap = { openRecap() },
+                                roomState = roomState,
+                                onOpenRoom = { showListeningRoom = true },
                                 onOpenWaveTuner = { showWaveTuner = true },
                                 onOpenSearch = { showSearch = true },
                                 audioEnergyProvider = energyProvider,
@@ -995,6 +1048,9 @@ private fun PlatterRoot(
                                 onOpenSettings = { showSettings = true },
                                 onOpenSearch = { showSearch = true },
                                 onOpenRecap = { openRecap() },
+                                roomOnlineCount = roomState.onlineCount,
+                                isRoomActive = roomState.isActive,
+                                onOpenRoom = { showListeningRoom = true },
                                 onOpenArtist = ::openArtist,
                                 onPlayMyWave = {
                                     if (playerState.activeCrate?.type == CrateType.MY_WAVE) {
@@ -1595,6 +1651,7 @@ private fun PlatterRoot(
                 } else {
                     null
                 },
+                playbackLocked = isGuestLocked,
                 onWillDismiss = {
                     if (showingQueueSheet) {
                         queueClosing = true
@@ -1697,6 +1754,7 @@ private fun PlatterRoot(
                     positionMsFlow = app.playbackController.positionMsFlow,
                     isLiked = playerState.currentTrack?.let { likedTrackIds.contains(it.id) || it.isLiked } == true,
                     hapticsEnabled = settings.hapticsEnabled,
+                    controlsLocked = isGuestLocked,
                     glassTint = bgTopColor,
                     onOpenPlayer = {
                         openedCrate = null
@@ -1734,6 +1792,27 @@ private fun PlatterRoot(
                 },
                 onDismiss = { showWaveTuner = false },
                 modifier = Modifier.zIndex(30f),
+            )
+        }
+
+        if (showListeningRoom) {
+            ListeningRoomSheet(
+                roomState = roomState,
+                prefilledJoinCode = roomPrefillCode,
+                onCreateRoom = { allowGuestsQueue ->
+                    app.playbackController.createListeningRoom(allowGuestsQueue)
+                },
+                onJoinRoom = { codeOrLink ->
+                    app.playbackController.joinListeningRoom(codeOrLink)
+                },
+                onLeaveOrCloseRoom = { app.playbackController.leaveOrCloseListeningRoom() },
+                onTransferHost = { targetDevId -> app.playbackController.transferRoomHost(targetDevId) },
+                onToggleAllowGuestsQueue = { enabled -> app.playbackController.setRoomAllowGuestsQueue(enabled) },
+                onUpdateNickname = { nick -> app.playbackController.updateRoomNickname(nick) },
+                onDismiss = {
+                    showListeningRoom = false
+                    roomPrefillCode = null
+                },
             )
         }
             }
@@ -1789,7 +1868,7 @@ private fun PlatterRoot(
                 showQueueSheet = false
                 openedArtistId = null
                 showSearch = false
-                if (playerState.currentTrack?.id != menuTrack.id) {
+                if (!isGuestLocked && playerState.currentTrack?.id != menuTrack.id) {
                     app.playbackController.playSingleTrack(menuTrack)
                 }
                 scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
@@ -1825,12 +1904,20 @@ private fun PlatterRoot(
             onAddToPlaylist = { addToPlaylistTrack = menuTrack },
             onPlayNext = {
                 app.playbackController.playNext(menuTrack)
-                scope.launch { snackbarHostState.showSnackbar(strings.playingNextMsg) }
+                if (!isGuestLocked) {
+                    scope.launch { snackbarHostState.showSnackbar(strings.playingNextMsg) }
+                }
             },
             onAddToQueue = {
                 app.playbackController.addToQueue(menuTrack)
-                scope.launch { snackbarHostState.showSnackbar(strings.addedToQueueMsg) }
+                if (!isGuestLocked) {
+                    scope.launch { snackbarHostState.showSnackbar(strings.addedToQueueMsg) }
+                }
             },
+            canEnqueueInRoom = !roomState.isActive || (
+                (roomState.isHost || roomState.allowGuestsQueue) && RoomSyncRules.isSupportedTrack(menuTrack)
+            ),
+            playbackLocked = isGuestLocked,
             onOpenDetails = { statsTrack = menuTrack },
             onToggleDislike = {
                 if (playerState.currentTrack?.id == menuTrack.id) {
@@ -2121,6 +2208,7 @@ private fun CollectionMiniPlayerBar(
     positionMsFlow: StateFlow<Long>,
     isLiked: Boolean,
     hapticsEnabled: Boolean,
+    controlsLocked: Boolean = false,
     glassTint: Color,
     onOpenPlayer: () -> Unit,
     onOpenMenu: () -> Unit,
@@ -2142,7 +2230,8 @@ private fun CollectionMiniPlayerBar(
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "miniIslandSwipe",
     )
-    val latestHasNext by rememberUpdatedState(playerState.hasNextTrack)
+    val latestHasNext by rememberUpdatedState(!controlsLocked && playerState.hasNextTrack)
+    val latestControlsLocked by rememberUpdatedState(controlsLocked)
     val latestOnNext by rememberUpdatedState(onNext)
     val latestOnPrev by rememberUpdatedState(onPrev)
     val islandShape = CircleShape
@@ -2176,7 +2265,7 @@ private fun CollectionMiniPlayerBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .pointerInput(track.id, hapticsEnabled) {
+                    .pointerInput(track.id, hapticsEnabled, controlsLocked) {
                         var didTickThreshold = false
                         detectHorizontalDragGestures(
                             onDragStart = { didTickThreshold = false },
@@ -2184,12 +2273,15 @@ private fun CollectionMiniPlayerBar(
                             onDragEnd = {
                                 val dx = rawSwipePx
                                 rawSwipePx = 0f
-                                when {
-                                    dx <= -swipeThresholdPx && latestHasNext -> latestOnNext()
-                                    dx >= swipeThresholdPx -> latestOnPrev()
+                                if (!latestControlsLocked) {
+                                    when {
+                                        dx <= -swipeThresholdPx && latestHasNext -> latestOnNext()
+                                        dx >= swipeThresholdPx -> latestOnPrev()
+                                    }
                                 }
                             },
                             onHorizontalDrag = { change, dragAmount ->
+                                if (latestControlsLocked) return@detectHorizontalDragGestures
                                 change.consume()
                                 val nextVal = rawSwipePx + dragAmount
                                 rawSwipePx = if (nextVal < 0f && !latestHasNext) {
@@ -2271,20 +2363,21 @@ private fun CollectionMiniPlayerBar(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)
-                        .clickable(onClick = onPrev),
+                        .clickable(enabled = !controlsLocked, onClick = onPrev),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         Icons.Rounded.SkipPrevious,
                         contentDescription = strings.prevTrackDesc,
-                        tint = colorScheme.onSurface,
+                        tint = if (controlsLocked) colorScheme.onSurfaceVariant.copy(alpha = 0.35f) else colorScheme.onSurface,
                         modifier = Modifier.size(24.dp),
                     )
                 }
                 Surface(
                     onClick = onTogglePlayPause,
+                    enabled = !controlsLocked,
                     shape = CircleShape,
-                    color = colorScheme.primary.copy(alpha = 0.92f),
+                    color = colorScheme.primary.copy(alpha = if (controlsLocked) 0.38f else 0.92f),
                     modifier = Modifier.size(44.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -2301,7 +2394,7 @@ private fun CollectionMiniPlayerBar(
                         .size(38.dp)
                         .clip(CircleShape)
                         .clickable(
-                            enabled = playerState.hasNextTrack,
+                            enabled = !controlsLocked && playerState.hasNextTrack,
                             onClick = onNext,
                         ),
                     contentAlignment = Alignment.Center,
@@ -2309,7 +2402,7 @@ private fun CollectionMiniPlayerBar(
                     Icon(
                         Icons.Rounded.SkipNext,
                         contentDescription = strings.nextTrackDesc,
-                        tint = if (playerState.hasNextTrack) {
+                        tint = if (!controlsLocked && playerState.hasNextTrack) {
                             colorScheme.onSurface
                         } else {
                             colorScheme.onSurfaceVariant.copy(alpha = 0.35f)

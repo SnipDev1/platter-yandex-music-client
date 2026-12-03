@@ -121,6 +121,7 @@ fun TurntableDeck(
     onCommitLiveSwipePrev: () -> Unit,
     hasNextTrack: Boolean = nextCoverUrl != null,
     hasPrevTrack: Boolean = prevQueueCoverUrl != null,
+    controlsLocked: Boolean = false,
     onCenterCoverClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -140,6 +141,7 @@ fun TurntableDeck(
     val latestPrevQueueCoverUrl by rememberUpdatedState(prevQueueCoverUrl)
     val latestHasNextTrack by rememberUpdatedState(hasNextTrack)
     val latestHasPrevTrack by rememberUpdatedState(hasPrevTrack)
+    val latestControlsLocked by rememberUpdatedState(controlsLocked)
     val latestOnCenterCoverClick by rememberUpdatedState(onCenterCoverClick)
 
     var platterAngleDeg by remember { mutableFloatStateOf(0f) }
@@ -342,7 +344,7 @@ fun TurntableDeck(
                                 }
                                 change.consume()
                                 if (!change.pressed) {
-                                    if (!movedFar) {
+                                    if (!movedFar && !latestControlsLocked) {
                                         if (latestHapticsEnabled) {
                                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                         }
@@ -477,7 +479,7 @@ fun TurntableDeck(
                                 return@awaitEachGesture
                             }
 
-                            if (enteredScrub && latestDurationMs > 0L) {
+                            if (enteredScrub && !latestControlsLocked && latestDurationMs > 0L) {
                                 isCoastingScrub = false
                                 coastVelocityDegPerSec = 0f
 

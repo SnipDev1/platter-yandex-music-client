@@ -4,10 +4,13 @@ from contextlib import asynccontextmanager
 
 import asyncpg
 import httpx
-from fastapi import Depends, FastAPI, Header, Path, Query, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Path, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import HTMLResponse
+from starlette.websockets import WebSocketState
 
 from app.auth import (
     client_ip,
+    decode_jwt,
     extract_yandex_oauth_token,
     get_jwt_secret,
     issue_jwt,
@@ -18,15 +21,23 @@ from app.db import (
     clear_account_stats,
     create_db_pool,
     insert_platter_events,
+    load_playback_state,
     load_user_summary,
     remove_track_stats,
     sync_user_snapshot,
     touch_user,
+    upsert_playback_state,
 )
 from app.models import (
     AuthResponse,
     IngestAckResponse,
     IngestEventsRequest,
+    PlaybackStateAckResponse,
+    PlaybackStateResponse,
+    PlaybackStateUpsertRequest,
+    RoomCreateRequest,
+    RoomCreateResponse,
+    RoomInfoResponse,
     StatsSummaryResponse,
     SyncAckResponse,
     SyncSnapshotRequest,
@@ -37,6 +48,30 @@ from app.rate_limit import (
     write_ip_limiter,
     write_uid_limiter,
 )
+from app.rooms import RoomManager, render_room_landing_html
+
+
+def _get_rooms(app_obj: FastAPI) -> RoomManager:
+    rooms: RoomManager | None = getattr(app_obj.state, "rooms", None)
+    if rooms is None:
+        rooms = RoomManager()
+        app_obj.state.rooms = rooms
+    return rooms
+
+
+def _extract_ws_uid(websocket: WebSocket, query_token: str | None) -> int | None:
+    auth_header = websocket.headers.get("authorization") or ""
+    token = ""
+    if auth_header.lower().startswith("bearer "):
+        token = auth_header[7:].strip()
+    elif query_token:
+        token = query_token.strip()
+    if not token:
+        return None
+    try:
+        return decode_jwt(token)
+    except HTTPException:
+        return None
 
 
 @asynccontextmanager
@@ -44,11 +79,14 @@ async def lifespan(app: FastAPI):
     get_jwt_secret()  # Fail fast if JWT secret is missing or weak
     pool = await create_db_pool()
     http_client = httpx.AsyncClient()
+    rooms = getattr(app.state, "rooms", None) or RoomManager()
     app.state.pool = pool
     app.state.http = http_client
+    app.state.rooms = rooms
     try:
         yield
     finally:
+        await rooms.close_all()
         await http_client.aclose()
         await pool.close()
 
@@ -146,3 +184,90 @@ async def delete_account_stats(
     write_uid_limiter.check(str(uid))
     await clear_account_stats(request.app.state.pool, uid)
     return {"status": "cleared"}
+
+
+@app.get("/v1/playback/state", response_model=PlaybackStateResponse)
+async def get_playback_state(
+    request: Request,
+    uid: int = Depends(require_uid),
+) -> PlaybackStateResponse:
+    read_uid_limiter.check(str(uid))
+    return await load_playback_state(request.app.state.pool, uid)
+
+
+@app.put("/v1/playback/state", response_model=PlaybackStateAckResponse)
+async def put_playback_state(
+    request: Request,
+    body: PlaybackStateUpsertRequest,
+    uid: int = Depends(require_uid),
+) -> PlaybackStateAckResponse:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    stored_ts, applied = await upsert_playback_state(request.app.state.pool, uid, body)
+    return PlaybackStateAckResponse(updated_at_ms=stored_ts, applied=applied)
+
+
+@app.post("/v1/rooms", response_model=RoomCreateResponse)
+async def create_room(
+    request: Request,
+    body: RoomCreateRequest,
+    uid: int = Depends(require_uid),
+) -> RoomCreateResponse:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    rooms = _get_rooms(request.app)
+    try:
+        return await rooms.create_room(uid, body)
+    except OverflowError:
+        raise HTTPException(status_code=503, detail="too many active rooms")
+
+
+@app.get("/v1/rooms/{code}", response_model=RoomInfoResponse)
+async def get_room_info(
+    request: Request,
+    code: str = Path(pattern=r"^[A-Za-z0-9]{6}$"),
+    uid: int = Depends(require_uid),
+) -> RoomInfoResponse:
+    read_uid_limiter.check(str(uid))
+    return _get_rooms(request.app).get_room_info(code)
+
+
+@app.get("/r/{code}", response_class=HTMLResponse)
+async def room_landing_page(
+    request: Request,
+    code: str = Path(pattern=r"^[A-Za-z0-9]{1,12}$"),
+) -> HTMLResponse:
+    info = _get_rooms(request.app).get_room_info(code)
+    status = 200 if info.exists else 404
+    return HTMLResponse(content=render_room_landing_html(code, info), status_code=status)
+
+
+@app.websocket("/v1/rooms/{code}/ws")
+async def room_websocket(
+    websocket: WebSocket,
+    code: str,
+    device_id: str = Query(min_length=1, max_length=120),
+    nickname: str = Query(default="", max_length=40),
+    token: str | None = Query(default=None),
+) -> None:
+    await websocket.accept()
+    uid = _extract_ws_uid(websocket, token)
+    if uid is None:
+        await websocket.close(code=4401, reason="unauthorized")
+        return
+    rooms = _get_rooms(websocket.app)
+    if rooms.get_room(code) is None:
+        await websocket.close(code=4404, reason="room_not_found")
+        return
+    participant = await rooms.connect_participant(code, uid, device_id, nickname, websocket)
+    if participant is None:
+        await websocket.close(code=4403, reason="room_unavailable")
+        return
+    try:
+        while websocket.application_state == WebSocketState.CONNECTED:
+            text = await websocket.receive_text()
+            await rooms.handle_ws_message(code, participant.device_id, websocket, text)
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+    finally:
+        await rooms.disconnect_participant(code, participant.device_id, websocket)

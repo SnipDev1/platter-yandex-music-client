@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Pause
@@ -123,6 +124,9 @@ fun CollectionScreen(
     onOpenSettings: () -> Unit,
     onOpenSearch: () -> Unit = {},
     onOpenRecap: () -> Unit = {},
+    roomOnlineCount: Int = 0,
+    isRoomActive: Boolean = false,
+    onOpenRoom: () -> Unit = {},
     onOpenArtist: (Long, String) -> Unit = { _, _ -> },
     onPlayMyWave: () -> Unit,
     onCreatePlaylist: (String) -> Unit,
@@ -298,6 +302,30 @@ fun CollectionScreen(
                             tint = colorScheme.primary,
                             modifier = Modifier.size(20.dp),
                         )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onOpenRoom),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Groups,
+                            contentDescription = strings.roomTitle,
+                            tint = if (isRoomActive) colorScheme.primary else colorScheme.onBackground,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        if (isRoomActive) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(4.dp)
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(colorScheme.primary),
+                            )
+                        }
                     }
                     Box(
                         modifier = Modifier

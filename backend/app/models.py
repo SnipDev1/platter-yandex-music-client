@@ -4,7 +4,7 @@ import re
 import time
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 MIN_VALID_TS_MS = 1_262_304_000_000  # 2010-01-01T00:00:00Z
 MAX_FUTURE_DRIFT_MS = 5 * 60 * 1000
@@ -201,3 +201,162 @@ class StatsSummaryResponse(BaseModel):
     play_scores: dict[str, int]
     personal_top_track_ids: list[str]
     recent_track_ids: list[str]
+
+
+class PlaybackCrateIn(BaseModel):
+    id: str = Field(min_length=1, max_length=120)
+    type: Literal[
+        "MY_WAVE",
+        "LIKES",
+        "HISTORY",
+        "SMART_PLAYLIST",
+        "USER_PLAYLIST",
+        "ALBUM",
+        "ARTIST",
+        "OFFLINE",
+        "SEARCH",
+        "CUSTOM_WAVE",
+    ]
+    title: str = Field(min_length=1, max_length=240)
+    subtitle: str = Field(default="", max_length=240)
+    cover_uri: str | None = Field(default=None, max_length=320)
+    track_count: int = Field(default=0, ge=0, le=1_000_000)
+    owner_uid: int | None = None
+    kind: int | None = None
+    revision: int = Field(default=1, ge=0, le=1_000_000_000)
+    seeds: list[str] = Field(default_factory=list, max_length=30)
+    is_popular: bool = False
+    is_liked: bool = False
+
+
+class PlaybackTrackIn(BaseModel):
+    id: str = Field(min_length=1, max_length=64)
+    album_id: str | None = Field(default=None, max_length=64)
+    title: str = Field(min_length=1, max_length=240)
+    artists: str = Field(default="", max_length=240)
+    artist_refs: list[ArtistRefIn] = Field(default_factory=list, max_length=25)
+    album_title: str | None = Field(default=None, max_length=240)
+    duration_ms: int = Field(default=0, ge=0, le=86_400_000)
+    cover_uri: str | None = Field(default=None, max_length=320)
+    is_liked: bool = False
+    is_disliked: bool = False
+    is_popular: bool = False
+    play_count: int = Field(default=0, ge=0, le=10_000_000)
+
+    @field_validator("id")
+    @classmethod
+    def validate_id(cls, v: str) -> str:
+        s = v.strip()
+        if not ID_RE.match(s):
+            raise ValueError("invalid track_id format")
+        return s
+
+    @field_validator("album_id")
+    @classmethod
+    def validate_album_id(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        s = v.strip()
+        if not s:
+            return None
+        if not ID_RE.match(s):
+            raise ValueError("invalid album_id format")
+        return s
+
+
+class PlaybackStateUpsertRequest(BaseModel):
+    device_id: str = Field(min_length=1, max_length=120)
+    updated_at_ms: int
+    position_ms: int = Field(default=0, ge=0, le=86_400_000)
+    current_index: int = Field(default=0, ge=0, le=79)
+    repeat_mode: Literal["OFF", "ALL", "ONE"] = "OFF"
+    is_shuffle: bool = False
+    crate: PlaybackCrateIn
+    queue: list[PlaybackTrackIn] = Field(min_length=1, max_length=80)
+
+    @field_validator("updated_at_ms")
+    @classmethod
+    def validate_updated_at(cls, v: int) -> int:
+        return _check_ts_ms(v)
+
+    @model_validator(mode="after")
+    def validate_index_bounds(self) -> "PlaybackStateUpsertRequest":
+        if self.current_index >= len(self.queue):
+            raise ValueError("current_index out of queue bounds")
+        return self
+
+
+class PlaybackStateAckResponse(BaseModel):
+    status: Literal["ok"] = "ok"
+    updated_at_ms: int
+    applied: bool
+
+
+class PlaybackStateResponse(BaseModel):
+    exists: bool
+    uid: int
+    device_id: str = ""
+    updated_at_ms: int = 0
+    position_ms: int = 0
+    current_index: int = 0
+    repeat_mode: str = "OFF"
+    is_shuffle: bool = False
+    crate: PlaybackCrateIn | None = None
+    queue: list[PlaybackTrackIn] = Field(default_factory=list)
+
+
+MAX_ROOM_QUEUE = 100
+ROOM_CODE_RE = re.compile(r"^[A-Za-z0-9]{6}$")
+
+
+def normalize_room_code(code: str) -> str:
+    return code.strip().upper()
+
+
+def is_local_track_id(track_id: str) -> bool:
+    return track_id.strip().lower().startswith("local_")
+
+
+class RoomPlaybackSnapshotIn(BaseModel):
+    crate: PlaybackCrateIn | None = None
+    queue: list[PlaybackTrackIn] = Field(default_factory=list, max_length=MAX_ROOM_QUEUE)
+    current_index: int = Field(default=0, ge=0, le=MAX_ROOM_QUEUE - 1)
+    repeat_mode: Literal["OFF", "ALL", "ONE"] = "OFF"
+    is_shuffle: bool = False
+    position_ms: int = Field(default=0, ge=0, le=86_400_000)
+    is_playing: bool = False
+
+    @model_validator(mode="after")
+    def validate_room_queue(self) -> "RoomPlaybackSnapshotIn":
+        for tr in self.queue:
+            if is_local_track_id(tr.id):
+                raise ValueError("local tracks are not supported in listening rooms")
+        if self.queue and self.current_index >= len(self.queue):
+            raise ValueError("current_index out of queue bounds")
+        if not self.queue:
+            self.current_index = 0
+        return self
+
+
+class RoomCreateRequest(BaseModel):
+    device_id: str = Field(min_length=1, max_length=120)
+    nickname: str = Field(default="", max_length=40)
+    allow_guests_queue: bool = False
+    initial_playback: RoomPlaybackSnapshotIn | None = None
+
+
+class RoomCreateResponse(BaseModel):
+    code: str
+    share_url: str
+    deep_link: str
+    host_device_id: str
+    allow_guests_queue: bool
+
+
+class RoomInfoResponse(BaseModel):
+    exists: bool
+    code: str
+    participant_count: int = 0
+    host_nickname: str = ""
+    allow_guests_queue: bool = False
+    host_offline: bool = False

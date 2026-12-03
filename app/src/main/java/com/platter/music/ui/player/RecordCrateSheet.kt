@@ -164,6 +164,7 @@ fun RecordCrateSheet(
     onRenamePlaylist: ((Crate, String) -> Unit)? = null,
     onChangePlaylistCover: ((Crate) -> Unit)? = null,
     onDeletePlaylist: ((Crate) -> Unit)? = null,
+    playbackLocked: Boolean = false,
     onWillDismiss: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
@@ -403,6 +404,7 @@ fun RecordCrateSheet(
                                 if (crate.type == CrateType.ARTIST || crate.type == CrateType.USER_PLAYLIST || crate.type == CrateType.ALBUM) {
                                     GlassCircleButton(
                                         onClick = { onStartWaveFromCrate(crate) },
+                                        enabled = !playbackLocked,
                                         size = 36.dp,
                                         useSurfaceFallback = true,
                                     ) {
@@ -581,14 +583,14 @@ fun RecordCrateSheet(
                                     onLongPress = { idx, track ->
                                         onLongPressTrack(resolveOriginalIndex(idx, track), track)
                                     },
-                                    onRemove = if (onRemoveTrack != null) {
+                                    onRemove = if (!playbackLocked && onRemoveTrack != null) {
                                         { idx, track ->
                                             onRemoveTrack(resolveOriginalIndex(idx, track), track)
                                         }
                                     } else {
                                         null
                                     },
-                                    onMove = if (searchQuery.isBlank()) onMoveTrack else null,
+                                    onMove = if (!playbackLocked && searchQuery.isBlank()) onMoveTrack else null,
                                 )
                             }
                         }

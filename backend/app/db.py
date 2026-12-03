@@ -13,6 +13,10 @@ from app.models import (
     HiddenTrackIn,
     HistoryRecordIn,
     PlayEventIn,
+    PlaybackCrateIn,
+    PlaybackStateResponse,
+    PlaybackStateUpsertRequest,
+    PlaybackTrackIn,
     StatsSummaryResponse,
 )
 from app.stats_service import (
@@ -62,6 +66,17 @@ CREATE TABLE IF NOT EXISTS hidden_tracks (
     removed_at_ms BIGINT NOT NULL,
     removed_date TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (uid, track_id)
+);
+
+CREATE TABLE IF NOT EXISTS playback_states (
+    uid BIGINT PRIMARY KEY REFERENCES users(uid) ON DELETE CASCADE,
+    device_id TEXT NOT NULL DEFAULT '',
+    updated_at_ms BIGINT NOT NULL,
+    position_ms BIGINT NOT NULL DEFAULT 0,
+    current_index INTEGER NOT NULL DEFAULT 0,
+    repeat_mode TEXT NOT NULL DEFAULT 'OFF',
+    is_shuffle BOOLEAN NOT NULL DEFAULT FALSE,
+    state_json JSONB NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS artist_meta (
@@ -475,3 +490,96 @@ async def clear_account_stats(pool: asyncpg.Pool, uid: int) -> None:
             await conn.execute("DELETE FROM track_baselines WHERE uid = $1", uid)
             await conn.execute("DELETE FROM hidden_tracks WHERE uid = $1", uid)
             await conn.execute("DELETE FROM artist_meta WHERE uid = $1", uid)
+
+
+async def upsert_playback_state(
+    pool: asyncpg.Pool,
+    uid: int,
+    state: PlaybackStateUpsertRequest,
+) -> tuple[int, bool]:
+    now_ms = int(time.time() * 1000)
+    payload_json = json.dumps(
+        {
+            "crate": state.crate.model_dump(mode="json"),
+            "queue": [t.model_dump(mode="json") for t in state.queue],
+        },
+        ensure_ascii=False,
+    )
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            await conn.execute(
+                """
+                INSERT INTO users (uid, login, created_at_ms, last_seen_at_ms)
+                VALUES ($1, '', $2, $2)
+                ON CONFLICT (uid) DO UPDATE SET last_seen_at_ms = EXCLUDED.last_seen_at_ms
+                """,
+                uid,
+                now_ms,
+            )
+            row = await conn.fetchrow(
+                """
+                INSERT INTO playback_states (
+                    uid, device_id, updated_at_ms, position_ms, current_index, repeat_mode, is_shuffle, state_json
+                )
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
+                ON CONFLICT (uid) DO UPDATE SET
+                    device_id = EXCLUDED.device_id,
+                    updated_at_ms = EXCLUDED.updated_at_ms,
+                    position_ms = EXCLUDED.position_ms,
+                    current_index = EXCLUDED.current_index,
+                    repeat_mode = EXCLUDED.repeat_mode,
+                    is_shuffle = EXCLUDED.is_shuffle,
+                    state_json = EXCLUDED.state_json
+                WHERE EXCLUDED.updated_at_ms >= playback_states.updated_at_ms
+                RETURNING updated_at_ms
+                """,
+                uid,
+                state.device_id,
+                state.updated_at_ms,
+                state.position_ms,
+                state.current_index,
+                state.repeat_mode,
+                state.is_shuffle,
+                payload_json,
+            )
+            if row is not None:
+                return int(row["updated_at_ms"]), True
+            cur = await conn.fetchval(
+                "SELECT updated_at_ms FROM playback_states WHERE uid = $1",
+                uid,
+            )
+            return int(cur or state.updated_at_ms), False
+
+
+async def load_playback_state(pool: asyncpg.Pool, uid: int) -> PlaybackStateResponse:
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """
+            SELECT device_id, updated_at_ms, position_ms, current_index, repeat_mode, is_shuffle, state_json::text AS state_text
+            FROM playback_states
+            WHERE uid = $1
+            """,
+            uid,
+        )
+    if row is None:
+        return PlaybackStateResponse(exists=False, uid=uid)
+    parsed = json.loads(row["state_text"] or "{}")
+    crate_raw = parsed.get("crate")
+    queue_raw = parsed.get("queue") or []
+    if not crate_raw or not queue_raw:
+        return PlaybackStateResponse(exists=False, uid=uid)
+    crate = PlaybackCrateIn.model_validate(crate_raw)
+    queue = [PlaybackTrackIn.model_validate(item) for item in queue_raw]
+    safe_idx = max(0, min(int(row["current_index"]), len(queue) - 1))
+    return PlaybackStateResponse(
+        exists=True,
+        uid=uid,
+        device_id=row["device_id"] or "",
+        updated_at_ms=int(row["updated_at_ms"]),
+        position_ms=int(row["position_ms"]),
+        current_index=safe_idx,
+        repeat_mode=row["repeat_mode"] or "OFF",
+        is_shuffle=bool(row["is_shuffle"]),
+        crate=crate,
+        queue=queue,
+    )

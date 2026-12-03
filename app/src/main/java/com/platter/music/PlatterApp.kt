@@ -6,6 +6,7 @@ import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.platter.music.data.api.PlatterStatsApi
+import com.platter.music.data.api.RoomSyncClient
 import com.platter.music.data.api.YandexMusicApi
 import com.platter.music.data.api.YnisonSyncClient
 import com.platter.music.data.local.AppPreferences
@@ -45,6 +46,8 @@ class PlatterApp : Application(), ImageLoaderFactory {
     lateinit var statsApi: PlatterStatsApi
         private set
     lateinit var ynisonClient: YnisonSyncClient
+        private set
+    lateinit var roomClient: RoomSyncClient
         private set
     lateinit var offlineManager: OfflineDownloadManager
         private set
@@ -96,6 +99,15 @@ class PlatterApp : Application(), ImageLoaderFactory {
             offlineManager = offlineManager,
             statsApi = statsApi,
         )
+        roomClient = RoomSyncClient(
+            httpClient = api.httpClient,
+            jwtProvider = { force -> repository.getOrRefreshStatsJwt(force) },
+            deviceIdProvider = { preferences.getOrCreateDeviceId() },
+            nicknameProvider = {
+                val info = preferences.settings.value.accountInfo
+                preferences.getRoomNickname(info?.displayName ?: info?.login)
+            },
+        )
         scrubAudioBuffer = ScrubAudioBuffer()
         vinylSound = VinylSoundEngine()
         playbackController = PlaybackController(
@@ -105,6 +117,7 @@ class PlatterApp : Application(), ImageLoaderFactory {
             vinylSound = vinylSound,
             scrubAudioBuffer = scrubAudioBuffer,
             ynisonClient = ynisonClient,
+            roomClient = roomClient,
         )
     }
 }

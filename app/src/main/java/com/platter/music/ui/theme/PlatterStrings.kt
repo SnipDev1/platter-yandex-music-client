@@ -670,6 +670,234 @@ interface PlatterStrings {
         AppLanguage.UKRAINIAN -> "Трек ${(currentIndex + 1).coerceAtLeast(1)} з $totalCount · потягніть вниз"
         else -> "Track ${(currentIndex + 1).coerceAtLeast(1)} of $totalCount · swipe down"
     }
+
+    val roomTitle: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Совместная комната"
+        AppLanguage.UKRAINIAN -> "Спільна кімната"
+        else -> "Listening Room"
+    }
+
+    val roomSubtitle: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Слушайте одну пластинку с друзьями синхронно"
+        AppLanguage.UKRAINIAN -> "Слухайте одну платівку з друзями синхронно"
+        else -> "Listen to the exact same beat together in real time"
+    }
+
+    val roomNicknameLabel: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Ваше имя в комнате"
+        AppLanguage.UKRAINIAN -> "Ваше ім'я в кімнаті"
+        else -> "Display name"
+    }
+
+    val roomSaveNameAction: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Сохранить"
+        AppLanguage.UKRAINIAN -> "Зберегти"
+        else -> "Save"
+    }
+
+    val roomCreateSection: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Создать комнату"
+        AppLanguage.UKRAINIAN -> "Створити кімнату"
+        else -> "Create a room"
+    }
+
+    val roomCreateAction: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Открыть комнату"
+        AppLanguage.UKRAINIAN -> "Відкрити кімнату"
+        else -> "Start listening room"
+    }
+
+    val roomJoinSection: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Присоединиться"
+        AppLanguage.UKRAINIAN -> "Приєднатися"
+        else -> "Join a room"
+    }
+
+    val roomCodeHint: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Код комнаты или ссылка"
+        AppLanguage.UKRAINIAN -> "Код кімнати або посилання"
+        else -> "Room code or invite link"
+    }
+
+    val roomJoinAction: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Войти в комнату"
+        AppLanguage.UKRAINIAN -> "Увійти в кімнату"
+        else -> "Join room"
+    }
+
+    val roomAllowGuestsQueueLabel: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Разрешить гостям добавлять треки в очередь"
+        AppLanguage.UKRAINIAN -> "Дозволити гостям додавати треки в чергу"
+        else -> "Allow guests to add tracks to queue"
+    }
+
+    val roomGuestsQueueAllowedHint: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Гости могут добавлять треки в очередь"
+        AppLanguage.UKRAINIAN -> "Гості можуть додавати треки в чергу"
+        else -> "Guests can add tracks to queue"
+    }
+
+    val roomGuestsQueueLockedHint: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Только хост управляет очередью"
+        AppLanguage.UKRAINIAN -> "Лише хост керує чергою"
+        else -> "Only the host can edit the queue"
+    }
+
+    val roomShareInviteAction: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Поделиться ссылкой"
+        AppLanguage.UKRAINIAN -> "Поділитися посиланням"
+        else -> "Share link"
+    }
+
+    val roomCopyCodeAction: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Код скопирован"
+        AppLanguage.UKRAINIAN -> "Код скопійовано"
+        else -> "Code copied"
+    }
+
+    val roomHostBadge: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Хост"
+        AppLanguage.UKRAINIAN -> "Хост"
+        else -> "Host"
+    }
+
+    val roomYouBadge: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Вы"
+        AppLanguage.UKRAINIAN -> "Ви"
+        else -> "You"
+    }
+
+    val roomOfflineBadge: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Офлайн"
+        AppLanguage.UKRAINIAN -> "Офлайн"
+        else -> "Offline"
+    }
+
+    val roomMakeHostAction: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Передать хоста"
+        AppLanguage.UKRAINIAN -> "Передати хоста"
+        else -> "Make host"
+    }
+
+    val roomCloseAction: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Закрыть комнату"
+        AppLanguage.UKRAINIAN -> "Закрити кімнату"
+        else -> "Close room"
+    }
+
+    val roomLeaveAction: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Выйти из комнаты"
+        AppLanguage.UKRAINIAN -> "Вийти з кімнати"
+        else -> "Leave room"
+    }
+
+    val roomParticipantsHeader: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Участники"
+        AppLanguage.UKRAINIAN -> "Учасники"
+        else -> "Listeners"
+    }
+
+    val roomStatusConnected: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Синхронизировано"
+        AppLanguage.UKRAINIAN -> "Синхронізовано"
+        else -> "Synced"
+    }
+
+    val roomStatusPreparing: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Ожидание буфера…"
+        AppLanguage.UKRAINIAN -> "Очікування буфера…"
+        else -> "Syncing start…"
+    }
+
+    val roomStatusConnecting: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Подключение…"
+        AppLanguage.UKRAINIAN -> "Підключення…"
+        else -> "Connecting…"
+    }
+
+    val roomStatusReconnecting: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Переподключение…"
+        AppLanguage.UKRAINIAN -> "Перепідключення…"
+        else -> "Reconnecting…"
+    }
+
+    val roomGuestControlledBadge: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Управляет хост"
+        AppLanguage.UKRAINIAN -> "Керує хост"
+        else -> "Host controls playback"
+    }
+
+    val roomLocalTrackBlockedMsg: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Локальные файлы недоступны в совместной комнате"
+        AppLanguage.UKRAINIAN -> "Локальні файли недоступні у спільній кімнаті"
+        else -> "Local files are unavailable in listening rooms"
+    }
+
+    val roomGuestControlsLockedMsg: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Воспроизведением управляет хост комнаты"
+        AppLanguage.UKRAINIAN -> "Відтворенням керує хост кімнати"
+        else -> "Only the room host controls playback"
+    }
+
+    val roomGuestQueueDisabledMsg: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Хост отключил добавление треков гостями"
+        AppLanguage.UKRAINIAN -> "Хост вимкнув додавання треків гостями"
+        else -> "Host disabled guest track queueing"
+    }
+
+    val roomNotFoundMsg: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Комната не найдена или уже закрыта"
+        AppLanguage.UKRAINIAN -> "Кімнату не знайдено або вже закрито"
+        else -> "Room not found or already closed"
+    }
+
+    val roomInvalidCodeMsg: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Введите 6-значный код или ссылку комнаты"
+        AppLanguage.UKRAINIAN -> "Введіть 6-значний код або посилання кімнати"
+        else -> "Enter a 6-character code or invite link"
+    }
+
+    val roomClosedHostLeftMsg: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Комната закрыта хостом"
+        AppLanguage.UKRAINIAN -> "Кімнату закрито хостом"
+        else -> "Room was closed by the host"
+    }
+
+    val roomClosedHostTimeoutMsg: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Комната закрыта: хост не вернулся в течение 30 сек"
+        AppLanguage.UKRAINIAN -> "Кімнату закрито: хост не повернувся протягом 30 сек"
+        else -> "Room closed: host did not reconnect within 30s"
+    }
+
+    fun roomHostOfflineBannerMsg(secondsRemaining: Int): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Хост отключился — комната закроется через ${secondsRemaining}с"
+        AppLanguage.UKRAINIAN -> "Хост відключився — кімната закриється через ${secondsRemaining}с"
+        else -> "Host disconnected — room closes in ${secondsRemaining}s"
+    }
+
+    fun roomHostTransferredMsg(newHostName: String): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Права хоста переданы: $newHostName"
+        AppLanguage.UKRAINIAN -> "Права хоста передано: $newHostName"
+        else -> "Host rights transferred to $newHostName"
+    }
+
+    fun roomGuestEnqueuedMsg(actor: String, trackTitle: String): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "$actor добавил(а) «$trackTitle»"
+        AppLanguage.UKRAINIAN -> "$actor додав(ла) «$trackTitle»"
+        else -> "$actor queued \"$trackTitle\""
+    }
+
+    fun roomShareText(code: String, url: String): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Заходи слушать музыку вместе в Platter! Код: $code\n$url"
+        AppLanguage.UKRAINIAN -> "Приєднуйся слухати музику разом у Platter! Код: $code\n$url"
+        else -> "Listen together with me on Platter! Code: $code\n$url"
+    }
+
+    fun roomTransferConfirmTitle(targetName: String): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Передать права хоста $targetName?"
+        AppLanguage.UKRAINIAN -> "Передати права хоста $targetName?"
+        else -> "Make $targetName the host?"
+    }
 }
 
 object EnglishStrings : PlatterStrings {

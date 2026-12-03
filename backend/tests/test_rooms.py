@@ -1,0 +1,253 @@
+from __future__ import annotations
+
+import asyncio
+import sys
+import types
+from datetime import datetime, timezone
+
+if "asyncpg" not in sys.modules:
+    _mock_asyncpg = types.ModuleType("asyncpg")
+    _mock_asyncpg.Pool = object  # type: ignore[attr-defined]
+    sys.modules["asyncpg"] = _mock_asyncpg
+
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+from starlette.websockets import WebSocketDisconnect
+
+from app.auth import issue_jwt
+from app.main import app
+from app.models import PlaybackTrackIn, RoomCreateRequest, RoomPlaybackSnapshotIn
+from app.rate_limit import auth_ip_limiter, read_uid_limiter, write_ip_limiter, write_uid_limiter
+from app.rooms import RoomManager
+
+
+def _track(tid: str = "1001", title: str = "Song A") -> PlaybackTrackIn:
+    return PlaybackTrackIn(id=tid, album_id="5001", title=title, artists="Artist", duration_ms=180_000)
+
+
+def _jwt(uid: int) -> str:
+    now_sec = int(datetime.now(timezone.utc).timestamp())
+    tok, _ = issue_jwt(uid, secret="s" * 64, now_sec=now_sec)
+    return tok
+
+
+def _clear_limiters() -> None:
+    for lim in (auth_ip_limiter, write_ip_limiter, write_uid_limiter, read_uid_limiter):
+        lim._hits.clear()
+
+
+@pytest.fixture
+def room_client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    monkeypatch.setenv("JWT_SECRET", "s" * 64)
+    _clear_limiters()
+    app.state.rooms = RoomManager(host_disconnect_grace_sec=0.15, barrier_timeout_ms=80, guest_disconnect_grace_sec=0.1)
+    return TestClient(app)
+
+
+def _recv_until(ws, predicate, limit: int = 8) -> dict:
+    for _ in range(limit):
+        data = ws.receive_json()
+        if predicate(data):
+            return data
+    raise AssertionError("did not receive expected websocket message")
+
+
+def test_local_tracks_rejected_in_room_snapshot() -> None:
+    with pytest.raises(ValidationError):
+        RoomPlaybackSnapshotIn(queue=[PlaybackTrackIn(id="local_42", title="Local File")])
+
+
+def test_same_uid_two_devices_barrier_and_guest_queue(room_client: TestClient) -> None:
+    uid = 777123
+    hdr = {"Authorization": f"Bearer {_jwt(uid)}"}
+    res = room_client.post(
+        "/v1/rooms",
+        headers=hdr,
+        json=RoomCreateRequest(
+            device_id="dev-host",
+            nickname="HostPhone",
+            allow_guests_queue=False,
+            initial_playback=RoomPlaybackSnapshotIn(queue=[_track("101", "Intro")], current_index=0, is_playing=False),
+        ).model_dump(),
+    )
+    assert res.status_code == 200
+    body = res.json()
+    code = body["code"]
+    assert body["deep_link"] == f"platter://room/{code}"
+
+    page = room_client.get(f"/r/{code}")
+    assert page.status_code == 200
+    assert f"platter://room/{code}" in page.text
+
+    with (
+        room_client.websocket_connect(f"/v1/rooms/{code}/ws?device_id=dev-host&nickname=HostPhone", headers=hdr) as ws_host,
+        room_client.websocket_connect(f"/v1/rooms/{code}/ws?device_id=dev-guest&nickname=Tablet", headers=hdr) as ws_guest,
+    ):
+        state = _recv_until(ws_host, lambda d: d.get("type") == "room_state" and len(d.get("participants", [])) == 2)
+        _recv_until(ws_guest, lambda d: d.get("type") == "room_state" and len(d.get("participants", [])) == 2)
+        ids = {p["device_id"]: p for p in state["participants"]}
+        assert ids["dev-host"]["is_host"] is True
+        assert ids["dev-guest"]["is_host"] is False
+
+        # Ping/pong clock sync
+        ws_guest.send_json({"type": "ping", "client_send_ms": 12345})
+        pong = _recv_until(ws_guest, lambda d: d.get("type") == "pong")
+        assert pong["client_send_ms"] == 12345
+        assert pong["server_now_ms"] > 0
+
+        # Non-host cannot trigger playback or enqueue before host enables it
+        ws_guest.send_json({"type": "host_state", "is_playing": True})
+        err = _recv_until(ws_guest, lambda d: d.get("type") == "error")
+        assert err["code"] == "not_host"
+
+        ws_guest.send_json({"type": "guest_enqueue", "track": _track("202", "NextSong").model_dump(), "mode": "next"})
+        err_q = _recv_until(ws_guest, lambda d: d.get("type") == "error")
+        assert err_q["code"] == "queue_forbidden"
+
+        # Enable guest queue & enqueue track
+        ws_host.send_json({"type": "set_allow_guests_queue", "enabled": True})
+        _recv_until(ws_guest, lambda d: d.get("type") == "room_state" and d.get("allow_guests_queue") is True)
+        ws_guest.send_json({"type": "guest_enqueue", "track": _track("202", "NextSong").model_dump(), "mode": "next"})
+        q_state = _recv_until(ws_host, lambda d: d.get("type") == "room_state" and len(d.get("queue", [])) == 2)
+        assert [t["id"] for t in q_state["queue"]] == ["101", "202"]
+
+        # Wait-ready barrier: host plays with barrier=True -> PREPARING -> both ready -> PLAYING
+        ws_host.send_json({"type": "host_state", "current_index": 1, "position_ms": 0, "is_playing": True, "barrier": True})
+        prep_host = _recv_until(ws_host, lambda d: d.get("type") == "room_state" and d.get("status") == "PREPARING")
+        prep_guest = _recv_until(ws_guest, lambda d: d.get("type") == "room_state" and d.get("status") == "PREPARING")
+        s_seq = prep_host["sync_seq"]
+        assert prep_guest["sync_seq"] == s_seq
+        assert prep_host["is_playing"] is False
+
+        ws_host.send_json({"type": "client_ready", "sync_seq": s_seq})
+        ws_guest.send_json({"type": "client_ready", "sync_seq": s_seq})
+        started = _recv_until(ws_guest, lambda d: d.get("type") == "room_state" and d.get("event") == "start_playback")
+        assert started["status"] == "PLAYING"
+        assert started["is_playing"] is True
+        assert started["current_index"] == 1
+
+
+def test_host_transfer_and_no_auto_handoff_on_leave(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("JWT_SECRET", "s" * 64)
+    _clear_limiters()
+    app.state.rooms = RoomManager(host_disconnect_grace_sec=0.15, barrier_timeout_ms=80)
+    client = TestClient(app)
+
+    h_hdr = {"Authorization": f"Bearer {_jwt(111)}"}
+    g_hdr = {"Authorization": f"Bearer {_jwt(222)}"}
+    code = client.post(
+        "/v1/rooms",
+        headers=h_hdr,
+        json={"device_id": "d-host", "nickname": "Dima"},
+    ).json()["code"]
+
+    with (
+        client.websocket_connect(f"/v1/rooms/{code}/ws?device_id=d-host&nickname=Dima", headers=h_hdr) as ws_host,
+        client.websocket_connect(f"/v1/rooms/{code}/ws?device_id=d-guest&nickname=Max", headers=g_hdr) as ws_guest,
+    ):
+        _recv_until(ws_host, lambda d: d.get("type") == "room_state" and len(d.get("participants", [])) == 2)
+        _recv_until(ws_guest, lambda d: d.get("type") == "room_state" and len(d.get("participants", [])) == 2)
+
+        # Manual host transfer -> d-guest becomes host, d-host leaves cleanly without closing room
+        ws_host.send_json({"type": "transfer_host", "target_device_id": "d-guest"})
+        transferred = _recv_until(ws_guest, lambda d: d.get("type") == "room_state" and d.get("host_device_id") == "d-guest")
+        assert transferred["event"] == "host_transferred"
+
+        ws_host.send_json({"type": "leave"})
+        _recv_until(ws_guest, lambda d: d.get("type") == "room_state" and len(d.get("participants", [])) == 1)
+        assert app.state.rooms.get_room(code) is not None
+
+        # New host explicitly leaves -> room immediately closes for everyone
+        ws_guest.send_json({"type": "leave"})
+        closed = _recv_until(ws_guest, lambda d: d.get("type") == "room_closed")
+        assert closed["reason"] == "host_left"
+        assert app.state.rooms.get_room(code) is None
+        assert client.get(f"/r/{code}").status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_host_disconnect_grace_timeout_closes_room_without_auto_handoff() -> None:
+    mgr = RoomManager(host_disconnect_grace_sec=0.05, barrier_timeout_ms=40)
+    res = await mgr.create_room(
+        100,
+        RoomCreateRequest(
+            device_id="host-dev",
+            nickname="Host",
+            initial_playback=RoomPlaybackSnapshotIn(queue=[_track("1", "T1")], is_playing=True),
+        ),
+    )
+    code = res.code
+
+    class _DummyWs:
+        def __init__(self) -> None:
+            self.sent: list[str] = []
+            self.closed: tuple[int, str] | None = None
+
+        async def send_text(self, text: str) -> None:
+            self.sent.append(text)
+
+        async def close(self, code: int = 1000, reason: str = "") -> None:
+            self.closed = (code, reason)
+
+    ws_host = _DummyWs()
+    ws_guest = _DummyWs()
+    await mgr.connect_participant(code, 100, "host-dev", "Host", ws_host)  # type: ignore[arg-type]
+    await mgr.connect_participant(code, 200, "guest-dev", "Guest", ws_guest)  # type: ignore[arg-type]
+
+    # Unexpected host disconnect pauses playback & starts short 50ms grace countdown
+    await mgr.disconnect_participant(code, "host-dev", ws_host)  # type: ignore[arg-type]
+    room = mgr.get_room(code)
+    assert room is not None
+    assert room.host_offline is True
+    assert room.is_playing is False
+    assert room.host_device_id == "host-dev"
+
+    await asyncio.sleep(0.1)
+    assert mgr.get_room(code) is None
+    assert ws_guest.closed is not None and ws_guest.closed[0] == 4410
+
+
+@pytest.mark.asyncio
+async def test_barrier_timeout_starts_playback_without_hanging() -> None:
+    mgr = RoomManager(host_disconnect_grace_sec=1.0, barrier_timeout_ms=50)
+    res = await mgr.create_room(
+        100,
+        RoomCreateRequest(
+            device_id="host-dev",
+            nickname="Host",
+            initial_playback=RoomPlaybackSnapshotIn(queue=[_track("1", "T1")], is_playing=False),
+        ),
+    )
+    code = res.code
+
+    class _DummyWs:
+        def __init__(self) -> None:
+            self.sent: list[str] = []
+
+        async def send_text(self, text: str) -> None:
+            self.sent.append(text)
+
+        async def close(self, code: int = 1000, reason: str = "") -> None:
+            pass
+
+    ws_host = _DummyWs()
+    ws_guest = _DummyWs()
+    await mgr.connect_participant(code, 100, "host-dev", "Host", ws_host)  # type: ignore[arg-type]
+    await mgr.connect_participant(code, 200, "guest-dev", "Guest", ws_guest)  # type: ignore[arg-type]
+
+    # Host triggers barrier playback, neither/only host acks -> deadline releases playback anyway
+    await mgr.handle_ws_message(
+        code,
+        "host-dev",
+        ws_host,  # type: ignore[arg-type]
+        '{"type":"host_state","position_ms":0,"is_playing":true,"barrier":true}',
+    )
+    room = mgr.get_room(code)
+    assert room is not None
+    assert room.status == "PREPARING"
+    await asyncio.sleep(0.1)
+    assert room.status == "PLAYING"
+    assert room.is_playing is True
+    assert any('"event":"start_playback"' in msg for msg in ws_guest.sent)
+    await mgr.close_all()

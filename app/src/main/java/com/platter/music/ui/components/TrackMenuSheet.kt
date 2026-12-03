@@ -127,6 +127,8 @@ fun TrackMenuSheet(
     onAddToPlaylist: () -> Unit,
     onPlayNext: () -> Unit,
     onAddToQueue: () -> Unit,
+    canEnqueueInRoom: Boolean = true,
+    playbackLocked: Boolean = false,
     onOpenDetails: () -> Unit,
     onToggleDislike: () -> Unit,
     onFetchLyrics: suspend (String) -> LyricsResult,
@@ -319,6 +321,7 @@ fun TrackMenuSheet(
                     onDismiss()
                     onStartWave()
                 },
+                enabled = !playbackLocked,
                 modifier = Modifier
                     .fillMaxWidth()
                     .liquidGlassSurface(
@@ -446,6 +449,7 @@ fun TrackMenuSheet(
                 MenuSheetRow(
                     icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
                     title = strings.playNextAction,
+                    enabled = canEnqueueInRoom,
                     onClick = {
                         onDismiss()
                         onPlayNext()
@@ -454,6 +458,7 @@ fun TrackMenuSheet(
                 MenuSheetRow(
                     icon = Icons.Rounded.AddToQueue,
                     title = strings.addToQueueAction,
+                    enabled = canEnqueueInRoom,
                     onClick = {
                         onDismiss()
                         onAddToQueue()

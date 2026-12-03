@@ -147,6 +147,15 @@ class MusicRepository(
         }
     }
 
+    suspend fun getOrRefreshStatsJwt(forceRefresh: Boolean = false): String? {
+        val uid = prefs.settings.value.accountInfo?.uid ?: return null
+        val yandexToken = tokenStore.getToken()?.takeIf { it.isNotBlank() } ?: return null
+        if (forceRefresh) {
+            tokenStore.clearStatsSession()
+        }
+        return tokenStore.getStatsJwt(uid) ?: refreshStatsJwt(uid, yandexToken)
+    }
+
     private suspend fun <T> withStatsJwt(block: suspend (jwt: String, uid: Long) -> T): T? {
         val uid = prefs.settings.value.accountInfo?.uid ?: return null
         val yandexToken = tokenStore.getToken()?.takeIf { it.isNotBlank() } ?: return null

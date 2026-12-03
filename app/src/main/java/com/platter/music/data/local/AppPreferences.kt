@@ -187,6 +187,21 @@ class AppPreferences(context: Context) {
         return generated
     }
 
+    fun getRoomNickname(fallback: String? = null): String {
+        val saved = prefs.getString(KEY_ROOM_NICKNAME, null)?.trim().orEmpty()
+        if (saved.isNotEmpty()) return saved.take(40)
+        return fallback?.trim()?.takeIf { it.isNotEmpty() }?.take(40) ?: "Listener"
+    }
+
+    fun setRoomNickname(nickname: String) {
+        val cleaned = nickname.trim().take(40)
+        if (cleaned.isEmpty()) {
+            prefs.edit().remove(KEY_ROOM_NICKNAME).apply()
+        } else {
+            prefs.edit().putString(KEY_ROOM_NICKNAME, cleaned).apply()
+        }
+    }
+
     fun savePlaybackResumeSnapshot(snapshot: PlaybackResumeSnapshot) {
         if (snapshot.uid <= 0L || snapshot.queue.isEmpty()) return
         prefs.edit()
@@ -276,5 +291,6 @@ class AppPreferences(context: Context) {
         const val KEY_RESUME_UID = "playback_resume_uid"
         const val KEY_RESUME_JSON = "playback_resume_json"
         const val KEY_CUSTOM_PLAYLIST_COVERS = "custom_playlist_covers_json"
+        const val KEY_ROOM_NICKNAME = "listening_room_nickname"
     }
 }
