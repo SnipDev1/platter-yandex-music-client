@@ -204,6 +204,23 @@ class AppPreferences(context: Context) {
             .apply()
     }
 
+    fun getCustomPlaylistCovers(): Map<String, String> {
+        val raw = prefs.getString(KEY_CUSTOM_PLAYLIST_COVERS, null) ?: return emptyMap()
+        return runCatching { json.decodeFromString<Map<String, String>>(raw) }.getOrDefault(emptyMap())
+    }
+
+    fun setCustomPlaylistCover(crateId: String, coverUri: String) {
+        val updated = getCustomPlaylistCovers().toMutableMap().apply { put(crateId, coverUri) }
+        prefs.edit().putString(KEY_CUSTOM_PLAYLIST_COVERS, json.encodeToString(updated)).apply()
+    }
+
+    fun clearCustomPlaylistCover(crateId: String) {
+        val cur = getCustomPlaylistCovers()
+        if (!cur.containsKey(crateId)) return
+        val updated = cur.toMutableMap().apply { remove(crateId) }
+        prefs.edit().putString(KEY_CUSTOM_PLAYLIST_COVERS, json.encodeToString(updated)).apply()
+    }
+
     private fun readSettings(): AppSettings {
         val themeMode = prefs.getString(KEY_THEME_MODE, null)?.let { name ->
             ThemeMode.entries.firstOrNull { it.name == name }
@@ -250,5 +267,6 @@ class AppPreferences(context: Context) {
         const val KEY_DEVICE_ID = "platter_device_id"
         const val KEY_RESUME_UID = "playback_resume_uid"
         const val KEY_RESUME_JSON = "playback_resume_json"
+        const val KEY_CUSTOM_PLAYLIST_COVERS = "custom_playlist_covers_json"
     }
 }

@@ -41,6 +41,7 @@ import com.platter.music.domain.model.RepeatMode
 import com.platter.music.domain.model.StreamSource
 import com.platter.music.domain.model.Track
 import com.platter.music.domain.model.WaveTuning
+import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
@@ -593,7 +594,7 @@ class MusicRepository(
         val historyDated = historyTriple?.third.orEmpty().filterNot { it.trackId in hiddenHistoryIds }
         val ownPlaylists = userPlaylistsDeferred.await()
         val likedPlaylists = likedPlaylistsDeferred.await()
-        val userPlaylists = (ownPlaylists + likedPlaylists).distinctBy { it.id }
+        val userPlaylists = (ownPlaylists + likedPlaylists).distinctBy { it.id }.map(::applyCustomPlaylistCover)
         val smartPlaylists = smartPlaylistsDeferred.await()
         val likedAlbums = likedAlbumsDeferred.await()
         val likedArtists = likedArtistsDeferred.await()
@@ -850,7 +851,7 @@ class MusicRepository(
                 }
                 if (refreshed != null) {
                     val (updatedCrate, tracks) = refreshed
-                    val mergedCrate = updatedCrate.copy(id = crate.id, type = crate.type)
+                    val mergedCrate = applyCustomPlaylistCover(updatedCrate.copy(id = crate.id, type = crate.type))
                     upsertCratePreservingOrder(mergedCrate, defaultSortOrder = 20)
                     dao.replaceCrateTracks(crate.id, tracks.map { it.toEntity() })
                     mergedCrate to decorate(tracks)
@@ -1139,6 +1140,26 @@ class MusicRepository(
         }
     }
 
+    private fun applyCustomPlaylistCover(crate: Crate): Crate {
+        if (crate.type != CrateType.USER_PLAYLIST) return crate
+        val customUri = prefs.getCustomPlaylistCovers()[crate.id] ?: return crate
+        if (customUri.startsWith("file://")) {
+            val file = File(customUri.removePrefix("file://"))
+            if (!file.exists()) {
+                prefs.clearCustomPlaylistCover(crate.id)
+                return crate
+            }
+        }
+        return crate.copy(coverUri = customUri)
+    }
+
+    private fun deleteLocalCustomCoverFile(crateId: String) {
+        val old = prefs.getCustomPlaylistCovers()[crateId]
+        if (old != null && old.startsWith("file://")) {
+            runCatching { File(old.removePrefix("file://")).delete() }
+        }
+    }
+
     private suspend fun upsertCratePreservingOrder(crate: Crate, defaultSortOrder: Int = 20) {
         val sortOrder = dao.getCrateSortOrder(crate.id) ?: defaultSortOrder
         dao.upsertCrates(listOf(crate.toEntity(sortOrder = sortOrder)))
@@ -1154,7 +1175,9 @@ class MusicRepository(
     suspend fun renamePlaylist(crate: Crate, newTitle: String): Crate = withContext(Dispatchers.IO) {
         val uid = crate.ownerUid ?: prefs.settings.value.accountInfo?.uid ?: error("No UID")
         val kind = crate.kind ?: error("Not a playlist")
-        val renamed = api.renamePlaylist(uid, kind, newTitle).copy(id = crate.id, type = crate.type)
+        val renamed = applyCustomPlaylistCover(
+            api.renamePlaylist(uid, kind, newTitle).copy(id = crate.id, type = crate.type),
+        )
         upsertCratePreservingOrder(renamed, defaultSortOrder = 20)
         renamed
     }
@@ -1163,6 +1186,8 @@ class MusicRepository(
         val uid = crate.ownerUid ?: prefs.settings.value.accountInfo?.uid ?: error("No UID")
         val kind = crate.kind ?: error("Not a playlist")
         api.deletePlaylist(uid, kind)
+        deleteLocalCustomCoverFile(crate.id)
+        prefs.clearCustomPlaylistCover(crate.id)
         dao.clearCrateRefs(crate.id)
         dao.deleteCrateById(crate.id)
     }
@@ -1170,14 +1195,16 @@ class MusicRepository(
     suspend fun addTrackToPlaylist(crate: Crate, track: Track): Crate = withContext(Dispatchers.IO) {
         val uid = crate.ownerUid ?: prefs.settings.value.accountInfo?.uid ?: error("No UID")
         val kind = crate.kind ?: error("Not a playlist")
-        val updated = api.insertTrackToPlaylist(
-            uid = uid,
-            kind = kind,
-            revision = crate.revision,
-            trackId = track.id,
-            albumId = track.albumId,
-            at = 0,
-        ).copy(id = crate.id)
+        val updated = applyCustomPlaylistCover(
+            api.insertTrackToPlaylist(
+                uid = uid,
+                kind = kind,
+                revision = crate.revision,
+                trackId = track.id,
+                albumId = track.albumId,
+                at = 0,
+            ).copy(id = crate.id),
+        )
         upsertCratePreservingOrder(updated, defaultSortOrder = 20)
         val existing = dao.getTracksForCrate(crate.id)
         dao.replaceCrateTracks(crate.id, listOf(track.toEntity()) + existing)
@@ -1187,18 +1214,78 @@ class MusicRepository(
     suspend fun removeTrackFromPlaylist(crate: Crate, index: Int): Crate = withContext(Dispatchers.IO) {
         val uid = crate.ownerUid ?: prefs.settings.value.accountInfo?.uid ?: error("No UID")
         val kind = crate.kind ?: error("Not a playlist")
-        val updated = api.removeTrackFromPlaylist(
-            uid = uid,
-            kind = kind,
-            revision = crate.revision,
-            index = index,
-        ).copy(id = crate.id)
+        val updated = applyCustomPlaylistCover(
+            api.removeTrackFromPlaylist(
+                uid = uid,
+                kind = kind,
+                revision = crate.revision,
+                index = index,
+            ).copy(id = crate.id),
+        )
         upsertCratePreservingOrder(updated, defaultSortOrder = 20)
         val existing = dao.getTracksForCrate(crate.id).toMutableList()
         if (index in existing.indices) {
             existing.removeAt(index)
             dao.replaceCrateTracks(crate.id, existing)
         }
+        updated
+    }
+
+    suspend fun moveTrackInPlaylist(
+        crate: Crate,
+        track: Track,
+        fromIndex: Int,
+        toIndex: Int,
+    ): Crate = withContext(Dispatchers.IO) {
+        val uid = crate.ownerUid ?: prefs.settings.value.accountInfo?.uid ?: error("No UID")
+        val kind = crate.kind ?: error("Not a playlist")
+        val updated = applyCustomPlaylistCover(
+            api.moveTrackInPlaylist(
+                uid = uid,
+                kind = kind,
+                revision = crate.revision,
+                trackId = track.id,
+                albumId = track.albumId,
+                fromIndex = fromIndex,
+                toIndex = toIndex,
+            ).copy(id = crate.id),
+        )
+        upsertCratePreservingOrder(updated, defaultSortOrder = 20)
+        val existing = dao.getTracksForCrate(crate.id).toMutableList()
+        if (fromIndex in existing.indices && toIndex in existing.indices && fromIndex != toIndex) {
+            val moved = existing.removeAt(fromIndex)
+            existing.add(toIndex, moved)
+            dao.replaceCrateTracks(crate.id, existing)
+        }
+        updated
+    }
+
+    suspend fun updatePlaylistCover(crate: Crate, imageBytes: ByteArray): Crate = withContext(Dispatchers.IO) {
+        val uid = crate.ownerUid ?: prefs.settings.value.accountInfo?.uid
+        val kind = crate.kind
+        val dir = File(context.filesDir, "playlist_covers").apply { mkdirs() }
+        val safeId = crate.id.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+        val outFile = File(dir, "${safeId}_${System.currentTimeMillis()}.jpg")
+        outFile.writeBytes(imageBytes)
+        deleteLocalCustomCoverFile(crate.id)
+
+        val remote = if (uid != null && kind != null) {
+            runCatching { api.uploadPlaylistCover(uid, kind, imageBytes) }.getOrNull()
+        } else {
+            null
+        }
+        if (remote != null && !remote.coverUri.isNullOrBlank()) {
+            prefs.clearCustomPlaylistCover(crate.id)
+            runCatching { outFile.delete() }
+            val merged = remote.copy(id = crate.id, type = crate.type)
+            upsertCratePreservingOrder(merged, defaultSortOrder = 20)
+            return@withContext merged
+        }
+
+        val fileUri = "file://${outFile.absolutePath}"
+        prefs.setCustomPlaylistCover(crate.id, fileUri)
+        val updated = crate.copy(coverUri = fileUri)
+        upsertCratePreservingOrder(updated, defaultSortOrder = 20)
         updated
     }
 

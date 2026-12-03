@@ -743,6 +743,30 @@ fun TurntableDeck(
                 }
             }
 
+            // Physical rim flame ring rendered above plinth & spinning vinyl, below tonearm/needle/badges
+            if (fireStyle != null) {
+                val activeDiscOffsetX = (if (swapFraction < 0.999f && recordSwapEpoch > 0) {
+                    dir * slideStepPx * (1f - swapFraction)
+                } else {
+                    0f
+                }) + liveSwipeOffset.value
+                val fireAlpha = (1f - abs(activeDiscOffsetX) / (slideStepPx * 0.45f)).coerceIn(0f, 1f)
+                VinylRimFireRing(
+                    platterCenter = platterCenter,
+                    platterRadius = platterRadius,
+                    platterAngleProvider = { platterAngleDeg },
+                    style = fireStyle,
+                    energyProvider = { displayEnergy },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            translationX = activeDiscOffsetX
+                            alpha = fireAlpha
+                            clip = false
+                        },
+                )
+            }
+
             // 3. Precision Tonearm + Clickable Pivot Base + Rest Post + Cartridge
             val armPath = remember { Path() }
             Canvas(modifier = Modifier.fillMaxSize()) {
@@ -898,30 +922,6 @@ fun TurntableDeck(
                         }
                     }
                 }
-            }
-
-            // 6. Physical rim flame ring rendered above plinth, disc, and tonearm without edge clipping
-            if (fireStyle != null) {
-                val activeDiscOffsetX = (if (swapFraction < 0.999f && recordSwapEpoch > 0) {
-                    dir * slideStepPx * (1f - swapFraction)
-                } else {
-                    0f
-                }) + liveSwipeOffset.value
-                val fireAlpha = (1f - abs(activeDiscOffsetX) / (slideStepPx * 0.45f)).coerceIn(0f, 1f)
-                VinylRimFireRing(
-                    platterCenter = platterCenter,
-                    platterRadius = platterRadius,
-                    platterAngleProvider = { platterAngleDeg },
-                    style = fireStyle,
-                    energyProvider = { displayEnergy },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            translationX = activeDiscOffsetX
-                            alpha = fireAlpha
-                            clip = false
-                        },
-                )
             }
         }
     }

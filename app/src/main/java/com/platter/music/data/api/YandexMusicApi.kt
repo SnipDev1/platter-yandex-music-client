@@ -19,9 +19,15 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -439,6 +445,67 @@ class YandexMusicApi(
             .build()
         val dto = postFormJson<PlaylistDto>("/users/$uid/playlists/$kind/change", form)
         dto.toCrate(CrateType.USER_PLAYLIST)
+    }
+
+    suspend fun moveTrackInPlaylist(
+        uid: Long,
+        kind: Int,
+        revision: Int,
+        trackId: String,
+        albumId: String?,
+        fromIndex: Int,
+        toIndex: Int,
+    ): Crate = withContext(Dispatchers.IO) {
+        val diffJson = buildJsonArray {
+            addJsonObject {
+                put("op", "delete")
+                put("from", fromIndex)
+                put("to", fromIndex + 1)
+            }
+            addJsonObject {
+                put("op", "insert")
+                put("at", toIndex)
+                putJsonArray("tracks") {
+                    addJsonObject {
+                        put("id", trackId)
+                        if (!albumId.isNullOrBlank()) {
+                            put("albumId", albumId)
+                        }
+                    }
+                }
+            }
+        }.toString()
+        val form = FormBody.Builder()
+            .add("kind", kind.toString())
+            .add("revision", revision.toString())
+            .add("diff", diffJson)
+            .build()
+        val dto = postFormJson<PlaylistDto>("/users/$uid/playlists/$kind/change", form)
+        dto.toCrate(CrateType.USER_PLAYLIST)
+    }
+
+    suspend fun uploadPlaylistCover(
+        uid: Long,
+        kind: Int,
+        imageBytes: ByteArray,
+    ): Crate? = withContext(Dispatchers.IO) {
+        val body = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart(
+                "image",
+                "cover.jpg",
+                imageBytes.toRequestBody("image/jpeg".toMediaType()),
+            )
+            .build()
+        val requestBuilder = Request.Builder()
+            .url(normalizedBaseUrl + "/users/$uid/playlists/$kind/cover/upload")
+            .post(body)
+        applyStandardHeaders(requestBuilder)
+        val raw = executeRaw(requestBuilder.build())
+        runCatching {
+            json.decodeFromString<ApiEnvelope<PlaylistDto>>(raw).result
+                ?.toCrate(CrateType.USER_PLAYLIST)
+        }.getOrNull()
     }
 
     suspend fun getLikedAlbums(uid: Long): List<Crate> = withContext(Dispatchers.IO) {

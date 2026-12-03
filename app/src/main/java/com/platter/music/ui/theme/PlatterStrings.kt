@@ -177,6 +177,11 @@ interface PlatterStrings {
     val removeFromQueueAction: String
     val removeFromPlaylistAction: String
     val removeFromHistoryAction: String
+    val changeCoverAction: String
+    val playlistCoverUpdatedMsg: String
+    val playlistCoverFailedMsg: String
+    val reorderTrackDesc: String
+    val moveTrackFailedMsg: String
     val waveTunerReset: String
     val searchMusicPlaceholder: String
     val typeMinCharsSearch: String
@@ -658,6 +663,11 @@ object EnglishStrings : PlatterStrings {
     override val removeFromQueueAction = "Remove from queue"
     override val removeFromPlaylistAction = "Remove from playlist"
     override val removeFromHistoryAction = "Remove from history"
+    override val changeCoverAction = "Change cover"
+    override val playlistCoverUpdatedMsg = "Playlist cover updated"
+    override val playlistCoverFailedMsg = "Failed to update cover"
+    override val reorderTrackDesc = "Drag to reorder"
+    override val moveTrackFailedMsg = "Failed to reorder track"
     override val waveTunerReset = "Reset"
     override val searchMusicPlaceholder = "Search music, artists, albums…"
     override val typeMinCharsSearch = "Type at least 2 characters to search"
@@ -914,6 +924,11 @@ object RussianStrings : PlatterStrings {
     override val removeFromQueueAction = "Убрать из очереди"
     override val removeFromPlaylistAction = "Удалить из плейлиста"
     override val removeFromHistoryAction = "Удалить из истории"
+    override val changeCoverAction = "Изменить обложку"
+    override val playlistCoverUpdatedMsg = "Обложка плейлиста обновлена"
+    override val playlistCoverFailedMsg = "Не удалось обновить обложку"
+    override val reorderTrackDesc = "Перетащите для смены порядка"
+    override val moveTrackFailedMsg = "Не удалось изменить порядок треков"
     override val waveTunerReset = "Сбросить"
     override val searchMusicPlaceholder = "Поиск музыки, артистов, альбомов…"
     override val typeMinCharsSearch = "Введите минимум 2 символа для поиска"

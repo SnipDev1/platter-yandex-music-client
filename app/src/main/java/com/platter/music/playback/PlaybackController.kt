@@ -199,6 +199,28 @@ fun computeQueueWithAddToQueue(
     return (queue + track) to currentIndex
 }
 
+fun computeQueueWithMovedIndex(
+    queue: List<Track>,
+    currentIndex: Int,
+    fromIndex: Int,
+    toIndex: Int,
+): Pair<List<Track>, Int> {
+    if (fromIndex !in queue.indices || toIndex !in queue.indices || fromIndex == toIndex) {
+        return queue to currentIndex
+    }
+    val updated = queue.toMutableList().apply {
+        val moved = removeAt(fromIndex)
+        add(toIndex, moved)
+    }
+    val newCurrentIndex = when {
+        currentIndex == fromIndex -> toIndex
+        fromIndex < currentIndex && toIndex >= currentIndex -> currentIndex - 1
+        fromIndex > currentIndex && toIndex <= currentIndex -> currentIndex + 1
+        else -> currentIndex
+    }
+    return updated to newCurrentIndex
+}
+
 internal fun isWaveCrate(crate: Crate?): Boolean =
     crate?.type == CrateType.MY_WAVE || crate?.type == CrateType.CUSTOM_WAVE
 
@@ -1237,6 +1259,43 @@ class PlaybackController(
 
     fun addToQueue(track: Track) {
         mutateQueueWithTrack(track, insertNext = false)
+    }
+
+    fun moveQueueTrack(fromIndex: Int, toIndex: Int) {
+        val s = _state.value
+        if (fromIndex !in s.queue.indices || toIndex !in s.queue.indices || fromIndex == toIndex) return
+        val (updatedQueue, newCurrentIndex) = computeQueueWithMovedIndex(
+            queue = s.queue,
+            currentIndex = s.currentIndex,
+            fromIndex = fromIndex,
+            toIndex = toIndex,
+        )
+        if (!s.isShuffleEnabled) {
+            originalQueue = updatedQueue
+        }
+        lastLocalActionTsMs = System.currentTimeMillis()
+        _state.update { cur ->
+            cur.copy(queue = updatedQueue, currentIndex = newCurrentIndex)
+        }
+        syncServiceTrackState()
+        maybePrefetchWave(newCurrentIndex)
+        syncUpcomingExoPlayerItem()
+        val curTrack = _state.value.currentTrack
+        if (curTrack != null && !curTrack.id.startsWith("local_")) {
+            ynisonClient.publishFullState(
+                crate = s.activeCrate,
+                queue = updatedQueue,
+                currentIndex = newCurrentIndex,
+                positionMs = livePositionMs(),
+                durationMs = s.durationMs.takeIf { it > 0L } ?: curTrack.durationMs,
+                paused = !s.isPlaying,
+                repeatMode = s.repeatMode,
+            )
+        }
+        scope.launch {
+            s.activeCrate?.let { c -> cloudQueueId = repository.syncQueue(c, updatedQueue, newCurrentIndex) }
+        }
+        persistPlaybackSnapshot(pushRemote = true)
     }
 
     private fun mutateQueueWithTrack(track: Track, insertNext: Boolean) {

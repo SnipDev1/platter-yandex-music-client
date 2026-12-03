@@ -576,4 +576,37 @@ class YandexMusicApiTest {
         assertTrue(deleteBody.contains("\"from\":0"))
         assertTrue(deleteBody.contains("\"to\":1"))
     }
+
+    @Test
+    fun `moveTrackInPlaylist sends delete plus insert diff and uploadPlaylistCover posts multipart`() = runTest {
+        val movedPlaylist = """{"result":{"kind":5,"title":"My Mix","revision":4,"trackCount":2,"tracks":[]}}"""
+        val coverPlaylist = """{"result":{"kind":5,"title":"My Mix","revision":5,"cover":{"uri":"avatars.yandex.net/custom/%%"}}}"""
+        server.enqueue(MockResponse().setBody(movedPlaylist))
+        server.enqueue(MockResponse().setBody(coverPlaylist))
+
+        val moved = api.moveTrackInPlaylist(
+            uid = 100L,
+            kind = 5,
+            revision = 3,
+            trackId = "38222696",
+            albumId = "4875040",
+            fromIndex = 2,
+            toIndex = 0,
+        )
+        assertEquals(4, moved.revision)
+        val moveReq = server.takeRequest()
+        assertEquals("/users/100/playlists/5/change", moveReq.path)
+        val moveBody = java.net.URLDecoder.decode(moveReq.body.readUtf8(), "UTF-8")
+        assertTrue(moveBody.contains("\"op\":\"delete\""))
+        assertTrue(moveBody.contains("\"from\":2"))
+        assertTrue(moveBody.contains("\"to\":3"))
+        assertTrue(moveBody.contains("\"op\":\"insert\""))
+        assertTrue(moveBody.contains("\"at\":0"))
+
+        val updated = api.uploadPlaylistCover(uid = 100L, kind = 5, imageBytes = byteArrayOf(1, 2, 3, 4))
+        val coverReq = server.takeRequest()
+        assertEquals("/users/100/playlists/5/cover/upload", coverReq.path)
+        assertTrue(coverReq.getHeader("Content-Type")?.startsWith("multipart/form-data") == true)
+        assertEquals("avatars.yandex.net/custom/%%", updated?.coverUri)
+    }
 }

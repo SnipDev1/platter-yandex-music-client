@@ -9,6 +9,7 @@ import com.platter.music.domain.model.normalizeYandexCoverSize
 import com.platter.music.playback.PlayerState
 import com.platter.music.playback.buildWavePlayedIds
 import com.platter.music.playback.computeQueueWithAddToQueue
+import com.platter.music.playback.computeQueueWithMovedIndex
 import com.platter.music.playback.computeQueueWithPlayNext
 import com.platter.music.playback.filterFreshWaveTracks
 import org.junit.Assert.assertEquals
@@ -106,5 +107,22 @@ class QueueModesTest {
         )
         val fresh = filterFreshWaveTracks(incoming, sampleQueue(), setOf("9:99"))
         assertEquals(listOf("10"), fresh.map { it.id })
+    }
+
+    @Test
+    fun `computeQueueWithMovedIndex reorders tracks and updates currentIndex accurately`() {
+        val q = sampleQueue() + Track(id = "4", title = "T4", artists = "A4")
+
+        val (q1, idx1) = computeQueueWithMovedIndex(q, currentIndex = 1, fromIndex = 1, toIndex = 3)
+        assertEquals(listOf("1", "3", "4", "2"), q1.map { it.id })
+        assertEquals(3, idx1)
+
+        val (q2, idx2) = computeQueueWithMovedIndex(q1, currentIndex = 3, fromIndex = 0, toIndex = 3)
+        assertEquals(listOf("3", "4", "2", "1"), q2.map { it.id })
+        assertEquals(2, idx2)
+
+        val (q3, idx3) = computeQueueWithMovedIndex(q2, currentIndex = 2, fromIndex = 3, toIndex = 1)
+        assertEquals(listOf("3", "1", "4", "2"), q3.map { it.id })
+        assertEquals(3, idx3)
     }
 }

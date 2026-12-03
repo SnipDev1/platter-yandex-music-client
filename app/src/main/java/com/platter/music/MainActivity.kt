@@ -1,7 +1,11 @@
 package com.platter.music
 
 import android.Manifest
+import android.content.ContentResolver
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -174,10 +178,13 @@ import com.platter.music.ui.theme.liquidGlassBackdropSource
 import com.platter.music.ui.theme.rememberLiquidGlassBackdrop
 import com.platter.music.ui.theme.applyPreferredHighRefreshRate
 import com.platter.music.ui.theme.registerHighRefreshDisplayListener
+import java.io.ByteArrayOutputStream
 import kotlin.math.roundToLong
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private inline fun <T> runUiCatching(block: () -> T): Result<T> = try {
     Result.success(block())
@@ -185,6 +192,51 @@ private inline fun <T> runUiCatching(block: () -> T): Result<T> = try {
     throw ce
 } catch (t: Throwable) {
     Result.failure(t)
+}
+
+private fun decodeCenteredSquareJpeg(
+    resolver: ContentResolver,
+    uri: Uri,
+    maxSizePx: Int = 800,
+): ByteArray {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    resolver.openInputStream(uri)?.use { stream ->
+        BitmapFactory.decodeStream(stream, null, bounds)
+    } ?: error("Unable to read image")
+
+    var sampleSize = 1
+    val minSide = minOf(bounds.outWidth, bounds.outHeight)
+    while (minSide / sampleSize > maxSizePx * 2) {
+        sampleSize *= 2
+    }
+    val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+    val decoded = resolver.openInputStream(uri)?.use { stream ->
+        BitmapFactory.decodeStream(stream, null, decodeOpts)
+    } ?: error("Unable to decode image")
+
+    val side = minOf(decoded.width, decoded.height).coerceAtLeast(1)
+    val cropped = Bitmap.createBitmap(
+        decoded,
+        (decoded.width - side) / 2,
+        (decoded.height - side) / 2,
+        side,
+        side,
+    )
+    if (cropped != decoded) decoded.recycle()
+
+    val scaled = if (side > maxSizePx) {
+        Bitmap.createScaledBitmap(cropped, maxSizePx, maxSizePx, true).also {
+            if (it != cropped) cropped.recycle()
+        }
+    } else {
+        cropped
+    }
+
+    return ByteArrayOutputStream().use { out ->
+        scaled.compress(Bitmap.CompressFormat.JPEG, 88, out)
+        scaled.recycle()
+        out.toByteArray()
+    }
 }
 
 private enum class PlatterTab(val icon: ImageVector) {
@@ -309,6 +361,29 @@ private fun PlatterRoot(
     var openedCrate by remember { mutableStateOf<Crate?>(null) }
     var openedCrateTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
     var isCrateLoading by remember { mutableStateOf(false) }
+    var pendingCoverPlaylist by remember { mutableStateOf<Crate?>(null) }
+    val coverPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent(),
+    ) { uri ->
+        val targetCrate = pendingCoverPlaylist
+        pendingCoverPlaylist = null
+        if (uri == null || targetCrate == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runUiCatching {
+                val jpegBytes = withContext(Dispatchers.IO) {
+                    decodeCenteredSquareJpeg(context.contentResolver, uri)
+                }
+                app.repository.updatePlaylistCover(targetCrate, jpegBytes)
+            }.onSuccess { updated ->
+                if (openedCrate?.id == updated.id) {
+                    openedCrate = updated
+                }
+                snackbarHostState.showSnackbar(strings.playlistCoverUpdatedMsg)
+            }.onFailure { err ->
+                snackbarHostState.showSnackbar(err.localizedMessage ?: strings.playlistCoverFailedMsg)
+            }
+        }
+    }
     var showQueueSheet by remember { mutableStateOf(false) }
     var queueClosing by remember { mutableStateOf(false) }
     LaunchedEffect(showQueueSheet) {
@@ -1406,6 +1481,67 @@ private fun PlatterRoot(
                     }
                     handleLongPressTrack(track)
                 },
+                onRemoveTrack = when {
+                    showingQueueSheet -> { index, _ ->
+                        app.playbackController.removeQueueIndex(index)
+                    }
+                    activeSheetCrate.type == CrateType.HISTORY -> { _, track ->
+                        val updatedList = openedCrateTracks.filterNot { it.id == track.id }
+                        openedCrateTracks = updatedList
+                        openedCrate = openedCrate?.copy(trackCount = updatedList.size)
+                        scope.launch { app.repository.removeFromHistory(track.id) }
+                    }
+                    activeSheetCrate.type == CrateType.USER_PLAYLIST -> { index, _ ->
+                        val prevTracks = openedCrateTracks
+                        val prevCrate = openedCrate
+                        val nextTracks = prevTracks.toMutableList().also {
+                            if (index in it.indices) it.removeAt(index)
+                        }
+                        openedCrateTracks = nextTracks
+                        openedCrate = prevCrate?.copy(trackCount = nextTracks.size)
+                        scope.launch {
+                            runUiCatching { app.repository.removeTrackFromPlaylist(activeSheetCrate, index) }
+                                .onSuccess { updated ->
+                                    openedCrate = updated
+                                }
+                                .onFailure { err ->
+                                    openedCrateTracks = prevTracks
+                                    openedCrate = prevCrate
+                                    snackbarHostState.showSnackbar(err.localizedMessage ?: strings.removeTrackFailedMsg)
+                                }
+                        }
+                    }
+                    else -> null
+                },
+                onMoveTrack = when {
+                    showingQueueSheet -> { from, to ->
+                        app.playbackController.moveQueueTrack(from, to)
+                    }
+                    activeSheetCrate.type == CrateType.USER_PLAYLIST -> { from, to ->
+                        val prevTracks = openedCrateTracks
+                        val prevCrate = openedCrate
+                        val movedTrack = prevTracks.getOrNull(from)
+                        if (movedTrack != null && to in prevTracks.indices && from != to) {
+                            val reordered = prevTracks.toMutableList().apply {
+                                val item = removeAt(from)
+                                add(to, item)
+                            }
+                            openedCrateTracks = reordered
+                            scope.launch {
+                                runUiCatching {
+                                    app.repository.moveTrackInPlaylist(activeSheetCrate, movedTrack, from, to)
+                                }.onSuccess { updated ->
+                                    openedCrate = updated
+                                }.onFailure { err ->
+                                    openedCrateTracks = prevTracks
+                                    openedCrate = prevCrate
+                                    snackbarHostState.showSnackbar(err.localizedMessage ?: strings.moveTrackFailedMsg)
+                                }
+                            }
+                        }
+                    }
+                    else -> null
+                },
                 onStartWaveFromCrate = { c ->
                     openedCrate = null
                     showQueueSheet = false
@@ -1414,6 +1550,14 @@ private fun PlatterRoot(
                 },
                 onRenamePlaylist = if (!showingQueueSheet && activeSheetCrate.type == CrateType.USER_PLAYLIST) {
                     ::handleRenamePlaylist
+                } else {
+                    null
+                },
+                onChangePlaylistCover = if (!showingQueueSheet && activeSheetCrate.type == CrateType.USER_PLAYLIST) {
+                    { target ->
+                        pendingCoverPlaylist = target
+                        coverPickerLauncher.launch("image/*")
+                    }
                 } else {
                     null
                 },
