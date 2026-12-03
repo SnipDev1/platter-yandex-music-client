@@ -225,7 +225,7 @@ fun PlatterTheme(
         else -> FallbackLightScheme
     }
     val deckColors = if (darkTheme) DarkDeckColors else LightDeckColors
-    val strings = if (resolveEffectiveRussian(appLanguage)) RussianStrings else EnglishStrings
+    val strings = resolveStrings(appLanguage)
 
     CompositionLocalProvider(
         LocalPlatterDeckColors provides deckColors,

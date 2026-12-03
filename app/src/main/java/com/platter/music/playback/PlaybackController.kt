@@ -31,10 +31,8 @@ import com.platter.music.domain.model.RepeatMode
 import com.platter.music.domain.model.StreamSource
 import com.platter.music.domain.model.Track
 import com.platter.music.domain.model.WaveTuning
-import com.platter.music.ui.theme.EnglishStrings
 import com.platter.music.ui.theme.PlatterStrings
-import com.platter.music.ui.theme.RussianStrings
-import com.platter.music.ui.theme.resolveEffectiveRussian
+import com.platter.music.ui.theme.resolveStrings
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -405,7 +403,7 @@ class PlaybackController(
                 }
                 return
             }
-            val prefix = if (s.isRussian) "Ошибка воспроизведения" else "Playback error"
+            val prefix = s.playbackErrorPrefix
             _state.update {
                 it.copy(
                     isPlaying = false,
@@ -418,7 +416,7 @@ class PlaybackController(
     }
 
     private fun currentStrings(): PlatterStrings =
-        if (resolveEffectiveRussian(prefs.settings.value.appLanguage)) RussianStrings else EnglishStrings
+        resolveStrings(prefs.settings.value.appLanguage)
 
     fun persistLocalSnapshotNow() {
         persistPlaybackSnapshot(pushRemote = false)
@@ -902,16 +900,14 @@ class PlaybackController(
                     loadAndPlayIndex(0, playNeedleDrop = true)
                     cloudQueueId = repository.syncQueue(waveCrate, batch.tracks, 0)
                 } else {
-                    val emptyMsg = if (s.isRussian) "Не удалось подобрать треки для волны" else "Could not find tracks for My Vibe"
-                    _state.update { it.copy(isBuffering = false, errorMessage = emptyMsg) }
+                    _state.update { it.copy(isBuffering = false, errorMessage = s.waveFindFailedMsg) }
                 }
             }.onFailure { err ->
                 val s = currentStrings()
-                val failMsg = if (s.isRussian) "Ошибка запуска Моей волны" else "Failed to start My Vibe"
                 _state.update {
                     it.copy(
                         isBuffering = false,
-                        errorMessage = err.localizedMessage ?: failMsg,
+                        errorMessage = err.localizedMessage ?: s.waveStartFailedMsg,
                     )
                 }
             }
@@ -1847,13 +1843,12 @@ class PlaybackController(
                     )
                 }
             }.onFailure { err ->
-                val failMsg = if (currentStrings().isRussian) "Не удалось загрузить аудиопоток" else "Failed to load audio stream"
                 _state.update {
                     it.copy(
                         isBuffering = false,
                         isPlaying = false,
                         isTonearmOnRecord = false,
-                        errorMessage = err.localizedMessage ?: failMsg,
+                        errorMessage = err.localizedMessage ?: currentStrings().streamLoadFailedMsg,
                     )
                 }
             }

@@ -36,6 +36,7 @@ data class AppSettings(
     val hapticsEnabled: Boolean = true,
     val needleSoundEnabled: Boolean = true,
     val vinylCrackleEnabled: Boolean = false,
+    val moderateGlassEnabled: Boolean = false,
     val accountInfo: AccountInfo? = null,
 )
 
@@ -74,6 +75,11 @@ class AppPreferences(context: Context) {
     fun setVinylCrackleEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_CRACKLE, enabled).apply()
         _settings.value = _settings.value.copy(vinylCrackleEnabled = enabled)
+    }
+
+    fun setModerateGlassEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_MODERATE_GLASS, enabled).apply()
+        _settings.value = _settings.value.copy(moderateGlassEnabled = enabled)
     }
 
     fun setAccountInfo(info: AccountInfo?) {
@@ -245,6 +251,7 @@ class AppPreferences(context: Context) {
             hapticsEnabled = prefs.getBoolean(KEY_HAPTICS, true),
             needleSoundEnabled = prefs.getBoolean(KEY_NEEDLE_SOUND, true),
             vinylCrackleEnabled = prefs.getBoolean(KEY_CRACKLE, false),
+            moderateGlassEnabled = prefs.getBoolean(KEY_MODERATE_GLASS, false),
             accountInfo = account,
         )
     }
@@ -257,6 +264,7 @@ class AppPreferences(context: Context) {
         const val KEY_HAPTICS = "haptics_enabled"
         const val KEY_NEEDLE_SOUND = "needle_sound_enabled"
         const val KEY_CRACKLE = "vinyl_crackle_enabled"
+        const val KEY_MODERATE_GLASS = "moderate_glass_enabled"
         const val KEY_ACCOUNT = "account_info"
         const val KEY_HIDDEN_HISTORY = "hidden_history_track_ids"
         const val KEY_HIDDEN_HISTORY_TS = "hidden_history_track_ts"

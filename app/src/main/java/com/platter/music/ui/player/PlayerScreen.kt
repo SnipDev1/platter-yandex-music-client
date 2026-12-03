@@ -202,7 +202,7 @@ fun PlayerScreen(
     val isTrackLiked = track != null && likedTrackIds.contains(track.id)
     val effectivePersonalTopIds = remember(activeCrate?.id, activeCrate?.type, playerState.queue, personalTopTrackIds, playScores) {
         if (activeCrate?.type == CrateType.ALBUM) {
-            personalTopTrackIds + PersonalTopCalculator.computeAlbumTop(playerState.queue.map { it.id }, playScores)
+            PersonalTopCalculator.computeAlbumTop(playerState.queue.map { it.id }, playScores, maxCount = 2)
         } else {
             personalTopTrackIds
         }
@@ -392,7 +392,7 @@ fun PlayerScreen(
                             currentIndex = playerState.currentIndex,
                             totalCount = playerState.queue.size,
                             upcoming = upcoming,
-                            personalTopTrackIds = personalTopTrackIds,
+                            personalTopTrackIds = effectivePersonalTopIds,
                             playStatsPeriod = playStatsPeriod,
                             listeningStats = listeningStats,
                             audioEnergyProvider = audioEnergyProvider,
@@ -458,7 +458,7 @@ fun PlayerScreen(
                     currentIndex = playerState.currentIndex,
                     totalCount = playerState.queue.size,
                     upcoming = upcoming,
-                    personalTopTrackIds = personalTopTrackIds,
+                    personalTopTrackIds = effectivePersonalTopIds,
                     playStatsPeriod = playStatsPeriod,
                     listeningStats = listeningStats,
                     audioEnergyProvider = audioEnergyProvider,

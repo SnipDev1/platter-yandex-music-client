@@ -111,6 +111,7 @@ enum class AppLanguage {
     SYSTEM,
     ENGLISH,
     RUSSIAN,
+    UKRAINIAN,
 }
 
 enum class RepeatMode {

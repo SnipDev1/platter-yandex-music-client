@@ -147,7 +147,7 @@ fun PlayCountCornerRibbon(
     val strings = LocalPlatterStrings.current
     val (topCol, botCol, textCol) = remember(count) { ribbonColorsForCount(count) }
     val countStr = remember(count) { formatRibbonCount(count) }
-    val periodWatermark = remember(period, strings.isRussian) {
+    val periodWatermark = remember(period, strings) {
         strings.statsPeriodShort(period).lowercase(Locale.getDefault())
     }
     val countPaint = remember(textCol, compact) {

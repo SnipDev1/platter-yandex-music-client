@@ -168,6 +168,7 @@ import com.platter.music.ui.settings.SettingsScreen
 import com.platter.music.ui.theme.GlassCircleButton
 import com.platter.music.ui.theme.LocalGlassBgBackdrop
 import com.platter.music.ui.theme.LocalGlassContentBackdrop
+import com.platter.music.ui.theme.LocalModerateGlass
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.PlatterTheme
@@ -824,6 +825,7 @@ private fun PlatterRoot(
             LocalPlatterDeckColors provides deckColors,
             LocalGlassBgBackdrop provides bgBackdrop,
             LocalGlassContentBackdrop provides contentBackdrop,
+            LocalModerateGlass provides settings.moderateGlassEnabled,
         ) {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val isLandscape = maxWidth > maxHeight && maxWidth >= 520.dp
@@ -1012,6 +1014,11 @@ private fun PlatterRoot(
                                     }
                                 },
                                 onRenamePlaylist = ::handleRenamePlaylist,
+                                onChangePlaylistCover = { target ->
+                                    pendingCoverPlaylist = target
+                                    coverPickerLauncher.launch("image/*")
+                                },
+                                onStartWaveFromCrate = ::startWaveFromCrate,
                                 onDeletePlaylist = ::handleDeletePlaylist,
                                 bottomContentPadding = scrollBottomClearance,
                             )
@@ -1247,6 +1254,7 @@ private fun PlatterRoot(
                             },
                             onSelectThemeMode = { app.preferences.setThemeMode(it) },
                             onSelectLanguage = { app.preferences.setAppLanguage(it) },
+                            onToggleModerateGlass = { app.preferences.setModerateGlassEnabled(it) },
                             onSelectQuality = { app.preferences.setAudioQuality(it) },
                             onToggleHaptics = { app.preferences.setHapticsEnabled(it) },
                             onToggleNeedleSound = { app.preferences.setNeedleSoundEnabled(it) },
@@ -1690,6 +1698,13 @@ private fun PlatterRoot(
                     isLiked = playerState.currentTrack?.let { likedTrackIds.contains(it.id) || it.isLiked } == true,
                     hapticsEnabled = settings.hapticsEnabled,
                     glassTint = bgTopColor,
+                    onOpenPlayer = {
+                        openedCrate = null
+                        showQueueSheet = false
+                        openedArtistId = null
+                        showSearch = false
+                        scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
+                    },
                     onOpenMenu = { activeMenuTrack = playerState.currentTrack },
                     onToggleLike = { app.playbackController.toggleLikeCurrent() },
                     onSeekToMs = { ms -> app.playbackController.seekToMs(ms) },
@@ -2107,6 +2122,7 @@ private fun CollectionMiniPlayerBar(
     isLiked: Boolean,
     hapticsEnabled: Boolean,
     glassTint: Color,
+    onOpenPlayer: () -> Unit,
     onOpenMenu: () -> Unit,
     onToggleLike: () -> Unit,
     onSeekToMs: (Long) -> Unit,
@@ -2146,7 +2162,7 @@ private fun CollectionMiniPlayerBar(
                 tint = glassTint,
                 strong = true,
                 useContentBackdrop = true,
-                blurRadius = 12.dp,
+                blurRadius = 16.dp,
                 refractionThickness = 18.dp,
                 dispersion = 4.4f,
                 shapeOverride = islandShape,
@@ -2196,7 +2212,8 @@ private fun CollectionMiniPlayerBar(
                     modifier = Modifier
                         .size(42.dp)
                         .clip(CircleShape)
-                        .background(colorScheme.surfaceVariant),
+                        .background(colorScheme.surfaceVariant)
+                        .clickable(onClick = onOpenPlayer),
                     contentAlignment = Alignment.Center,
                 ) {
                     val coverUrl = track.coverUrl(200)

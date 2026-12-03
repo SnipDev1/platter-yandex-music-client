@@ -6,21 +6,22 @@ import com.platter.music.domain.model.AppLanguage
 import com.platter.music.domain.model.RepeatMode
 import java.util.Locale
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlatterStringsTest {
     @Test
     fun systemLanguageFollowsLocaleAndManualOverridesWork() {
-        assertTrue(resolveEffectiveRussian(AppLanguage.SYSTEM, Locale("ru", "RU")))
-        assertFalse(resolveEffectiveRussian(AppLanguage.SYSTEM, Locale.US))
-        assertFalse(resolveEffectiveRussian(AppLanguage.ENGLISH, Locale("ru", "RU")))
-        assertTrue(resolveEffectiveRussian(AppLanguage.RUSSIAN, Locale.US))
+        assertEquals(AppLanguage.RUSSIAN, resolveEffectiveLanguage(AppLanguage.SYSTEM, Locale("ru", "RU")))
+        assertEquals(AppLanguage.UKRAINIAN, resolveEffectiveLanguage(AppLanguage.SYSTEM, Locale("uk", "UA")))
+        assertEquals(AppLanguage.ENGLISH, resolveEffectiveLanguage(AppLanguage.SYSTEM, Locale.US))
+        assertEquals(AppLanguage.ENGLISH, resolveEffectiveLanguage(AppLanguage.ENGLISH, Locale("ru", "RU")))
+        assertEquals(AppLanguage.RUSSIAN, resolveEffectiveLanguage(AppLanguage.RUSSIAN, Locale.US))
+        assertEquals(AppLanguage.UKRAINIAN, resolveEffectiveLanguage(AppLanguage.UKRAINIAN, Locale.US))
+        assertEquals(UkrainianStrings, resolveStrings(AppLanguage.SYSTEM, Locale("uk", "UA")))
     }
 
     @Test
-    fun localizedTrackPluralsAndPeriodLabelsWorkInBothLanguages() {
+    fun localizedTrackPluralsAndPeriodLabelsWorkInAllLanguages() {
         assertEquals("1 track", EnglishStrings.formatTrackCount(1))
         assertEquals("5 tracks", EnglishStrings.formatTrackCount(5))
         assertEquals("mo", EnglishStrings.statsPeriodShort(PlayStatsPeriod.MONTH))
@@ -30,11 +31,19 @@ class PlatterStringsTest {
         assertEquals("5 треков", RussianStrings.formatTrackCount(5))
         assertEquals("мес", RussianStrings.statsPeriodShort(PlayStatsPeriod.MONTH))
 
+        assertEquals("1 трек", UkrainianStrings.formatTrackCount(1))
+        assertEquals("2 треки", UkrainianStrings.formatTrackCount(2))
+        assertEquals("5 треків", UkrainianStrings.formatTrackCount(5))
+        assertEquals("міс", UkrainianStrings.statsPeriodShort(PlayStatsPeriod.MONTH))
+
         assertEquals("Morning Rhythm", EnglishStrings.vibeTitle(TimeOfDayVibe.MORNING))
         assertEquals("Вечерний винил", RussianStrings.vibeTitle(TimeOfDayVibe.EVENING))
+        assertEquals("Вечірній вініл", UkrainianStrings.vibeTitle(TimeOfDayVibe.EVENING))
         assertEquals("1 Jan — 3 Dec", EnglishStrings.localizedPeriodRange(PlayStatsPeriod.YEAR, "1 января — 3 декабря"))
+        assertEquals("1 січня — 3 грудня", UkrainianStrings.localizedPeriodRange(PlayStatsPeriod.YEAR, "1 января — 3 декабря"))
         assertEquals("All time in Platter & Yandex Music", EnglishStrings.localizedPeriodRange(PlayStatsPeriod.ALL_TIME, "За всё время"))
         assertEquals("Shuffle: On", EnglishStrings.shuffleModeLabel(true))
         assertEquals("Повтор: Трек", RussianStrings.repeatModeLabel(RepeatMode.ONE))
+        assertEquals("Повтор: Усе", UkrainianStrings.repeatModeLabel(RepeatMode.ALL))
     }
 }

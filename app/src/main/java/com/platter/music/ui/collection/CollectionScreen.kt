@@ -43,10 +43,12 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -74,6 +76,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -98,7 +101,9 @@ import com.platter.music.ui.components.rememberLikedPulseAlphaState
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.liquidGlass
+import com.platter.music.ui.theme.liquidGlassSurface
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CollectionScreen(
     crates: List<Crate>,
@@ -122,6 +127,8 @@ fun CollectionScreen(
     onPlayMyWave: () -> Unit,
     onCreatePlaylist: (String) -> Unit,
     onRenamePlaylist: (Crate, String) -> Unit = { _, _ -> },
+    onChangePlaylistCover: (Crate) -> Unit = {},
+    onStartWaveFromCrate: (Crate) -> Unit = {},
     onDeletePlaylist: (Crate) -> Unit = {},
     bottomContentPadding: Dp = 0.dp,
     modifier: Modifier = Modifier,
@@ -589,74 +596,203 @@ fun CollectionScreen(
     }
 
     playlistActionTarget?.let { target ->
-        AlertDialog(
+        val deckColors = LocalPlatterDeckColors.current
+        ModalBottomSheet(
             onDismissRequest = { playlistActionTarget = null },
-            containerColor = colorScheme.surface,
-            title = {
-                Text(
-                    text = target.title,
-                    color = colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = if (deckColors.isDark) {
+                Color(0xFF141822).copy(alpha = 0.92f)
+            } else {
+                Color.White.copy(alpha = 0.94f)
             },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(
+            contentColor = colorScheme.onSurface,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 18.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                // Playlist Header -> opens playlist
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            playlistActionTarget = null
+                            onOpenCrate(target)
+                        }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable {
-                                playlistActionTarget = null
-                                onPlayCrate(target)
-                            }
-                            .padding(horizontal = 8.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colorScheme.surfaceVariant),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = colorScheme.primary)
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(strings.playPlaylistAction, fontSize = 15.sp, color = colorScheme.onSurface)
+                        val coverUrl = target.coverUrl(300)
+                        if (coverUrl != null) {
+                            AsyncImage(
+                                model = coverUrl,
+                                contentDescription = target.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Album,
+                                contentDescription = null,
+                                tint = colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(26.dp),
+                            )
+                        }
                     }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable {
-                                playlistActionTarget = null
-                                renamePlaylistDraft = target.title
-                                playlistRenameTarget = target
-                            }
-                            .padding(horizontal = 8.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Rounded.Edit, contentDescription = null, tint = colorScheme.onSurfaceVariant)
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(strings.renameAction, fontSize = 15.sp, color = colorScheme.onSurface)
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable {
-                                playlistActionTarget = null
-                                playlistDeleteTarget = target
-                            }
-                            .padding(horizontal = 8.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = colorScheme.error)
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(strings.deletePlaylistAction, fontSize = 15.sp, color = colorScheme.error)
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = strings.crateTypeLabel(target.type),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colorScheme.primary,
+                        )
+                        Text(
+                            text = target.title,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = strings.formatTrackCount(target.trackCount),
+                            fontSize = 12.5.sp,
+                            color = colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { playlistActionTarget = null }) {
-                    Text(strings.cancel, color = colorScheme.onSurfaceVariant)
+
+                // Quick Primary Pills: Play & Wave
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Surface(
+                        onClick = {
+                            playlistActionTarget = null
+                            onPlayCrate(target)
+                        },
+                        shape = CircleShape,
+                        color = colorScheme.primary,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = colorScheme.onPrimary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = strings.playPlaylistAction,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colorScheme.onPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = {
+                            playlistActionTarget = null
+                            onStartWaveFromCrate(target)
+                        },
+                        shape = CircleShape,
+                        color = Color.Transparent,
+                        shadowElevation = 0.dp,
+                        modifier = Modifier
+                            .weight(1f)
+                            .liquidGlassSurface(
+                                shape = CircleShape,
+                                isDark = deckColors.isDark,
+                                tint = colorScheme.primary,
+                            ),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Radio,
+                                contentDescription = null,
+                                tint = colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = strings.recapWaveShort,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
-            },
-        )
+
+                // Action Cards
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PlaylistMenuActionRow(
+                        icon = Icons.Rounded.Image,
+                        label = strings.changeCoverAction,
+                        tint = colorScheme.onSurface,
+                        iconTint = colorScheme.primary,
+                        isDark = deckColors.isDark,
+                        onClick = {
+                            playlistActionTarget = null
+                            onChangePlaylistCover(target)
+                        },
+                    )
+                    PlaylistMenuActionRow(
+                        icon = Icons.Rounded.Edit,
+                        label = strings.renameAction,
+                        tint = colorScheme.onSurface,
+                        iconTint = colorScheme.onSurfaceVariant,
+                        isDark = deckColors.isDark,
+                        onClick = {
+                            playlistActionTarget = null
+                            renamePlaylistDraft = target.title
+                            playlistRenameTarget = target
+                        },
+                    )
+                    PlaylistMenuActionRow(
+                        icon = Icons.Rounded.DeleteOutline,
+                        label = strings.deletePlaylistAction,
+                        tint = colorScheme.error,
+                        iconTint = colorScheme.error,
+                        isDark = deckColors.isDark,
+                        accentTint = colorScheme.error,
+                        onClick = {
+                            playlistActionTarget = null
+                            playlistDeleteTarget = target
+                        },
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+        }
     }
 
     playlistRenameTarget?.let { target ->
@@ -1310,4 +1446,52 @@ private fun SectionTitle(text: String) {
         fontWeight = FontWeight.SemiBold,
         color = MaterialTheme.colorScheme.onBackground,
     )
+}
+
+@Composable
+private fun PlaylistMenuActionRow(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    iconTint: Color,
+    isDark: Boolean,
+    accentTint: Color = Color.Transparent,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = Color.Transparent,
+        shadowElevation = 0.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .liquidGlassSurface(
+                shape = RoundedCornerShape(14.dp),
+                isDark = isDark,
+                tint = accentTint,
+            ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Text(
+                text = label,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                color = tint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
 }

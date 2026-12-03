@@ -41,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -62,6 +63,7 @@ fun SettingsScreen(
     onOpenRecap: () -> Unit = {},
     onSelectThemeMode: (ThemeMode) -> Unit,
     onSelectLanguage: (AppLanguage) -> Unit = {},
+    onToggleModerateGlass: (Boolean) -> Unit = {},
     onSelectQuality: (AudioQuality) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
     onToggleNeedleSound: (Boolean) -> Unit,
@@ -203,14 +205,59 @@ fun SettingsScreen(
                             .clip(CircleShape)
                             .background(if (selected) colorScheme.primary.copy(alpha = 0.88f) else Color.Transparent)
                             .clickable { onSelectLanguage(lang) }
-                            .padding(vertical = 8.dp),
+                            .padding(horizontal = 4.dp, vertical = 8.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = strings.languageLabel(lang),
+                            fontSize = 11.5.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Glass transparency selector
+        Text(strings.glassStyleSection, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Surface(
+            shape = CircleShape,
+            color = Color.Transparent,
+            shadowElevation = 0.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .liquidGlass(
+                    cornerRadius = 50.dp,
+                    isDark = deckColors.isDark,
+                    useContentBackdrop = false,
+                    refractionThickness = 14.dp,
+                    shapeOverride = CircleShape,
+                ),
+        ) {
+            Row(modifier = Modifier.padding(4.dp)) {
+                listOf(false to strings.glassFull, true to strings.glassModerate).forEach { (isModerate, label) ->
+                    val selected = settings.moderateGlassEnabled == isModerate
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(CircleShape)
+                            .background(if (selected) colorScheme.primary.copy(alpha = 0.88f) else Color.Transparent)
+                            .clickable { onToggleModerateGlass(isModerate) }
+                            .padding(horizontal = 6.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = label,
                             fontSize = 13.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                             color = if (selected) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }

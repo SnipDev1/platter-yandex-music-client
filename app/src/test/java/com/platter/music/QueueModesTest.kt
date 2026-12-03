@@ -16,6 +16,8 @@ import com.platter.music.playback.filterFreshWaveTracks
 import com.platter.music.ui.components.FireStyle
 import com.platter.music.ui.components.resolveFireStyle
 import com.platter.music.ui.player.VisibleDragSlot
+import com.platter.music.ui.player.buildQueueDragEntries
+import com.platter.music.ui.player.computeEdgeAutoScrollSpeedPx
 import com.platter.music.ui.player.resolveDragSwapTargetIndex
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -160,7 +162,7 @@ class QueueModesTest {
     }
 
     @Test
-    fun `resolveDragSwapTargetIndex swaps only across neighbor midpoints and waits for layout`() {
+    fun `resolveDragSwapTargetIndex swaps across single or multiple visible midpoints and recovers offscreen items`() {
         val slots = listOf(
             VisibleDragSlot(index = 0, offset = 0, size = 100),
             VisibleDragSlot(index = 1, offset = 108, size = 100),
@@ -168,9 +170,23 @@ class QueueModesTest {
         )
         assertEquals(0, resolveDragSwapTargetIndex(currentIndex = 1, draggedMidY = 49f, itemCount = 3, visibleSlots = slots))
         assertEquals(2, resolveDragSwapTargetIndex(currentIndex = 1, draggedMidY = 267f, itemCount = 3, visibleSlots = slots))
+        assertEquals(2, resolveDragSwapTargetIndex(currentIndex = 0, draggedMidY = 270f, itemCount = 3, visibleSlots = slots))
         assertEquals(null, resolveDragSwapTargetIndex(currentIndex = 1, draggedMidY = 158f, itemCount = 3, visibleSlots = slots))
         assertEquals(null, resolveDragSwapTargetIndex(currentIndex = 0, draggedMidY = -30f, itemCount = 3, visibleSlots = slots))
         assertEquals(null, resolveDragSwapTargetIndex(currentIndex = 2, draggedMidY = 350f, itemCount = 3, visibleSlots = slots))
-        assertEquals(null, resolveDragSwapTargetIndex(currentIndex = 5, draggedMidY = 150f, itemCount = 6, visibleSlots = slots))
+        assertEquals(2, resolveDragSwapTargetIndex(currentIndex = 5, draggedMidY = 300f, itemCount = 6, visibleSlots = slots))
+        assertEquals(0, resolveDragSwapTargetIndex(currentIndex = 5, draggedMidY = 20f, itemCount = 6, visibleSlots = slots))
+    }
+
+    @Test
+    fun `computeEdgeAutoScrollSpeedPx and buildQueueDragEntries handle boundaries and duplicates`() {
+        assertEquals(0f, computeEdgeAutoScrollSpeedPx(pointerY = 300f, viewportHeight = 600f, edgeZonePx = 80f, maxStepPx = 14f), 1e-4f)
+        assertTrue(computeEdgeAutoScrollSpeedPx(pointerY = 20f, viewportHeight = 600f, edgeZonePx = 80f, maxStepPx = 14f) < 0f)
+        assertTrue(computeEdgeAutoScrollSpeedPx(pointerY = 660f, viewportHeight = 600f, edgeZonePx = 80f, maxStepPx = 14f) > 14f)
+
+        val entries = buildQueueDragEntries(
+            sampleQueue() + Track(id = "1", title = "T1-dup", artists = "A1"),
+        )
+        assertEquals(listOf("1#0", "2#0", "3#0", "1#1"), entries.map { it.key })
     }
 }

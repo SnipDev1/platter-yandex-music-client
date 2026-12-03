@@ -64,6 +64,9 @@ val LocalGlassBgBackdrop = compositionLocalOf<LiquidGlassBackdrop?> { null }
 /** Captures the live scrolling screen content (safe for floating chrome, nav bars, and sheets). */
 val LocalGlassContentBackdrop = compositionLocalOf<LiquidGlassBackdrop?> { null }
 
+/** When true, switches Liquid Glass panels/sheets to higher opacity and stronger blur for readability. */
+val LocalModerateGlass = compositionLocalOf { false }
+
 @Composable
 fun rememberLiquidGlassBackdrop(): LiquidGlassBackdrop {
     val layer = rememberGraphicsLayer()
@@ -149,12 +152,25 @@ fun Modifier.liquidGlass(
     } else {
         LocalGlassBgBackdrop.current
     }
+    val moderateGlass = LocalModerateGlass.current
 
-    val effectiveTint = remember(isDark, tint, strong) {
+    val effectiveTint = remember(isDark, tint, strong, moderateGlass) {
+        val alphaDark = when {
+            moderateGlass && strong -> 0.72f
+            moderateGlass -> 0.56f
+            strong -> 0.52f
+            else -> 0.30f
+        }
+        val alphaLight = when {
+            moderateGlass && strong -> 0.80f
+            moderateGlass -> 0.64f
+            strong -> 0.60f
+            else -> 0.38f
+        }
         val baseTint = if (isDark) {
-            Color(0xFF0E1118).copy(alpha = if (strong) 0.50f else 0.28f)
+            Color(0xFF0E1118).copy(alpha = alphaDark)
         } else {
-            Color.White.copy(alpha = if (strong) 0.58f else 0.36f)
+            Color.White.copy(alpha = alphaLight)
         }
         if (tint.alpha > 0.01f) {
             tint.copy(alpha = (tint.alpha * if (isDark) 0.24f else 0.16f).coerceIn(0f, 0.26f))
@@ -171,7 +187,13 @@ fun Modifier.liquidGlass(
         val cachedEffect = remember { CachedGlassEffect() }
         var panelPos by remember { mutableStateOf(Offset.Zero) }
 
-        val effectiveBlurDp = if (explicitBackdrop != null && blurRadius == 0.dp) 12.dp else blurRadius
+        val baseBlurDp = if (explicitBackdrop != null && blurRadius == 0.dp) 14.dp else blurRadius
+        val effectiveBlurDp = when {
+            moderateGlass && baseBlurDp > 0.dp -> (baseBlurDp + 6.dp).coerceAtLeast(20.dp)
+            moderateGlass -> 16.dp
+            baseBlurDp == 0.dp -> 8.dp
+            else -> baseBlurDp
+        }
         val cornerPx = with(density) { cornerRadius.toPx() }
         val blurPx = with(density) { effectiveBlurDp.toPx() }
         val thicknessPx = with(density) { refractionThickness.toPx() }
@@ -325,11 +347,26 @@ fun Modifier.liquidGlassSurface(
     isDark: Boolean,
     tint: Color = Color.Transparent,
     strong: Boolean = false,
-): Modifier {
+): Modifier = composed {
+    val moderateGlass = LocalModerateGlass.current
     val base = if (isDark) {
-        Color(0xFF11141C).copy(alpha = if (strong) 0.64f else 0.38f)
+        Color(0xFF11141C).copy(
+            alpha = when {
+                moderateGlass && strong -> 0.84f
+                moderateGlass -> 0.66f
+                strong -> 0.66f
+                else -> 0.42f
+            },
+        )
     } else {
-        Color.White.copy(alpha = if (strong) 0.72f else 0.48f)
+        Color.White.copy(
+            alpha = when {
+                moderateGlass && strong -> 0.90f
+                moderateGlass -> 0.72f
+                strong -> 0.74f
+                else -> 0.52f
+            },
+        )
     }
     val topSheen = Color.White.copy(alpha = if (isDark) 0.06f else 0.20f)
     val bottomGlint = if (tint.alpha > 0.01f) {
@@ -342,8 +379,7 @@ fun Modifier.liquidGlassSurface(
         0.48f to Color.White.copy(alpha = if (isDark) 0.06f else 0.18f),
         1.00f to Color.White.copy(alpha = if (isDark) 0.12f else 0.34f),
     )
-    return this
-        .clip(shape)
+    clip(shape)
         .background(
             brush = Brush.verticalGradient(
                 0.00f to topSheen.compositeOver(base),

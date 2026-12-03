@@ -14,18 +14,32 @@ import com.platter.music.domain.model.ThemeMode
 import java.util.Locale
 import kotlin.math.abs
 
-fun resolveEffectiveRussian(
+fun resolveEffectiveLanguage(
     appLanguage: AppLanguage,
     locale: Locale = Locale.getDefault(),
-): Boolean = when (appLanguage) {
-    AppLanguage.ENGLISH -> false
-    AppLanguage.RUSSIAN -> true
-    AppLanguage.SYSTEM -> locale.language.equals("ru", ignoreCase = true)
+): AppLanguage = when (appLanguage) {
+    AppLanguage.ENGLISH -> AppLanguage.ENGLISH
+    AppLanguage.RUSSIAN -> AppLanguage.RUSSIAN
+    AppLanguage.UKRAINIAN -> AppLanguage.UKRAINIAN
+    AppLanguage.SYSTEM -> when {
+        locale.language.equals("uk", ignoreCase = true) -> AppLanguage.UKRAINIAN
+        locale.language.equals("ru", ignoreCase = true) -> AppLanguage.RUSSIAN
+        else -> AppLanguage.ENGLISH
+    }
+}
+
+fun resolveStrings(
+    appLanguage: AppLanguage,
+    locale: Locale = Locale.getDefault(),
+): PlatterStrings = when (resolveEffectiveLanguage(appLanguage, locale)) {
+    AppLanguage.UKRAINIAN -> UkrainianStrings
+    AppLanguage.RUSSIAN -> RussianStrings
+    AppLanguage.ENGLISH, AppLanguage.SYSTEM -> EnglishStrings
 }
 
 @Immutable
 interface PlatterStrings {
-    val isRussian: Boolean
+    val effectiveLanguage: AppLanguage
     // Navigation & Shell
     val tabPlayer: String
     val tabCollection: String
@@ -100,6 +114,10 @@ interface PlatterStrings {
     val langSystem: String
     val langEnglish: String
     val langRussian: String
+    val langUkrainian: String
+    val glassStyleSection: String
+    val glassFull: String
+    val glassModerate: String
     val audioQualitySection: String
     val qualityLossless: String
     val qualityHigh: String
@@ -141,6 +159,7 @@ interface PlatterStrings {
     val likeDesc: String
     val unlikeDesc: String
     val dislikeDesc: String
+    val removeDislikeDesc: String
     val shuffleOnDesc: String
     val repeatOnDesc: String
     val coverDesc: String
@@ -295,47 +314,80 @@ interface PlatterStrings {
     val updateDownloadFailedMsg: String
     val downloadFailedMsg: String
     val shareTrackChooserTitle: String
-    fun formatTrackCount(count: Int): String = if (isRussian) {
+    val playbackErrorPrefix: String
+    val waveFindFailedMsg: String
+    val waveStartFailedMsg: String
+    val streamLoadFailedMsg: String
+    fun formatTrackCount(count: Int): String {
         val absCount = abs(count)
         val mod100 = absCount % 100
         val mod10 = absCount % 10
-        val word = when {
-            mod100 in 11..14 -> "треков"
-            mod10 == 1 -> "трек"
-            mod10 in 2..4 -> "трека"
-            else -> "треков"
+        return when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> {
+                val word = when {
+                    mod100 in 11..14 -> "треков"
+                    mod10 == 1 -> "трек"
+                    mod10 in 2..4 -> "трека"
+                    else -> "треков"
+                }
+                "$count $word"
+            }
+            AppLanguage.UKRAINIAN -> {
+                val word = when {
+                    mod100 in 11..14 -> "треків"
+                    mod10 == 1 -> "трек"
+                    mod10 in 2..4 -> "треки"
+                    else -> "треків"
+                }
+                "$count $word"
+            }
+            else -> if (absCount == 1) "$count track" else "$count tracks"
         }
-        "$count $word"
-    } else {
-        if (abs(count) == 1) "$count track" else "$count tracks"
     }
 
-    fun formatPlaysWord(count: Int): String = if (isRussian) {
+    fun formatPlaysWord(count: Int): String {
         val absCount = abs(count)
         val mod100 = absCount % 100
         val mod10 = absCount % 10
-        when {
-            mod100 in 11..14 -> "прослушиваний"
-            mod10 == 1 -> "прослушивание"
-            mod10 in 2..4 -> "прослушивания"
-            else -> "прослушиваний"
+        return when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> when {
+                mod100 in 11..14 -> "прослушиваний"
+                mod10 == 1 -> "прослушивание"
+                mod10 in 2..4 -> "прослушивания"
+                else -> "прослушиваний"
+            }
+            AppLanguage.UKRAINIAN -> when {
+                mod100 in 11..14 -> "прослуховувань"
+                mod10 == 1 -> "прослуховування"
+                mod10 in 2..4 -> "прослуховування"
+                else -> "прослуховувань"
+            }
+            else -> if (absCount == 1) "play" else "plays"
         }
-    } else {
-        if (abs(count) == 1) "play" else "plays"
     }
 
     fun formatListeningTime(totalMinutes: Int): String {
-        if (totalMinutes <= 0) return if (isRussian) "0 мин" else "0 min"
+        if (totalMinutes <= 0) {
+            return when (effectiveLanguage) {
+                AppLanguage.RUSSIAN -> "0 мин"
+                AppLanguage.UKRAINIAN -> "0 хв"
+                else -> "0 min"
+            }
+        }
         val hours = totalMinutes / 60
         val mins = totalMinutes % 60
-        return if (isRussian) {
-            when {
+        return when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> when {
                 hours > 0 && mins > 0 -> "$hours ч $mins мин"
                 hours > 0 -> "$hours ч"
                 else -> "$mins мин"
             }
-        } else {
-            when {
+            AppLanguage.UKRAINIAN -> when {
+                hours > 0 && mins > 0 -> "$hours год $mins хв"
+                hours > 0 -> "$hours год"
+                else -> "$mins хв"
+            }
+            else -> when {
                 hours > 0 && mins > 0 -> "$hours h $mins min"
                 hours > 0 -> "$hours h"
                 else -> "$mins min"
@@ -365,6 +417,7 @@ interface PlatterStrings {
         AppLanguage.SYSTEM -> langSystem
         AppLanguage.ENGLISH -> langEnglish
         AppLanguage.RUSSIAN -> langRussian
+        AppLanguage.UKRAINIAN -> langUkrainian
     }
 
     fun qualityLabel(quality: AudioQuality): String = when (quality) {
@@ -373,18 +426,46 @@ interface PlatterStrings {
         AudioQuality.NORMAL -> qualityNormal
     }
 
-    fun crateTypeLabel(type: CrateType): String = when (type) {
-        CrateType.MY_WAVE -> if (isRussian) "МОЯ ВОЛНА" else "MY VIBE"
-        CrateType.CUSTOM_WAVE -> if (isRussian) "ВОЛНА" else "VIBE"
-        CrateType.LIKES -> if (isRussian) "МНЕ НРАВИТСЯ" else "LIKES"
-        CrateType.HISTORY -> if (isRussian) "ИСТОРИЯ" else "HISTORY"
-        CrateType.LOCAL_DEVICE -> if (isRussian) "НА УСТРОЙСТВЕ" else "ON DEVICE"
-        CrateType.SMART_PLAYLIST -> if (isRussian) "ПОДБОРКА ЯНДЕКСА" else "YANDEX MIX"
-        CrateType.USER_PLAYLIST -> if (isRussian) "ПЛЕЙЛИСТ" else "PLAYLIST"
-        CrateType.ALBUM -> if (isRussian) "АЛЬБОМ" else "ALBUM"
-        CrateType.ARTIST -> if (isRussian) "ИСПОЛНИТЕЛЬ" else "ARTIST"
-        CrateType.OFFLINE -> if (isRussian) "СКАЧАННЫЕ" else "DOWNLOADED"
-        CrateType.SEARCH -> if (isRussian) "ПОИСК" else "SEARCH"
+    fun crateTypeLabel(type: CrateType): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> when (type) {
+            CrateType.MY_WAVE -> "МОЯ ВОЛНА"
+            CrateType.CUSTOM_WAVE -> "ВОЛНА"
+            CrateType.LIKES -> "МНЕ НРАВИТСЯ"
+            CrateType.HISTORY -> "ИСТОРИЯ"
+            CrateType.LOCAL_DEVICE -> "НА УСТРОЙСТВЕ"
+            CrateType.SMART_PLAYLIST -> "ПОДБОРКА ЯНДЕКСА"
+            CrateType.USER_PLAYLIST -> "ПЛЕЙЛИСТ"
+            CrateType.ALBUM -> "АЛЬБОМ"
+            CrateType.ARTIST -> "ИСПОЛНИТЕЛЬ"
+            CrateType.OFFLINE -> "СКАЧАННЫЕ"
+            CrateType.SEARCH -> "ПОИСК"
+        }
+        AppLanguage.UKRAINIAN -> when (type) {
+            CrateType.MY_WAVE -> "МОЯ ХВИЛЯ"
+            CrateType.CUSTOM_WAVE -> "ХВИЛЯ"
+            CrateType.LIKES -> "МЕНІ ПОДОБАЄТЬСЯ"
+            CrateType.HISTORY -> "ІСТОРІЯ"
+            CrateType.LOCAL_DEVICE -> "НА ПРИСТРОЇ"
+            CrateType.SMART_PLAYLIST -> "ПІДБІРКА ЯНДЕКСА"
+            CrateType.USER_PLAYLIST -> "ПЛЕЙЛІСТ"
+            CrateType.ALBUM -> "АЛЬБОМ"
+            CrateType.ARTIST -> "ВИКОНАВЕЦЬ"
+            CrateType.OFFLINE -> "ЗАВАНТАЖЕНІ"
+            CrateType.SEARCH -> "ПОШУК"
+        }
+        else -> when (type) {
+            CrateType.MY_WAVE -> "MY VIBE"
+            CrateType.CUSTOM_WAVE -> "VIBE"
+            CrateType.LIKES -> "LIKES"
+            CrateType.HISTORY -> "HISTORY"
+            CrateType.LOCAL_DEVICE -> "ON DEVICE"
+            CrateType.SMART_PLAYLIST -> "YANDEX MIX"
+            CrateType.USER_PLAYLIST -> "PLAYLIST"
+            CrateType.ALBUM -> "ALBUM"
+            CrateType.ARTIST -> "ARTIST"
+            CrateType.OFFLINE -> "DOWNLOADED"
+            CrateType.SEARCH -> "SEARCH"
+        }
     }
 
     fun crateTitle(crate: Crate): String = when (crate.id) {
@@ -406,7 +487,9 @@ interface PlatterStrings {
     }
 
     fun localizedStreamBadge(badge: String): String = when {
-        badge.equals("Локальный", ignoreCase = true) || badge.equals("Local", ignoreCase = true) -> localBadge
+        badge.equals("Локальный", ignoreCase = true) ||
+            badge.equals("Локальний", ignoreCase = true) ||
+            badge.equals("Local", ignoreCase = true) -> localBadge
         badge.startsWith("Офлайн · ") -> offlineBadgePrefix + badge.removePrefix("Офлайн · ")
         badge.startsWith("Offline · ") -> offlineBadgePrefix + badge.removePrefix("Offline · ")
         else -> badge
@@ -418,32 +501,60 @@ interface PlatterStrings {
     fun monthFull(monthIndex: Int): String =
         monthNamesFull[(monthIndex - 1).coerceIn(0, monthNamesFull.lastIndex)]
 
-    fun vibeTitle(vibe: TimeOfDayVibe): String = when (vibe) {
-        TimeOfDayVibe.MORNING -> if (isRussian) "Утренний ритм" else "Morning Rhythm"
-        TimeOfDayVibe.DAY -> if (isRussian) "Дневной поток" else "Daytime Flow"
-        TimeOfDayVibe.EVENING -> if (isRussian) "Вечерний винил" else "Evening Vinyl"
-        TimeOfDayVibe.NIGHT -> if (isRussian) "Полуночный слушатель" else "Midnight Listener"
+    fun vibeTitle(vibe: TimeOfDayVibe): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> when (vibe) {
+            TimeOfDayVibe.MORNING -> "Утренний ритм"
+            TimeOfDayVibe.DAY -> "Дневной поток"
+            TimeOfDayVibe.EVENING -> "Вечерний винил"
+            TimeOfDayVibe.NIGHT -> "Полуночный слушатель"
+        }
+        AppLanguage.UKRAINIAN -> when (vibe) {
+            TimeOfDayVibe.MORNING -> "Ранковий ритм"
+            TimeOfDayVibe.DAY -> "Денний потік"
+            TimeOfDayVibe.EVENING -> "Вечірній вініл"
+            TimeOfDayVibe.NIGHT -> "Опівнічний слухач"
+        }
+        else -> when (vibe) {
+            TimeOfDayVibe.MORNING -> "Morning Rhythm"
+            TimeOfDayVibe.DAY -> "Daytime Flow"
+            TimeOfDayVibe.EVENING -> "Evening Vinyl"
+            TimeOfDayVibe.NIGHT -> "Midnight Listener"
+        }
     }
 
-    fun vibeSubtitle(vibe: TimeOfDayVibe): String = when (vibe) {
-        TimeOfDayVibe.MORNING -> if (isRussian) "Чаще всего вы слушали музыку по утрам" else "Most of your listening happened in the morning"
-        TimeOfDayVibe.DAY -> if (isRussian) "Основная активность приходилась на дневные часы" else "Your peak listening hours were during the day"
-        TimeOfDayVibe.EVENING -> if (isRussian) "Больше всего треков звучало по вечерам" else "Evening hours brought your heaviest rotation"
-        TimeOfDayVibe.NIGHT -> if (isRussian) "Музыка сопровождала вас поздней ночью" else "Late nights were your favorite time for music"
+    fun vibeSubtitle(vibe: TimeOfDayVibe): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> when (vibe) {
+            TimeOfDayVibe.MORNING -> "Чаще всего вы слушали музыку по утрам"
+            TimeOfDayVibe.DAY -> "Основная активность приходилась на дневные часы"
+            TimeOfDayVibe.EVENING -> "Больше всего треков звучало по вечерам"
+            TimeOfDayVibe.NIGHT -> "Музыка сопровождала вас поздней ночью"
+        }
+        AppLanguage.UKRAINIAN -> when (vibe) {
+            TimeOfDayVibe.MORNING -> "Найчастіше ви слухали музику зранку"
+            TimeOfDayVibe.DAY -> "Основна активність припадала на денні години"
+            TimeOfDayVibe.EVENING -> "Найбільше треків звучало вечорами"
+            TimeOfDayVibe.NIGHT -> "Музика супроводжувала вас пізньої ночі"
+        }
+        else -> when (vibe) {
+            TimeOfDayVibe.MORNING -> "Most of your listening happened in the morning"
+            TimeOfDayVibe.DAY -> "Your peak listening hours were during the day"
+            TimeOfDayVibe.EVENING -> "Evening hours brought your heaviest rotation"
+            TimeOfDayVibe.NIGHT -> "Late nights were your favorite time for music"
+        }
     }
 
     fun formatPlaysCount(count: Int): String = "$count ${formatPlaysWord(count)}"
 
-    fun formatRecapTimePhrase(minutes: Int): String = if (isRussian) {
-        "≈ ${formatListeningTime(minutes)} с музыкой"
-    } else {
-        "≈ ${formatListeningTime(minutes)} listening"
+    fun formatRecapTimePhrase(minutes: Int): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "≈ ${formatListeningTime(minutes)} с музыкой"
+        AppLanguage.UKRAINIAN -> "≈ ${formatListeningTime(minutes)} з музикою"
+        else -> "≈ ${formatListeningTime(minutes)} listening"
     }
 
-    fun formatRecapPosterHeroSub(minutes: Int, uniqueTracks: Int, uniqueArtists: Int): String = if (isRussian) {
-        "≈ ${formatListeningTime(minutes)} · $uniqueTracks треков · $uniqueArtists артистов"
-    } else {
-        "≈ ${formatListeningTime(minutes)} · $uniqueTracks tracks · $uniqueArtists artists"
+    fun formatRecapPosterHeroSub(minutes: Int, uniqueTracks: Int, uniqueArtists: Int): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "≈ ${formatListeningTime(minutes)} · $uniqueTracks треков · $uniqueArtists артистов"
+        AppLanguage.UKRAINIAN -> "≈ ${formatListeningTime(minutes)} · $uniqueTracks треків · $uniqueArtists артистів"
+        else -> "≈ ${formatListeningTime(minutes)} · $uniqueTracks tracks · $uniqueArtists artists"
     }
 
     fun formatArtistStreamsLine(formattedCount: String, sharePercent: Int): String =
@@ -451,76 +562,118 @@ interface PlatterStrings {
 
     fun localizedPeriodRange(period: PlayStatsPeriod, rawLabel: String): String {
         if (period == PlayStatsPeriod.ALL_TIME) return recapAllTimeRangeLabel
-        if (isRussian) return rawLabel
+        if (effectiveLanguage == AppLanguage.RUSSIAN) return rawLabel
         var out = rawLabel
-        val replacements = listOf(
-            "января" to "Jan",
-            "февраля" to "Feb",
-            "марта" to "Mar",
-            "апреля" to "Apr",
-            "мая" to "May",
-            "июня" to "Jun",
-            "июля" to "Jul",
-            "августа" to "Aug",
-            "сентября" to "Sep",
-            "октября" to "Oct",
-            "ноября" to "Nov",
-            "декабря" to "Dec",
-        )
-        replacements.forEach { (ru, en) -> out = out.replace(ru, en, ignoreCase = true) }
+        val replacements = if (effectiveLanguage == AppLanguage.UKRAINIAN) {
+            listOf(
+                "января" to "січня",
+                "февраля" to "лютого",
+                "марта" to "березня",
+                "апреля" to "квітня",
+                "мая" to "травня",
+                "июня" to "червня",
+                "июля" to "липня",
+                "августа" to "серпня",
+                "сентября" to "вересня",
+                "октября" to "жовтня",
+                "ноября" to "листопада",
+                "декабря" to "грудня",
+            )
+        } else {
+            listOf(
+                "января" to "Jan",
+                "февраля" to "Feb",
+                "марта" to "Mar",
+                "апреля" to "Apr",
+                "мая" to "May",
+                "июня" to "Jun",
+                "июля" to "Jul",
+                "августа" to "Aug",
+                "сентября" to "Sep",
+                "октября" to "Oct",
+                "ноября" to "Nov",
+                "декабря" to "Dec",
+            )
+        }
+        replacements.forEach { (ru, target) -> out = out.replace(ru, target, ignoreCase = true) }
         return out
     }
 
-    fun shuffleModeLabel(enabled: Boolean): String = if (isRussian) {
-        if (enabled) "Перемешать: Вкл" else "Перемешать"
-    } else {
-        if (enabled) "Shuffle: On" else "Shuffle"
+    fun shuffleModeLabel(enabled: Boolean): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> if (enabled) "Перемешать: Вкл" else "Перемешать"
+        AppLanguage.UKRAINIAN -> if (enabled) "Перемішати: Увімк" else "Перемішати"
+        else -> if (enabled) "Shuffle: On" else "Shuffle"
     }
 
-    fun repeatModeLabel(mode: RepeatMode): String = if (isRussian) {
-        when (mode) {
+    fun repeatModeLabel(mode: RepeatMode): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> when (mode) {
             RepeatMode.OFF -> "Повтор: Выкл"
             RepeatMode.ALL -> "Повтор: Всё"
             RepeatMode.ONE -> "Повтор: Трек"
         }
-    } else {
-        when (mode) {
+        AppLanguage.UKRAINIAN -> when (mode) {
+            RepeatMode.OFF -> "Повтор: Вимк"
+            RepeatMode.ALL -> "Повтор: Усе"
+            RepeatMode.ONE -> "Повтор: Трек"
+        }
+        else -> when (mode) {
             RepeatMode.OFF -> "Repeat: Off"
             RepeatMode.ALL -> "Repeat: All"
             RepeatMode.ONE -> "Repeat: Track"
         }
     }
 
-    fun addedToPlaylistMsg(playlistTitle: String): String =
-        if (isRussian) "Трек добавлен в «$playlistTitle»" else "Added to \"$playlistTitle\""
+    fun addedToPlaylistMsg(playlistTitle: String): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Трек добавлен в «$playlistTitle»"
+        AppLanguage.UKRAINIAN -> "Трек додано до «$playlistTitle»"
+        else -> "Added to \"$playlistTitle\""
+    }
 
-    fun downloadingNamedMsg(title: String): String =
-        if (isRussian) "Скачивание «$title»…" else "Downloading \"$title\"…"
+    fun downloadingNamedMsg(title: String): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Скачивание «$title»…"
+        AppLanguage.UKRAINIAN -> "Завантаження «$title»…"
+        else -> "Downloading \"$title\"…"
+    }
 
-    fun downloadingCountMsg(count: Int): String =
-        if (isRussian) "Скачивание ($count)…" else "Downloading ($count)…"
+    fun downloadingCountMsg(count: Int): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Скачивание ($count)…"
+        AppLanguage.UKRAINIAN -> "Завантаження ($count)…"
+        else -> "Downloading ($count)…"
+    }
 
-    fun playlistCreatedNamedMsg(title: String): String =
-        if (isRussian) "Плейлист «$title» создан" else "Playlist \"$title\" created"
+    fun playlistCreatedNamedMsg(title: String): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Плейлист «$title» создан"
+        AppLanguage.UKRAINIAN -> "Плейліст «$title» створено"
+        else -> "Playlist \"$title\" created"
+    }
 
-    fun playlistCreateFailedMsg(): String =
-        if (isRussian) "Ошибка создания" else "Failed to create playlist"
+    fun playlistCreateFailedMsg(): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Ошибка создания"
+        AppLanguage.UKRAINIAN -> "Помилка створення"
+        else -> "Failed to create playlist"
+    }
 
-    fun updateAvailableMsg(tagName: String): String =
-        if (isRussian) "Доступно обновление $tagName" else "Update $tagName available"
+    fun updateAvailableMsg(tagName: String): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Доступно обновление $tagName"
+        AppLanguage.UKRAINIAN -> "Доступне оновлення $tagName"
+        else -> "Update $tagName available"
+    }
 
-    fun updateDownloadingPctMsg(percent: Int): String =
-        if (isRussian) "Скачивание: $percent%" else "Downloading: $percent%"
+    fun updateDownloadingPctMsg(percent: Int): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Скачивание: $percent%"
+        AppLanguage.UKRAINIAN -> "Завантаження: $percent%"
+        else -> "Downloading: $percent%"
+    }
 
-    fun queuePositionSubline(currentIndex: Int, totalCount: Int): String = if (isRussian) {
-        "Трек ${(currentIndex + 1).coerceAtLeast(1)} из $totalCount · потяните вниз"
-    } else {
-        "Track ${(currentIndex + 1).coerceAtLeast(1)} of $totalCount · swipe down"
+    fun queuePositionSubline(currentIndex: Int, totalCount: Int): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Трек ${(currentIndex + 1).coerceAtLeast(1)} из $totalCount · потяните вниз"
+        AppLanguage.UKRAINIAN -> "Трек ${(currentIndex + 1).coerceAtLeast(1)} з $totalCount · потягніть вниз"
+        else -> "Track ${(currentIndex + 1).coerceAtLeast(1)} of $totalCount · swipe down"
     }
 }
 
 object EnglishStrings : PlatterStrings {
-    override val isRussian = false
+    override val effectiveLanguage = AppLanguage.ENGLISH
     override val tabPlayer = "Player"
     override val tabCollection = "Collection"
     override val close = "Close"
@@ -591,6 +744,10 @@ object EnglishStrings : PlatterStrings {
     override val langSystem = "System"
     override val langEnglish = "English"
     override val langRussian = "Русский"
+    override val langUkrainian = "Українська"
+    override val glassStyleSection = "Glass transparency"
+    override val glassFull = "Full"
+    override val glassModerate = "Moderate"
     override val audioQualitySection = "Audio Quality"
     override val qualityLossless = "Lossless (FLAC)"
     override val qualityHigh = "High (HQ)"
@@ -631,6 +788,7 @@ object EnglishStrings : PlatterStrings {
     override val likeDesc = "Like"
     override val unlikeDesc = "Remove like"
     override val dislikeDesc = "Dislike"
+    override val removeDislikeDesc = "Remove dislike"
     override val shuffleOnDesc = "Shuffle enabled"
     override val repeatOnDesc = "Repeat enabled"
     override val coverDesc = "Track cover"
@@ -780,10 +938,14 @@ object EnglishStrings : PlatterStrings {
     override val updateDownloadFailedMsg = "Update download failed"
     override val downloadFailedMsg = "Download failed"
     override val shareTrackChooserTitle = "Share track"
+    override val playbackErrorPrefix = "Playback error"
+    override val waveFindFailedMsg = "Could not find tracks for My Vibe"
+    override val waveStartFailedMsg = "Failed to start My Vibe"
+    override val streamLoadFailedMsg = "Failed to load audio stream"
 }
 
 object RussianStrings : PlatterStrings {
-    override val isRussian = true
+    override val effectiveLanguage = AppLanguage.RUSSIAN
     override val tabPlayer = "Плеер"
     override val tabCollection = "Коллекция"
     override val close = "Закрыть"
@@ -854,6 +1016,10 @@ object RussianStrings : PlatterStrings {
     override val langSystem = "Система"
     override val langEnglish = "English"
     override val langRussian = "Русский"
+    override val langUkrainian = "Українська"
+    override val glassStyleSection = "Прозрачность стекла"
+    override val glassFull = "Полная"
+    override val glassModerate = "Умеренная"
     override val audioQualitySection = "Качество звука"
     override val qualityLossless = "Lossless (FLAC)"
     override val qualityHigh = "Высокое (HQ)"
@@ -894,6 +1060,7 @@ object RussianStrings : PlatterStrings {
     override val likeDesc = "Мне нравится"
     override val unlikeDesc = "Убрать лайк"
     override val dislikeDesc = "Не нравится"
+    override val removeDislikeDesc = "Убрать дизлайк"
     override val shuffleOnDesc = "Перемешивание включено"
     override val repeatOnDesc = "Повтор включён"
     override val coverDesc = "Обложка трека"
@@ -1043,6 +1210,282 @@ object RussianStrings : PlatterStrings {
     override val updateDownloadFailedMsg = "Ошибка загрузки обновления"
     override val downloadFailedMsg = "Ошибка загрузки"
     override val shareTrackChooserTitle = "Поделиться треком"
+    override val playbackErrorPrefix = "Ошибка воспроизведения"
+    override val waveFindFailedMsg = "Не удалось подобрать треки для волны"
+    override val waveStartFailedMsg = "Ошибка запуска Моей волны"
+    override val streamLoadFailedMsg = "Не удалось загрузить аудиопоток"
+}
+
+object UkrainianStrings : PlatterStrings {
+    override val effectiveLanguage = AppLanguage.UKRAINIAN
+    override val tabPlayer = "Плеєр"
+    override val tabCollection = "Колекція"
+    override val close = "Закрити"
+    override val back = "Назад"
+    override val cancel = "Скасувати"
+    override val delete = "Видалити"
+    override val open = "Відкрити"
+    override val clear = "Очистити"
+    override val create = "Створити"
+    override val apply = "Застосувати"
+    override val later = "Пізніше"
+    override val update = "Оновити"
+    override val downloadingProgress = "Завантаження"
+    override val nothingFound = "Нічого не знайдено"
+    override val artistFallback = "Виконавець"
+    override val unknownArtist = "Невідомий виконавець"
+    override val yandexMusic = "Яндекс Музика"
+    override val synced = "Синхронізовано"
+    override val authTagline = "Музичний плеєр із синхронізацією\nЯндекс Музики"
+    override val signInYandexId = "Увійти через Яндекс ID"
+    override val hideManualToken = "Сховати ручне введення токена"
+    override val enterManualToken = "Ввести OAuth-токен вручну"
+    override val oauthTokenLabel = "OAuth-токен Яндекс Музики"
+    override val connectAccount = "Підключити акаунт"
+    override val yandexIdLoginTitle = "Вхід у Яндекс ID"
+    override val authFailed = "Не вдалося увійти в Яндекс Музику"
+    override val libraryHeader = "МЕДІАТЕКА"
+    override val collectionTitle = "Колекція"
+    override val forYouSection = "Для вас"
+    override val playlistsSection = "Плейлісти"
+    override val albumsSection = "Альбоми"
+    override val artistsSection = "Виконавці"
+    override val listLabel = "Список"
+    override val myWaveTitle = "Моя хвиля"
+    override val myWavePersonalSubtitle = "Персональні рекомендації"
+    override val wavePlayingNowLabel = "Зараз грає"
+    override val wavePausedLabel = "На паузі"
+    override val likesTitle = "Мені подобається"
+    override val historyTitle = "Історія"
+    override val historySubtitle = "Нещодавно прослухані"
+    override val downloadedTitle = "Завантажені"
+    override val onDeviceTitle = "На пристрої"
+    override val onDeviceSubtitle = "Локальні аудіофайли"
+    override val openFilesSubtitle = "Відкрити файли"
+    override val startMyWaveDesc = "Запустити Мою хвилю"
+    override val syncDesc = "Синхронізувати"
+    override val settingsTitle = "Налаштування"
+    override val settingsCaps = "НАЛАШТУВАННЯ"
+    override val searchDesc = "Пошук"
+    override val newPlaylistTitle = "Новий плейліст"
+    override val playlistNameLabel = "Назва плейліста"
+    override val renamePlaylistTitle = "Перейменувати плейліст"
+    override val deletePlaylistTitle = "Видалити плейліст?"
+    override val deletePlaylistBody = "Плейліст буде безповоротно видалено з Яндекс Музики."
+    override val playPlaylistAction = "Відтворити"
+    override val renameAction = "Перейменувати"
+    override val deletePlaylistAction = "Видалити плейліст"
+    override val filterByTitleOrAuthor = "Фільтр за назвою або автором"
+    override val savedOfflineSuffix = "на пристрої"
+    override val plusActiveLossless = "Яндекс Плюс активний · Lossless доступний"
+    override val basicAccount = "Базовий акаунт"
+    override val logOut = "Вийти"
+    override val themeSection = "Тема оформлення"
+    override val themeSystem = "Системна"
+    override val themeLight = "Світла"
+    override val themeDark = "Темна"
+    override val languageSection = "Мова"
+    override val langSystem = "Система"
+    override val langEnglish = "English"
+    override val langRussian = "Русский"
+    override val langUkrainian = "Українська"
+    override val glassStyleSection = "Прозорість скла"
+    override val glassFull = "Повна"
+    override val glassModerate = "Помірна"
+    override val audioQualitySection = "Якість звуку"
+    override val qualityLossless = "Lossless (FLAC)"
+    override val qualityHigh = "Висока (HQ)"
+    override val qualityNormal = "Звичайна (NQ)"
+    override val hapticsTitle = "Вібровідгук"
+    override val hapticsSubtitle = "Тактильна віддача під час перемотування та керування"
+    override val deckSoundsTitle = "Звуки програвача"
+    override val deckSoundsSubtitle = "Звук голки та ефект перемотування"
+    override val vinylCrackleTitle = "Фоновий шум вінілу"
+    override val vinylCrackleSubtitle = "Легкий тріск під час відтворення"
+    override val downloadedTracksTitle = "Завантажені треки"
+    override val mbOnDevice = "%.1f МБ на пристрої"
+    override val listeningRecapTitle = "Підсумки прослуховувань"
+    override val listeningRecapSubtitle = "Картка з топом треків та артистів за місяць, рік і весь час"
+    override val cloudStatsTitle = "Хмарна статистика"
+    override val cloudStatsSubtitle = "Лічильники прослуховувань і топ артистів на сервері"
+    override val reset = "Скинути"
+    override val updatesTitle = "Оновлення"
+    override val versionPrefix = "Версія"
+    override val checkUpdates = "Перевірити"
+    override val resetStatsDialogTitle = "Скинути статистику?"
+    override val resetStatsDialogBody = "Усі збережені лічильники прослуховувань, графіки за місяцями та топ артистів буде видалено із сервера та пристрою."
+    override val playerFallback = "Плеєр"
+    override val chooseTrack = "Оберіть трек"
+    override val openCollectionOrWave = "Відкрийте колекцію або запустіть Мою хвилю"
+    override val queueLabel = "Черга"
+    override val queueHeaderCaps = "ЧЕРГА"
+    override val startMyWaveCta = "Запустити Мою хвилю"
+    override val tapToEnableRecs = "Натисніть, щоб увімкнути рекомендації"
+    override val openQueueDesc = "Відкрити чергу"
+    override val waveSettingsDesc = "Налаштування Моєї хвилі"
+    override val trackActionsDesc = "Дії з треком і чергою"
+    override val prevTrackDesc = "Попередній трек"
+    override val nextTrackDesc = "Наступний трек"
+    override val playDesc = "Відтворити"
+    override val pauseDesc = "Пауза"
+    override val lyricsDesc = "Текст пісні"
+    override val likeDesc = "Подобається"
+    override val unlikeDesc = "Прибрати вподобання"
+    override val dislikeDesc = "Не подобається"
+    override val removeDislikeDesc = "Прибрати дизлайк"
+    override val shuffleOnDesc = "Перемішування увімкнено"
+    override val repeatOnDesc = "Повтор увімкнено"
+    override val coverDesc = "Обкладинка треку"
+    override val downloadedBadgeDesc = "Завантажено"
+    override val localBadge = "Локальний"
+    override val offlineBadgePrefix = "Офлайн · "
+    override val lyricsUnavailable = "Текст пісні недоступний"
+    override val lyricsUnavailableSub = "Для цього треку Яндекс Музика не надала текст"
+    override val openPlayer = "Відкрити плеєр"
+    override val openAlbum = "Відкрити альбом"
+    override val toArtist = "До виконавця"
+    override val artistsLabel = "Виконавці"
+    override val myVibeByTrack = "Моя хвиля за треком"
+    override val vibeWavePrefix = "Хвиля: "
+    override val likeAction = "Подобається"
+    override val likedAction = "Подобається"
+    override val downloadAction = "Завантажити"
+    override val downloadedAction = "Завантажено"
+    override val shareAction = "Поділитися"
+    override val addToPlaylistAction = "Додати в плейліст"
+    override val playNextAction = "Увімкнути наступним"
+    override val addToQueueAction = "Додати в чергу"
+    override val showLyricsAction = "Показати текст"
+    override val trackDetailsAction = "Про трек і статистика"
+    override val dislikeAction = "Не подобається"
+    override val dislikedAction = "У чорному списку"
+    override val createPlaylistFirstHint = "Спочатку створіть плейліст на вкладці «Колекція»."
+    override val addTrackToPlaylistTitle = "Додати в плейліст"
+    override val waveFromPlaylistDesc = "Хвиля за плейлістом"
+    override val downloadAllDesc = "Завантажити всі треки"
+    override val searchTracksPlaceholder = "Пошук треків…"
+    override val noTracksHereYet = "Тут поки немає треків"
+    override val removeTrackDesc = "Видалити трек"
+    override val removeFromQueueAction = "Прибрати з черги"
+    override val removeFromPlaylistAction = "Видалити з плейліста"
+    override val removeFromHistoryAction = "Видалити з історії"
+    override val changeCoverAction = "Змінити обкладинку"
+    override val playlistCoverUpdatedMsg = "Обкладинку плейліста оновлено"
+    override val playlistCoverFailedMsg = "Не вдалося оновити обкладинку"
+    override val reorderTrackDesc = "Перетягніть для зміни порядку"
+    override val moveTrackFailedMsg = "Не вдалося змінити порядок треків"
+    override val waveTunerReset = "Скинути"
+    override val searchMusicPlaceholder = "Пошук музики, артистів, альбомів…"
+    override val typeMinCharsSearch = "Введіть щонайменше 2 символи для пошуку"
+    override val filterAll = "Усе"
+    override val filterTracks = "Треки"
+    override val filterArtists = "Виконавці"
+    override val filterAlbums = "Альбоми"
+    override val filterPlaylists = "Плейлісти"
+    override val artistsCaps = "ВИКОНАВЦІ"
+    override val tracksCaps = "ТРЕКИ"
+    override val albumsCaps = "АЛЬБОМИ"
+    override val playlistsCaps = "ПЛЕЙЛІСТИ"
+    override val waveByTrackDesc = "Хвиля за треком"
+    override val artistCaps = "ВИКОНАВЕЦЬ"
+    override val waveByArtistCta = "Хвиля за артистом"
+    override val albumsAndSinglesTitle = "Альбоми й сингли"
+    override val tracksTitle = "Треки"
+    override val loadMoreTracks = "Завантажити ще треки"
+    override val similarArtistsTitle = "Схожі виконавці"
+    override val waveTunerMood = "Настрій"
+    override val waveTunerRecSettings = "Налаштування рекомендацій"
+    override val moodAny = "Будь-який"
+    override val moodActive = "Бадьорий"
+    override val moodFun = "Веселий"
+    override val moodCalm = "Спокійний"
+    override val moodSad = "Сумний"
+    override val waveTunerDiversity = "Характер"
+    override val divAuto = "Авто"
+    override val divFavorite = "Улюблене"
+    override val divPopular = "Популярне"
+    override val divDiscover = "Незнайоме"
+    override val waveTunerVocalLang = "Мова вокалу"
+    override val vocalAny = "Будь-яка"
+    override val vocalRussian = "Російська"
+    override val vocalForeign = "Іноземна"
+    override val vocalInstrumental = "Без слів"
+    override val recapTitle = "Підсумки"
+    override val statsCaps = "СТАТИСТИКА"
+    override val topArtistsTitle = "Топ виконавців"
+    override val allCountPrefix = "Усі"
+    override val weightedStreamsHint = "Зважені прослуховування: сольний трек дає 1.0, фіт розподіляється 0.7 / 0.3."
+    override val artistColumn = "Виконавець"
+    override val streamsColumn = "Прослуховування"
+    override val monthlyPlaysCaps = "ПРОСЛУХОВУВАННЯ ЗА МІСЯЦЯМИ"
+    override val noMonthlyStatsHint = "Послухайте трек у Platter або ЯМ, щоб з'явилася щомісячна статистика"
+    override val statsMonthFull = "За місяць"
+    override val statsYearFull = "За рік"
+    override val statsAllTimeFull = "За весь час"
+    override val statsMonthShort = "міс"
+    override val statsYearShort = "рік"
+    override val statsAllTimeShort = "усе"
+    override val recapSlideTitles = listOf("Ритм", "Виконавець", "Треки", "Постер")
+    override val recapHeaderCaps = "ПІДСУМКИ PLATTER"
+    override val recapYourStats = "Ваша статистика"
+    override val recapEmptyTitle = "Поки недостатньо прослуховувань"
+    override val recapEmptyBody = "Послухайте треки у Platter або Яндекс Музиці, і тут з'являться ваші підсумки."
+    override val recapTimePrefix = "≈"
+    override val recapMetricsTracks = "Треків"
+    override val recapMetricsArtists = "Виконавців"
+    override val recapMetricsPeak = "Пік"
+    override val recapMetricsDays = "Днів"
+    override val recapMetricsVibe = "Вайб"
+    override val recapMonthlyActivityCaps = "АКТИВНІСТЬ ЗА МІСЯЦЯМИ"
+    override val recapNoArtistData = "Поки недостатньо даних про виконавців"
+    override val recapTopArtistCaps = "АРТИСТ №1"
+    override val recapToArtist = "До артиста"
+    override val recapWaveShort = "Хвиля"
+    override val recapTopArtistsCaps = "ТОП ВИКОНАВЦІВ"
+    override val recapNoTracksPeriod = "Поки немає прослуханих треків за період"
+    override val recapTopTrackCaps = "ТРЕК №1"
+    override val recapPlayCta = "Увімкнути"
+    override val recapTopTracksCaps = "ТОП ТРЕКІВ"
+    override val recapCardReady = "Картка готова!"
+    override val recapCardShareHint = "Надішліть постер із підсумками в будь-який месенджер."
+    override val recapCreatingPoster = "Створюємо картинку…"
+    override val recapShareCardCta = "Поділитися карткою"
+    override val recapNextCta = "Далі"
+    override val recapShareCta = "Поділитися"
+    override val recapPreparing = "Готуємо…"
+    override val recapShareChooserTitle = "Поділитися підсумками Platter"
+    override val recapWeightedStreamsLabel = "зваж. прослуховувань"
+    override val recapAllTimeRangeLabel = "За весь час у Platter та ЯМ"
+    override val recapKeyTracksCaps = "ГОЛОВНІ ТРЕКИ"
+    override val recapTopArtistLabel = "Топ артист"
+    override val recapTopTrackLabel = "Топ трек"
+    override val monthNamesShort = listOf("Січ", "Лют", "Бер", "Кві", "Тра", "Чер", "Лип", "Сер", "Вер", "Жов", "Лис", "Гру")
+    override val monthNamesFull = listOf("Січень", "Лютий", "Березень", "Квітень", "Травень", "Червень", "Липень", "Серпень", "Вересень", "Жовтень", "Листопад", "Грудень")
+    override val addedToQueueMsg = "Додано в чергу"
+    override val playingNextMsg = "Увімкнемо наступним"
+    override val noArtistsForTrackMsg = "Виконавці треку не вказані"
+    override val audioPermissionNeededMsg = "Потрібен доступ до аудіофайлів для локальних треків"
+    override val latestVersionInstalledMsg = "Встановлено останню версію"
+    override val updateCheckFailedMsg = "Не вдалося перевірити оновлення"
+    override val statsClearedMsg = "Статистику прослуховувань очищено"
+    override val statsClearFailedMsg = "Не вдалося очистити статистику"
+    override val playlistCreatedMsg = "Плейліст створено"
+    override val playlistRenamedMsg = "Плейліст перейменовано"
+    override val playlistDeletedMsg = "Плейліст видалено"
+    override val syncFailedMsg = "Помилка синхронізації"
+    override val searchFailedMsg = "Помилка пошуку"
+    override val artistLoadFailedMsg = "Не вдалося завантажити виконавця"
+    override val playlistOpenFailedMsg = "Не вдалося відкрити плейліст"
+    override val albumLikeFailedMsg = "Не вдалося оновити вподобання альбому"
+    override val addTrackFailedMsg = "Помилка додавання"
+    override val removeTrackFailedMsg = "Не вдалося видалити трек"
+    override val updateDownloadFailedMsg = "Помилка завантаження оновлення"
+    override val downloadFailedMsg = "Помилка завантаження"
+    override val shareTrackChooserTitle = "Поділитися треком"
+    override val playbackErrorPrefix = "Помилка відтворення"
+    override val waveFindFailedMsg = "Не вдалося підібрати треки для хвилі"
+    override val waveStartFailedMsg = "Помилка запуску Моєї хвилі"
+    override val streamLoadFailedMsg = "Не вдалося завантажити аудіопотік"
 }
 
 val LocalPlatterStrings = staticCompositionLocalOf<PlatterStrings> { EnglishStrings }
