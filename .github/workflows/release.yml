@@ -93,23 +93,22 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Build Windows installers, portable zip & UberJAR
+      - name: Build Windows installers, app-image & UberJAR
+        shell: cmd
+        run: gradlew.bat :desktopApp:packageExe :desktopApp:packageMsi :desktopApp:createDistributable :desktopApp:packageUberJarForCurrentOS -Pplatter.desktopTarget=windows --no-daemon
+
+      - name: Collect Windows artifacts
         shell: pwsh
         run: |
           $tag = "${{ needs.meta.outputs.tag }}"
-          .\gradlew.bat :desktopApp:packageExe :desktopApp:packageMsi :desktopApp:createDistributable :desktopApp:packageUberJarForCurrentOS -Pplatter.desktopTarget=windows --no-daemon
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
           New-Item -ItemType Directory -Force dist-windows | Out-Null
-          Get-ChildItem -Path desktopApp/build/compose/binaries/main/exe -Filter *.exe | ForEach-Object {
-            Copy-Item $_.FullName "dist-windows/Platter-${tag}-windows-x64.exe"
-          }
-          Get-ChildItem -Path desktopApp/build/compose/binaries/main/msi -Filter *.msi | ForEach-Object {
-            Copy-Item $_.FullName "dist-windows/Platter-${tag}-windows-x64.msi"
-          }
-          Get-ChildItem -Path desktopApp/build/compose/jars -Filter *.jar | ForEach-Object {
-            Copy-Item $_.FullName "dist-windows/Platter-${tag}-windows-x64.jar"
-          }
+          $exe = Get-ChildItem -Path desktopApp/build/compose/binaries/main/exe -Filter *.exe | Select-Object -First 1
+          $msi = Get-ChildItem -Path desktopApp/build/compose/binaries/main/msi -Filter *.msi | Select-Object -First 1
+          $jar = Get-ChildItem -Path desktopApp/build/compose/jars -Filter *.jar | Select-Object -First 1
+          if (-not $exe -or -not $msi -or -not $jar) { throw "Missing expected Windows build artifact" }
+          Copy-Item $exe.FullName "dist-windows/Platter-${tag}-windows-x64.exe"
+          Copy-Item $msi.FullName "dist-windows/Platter-${tag}-windows-x64.msi"
+          Copy-Item $jar.FullName "dist-windows/Platter-${tag}-windows-x64.jar"
           Compress-Archive -Path desktopApp/build/compose/binaries/main/app/Platter -DestinationPath "dist-windows/Platter-${tag}-windows-x64-portable.zip" -Force
 
       - uses: actions/upload-artifact@v4
@@ -134,27 +133,50 @@ jobs:
       - name: Install Linux packaging tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y fakeroot rpm dpkg binutils squashfs-tools
+          sudo apt-get install -y fakeroot rpm dpkg binutils squashfs-tools file desktop-file-utils
           sudo apt-get install -y libfuse2 || sudo apt-get install -y libfuse2t64 || true
 
       - name: Run Desktop tests and package Linux binaries
         env:
           APPIMAGE_EXTRACT_AND_RUN: '1'
         run: |
+          set -euo pipefail
           TAG="${{ needs.meta.outputs.tag }}"
-          ./gradlew :shared:desktopTest :desktopApp:packageDeb :desktopApp:packageRpm :desktopApp:packageAppImage :desktopApp:createDistributable :desktopApp:packageUberJarForCurrentOS -Pplatter.desktopTarget=linux --no-daemon
+          ./gradlew :shared:desktopTest :desktopApp:packageDeb :desktopApp:packageRpm :desktopApp:createDistributable :desktopApp:packageUberJarForCurrentOS -Pplatter.desktopTarget=linux --no-daemon
 
           mkdir -p dist-linux
-          find desktopApp/build/compose/binaries/main/deb -maxdepth 1 -name '*.deb' -exec cp {} "dist-linux/Platter-${TAG}-linux-x64.deb" \;
-          find desktopApp/build/compose/binaries/main/rpm -maxdepth 1 -name '*.rpm' -exec cp {} "dist-linux/Platter-${TAG}-linux-x64.rpm" \;
-          find desktopApp/build/compose/binaries/main/appimage -maxdepth 1 -name '*.AppImage' -exec cp {} "dist-linux/Platter-${TAG}-linux-x64.AppImage" \;
-          find desktopApp/build/compose/jars -maxdepth 1 -name '*.jar' -exec cp {} "dist-linux/Platter-${TAG}-linux-x64.jar" \;
+          cp desktopApp/build/compose/binaries/main/deb/*.deb "dist-linux/Platter-${TAG}-linux-x64.deb"
+          cp desktopApp/build/compose/binaries/main/rpm/*.rpm "dist-linux/Platter-${TAG}-linux-x64.rpm"
+          cp desktopApp/build/compose/jars/*.jar "dist-linux/Platter-${TAG}-linux-x64.jar"
 
           tar -C desktopApp/build/compose/binaries/main/app -czf "dist-linux/Platter-${TAG}-linux-x64-portable.tar.gz" Platter
 
+          rm -rf build-appdir
+          mkdir -p build-appdir/usr
+          cp -a desktopApp/build/compose/binaries/main/app/Platter/. build-appdir/usr/
+          cp desktopApp/icons/platter.png build-appdir/platter.png
+          printf '%s\n' \
+            '[Desktop Entry]' \
+            'Type=Application' \
+            'Name=Platter' \
+            'Comment=Platter - vinyl turntable client for Yandex Music' \
+            'Exec=Platter %U' \
+            'Icon=platter' \
+            'Categories=AudioVideo;Audio;Player;' \
+            'Terminal=false' > build-appdir/platter.desktop
+          printf '%s\n' \
+            '#!/bin/sh' \
+            'HERE="$(dirname "$(readlink -f "$0")")"' \
+            'exec "$HERE/usr/bin/Platter" "$@"' > build-appdir/AppRun
+          chmod +x build-appdir/AppRun
+
+          curl -fsSL https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage -o /tmp/appimagetool.AppImage
+          chmod +x /tmp/appimagetool.AppImage
+          ARCH=x86_64 /tmp/appimagetool.AppImage --no-appstream build-appdir "dist-linux/Platter-${TAG}-linux-x64.AppImage"
+
           rm -rf desktopApp/build/compose/jars
           ./gradlew :desktopApp:packageUberJarForCurrentOS -Pplatter.desktopTarget=all --no-daemon
-          find desktopApp/build/compose/jars -maxdepth 1 -name '*.jar' -exec cp {} "dist-linux/Platter-${TAG}-universal.jar" \;
+          cp desktopApp/build/compose/jars/*.jar "dist-linux/Platter-${TAG}-universal.jar"
 
       - uses: actions/upload-artifact@v4
         with:
