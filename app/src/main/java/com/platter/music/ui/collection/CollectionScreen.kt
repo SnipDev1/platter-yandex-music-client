@@ -56,11 +56,15 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
+import com.platter.music.ui.components.LikedPink
+import com.platter.music.ui.components.RealisticFireOverlay
+import com.platter.music.ui.components.rememberLikedPulseAlpha
 import com.platter.music.ui.theme.formatTrackCount
 
 @Composable
 fun CollectionScreen(
     crates: List<Crate>,
+    likedAlbumIds: Set<String>,
     isSyncing: Boolean,
     offlineCount: Int,
     onRefreshSync: () -> Unit,
@@ -239,6 +243,8 @@ fun CollectionScreen(
                     items(albums, key = { it.id }) { crate ->
                         CollectionCard(
                             crate = crate,
+                            isLiked = crate.isLiked || likedAlbumIds.contains(crate.id),
+                            isPopular = crate.isPopular,
                             onClick = { onOpenCrate(crate) },
                             modifier = Modifier.width(156.dp),
                         )
@@ -442,8 +448,17 @@ fun CollectionCard(
     crate: Crate,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    isLiked: Boolean = crate.isLiked,
+    isPopular: Boolean = crate.isPopular,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val pulseAlpha = rememberLikedPulseAlpha(enabled = crate.type == CrateType.ALBUM && isLiked)
+    val cardBorder = if (crate.type == CrateType.ALBUM && isLiked) {
+        BorderStroke(2.dp, LikedPink.copy(alpha = pulseAlpha))
+    } else {
+        BorderStroke(1.dp, colorScheme.outline)
+    }
+
     Column(
         modifier = modifier.clickable { onClick() },
     ) {
@@ -453,7 +468,7 @@ fun CollectionCard(
                 .height(132.dp),
             shape = RoundedCornerShape(14.dp),
             color = colorScheme.surface,
-            border = BorderStroke(1.dp, colorScheme.outline),
+            border = cardBorder,
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 val coverUrl = crate.coverUrl(400)
@@ -478,6 +493,10 @@ fun CollectionCard(
                             modifier = Modifier.size(38.dp),
                         )
                     }
+                }
+
+                if (crate.type == CrateType.ALBUM && isPopular) {
+                    RealisticFireOverlay(modifier = Modifier.fillMaxSize())
                 }
 
                 Box(

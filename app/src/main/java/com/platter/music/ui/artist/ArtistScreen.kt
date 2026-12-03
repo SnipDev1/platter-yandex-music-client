@@ -2,8 +2,10 @@ package com.platter.music.ui.artist
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,7 +27,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material3.Button
@@ -41,7 +42,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,9 +55,13 @@ import com.platter.music.data.api.ArtistPageData
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.Track
 import com.platter.music.ui.collection.CollectionCard
+import com.platter.music.ui.components.LikeHeartButton
+import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.VinylTrackCover
+import com.platter.music.ui.components.rememberLikedPulseAlpha
 import com.platter.music.ui.theme.formatDurationMs
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ArtistScreen(
     artistName: String,
@@ -63,17 +71,22 @@ fun ArtistScreen(
     isLoadingMore: Boolean,
     hasMoreTracks: Boolean,
     activeTrackId: String?,
+    likedTrackIds: Set<String>,
+    likedAlbumIds: Set<String>,
+    hapticsEnabled: Boolean,
     onBack: () -> Unit,
     onPlayTrack: (Int, List<Track>) -> Unit,
     onStartWaveByArtist: (Long, String) -> Unit,
     onOpenAlbum: (Crate) -> Unit,
     onOpenArtist: (Long, String) -> Unit,
-    onDownloadTrack: (Track) -> Unit,
+    onToggleLikeTrack: (Track) -> Unit,
+    onLongPressTrack: (Track) -> Unit,
     onLoadMoreTracks: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
 
     val colorScheme = MaterialTheme.colorScheme
+    val haptics = LocalHapticFeedback.current
     val displayTitle = pageData?.name ?: artistName
     val avatarUrl = pageData?.coverUri?.let { raw ->
         val sized = raw.replace("%%", "400x400")
@@ -203,6 +216,8 @@ fun ArtistScreen(
                         items(albums, key = { it.id }) { album ->
                             CollectionCard(
                                 crate = album,
+                                isLiked = album.isLiked || likedAlbumIds.contains(album.id),
+                                isPopular = album.isPopular,
                                 onClick = { onOpenAlbum(album) },
                                 modifier = Modifier.width(150.dp),
                             )
@@ -224,25 +239,41 @@ fun ArtistScreen(
 
                 itemsIndexed(tracks, key = { idx, t -> "${t.id}_$idx" }) { idx, track ->
                     val isCurrent = track.id == activeTrackId
+                    val isLiked = track.isLiked || likedTrackIds.contains(track.id)
+                    val pulseAlpha = rememberLikedPulseAlpha(enabled = isLiked)
+                    val border = when {
+                        isLiked -> BorderStroke(1.4.dp, LikedPink.copy(alpha = pulseAlpha))
+                        isCurrent -> BorderStroke(1.dp, colorScheme.primary)
+                        else -> BorderStroke(1.dp, colorScheme.outline)
+                    }
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onPlayTrack(idx, tracks) },
+                            .combinedClickable(
+                                onClick = { onPlayTrack(idx, tracks) },
+                                onLongClick = {
+                                    if (hapticsEnabled) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    }
+                                    onLongPressTrack(track)
+                                },
+                            ),
                         shape = RoundedCornerShape(12.dp),
                         color = if (isCurrent) colorScheme.surfaceVariant else colorScheme.surface,
-                        border = BorderStroke(
-                            1.dp,
-                            if (isCurrent) colorScheme.primary else colorScheme.outline,
-                        ),
+                        border = border,
                     ) {
                         Row(
-                            modifier = Modifier.padding(10.dp),
+                            modifier = Modifier
+                                .background(if (isLiked) LikedPink.copy(alpha = 0.06f * pulseAlpha) else Color.Transparent)
+                                .padding(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             VinylTrackCover(
                                 coverUrl = track.coverUrl(200),
                                 size = 50.dp,
                                 isActive = isCurrent,
+                                isPopular = track.isPopular,
+                                playCount = track.playCount,
                             )
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
@@ -262,14 +293,10 @@ fun ArtistScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            IconButton(onClick = { onDownloadTrack(track) }) {
-                                Icon(
-                                    Icons.Rounded.Download,
-                                    contentDescription = "Скачать",
-                                    tint = colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(19.dp),
-                                )
-                            }
+                            LikeHeartButton(
+                                isLiked = isLiked,
+                                onClick = { onToggleLikeTrack(track) },
+                            )
                         }
                     }
                 }

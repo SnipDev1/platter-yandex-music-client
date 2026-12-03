@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -28,9 +29,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,8 +62,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -65,6 +74,7 @@ import com.platter.music.data.api.ArtistPageData
 import com.platter.music.data.api.GlobalSearchResults
 import com.platter.music.data.update.AppUpdater
 import com.platter.music.data.update.ReleaseUpdate
+import com.platter.music.domain.model.ArtistRef
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.ThemeMode
@@ -72,18 +82,20 @@ import com.platter.music.domain.model.Track
 import com.platter.music.ui.artist.ArtistScreen
 import com.platter.music.ui.auth.AuthScreen
 import com.platter.music.ui.collection.CollectionScreen
+import com.platter.music.ui.player.ArtistPickerDialog
 import com.platter.music.ui.player.PlayerScreen
 import com.platter.music.ui.player.RecordCrateSheet
+import com.platter.music.ui.player.WaveTunerSheet
 import com.platter.music.ui.search.SearchScreen
-import com.platter.music.ui.settings.SettingsSheet
+import com.platter.music.ui.settings.SettingsScreen
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.PlatterTheme
 import kotlinx.coroutines.launch
 
-private enum class PlatterTab(val title: String) {
-    PLAYER("Плеер"),
-    COLLECTION("Коллекция"),
-    SEARCH("Поиск"),
+private enum class PlatterTab(val title: String, val icon: ImageVector) {
+    PLAYER("Плеер", Icons.Rounded.Album),
+    COLLECTION("Коллекция", Icons.Rounded.LibraryMusic),
+    SETTINGS("Настройки", Icons.Rounded.Settings),
 }
 
 class MainActivity : ComponentActivity() {
@@ -141,8 +153,10 @@ private fun PlatterRoot(app: PlatterApp) {
     var isAuthenticating by remember { mutableStateOf(false) }
     var authError by remember { mutableStateOf<String?>(null) }
 
-    var selectedTab by remember { mutableStateOf(PlatterTab.PLAYER) }
-    var showSettings by remember { mutableStateOf(false) }
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { PlatterTab.entries.size })
+    var showSearch by remember { mutableStateOf(false) }
+    var showWaveTuner by remember { mutableStateOf(false) }
+    var longPressArtistsFor by remember { mutableStateOf<List<ArtistRef>?>(null) }
     var isSyncing by remember { mutableStateOf(false) }
     var lastAnimatedSwapEpoch by remember { mutableIntStateOf(0) }
 
@@ -172,6 +186,8 @@ private fun PlatterRoot(app: PlatterApp) {
     val settings by app.preferences.settings.collectAsStateWithLifecycle()
     val playerState by app.playbackController.state.collectAsStateWithLifecycle()
     val crates by app.repository.cratesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val likedTrackIds by app.repository.likedIdsFlow.collectAsStateWithLifecycle(initialValue = emptySet())
+    val likedAlbumIds by app.repository.likedAlbumIdsFlow.collectAsStateWithLifecycle(initialValue = emptySet())
     val offlineIds by app.repository.offlineTrackIdsFlow.collectAsStateWithLifecycle(initialValue = emptySet())
     val downloadProgress by app.offlineManager.progress.collectAsStateWithLifecycle()
     val offlineBytes by app.offlineManager.totalOfflineBytes.collectAsStateWithLifecycle(initialValue = 0L)
@@ -266,7 +282,8 @@ private fun PlatterRoot(app: PlatterApp) {
     fun openCrate(crate: Crate) {
         if (crate.type == CrateType.MY_WAVE) {
             app.playbackController.playWave()
-            selectedTab = PlatterTab.PLAYER
+            showSearch = false
+            scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
             return
         }
         if (crate.type == CrateType.ARTIST && crate.ownerUid != null) {
@@ -297,6 +314,42 @@ private fun PlatterRoot(app: PlatterApp) {
         }
     }
 
+    fun openAlbumForTrack(track: Track) {
+        val albumId = track.albumId?.toLongOrNull() ?: return
+        val crate = Crate(
+            id = "alb_$albumId",
+            type = CrateType.ALBUM,
+            title = track.albumTitle?.takeIf { it.isNotBlank() } ?: track.title,
+            subtitle = track.artists,
+            coverUri = track.coverUri,
+            ownerUid = albumId,
+            isLiked = likedAlbumIds.contains("alb_$albumId"),
+        )
+        openCrate(crate)
+    }
+
+    fun toggleLikeAlbum(crate: Crate) {
+        scope.launch {
+            runCatching { app.repository.toggleLikeAlbum(crate) }
+                .onSuccess { updated ->
+                    if (openedCrate?.id == updated.id) {
+                        openedCrate = updated
+                    }
+                }
+                .onFailure { err ->
+                    snackbarHostState.showSnackbar(err.localizedMessage ?: "Не удалось обновить лайк альбома")
+                }
+        }
+    }
+
+    fun handleLongPressTrack(track: Track) {
+        if (track.artistRefs.isNotEmpty()) {
+            longPressArtistsFor = track.artistRefs
+        } else {
+            scope.launch { snackbarHostState.showSnackbar("Исполнители трека не указаны") }
+        }
+    }
+
     fun startWaveFromCrate(crate: Crate) {
         val seeds = when (crate.type) {
             CrateType.ARTIST -> listOf("artist:${crate.ownerUid}")
@@ -310,7 +363,8 @@ private fun PlatterRoot(app: PlatterApp) {
             else -> crate.seeds.ifEmpty { listOf("user:onyourwave") }
         }
         app.playbackController.playWave(seeds = seeds, title = "Волна: ${crate.title}")
-        selectedTab = PlatterTab.PLAYER
+        showSearch = false
+        scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
     }
 
     val deckColors = LocalPlatterDeckColors.current
@@ -326,8 +380,9 @@ private fun PlatterRoot(app: PlatterApp) {
         animationSpec = tween(700),
         label = "playerBgMid",
     )
+    val isPlayerVisible = !showSearch && pagerState.currentPage == PlatterTab.PLAYER.ordinal && playerState.currentTrack != null
     val bgIntensity by animateFloatAsState(
-        targetValue = if (selectedTab == PlatterTab.PLAYER && playerState.currentTrack != null) 1f else 0f,
+        targetValue = if (isPlayerVisible) 1f else 0f,
         animationSpec = tween(450),
         label = "playerBgIntensity",
     )
@@ -350,150 +405,244 @@ private fun PlatterRoot(app: PlatterApp) {
             .systemBarsPadding(),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top Minimalist Segmented Bar
+            // Top Bar: [My Wave Settings]  [Player | Collection | Settings (with icons)]  [Search]
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
+                IconButton(
+                    onClick = { showWaveTuner = true },
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Icon(
+                        Icons.Rounded.Waves,
+                        contentDescription = "Настройки Моей волны",
+                        tint = if (playerState.activeCrate?.type == CrateType.MY_WAVE) {
+                            colorScheme.primary
+                        } else {
+                            colorScheme.onBackground
+                        },
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(6.dp))
+
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = colorScheme.surface,
                     border = BorderStroke(1.dp, colorScheme.outline),
                     modifier = Modifier.weight(1f),
                 ) {
                     Row(modifier = Modifier.padding(4.dp)) {
-                        PlatterTab.entries.forEach { tab ->
-                            val selected = selectedTab == tab
-                            Box(
+                        PlatterTab.entries.forEachIndexed { index, tab ->
+                            val selected = !showSearch && pagerState.currentPage == index
+                            Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(12.dp))
                                     .background(if (selected) colorScheme.primary else Color.Transparent)
-                                    .clickable { selectedTab = tab }
-                                    .padding(vertical = 8.dp),
-                                contentAlignment = Alignment.Center,
+                                    .clickable {
+                                        showSearch = false
+                                        scope.launch { pagerState.animateScrollToPage(index) }
+                                    }
+                                    .padding(vertical = 5.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
                             ) {
+                                Icon(
+                                    imageVector = tab.icon,
+                                    contentDescription = tab.title,
+                                    tint = if (selected) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
                                 Text(
                                     text = tab.title,
-                                    fontSize = 13.sp,
+                                    fontSize = 10.sp,
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                     color = if (selected) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(6.dp))
 
                 IconButton(
-                    onClick = { showSettings = true },
+                    onClick = { showSearch = !showSearch },
                     modifier = Modifier.size(40.dp),
                 ) {
                     Icon(
-                        Icons.Rounded.Settings,
-                        contentDescription = "Настройки",
-                        tint = colorScheme.onBackground,
+                        Icons.Rounded.Search,
+                        contentDescription = "Поиск",
+                        tint = if (showSearch) colorScheme.primary else colorScheme.onBackground,
                     )
                 }
             }
 
             Box(modifier = Modifier.weight(1f)) {
-                when (selectedTab) {
-                    PlatterTab.PLAYER -> {
-                        PlayerScreen(
-                            playerState = playerState,
-                            hapticsEnabled = settings.hapticsEnabled,
-                            userPlaylists = crates.filter { it.type == CrateType.USER_PLAYLIST },
-                            offlineTrackIds = offlineIds,
-                            downloadProgress = downloadProgress,
-                            lastAnimatedSwapEpoch = lastAnimatedSwapEpoch,
-                            onSwapEpochAnimated = { lastAnimatedSwapEpoch = it },
-                            onTogglePlayPause = { app.playbackController.togglePlayPause() },
-                            onBeginScrub = { app.playbackController.beginPlatterScrub() },
-                            onScrubPosition = { ms -> app.playbackController.updateScrubPosition(ms) },
-                            onEndScrub = { ms -> app.playbackController.endPlatterScrub(ms) },
-                            onScrubVelocity = { vel -> app.playbackController.updateScrubVelocity(vel) },
-                            onCommitLiveSwipeNext = {
-                                app.playbackController.commitLiveSwipeNext()
-                                lastAnimatedSwapEpoch = app.playbackController.state.value.recordSwapEpoch
-                            },
-                            onCommitLiveSwipePrev = {
-                                app.playbackController.commitLiveSwipePrev()
-                                lastAnimatedSwapEpoch = app.playbackController.state.value.recordSwapEpoch
-                            },
-                            onSeekToMs = { ms -> app.playbackController.seekToMs(ms) },
-                            onPrev = { app.playbackController.skipPrevious() },
-                            onNext = { app.playbackController.skipNext() },
-                            onToggleLike = { app.playbackController.toggleLikeCurrent() },
-                            onToggleDislike = { app.playbackController.toggleDislikeCurrent() },
-                            onSelectQueueIndex = { idx -> app.playbackController.selectQueueIndex(idx) },
-                            onStartWave = { seeds, title, tuning ->
-                                app.playbackController.playWave(seeds, title, tuning)
-                            },
-                            onAddToPlaylist = { playlist, track ->
-                                scope.launch {
-                                    runCatching { app.repository.addTrackToPlaylist(playlist, track) }
-                                        .onSuccess {
-                                            snackbarHostState.showSnackbar("Трек добавлен в «${playlist.title}»")
-                                        }
-                                        .onFailure { err ->
-                                            snackbarHostState.showSnackbar(err.localizedMessage ?: "Ошибка добавления")
-                                        }
-                                }
-                            },
-                            onDownloadTrack = { track ->
-                                app.offlineManager.enqueueTrack(track)
-                                scope.launch { snackbarHostState.showSnackbar("Скачивание «${track.title}»…") }
-                            },
-                            onDownloadCrate = { tracks ->
-                                app.offlineManager.enqueueCrate(tracks)
-                                scope.launch { snackbarHostState.showSnackbar("Скачивание (${tracks.size})…") }
-                            },
-                            onStartWaveFromCrate = ::startWaveFromCrate,
-                            onOpenArtist = ::openArtist,
-                        )
-                    }
+                HorizontalPager(
+                    state = pagerState,
+                    beyondViewportPageCount = 1,
+                    userScrollEnabled = !showSearch,
+                    modifier = Modifier.fillMaxSize(),
+                ) { page ->
+                    when (PlatterTab.entries[page]) {
+                        PlatterTab.PLAYER -> {
+                            PlayerScreen(
+                                playerState = playerState,
+                                hapticsEnabled = settings.hapticsEnabled,
+                                userPlaylists = crates.filter { it.type == CrateType.USER_PLAYLIST },
+                                likedTrackIds = likedTrackIds,
+                                likedAlbumIds = likedAlbumIds,
+                                offlineTrackIds = offlineIds,
+                                downloadProgress = downloadProgress,
+                                lastAnimatedSwapEpoch = lastAnimatedSwapEpoch,
+                                onSwapEpochAnimated = { lastAnimatedSwapEpoch = it },
+                                onTogglePlayPause = { app.playbackController.togglePlayPause() },
+                                onBeginScrub = { app.playbackController.beginPlatterScrub() },
+                                onScrubPosition = { ms -> app.playbackController.updateScrubPosition(ms) },
+                                onEndScrub = { ms -> app.playbackController.endPlatterScrub(ms) },
+                                onScrubVelocity = { vel -> app.playbackController.updateScrubVelocity(vel) },
+                                onCommitLiveSwipeNext = {
+                                    app.playbackController.commitLiveSwipeNext()
+                                    lastAnimatedSwapEpoch = app.playbackController.state.value.recordSwapEpoch
+                                },
+                                onCommitLiveSwipePrev = {
+                                    app.playbackController.commitLiveSwipePrev()
+                                    lastAnimatedSwapEpoch = app.playbackController.state.value.recordSwapEpoch
+                                },
+                                onSeekToMs = { ms -> app.playbackController.seekToMs(ms) },
+                                onPrev = { app.playbackController.skipPrevious() },
+                                onNext = { app.playbackController.skipNext() },
+                                onToggleLike = { app.playbackController.toggleLikeCurrent() },
+                                onToggleLikeTrack = { track -> app.playbackController.toggleLikeTrack(track) },
+                                onToggleLikeAlbum = ::toggleLikeAlbum,
+                                onToggleDislike = { app.playbackController.toggleDislikeCurrent() },
+                                onToggleShuffle = { app.playbackController.toggleShuffle() },
+                                onCycleRepeat = { app.playbackController.cycleRepeatMode() },
+                                onSelectQueueIndex = { idx -> app.playbackController.selectQueueIndex(idx) },
+                                onStartWave = { seeds, title, tuning ->
+                                    app.playbackController.playWave(seeds, title, tuning)
+                                },
+                                onAddToPlaylist = { playlist, track ->
+                                    scope.launch {
+                                        runCatching { app.repository.addTrackToPlaylist(playlist, track) }
+                                            .onSuccess {
+                                                snackbarHostState.showSnackbar("Трек добавлен в «${playlist.title}»")
+                                            }
+                                            .onFailure { err ->
+                                                snackbarHostState.showSnackbar(err.localizedMessage ?: "Ошибка добавления")
+                                            }
+                                    }
+                                },
+                                onDownloadTrack = { track ->
+                                    app.offlineManager.enqueueTrack(track)
+                                    scope.launch { snackbarHostState.showSnackbar("Скачивание «${track.title}»…") }
+                                },
+                                onDownloadCrate = { tracks ->
+                                    app.offlineManager.enqueueCrate(tracks)
+                                    scope.launch { snackbarHostState.showSnackbar("Скачивание (${tracks.size})…") }
+                                },
+                                onStartWaveFromCrate = ::startWaveFromCrate,
+                                onOpenArtist = ::openArtist,
+                                onOpenAlbum = ::openAlbumForTrack,
+                                onLongPressTrack = ::handleLongPressTrack,
+                            )
+                        }
 
-                    PlatterTab.COLLECTION -> {
-                        CollectionScreen(
-                            crates = crates,
-                            isSyncing = isSyncing,
-                            offlineCount = offlineIds.size,
-                            onRefreshSync = {
-                                scope.launch {
-                                    isSyncing = true
-                                    runCatching { app.repository.syncLibrary() }
-                                        .onFailure { err ->
-                                            snackbarHostState.showSnackbar(err.localizedMessage ?: "Ошибка синхронизации")
-                                        }
-                                    isSyncing = false
-                                }
-                            },
-                            onOpenCrate = ::openCrate,
-                            onPlayMyWave = {
-                                app.playbackController.playWave()
-                                selectedTab = PlatterTab.PLAYER
-                            },
-                            onCreatePlaylist = { title ->
-                                scope.launch {
-                                    runCatching { app.repository.createPlaylist(title) }
-                                        .onSuccess { snackbarHostState.showSnackbar("Плейлист «$title» создан") }
-                                        .onFailure { err ->
-                                            snackbarHostState.showSnackbar(err.localizedMessage ?: "Ошибка создания")
-                                        }
-                                }
-                            },
-                        )
-                    }
+                        PlatterTab.COLLECTION -> {
+                            CollectionScreen(
+                                crates = crates,
+                                likedAlbumIds = likedAlbumIds,
+                                isSyncing = isSyncing,
+                                offlineCount = offlineIds.size,
+                                onRefreshSync = {
+                                    scope.launch {
+                                        isSyncing = true
+                                        runCatching { app.repository.syncLibrary() }
+                                            .onFailure { err ->
+                                                snackbarHostState.showSnackbar(err.localizedMessage ?: "Ошибка синхронизации")
+                                            }
+                                        isSyncing = false
+                                    }
+                                },
+                                onOpenCrate = ::openCrate,
+                                onPlayMyWave = {
+                                    app.playbackController.playWave()
+                                    scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
+                                },
+                                onCreatePlaylist = { title ->
+                                    scope.launch {
+                                        runCatching { app.repository.createPlaylist(title) }
+                                            .onSuccess { snackbarHostState.showSnackbar("Плейлист «$title» создан") }
+                                            .onFailure { err ->
+                                                snackbarHostState.showSnackbar(err.localizedMessage ?: "Ошибка создания")
+                                            }
+                                    }
+                                },
+                            )
+                        }
 
-                    PlatterTab.SEARCH -> {
+                        PlatterTab.SETTINGS -> {
+                            SettingsScreen(
+                                settings = settings,
+                                offlineBytes = offlineBytes,
+                                currentVersion = BuildConfig.VERSION_NAME,
+                                isCheckingUpdate = isCheckingUpdate,
+                                onCheckUpdates = {
+                                    scope.launch {
+                                        isCheckingUpdate = true
+                                        runCatching { AppUpdater.checkLatestRelease(BuildConfig.VERSION_NAME) }
+                                            .onSuccess { update ->
+                                                if (update != null) {
+                                                    availableUpdate = update
+                                                } else {
+                                                    snackbarHostState.showSnackbar("Установлена последняя версия (${BuildConfig.VERSION_NAME})")
+                                                }
+                                            }
+                                            .onFailure {
+                                                snackbarHostState.showSnackbar("Не удалось проверить обновления")
+                                            }
+                                        isCheckingUpdate = false
+                                    }
+                                },
+                                onSelectThemeMode = { app.preferences.setThemeMode(it) },
+                                onSelectQuality = { app.preferences.setAudioQuality(it) },
+                                onToggleHaptics = { app.preferences.setHapticsEnabled(it) },
+                                onToggleNeedleSound = { app.preferences.setNeedleSoundEnabled(it) },
+                                onToggleCrackle = { app.preferences.setVinylCrackleEnabled(it) },
+                                onClearOffline = { scope.launch { app.offlineManager.clearAll() } },
+                                onLogout = {
+                                    scope.launch {
+                                        app.playbackController.liftTonearm()
+                                        app.repository.logout()
+                                        isAuthenticated = false
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+
+                if (showSearch) {
+                    BackHandler { showSearch = false }
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = colorScheme.background,
+                    ) {
                         SearchScreen(
                             results = searchResults,
                             isSearching = isSearching,
+                            likedTrackIds = likedTrackIds,
+                            likedAlbumIds = likedAlbumIds,
+                            hapticsEnabled = settings.hapticsEnabled,
                             onSearch = { q, type ->
                                 scope.launch {
                                     isSearching = true
@@ -514,7 +663,6 @@ private fun PlatterRoot(app: PlatterApp) {
                                     trackCount = all.size,
                                 )
                                 app.playbackController.playCrate(searchCrate, all, idx)
-                                selectedTab = PlatterTab.PLAYER
                             },
                             onOpenCrate = ::openCrate,
                             onOpenArtist = ::openArtist,
@@ -523,12 +671,9 @@ private fun PlatterRoot(app: PlatterApp) {
                                     seeds = listOf("track:${track.id}"),
                                     title = "Волна: ${track.title}",
                                 )
-                                selectedTab = PlatterTab.PLAYER
                             },
-                            onDownloadTrack = { track ->
-                                app.offlineManager.enqueueTrack(track)
-                                scope.launch { snackbarHostState.showSnackbar("Скачивание «${track.title}»…") }
-                            },
+                            onToggleLikeTrack = { track -> app.playbackController.toggleLikeTrack(track) },
+                            onLongPressTrack = ::handleLongPressTrack,
                         )
                     }
                 }
@@ -545,6 +690,9 @@ private fun PlatterRoot(app: PlatterApp) {
                 isLoadingMore = isArtistLoadingMore,
                 hasMoreTracks = artistHasMore,
                 activeTrackId = playerState.currentTrack?.id,
+                likedTrackIds = likedTrackIds,
+                likedAlbumIds = likedAlbumIds,
+                hapticsEnabled = settings.hapticsEnabled,
                 onBack = { openedArtistId = null },
                 onPlayTrack = { idx, list ->
                     val artistCrate = Crate(
@@ -554,24 +702,21 @@ private fun PlatterRoot(app: PlatterApp) {
                         ownerUid = openedArtistId,
                         trackCount = list.size,
                     )
-                    openedArtistId = null
                     app.playbackController.playCrate(artistCrate, list, idx)
-                    selectedTab = PlatterTab.PLAYER
                 },
                 onStartWaveByArtist = { aid, name ->
                     openedArtistId = null
+                    showSearch = false
                     app.playbackController.playWave(
                         seeds = listOf("artist:$aid"),
                         title = "Волна: $name",
                     )
-                    selectedTab = PlatterTab.PLAYER
+                    scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
                 },
                 onOpenAlbum = { album -> openCrate(album) },
                 onOpenArtist = ::openArtist,
-                onDownloadTrack = { track ->
-                    app.offlineManager.enqueueTrack(track)
-                    scope.launch { snackbarHostState.showSnackbar("Скачивание «${track.title}»…") }
-                },
+                onToggleLikeTrack = { track -> app.playbackController.toggleLikeTrack(track) },
+                onLongPressTrack = ::handleLongPressTrack,
                 onLoadMoreTracks = ::loadMoreArtistTracks,
             )
         }
@@ -590,14 +735,13 @@ private fun PlatterRoot(app: PlatterApp) {
             tracks = openedCrateTracks,
             isLoading = isCrateLoading,
             activeTrackId = playerState.currentTrack?.id,
+            likedTrackIds = likedTrackIds,
+            likedAlbumIds = likedAlbumIds,
             offlineTrackIds = offlineIds,
             downloadProgress = downloadProgress,
             hapticsEnabled = settings.hapticsEnabled,
             onSelectTrack = { index, tracks ->
-                openedCrate = null
-                openedArtistId = null
                 app.playbackController.playCrate(crate, tracks, index)
-                selectedTab = PlatterTab.PLAYER
             },
             onDownloadCrate = { tracks ->
                 app.offlineManager.enqueueCrate(tracks)
@@ -606,6 +750,9 @@ private fun PlatterRoot(app: PlatterApp) {
             onDownloadTrack = { track ->
                 app.offlineManager.enqueueTrack(track)
             },
+            onToggleLikeTrack = { track -> app.playbackController.toggleLikeTrack(track) },
+            onToggleLikeAlbum = ::toggleLikeAlbum,
+            onLongPressTrack = ::handleLongPressTrack,
             onStartWaveFromCrate = { c ->
                 openedCrate = null
                 openedArtistId = null
@@ -633,44 +780,27 @@ private fun PlatterRoot(app: PlatterApp) {
         )
     }
 
-    if (showSettings) {
-        SettingsSheet(
-            settings = settings,
-            offlineBytes = offlineBytes,
-            currentVersion = BuildConfig.VERSION_NAME,
-            isCheckingUpdate = isCheckingUpdate,
-            onCheckUpdates = {
-                scope.launch {
-                    isCheckingUpdate = true
-                    runCatching { AppUpdater.checkLatestRelease(BuildConfig.VERSION_NAME) }
-                        .onSuccess { update ->
-                            if (update != null) {
-                                showSettings = false
-                                availableUpdate = update
-                            } else {
-                                snackbarHostState.showSnackbar("Установлена последняя версия (${BuildConfig.VERSION_NAME})")
-                            }
-                        }
-                        .onFailure {
-                            snackbarHostState.showSnackbar("Не удалось проверить обновления")
-                        }
-                    isCheckingUpdate = false
-                }
+    if (showWaveTuner) {
+        WaveTunerSheet(
+            currentTuning = playerState.waveTuning,
+            onApply = { tuning ->
+                showSearch = false
+                app.playbackController.playWave(listOf("user:onyourwave"), "Моя волна", tuning)
+                scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
             },
-            onSelectThemeMode = { app.preferences.setThemeMode(it) },
-            onSelectQuality = { app.preferences.setAudioQuality(it) },
-            onToggleHaptics = { app.preferences.setHapticsEnabled(it) },
-            onToggleNeedleSound = { app.preferences.setNeedleSoundEnabled(it) },
-            onToggleCrackle = { app.preferences.setVinylCrackleEnabled(it) },
-            onClearOffline = { scope.launch { app.offlineManager.clearAll() } },
-            onLogout = {
-                scope.launch {
-                    app.playbackController.liftTonearm()
-                    app.repository.logout()
-                    isAuthenticated = false
-                }
+            onDismiss = { showWaveTuner = false },
+        )
+    }
+
+    longPressArtistsFor?.let { artists ->
+        ArtistPickerDialog(
+            artists = artists,
+            onSelectArtist = { ref ->
+                longPressArtistsFor = null
+                openedCrate = null
+                openArtist(ref.id, ref.name)
             },
-            onDismiss = { showSettings = false },
+            onDismiss = { longPressArtistsFor = null },
         )
     }
 

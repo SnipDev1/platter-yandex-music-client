@@ -1,6 +1,5 @@
 package com.platter.music.ui.player
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -8,8 +7,6 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -60,14 +57,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.PlatterDeckColors
-import com.platter.music.ui.theme.formatDurationMs
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.PI
@@ -127,14 +122,19 @@ fun TurntableDeck(
     var angularVelocityDegPerSec by remember { mutableFloatStateOf(0f) }
     var dragMode by remember { mutableStateOf(DragMode.NONE) }
 
-    // Scrubbing & inertial coast state
+    // Scrubbing & inertial coast state (single rotating reference dot on the disc)
     var isCoastingScrub by remember { mutableStateOf(false) }
     var coastVelocityDegPerSec by remember { mutableFloatStateOf(0f) }
     var scrubPreviewMs by remember { mutableLongStateOf(positionMs) }
-    var scrubStartMs by remember { mutableLongStateOf(positionMs) }
-    var scrubDirection by remember { mutableIntStateOf(0) }
-    var scrubGlowAlpha by remember { mutableFloatStateOf(0f) }
+    var scrubAnchorRadiusFrac by remember { mutableFloatStateOf(0.68f) }
+    var scrubAnchorLocalAngleDeg by remember { mutableFloatStateOf(0f) }
     var coastHapticAccum by remember { mutableFloatStateOf(0f) }
+
+    val scrubDotAlpha by animateFloatAsState(
+        targetValue = if (dragMode == DragMode.PLATTER || isCoastingScrub) 1f else 0f,
+        animationSpec = tween(220),
+        label = "scrubDotAlpha",
+    )
 
     // Live swipe translation (Animatable read only inside graphicsLayer for zero recomposition!)
     val liveSwipeOffset = remember { Animatable(0f) }
@@ -172,7 +172,6 @@ fun TurntableDeck(
                         scrubPreviewMs = nextMs
                         onScrubPosition(nextMs)
                         coastVelocityDegPerSec = step.nextVelocityDegPerSec
-                        scrubGlowAlpha = (abs(step.nextVelocityDegPerSec) / 360f).coerceIn(0.15f, 0.9f)
                         onScrubVelocity(step.nextVelocityDegPerSec)
 
                         coastHapticAccum += abs(step.deltaDeg)
@@ -198,10 +197,6 @@ fun TurntableDeck(
                         } else if (!latestIsPlaying) {
                             angularVelocityDegPerSec = 0f
                         }
-                    }
-
-                    if (!isCoastingScrub && dragMode == DragMode.NONE && scrubGlowAlpha > 0.005f) {
-                        scrubGlowAlpha = (scrubGlowAlpha - dt * 4.2f).coerceAtLeast(0f)
                     }
                 }
                 lastNanos = nanos
@@ -231,9 +226,7 @@ fun TurntableDeck(
     )
 
     BoxWithConstraints(
-        modifier = modifier
-            .aspectRatio(1f)
-            .padding(horizontal = 8.dp),
+        modifier = modifier.aspectRatio(1f),
         contentAlignment = Alignment.Center,
     ) {
         val widthPx = with(density) { maxWidth.toPx() }
@@ -410,18 +403,26 @@ fun TurntableDeck(
                                 dragMode = DragMode.PLATTER
                                 angularVelocityDegPerSec = 0f
                                 if (!caughtCoasting) {
-                                    scrubStartMs = latestPositionMs
                                     scrubPreviewMs = latestPositionMs
                                     onBeginScrub()
                                 }
-                                scrubDirection = 0
                                 onScrubVelocity(0f)
-                                scrubGlowAlpha = 0.5f
 
-                                var lastFingerAngle = atan2(
+                                val fingerDist = hypot(
+                                    initialMoveChange.position.x - platterCenter.x,
+                                    initialMoveChange.position.y - platterCenter.y,
+                                )
+                                scrubAnchorRadiusFrac = (fingerDist / platterRadius).coerceIn(
+                                    TonearmGeometry.LABEL_RADIUS_FRAC + 0.08f,
+                                    TonearmGeometry.OUTER_GROOVE_RADIUS_FRAC,
+                                )
+                                val touchAngleDeg = (atan2(
                                     (initialMoveChange.position.y - platterCenter.y).toDouble(),
                                     (initialMoveChange.position.x - platterCenter.x).toDouble(),
-                                ) * 180.0 / PI
+                                ) * 180.0 / PI).toFloat()
+                                scrubAnchorLocalAngleDeg = touchAngleDeg - platterAngleDeg
+
+                                var lastFingerAngle = touchAngleDeg.toDouble()
                                 var lastEventMs = initialMoveChange.uptimeMillis
                                 var smoothedFingerVel = 0f
                                 var hapticAccum = 0f
@@ -474,11 +475,6 @@ fun TurntableDeck(
                                     )
                                     onScrubPosition(scrubPreviewMs)
                                     onScrubVelocity(smoothedFingerVel)
-
-                                    if (abs(delta) > 0.25f) {
-                                        scrubDirection = if (delta > 0f) 1 else -1
-                                        scrubGlowAlpha = (scrubGlowAlpha + abs(delta) / 14f).coerceIn(0.35f, 1f)
-                                    }
 
                                     hapticAccum += abs(delta)
                                     if (hapticAccum >= 18f) {
@@ -549,22 +545,6 @@ fun TurntableDeck(
                     }
                 }
 
-                // Visual scrub motion arc along the platter rim
-                if (scrubGlowAlpha > 0.02f && scrubDirection != 0) {
-                    val arcRadius = platterRadius * 1.055f
-                    val sweep = 78f * scrubGlowAlpha * scrubDirection
-                    val startAngle = (platterAngleDeg - 90f) % 360f
-                    drawArc(
-                        color = colorScheme.primary.copy(alpha = 0.90f * scrubGlowAlpha),
-                        startAngle = startAngle,
-                        sweepAngle = sweep,
-                        useCenter = false,
-                        topLeft = Offset(platterCenter.x - arcRadius, platterCenter.y - arcRadius),
-                        size = Size(arcRadius * 2f, arcRadius * 2f),
-                        style = Stroke(width = 3.6.dp.toPx(), cap = StrokeCap.Round),
-                    )
-                }
-
                 // Strobe LED indicator bottom-left
                 val ledCenter = Offset(size.width * 0.11f, size.height * 0.86f)
                 drawCircle(
@@ -613,9 +593,7 @@ fun TurntableDeck(
                             platterRadius = platterRadius,
                             platterAngleProvider = { platterAngleDeg },
                             deckColors = deckColors,
-                            activeGrooveRadiusFrac = null,
                             accentColor = colorScheme.primary,
-                            scrubHighlight = false,
                         )
                     }
                 }
@@ -636,9 +614,7 @@ fun TurntableDeck(
                             platterRadius = platterRadius,
                             platterAngleProvider = { 0f },
                             deckColors = deckColors,
-                            activeGrooveRadiusFrac = null,
                             accentColor = colorScheme.primary,
-                            scrubHighlight = false,
                         )
                     }
                 }
@@ -659,21 +635,12 @@ fun TurntableDeck(
                             platterRadius = platterRadius,
                             platterAngleProvider = { 0f },
                             deckColors = deckColors,
-                            activeGrooveRadiusFrac = null,
                             accentColor = colorScheme.primary,
-                            scrubHighlight = false,
                         )
                     }
                 }
 
                 // Active disc on the platter
-                val scrubGrooveFrac = if (dragMode == DragMode.PLATTER || isCoastingScrub || scrubGlowAlpha > 0.05f) {
-                    TonearmGeometry.stylusRadiusFraction(animatedTonearmAngle)
-                        .coerceIn(TonearmGeometry.INNER_GROOVE_RADIUS_FRAC, TonearmGeometry.OUTER_GROOVE_RADIUS_FRAC)
-                } else {
-                    null
-                }
-
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -693,10 +660,10 @@ fun TurntableDeck(
                         platterRadius = platterRadius,
                         platterAngleProvider = { platterAngleDeg },
                         deckColors = deckColors,
-                        activeGrooveRadiusFrac = scrubGrooveFrac,
                         accentColor = colorScheme.primary,
-                        grooveHighlightAlpha = if (dragMode == DragMode.PLATTER || isCoastingScrub) 0.85f else scrubGlowAlpha * 0.6f,
-                        scrubHighlight = dragMode == DragMode.PLATTER,
+                        scrubDotRadiusFrac = scrubAnchorRadiusFrac,
+                        scrubDotLocalAngleDeg = scrubAnchorLocalAngleDeg,
+                        scrubDotAlpha = scrubDotAlpha,
                     )
                 }
             }
@@ -794,56 +761,7 @@ fun TurntableDeck(
                 )
             }
 
-            // 4. Floating Scrub Cue Badge
-            val showTooltip = dragMode == DragMode.PLATTER || isCoastingScrub
-            AnimatedVisibility(
-                visible = showTooltip,
-                enter = fadeIn(tween(120)),
-                exit = fadeOut(tween(180)),
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(18.dp),
-            ) {
-                val deltaSec = ((scrubPreviewMs - scrubStartMs) / 1000L).toInt()
-                val dirArrow = when {
-                    scrubDirection > 0 -> "» "
-                    scrubDirection < 0 -> "« "
-                    else -> ""
-                }
-                val deltaSuffix = when {
-                    deltaSec > 0 -> "  +${deltaSec}с"
-                    deltaSec < 0 -> "  ${deltaSec}с"
-                    else -> ""
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = colorScheme.surface.copy(alpha = 0.94f),
-                    border = BorderStroke(1.dp, colorScheme.outline),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(colorScheme.primary),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "$dirArrow${formatDurationMs(scrubPreviewMs)}$deltaSuffix",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colorScheme.onSurface,
-                        )
-                    }
-                }
-            }
-
-            // 5. Audio Quality Badge bottom-right on the turntable plinth
+            // 4. Audio Quality Badge bottom-right on the turntable plinth
             if (streamBadge.isNotBlank()) {
                 val isFlac = streamBadge.contains("FLAC")
                 Surface(
@@ -889,10 +807,10 @@ private fun VinylDiscVisual(
     platterRadius: Float,
     platterAngleProvider: () -> Float,
     deckColors: PlatterDeckColors,
-    activeGrooveRadiusFrac: Float?,
     accentColor: Color,
-    grooveHighlightAlpha: Float = 0f,
-    scrubHighlight: Boolean = false,
+    scrubDotRadiusFrac: Float = 0.68f,
+    scrubDotLocalAngleDeg: Float = 0f,
+    scrubDotAlpha: Float = 0f,
 ) {
     val density = LocalDensity.current
     val surfaceVariant = MaterialTheme.colorScheme.surfaceVariant
@@ -906,7 +824,7 @@ private fun VinylDiscVisual(
                 center = platterCenter,
             )
 
-            // Concentric micro-grooves strictly between INNER_GROOVE_RADIUS_FRAC and OUTER_GROOVE_RADIUS_FRAC
+            // Concentric micro-grooves + rotating scrub reference dot
             rotate(degrees = angle, pivot = platterCenter) {
                 val steps = 18
                 val span = TonearmGeometry.OUTER_GROOVE_RADIUS_FRAC - TonearmGeometry.INNER_GROOVE_RADIUS_FRAC
@@ -919,24 +837,31 @@ private fun VinylDiscVisual(
                         style = Stroke(width = 0.85.dp.toPx()),
                     )
                 }
-            }
 
-            if (activeGrooveRadiusFrac != null && grooveHighlightAlpha > 0.02f) {
-                drawCircle(
-                    color = accentColor.copy(alpha = 0.65f * grooveHighlightAlpha),
-                    radius = platterRadius * activeGrooveRadiusFrac,
-                    center = platterCenter,
-                    style = Stroke(width = 2.4.dp.toPx()),
-                )
-            }
-
-            if (scrubHighlight) {
-                drawCircle(
-                    color = accentColor.copy(alpha = 0.55f),
-                    radius = platterRadius * 0.99f,
-                    center = platterCenter,
-                    style = Stroke(width = 2.dp.toPx()),
-                )
+                if (scrubDotAlpha > 0.01f) {
+                    val rad = Math.toRadians(scrubDotLocalAngleDeg.toDouble())
+                    val rPx = platterRadius * scrubDotRadiusFrac
+                    val dotCenter = Offset(
+                        platterCenter.x + cos(rad).toFloat() * rPx,
+                        platterCenter.y + sin(rad).toFloat() * rPx,
+                    )
+                    drawCircle(
+                        color = Color.Black.copy(alpha = 0.45f * scrubDotAlpha),
+                        radius = 7.dp.toPx(),
+                        center = dotCenter,
+                    )
+                    drawCircle(
+                        color = Color.White.copy(alpha = scrubDotAlpha),
+                        radius = 5.2.dp.toPx(),
+                        center = dotCenter,
+                    )
+                    drawCircle(
+                        color = accentColor.copy(alpha = scrubDotAlpha),
+                        radius = 5.2.dp.toPx(),
+                        center = dotCenter,
+                        style = Stroke(width = 1.8.dp.toPx()),
+                    )
+                }
             }
 
             // Fixed studio light anisotropic sheen across grooves

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,11 +22,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -45,7 +42,7 @@ import com.platter.music.domain.model.LyricsResult
 import com.platter.music.ui.theme.formatDurationMs
 
 /**
- * Translucent lyrics overlay displayed over the softly dimmed player deck.
+ * Translucent lyrics overlay matching the exact turntable plinth bounds over the blurred deck.
  */
 @Composable
 fun LyricsOverlay(
@@ -53,40 +50,30 @@ fun LyricsOverlay(
     isLoading: Boolean,
     positionMs: Long,
     onSeekToMs: (Long) -> Unit,
-    onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
 
     Surface(
         modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        shape = RoundedCornerShape(24.dp),
-        color = colorScheme.surface.copy(alpha = 0.88f),
-        border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.85f)),
+            .fillMaxWidth(0.96f)
+            .fillMaxHeight(0.92f),
+        shape = RoundedCornerShape(26.dp),
+        color = colorScheme.surface.copy(alpha = 0.62f),
+        border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.65f)),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            Row(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .padding(top = 14.dp, bottom = 6.dp),
+                contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = "ТЕКСТ ПЕСНИ",
                     style = MaterialTheme.typography.labelSmall,
                     color = colorScheme.primary,
                 )
-                IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
-                    Icon(
-                        Icons.Rounded.Close,
-                        contentDescription = "Закрыть текст",
-                        tint = colorScheme.onSurface,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
             }
 
             when {

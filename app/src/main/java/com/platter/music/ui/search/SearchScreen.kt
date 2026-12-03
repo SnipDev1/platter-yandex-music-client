@@ -1,7 +1,10 @@
 package com.platter.music.ui.search
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,7 +23,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
@@ -41,6 +43,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -50,23 +55,32 @@ import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.Track
 import com.platter.music.ui.collection.CollectionCard
+import com.platter.music.ui.components.LikeHeartButton
+import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.VinylTrackCover
+import com.platter.music.ui.components.rememberLikedPulseAlpha
 import com.platter.music.ui.theme.formatDurationMs
 import kotlinx.coroutines.delay
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SearchScreen(
     results: GlobalSearchResults?,
     isSearching: Boolean,
+    likedTrackIds: Set<String>,
+    likedAlbumIds: Set<String>,
+    hapticsEnabled: Boolean,
     onSearch: (query: String, type: String) -> Unit,
     onPlayTrack: (Track, List<Track>) -> Unit,
     onOpenCrate: (Crate) -> Unit,
     onOpenArtist: (Long, String) -> Unit,
     onStartWaveByTrack: (Track) -> Unit,
-    onDownloadTrack: (Track) -> Unit,
+    onToggleLikeTrack: (Track) -> Unit,
+    onLongPressTrack: (Track) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val haptics = LocalHapticFeedback.current
     var query by remember { mutableStateOf("") }
     var selectedType by remember { mutableStateOf("all") }
 
@@ -169,21 +183,38 @@ fun SearchScreen(
                             )
                         }
                         items(results.tracks, key = { it.id }) { track ->
+                            val isLiked = track.isLiked || likedTrackIds.contains(track.id)
+                            val pulseAlpha = rememberLikedPulseAlpha(enabled = isLiked)
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onPlayTrack(track, results.tracks) },
+                                    .combinedClickable(
+                                        onClick = { onPlayTrack(track, results.tracks) },
+                                        onLongClick = {
+                                            if (hapticsEnabled) {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            }
+                                            onLongPressTrack(track)
+                                        },
+                                    ),
                                 shape = RoundedCornerShape(12.dp),
                                 color = colorScheme.surface,
-                                border = BorderStroke(1.dp, colorScheme.outline),
+                                border = BorderStroke(
+                                    width = if (isLiked) 1.4.dp else 1.dp,
+                                    color = if (isLiked) LikedPink.copy(alpha = pulseAlpha) else colorScheme.outline,
+                                ),
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(10.dp),
+                                    modifier = Modifier
+                                        .background(if (isLiked) LikedPink.copy(alpha = 0.06f * pulseAlpha) else Color.Transparent)
+                                        .padding(10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     VinylTrackCover(
                                         coverUrl = track.coverUrl(200),
                                         size = 50.dp,
+                                        isPopular = track.isPopular,
+                                        playCount = track.playCount,
                                     )
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
@@ -215,14 +246,10 @@ fun SearchScreen(
                                             modifier = Modifier.size(19.dp),
                                         )
                                     }
-                                    IconButton(onClick = { onDownloadTrack(track) }) {
-                                        Icon(
-                                            Icons.Rounded.Download,
-                                            contentDescription = "Скачать",
-                                            tint = colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(19.dp),
-                                        )
-                                    }
+                                    LikeHeartButton(
+                                        isLiked = isLiked,
+                                        onClick = { onToggleLikeTrack(track) },
+                                    )
                                 }
                             }
                         }
@@ -242,6 +269,8 @@ fun SearchScreen(
                                 items(crates, key = { it.id }) { crate ->
                                     CollectionCard(
                                         crate = crate,
+                                        isLiked = crate.type == CrateType.ALBUM && (crate.isLiked || likedAlbumIds.contains(crate.id)),
+                                        isPopular = crate.isPopular,
                                         onClick = {
                                             if (crate.type == CrateType.ARTIST && crate.ownerUid != null) {
                                                 onOpenArtist(crate.ownerUid, crate.title)

@@ -1,5 +1,16 @@
 package com.platter.music.ui.components
 
+import android.graphics.Paint
+import android.graphics.RuntimeShader
+import android.graphics.Typeface
+import android.os.Build
+import androidx.annotation.RequiresApi
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -8,26 +19,38 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
@@ -35,6 +58,189 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.platter.music.ui.theme.LocalPlatterDeckColors
+import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.sin
+
+val LikedPink = Color(0xFFFF4D8D)
+
+@Composable
+fun LikeHeartButton(
+    isLiked: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier.size(36.dp),
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    IconButton(onClick = onClick, modifier = modifier) {
+        Icon(
+            imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+            contentDescription = if (isLiked) "Убрать лайк" else "Мне нравится",
+            tint = if (isLiked) LikedPink else colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
+
+/**
+ * Smooth pulsing alpha [0.30..0.92] used for liked tracks and albums, returning 0f without
+ * allocating animation work when [enabled] is false.
+ */
+@Composable
+fun rememberLikedPulseAlpha(enabled: Boolean): Float {
+    if (!enabled) return 0f
+    val transition = rememberInfiniteTransition(label = "likedPulse")
+    val alpha by transition.animateFloat(
+        initialValue = 0.30f,
+        targetValue = 0.92f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1350, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "likedPulseAlpha",
+    )
+    return alpha
+}
+
+/**
+ * Realistic animated flame overlay clipped to popular tracks and albums.
+ */
+@Composable
+fun RealisticFireOverlay(modifier: Modifier = Modifier) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        AgslFireOverlay(modifier = modifier)
+    } else {
+        FallbackCanvasFireOverlay(modifier = modifier)
+    }
+}
+
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+@Composable
+private fun AgslFireOverlay(modifier: Modifier = Modifier) {
+    val shader = remember { RuntimeShader(FIRE_AGSL_SHADER) }
+    var timeSec by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(Unit) {
+        val startNanos = System.nanoTime()
+        while (true) {
+            withFrameNanos { nanos ->
+                timeSec = ((nanos - startNanos) / 1_000_000_000.0).toFloat() % 1000f
+            }
+        }
+    }
+
+    Canvas(modifier = modifier) {
+        if (size.width <= 1f || size.height <= 1f) return@Canvas
+        shader.setFloatUniform("iResolution", size.width, size.height)
+        shader.setFloatUniform("iTime", timeSec)
+        drawRect(brush = ShaderBrush(shader))
+    }
+}
+
+@Composable
+private fun FallbackCanvasFireOverlay(modifier: Modifier = Modifier) {
+    var timeSec by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        val startNanos = System.nanoTime()
+        while (true) {
+            withFrameNanos { nanos ->
+                timeSec = ((nanos - startNanos) / 1_000_000_000.0).toFloat() % 1000f
+            }
+        }
+    }
+
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val flicker = 0.85f + 0.15f * sin(timeSec * 7.5f)
+        drawRect(
+            brush = Brush.verticalGradient(
+                0.00f to Color.Transparent,
+                0.45f to Color(0x28FF5A14),
+                0.78f to Color(0x88FF6D1A).copy(alpha = 0.52f * flicker),
+                1.00f to Color(0xCCFFD147).copy(alpha = 0.78f * flicker),
+            ),
+        )
+        for (i in 0..4) {
+            val phase = timeSec * (2.6f + i * 0.45f) + i * 1.4f
+            val cx = w * (0.14f + i * 0.18f) + w * 0.04f * sin(phase)
+            val tongueR = w * (0.20f + 0.04f * sin(phase * 1.3f))
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0.0f to Color(0xAAFFE270),
+                    0.5f to Color(0x77FF5712),
+                    1.0f to Color.Transparent,
+                    center = Offset(cx, h * 0.92f),
+                    radius = tongueR,
+                ),
+                radius = tongueR,
+                center = Offset(cx, h * 0.92f),
+            )
+        }
+    }
+}
+
+private const val FIRE_AGSL_SHADER = """
+uniform float2 iResolution;
+uniform float iTime;
+
+float hash(float2 p) {
+    return fract(sin(dot(p, float2(127.1, 311.7))) * 43758.5453123);
+}
+
+float noise(float2 p) {
+    float2 i = floor(p);
+    float2 f = fract(p);
+    float2 u = f * f * (3.0 - 2.0 * f);
+    float a = hash(i);
+    float b = hash(i + float2(1.0, 0.0));
+    float c = hash(i + float2(0.0, 1.0));
+    float d = hash(i + float2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float fbm(float2 p) {
+    float v = 0.0;
+    float amp = 0.5;
+    for (int i = 0; i < 4; i++) {
+        v += amp * noise(p);
+        p = p * 2.04 + float2(1.7, 9.2);
+        amp *= 0.5;
+    }
+    return v;
+}
+
+half4 main(float2 fragCoord) {
+    float2 uv = fragCoord / max(iResolution, float2(1.0, 1.0));
+    float fromBottom = clamp(uv.y, 0.0, 1.0);
+    float edgeMask = smoothstep(0.18, 1.0, abs(uv.x - 0.5) * 2.0);
+    float riseBase = pow(fromBottom, 2.2) + edgeMask * pow(fromBottom, 1.35) * 0.42;
+
+    float2 q = float2(uv.x * 5.2, (1.0 - uv.y) * 4.2 - iTime * 2.45);
+    float n1 = fbm(q);
+    float n2 = fbm(q * 1.85 + float2(n1 * 1.15, -iTime * 1.7));
+    float flame = riseBase * (0.50 + 0.94 * n1 * (0.65 + 0.55 * n2));
+    float centerSoft = 1.0 - smoothstep(0.20, 0.80, 1.0 - uv.y) * (1.0 - edgeMask * 0.68);
+    float intensity = clamp((flame - 0.34) * 1.65 * centerSoft, 0.0, 1.0);
+
+    float3 red = float3(0.88, 0.14, 0.03);
+    float3 orange = float3(1.00, 0.44, 0.06);
+    float3 gold = float3(1.00, 0.82, 0.22);
+    float3 whiteHot = float3(1.00, 0.97, 0.84);
+
+    float3 col = mix(red, orange, smoothstep(0.05, 0.45, intensity));
+    col = mix(col, gold, smoothstep(0.45, 0.78, intensity));
+    col = mix(col, whiteHot, smoothstep(0.78, 1.0, intensity));
+
+    float alpha = clamp(intensity * 0.86, 0.0, 0.88);
+    return half4(col * alpha, alpha);
+}
+"""
+
+private fun formatCompactPlayCount(count: Int): String = when {
+    count >= 10_000 -> "${count / 1000}K"
+    count >= 1_000 -> String.format(Locale.US, "%.1fK", count / 1000f)
+    else -> count.toString()
+}
 
 /**
  * Crossed-out heart icon used for track dislike action, matching the Like heart icon proportions.
@@ -78,14 +284,16 @@ fun CrossedHeartIcon(
 }
 
 /**
- * Lightweight vinyl sleeve cover with a glossy black grooved record sliding out to the right.
- * Uses a single downsampled AsyncImage + Canvas label for smooth 120fps scrolling in large lists.
+ * Lightweight vinyl sleeve cover with a glossy black grooved record sliding out to the right,
+ * displaying the track's cover art on the disc center label and optional vertical play count.
  */
 @Composable
 fun VinylTrackCover(
     coverUrl: String?,
     size: Dp,
     isActive: Boolean = false,
+    isPopular: Boolean = false,
+    playCount: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -94,6 +302,8 @@ fun VinylTrackCover(
     val totalWidth = size * 1.46f
     val discDiameter = size * 0.93f
     val discLeftOffset = size * 0.525f
+    val centerLabelDiameter = discDiameter * 0.36f
+    val countText = remember(playCount) { if (playCount > 0) formatCompactPlayCount(playCount) else null }
 
     val imageModel = remember(coverUrl, context) {
         coverUrl?.let {
@@ -105,69 +315,113 @@ fun VinylTrackCover(
         }
     }
 
+    val textPaint = remember(countText) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            color = Color.White.copy(alpha = 0.90f).toArgb()
+            setShadowLayer(4f, 0f, 0f, Color.Black.toArgb())
+        }
+    }
+
     Box(
         modifier = modifier
             .width(totalWidth)
             .size(width = totalWidth, height = size),
         contentAlignment = Alignment.CenterStart,
     ) {
-        // Emerging vinyl record on the right (drawn cleanly in one Canvas pass)
-        Canvas(
+        // Emerging vinyl record on the right (grooves + cover center label + vertical play count)
+        Box(
             modifier = Modifier
                 .offset(x = discLeftOffset)
                 .size(discDiameter),
+            contentAlignment = Alignment.Center,
         ) {
-            val c = Offset(this.size.width / 2f, this.size.height / 2f)
-            val r = this.size.minDimension / 2f
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val c = Offset(this.size.width / 2f, this.size.height / 2f)
+                val r = this.size.minDimension / 2f
 
-            drawCircle(
-                color = deckColors.vinylBody,
-                radius = r,
-                center = c,
-            )
-
-            val grooveCount = 10
-            for (i in 0..grooveCount) {
-                val frac = 0.42f + (i.toFloat() / grooveCount) * 0.53f
                 drawCircle(
-                    color = if (i % 3 == 0) deckColors.vinylGrooveLight else deckColors.vinylGrooveDark,
-                    radius = r * frac,
+                    color = deckColors.vinylBody,
+                    radius = r,
                     center = c,
-                    style = Stroke(width = 0.65.dp.toPx()),
                 )
+
+                val grooveCount = 10
+                for (i in 0..grooveCount) {
+                    val frac = 0.42f + (i.toFloat() / grooveCount) * 0.53f
+                    drawCircle(
+                        color = if (i % 3 == 0) deckColors.vinylGrooveLight else deckColors.vinylGrooveDark,
+                        radius = r * frac,
+                        center = c,
+                        style = Stroke(width = 0.65.dp.toPx()),
+                    )
+                }
+
+                drawCircle(
+                    brush = Brush.sweepGradient(
+                        0.00f to Color.Transparent,
+                        0.06f to Color.White.copy(alpha = 0.14f),
+                        0.16f to Color.Transparent,
+                        0.50f to Color.Transparent,
+                        0.56f to Color.White.copy(alpha = 0.11f),
+                        0.66f to Color.Transparent,
+                        1.00f to Color.Transparent,
+                        center = c,
+                    ),
+                    radius = r * 0.97f,
+                    center = c,
+                )
+
+                drawCircle(
+                    color = deckColors.vinylOuterRim,
+                    radius = r,
+                    center = c,
+                    style = Stroke(width = 0.8.dp.toPx()),
+                )
+
+                if (countText != null) {
+                    textPaint.textSize = (r * 0.27f).coerceIn(7.dp.toPx(), 10.5.dp.toPx())
+                    val textX = c.x + r * 0.72f
+                    val textY = c.y
+                    drawIntoCanvas { canvas ->
+                        canvas.nativeCanvas.save()
+                        canvas.nativeCanvas.rotate(-90f, textX, textY)
+                        val fm = textPaint.fontMetrics
+                        val baselineY = textY - (fm.ascent + fm.descent) / 2f
+                        canvas.nativeCanvas.drawText(countText, textX, baselineY, textPaint)
+                        canvas.nativeCanvas.restore()
+                    }
+                }
             }
 
-            drawCircle(
-                brush = Brush.sweepGradient(
-                    0.00f to Color.Transparent,
-                    0.06f to Color.White.copy(alpha = 0.14f),
-                    0.16f to Color.Transparent,
-                    0.50f to Color.Transparent,
-                    0.56f to Color.White.copy(alpha = 0.11f),
-                    0.66f to Color.Transparent,
-                    1.00f to Color.Transparent,
-                    center = c,
-                ),
-                radius = r * 0.97f,
-                center = c,
-            )
-
-            drawCircle(
-                color = deckColors.vinylOuterRim,
-                radius = r,
-                center = c,
-                style = Stroke(width = 0.8.dp.toPx()),
-            )
-
-            // Peeking center label
-            drawCircle(
-                color = if (isActive) colorScheme.primary else Color(0xFF9E7B5B),
-                radius = r * 0.35f,
-                center = c,
-            )
+            // Center label artwork on the disc
+            Box(
+                modifier = Modifier
+                    .size(centerLabelDiameter)
+                    .clip(CircleShape)
+                    .background(if (isActive) colorScheme.primary.copy(alpha = 0.35f) else colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (imageModel != null) {
+                    AsyncImage(
+                        model = imageModel,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Icon(
+                        Icons.Rounded.Album,
+                        contentDescription = null,
+                        tint = colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(centerLabelDiameter * 0.65f),
+                    )
+                }
+            }
         }
 
-        // Square jacket on the left
+        // Square jacket on the left (with animated fire overlay if popular)
         Surface(
             modifier = Modifier.size(size),
             shape = RoundedCornerShape(3.dp),
@@ -201,6 +455,11 @@ fun VinylTrackCover(
                         )
                     }
                 }
+
+                if (isPopular) {
+                    RealisticFireOverlay(modifier = Modifier.fillMaxSize())
+                }
+
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
