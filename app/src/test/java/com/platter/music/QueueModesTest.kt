@@ -15,6 +15,8 @@ import com.platter.music.playback.computeQueueWithPlayNext
 import com.platter.music.playback.filterFreshWaveTracks
 import com.platter.music.ui.components.FireStyle
 import com.platter.music.ui.components.resolveFireStyle
+import com.platter.music.ui.player.VisibleDragSlot
+import com.platter.music.ui.player.resolveDragSwapTargetIndex
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -155,5 +157,20 @@ class QueueModesTest {
         assertEquals(FireStyle.PERSONAL_BLUE, resolveFireStyle(isPopular = false, isPersonalTop = true))
         assertEquals(FireStyle.BOTH_MIXED, resolveFireStyle(isPopular = true, isPersonalTop = true))
         assertEquals(null, resolveFireStyle(isPopular = false, isPersonalTop = false))
+    }
+
+    @Test
+    fun `resolveDragSwapTargetIndex swaps only across neighbor midpoints and waits for layout`() {
+        val slots = listOf(
+            VisibleDragSlot(index = 0, offset = 0, size = 100),
+            VisibleDragSlot(index = 1, offset = 108, size = 100),
+            VisibleDragSlot(index = 2, offset = 216, size = 100),
+        )
+        assertEquals(0, resolveDragSwapTargetIndex(currentIndex = 1, draggedMidY = 49f, itemCount = 3, visibleSlots = slots))
+        assertEquals(2, resolveDragSwapTargetIndex(currentIndex = 1, draggedMidY = 267f, itemCount = 3, visibleSlots = slots))
+        assertEquals(null, resolveDragSwapTargetIndex(currentIndex = 1, draggedMidY = 158f, itemCount = 3, visibleSlots = slots))
+        assertEquals(null, resolveDragSwapTargetIndex(currentIndex = 0, draggedMidY = -30f, itemCount = 3, visibleSlots = slots))
+        assertEquals(null, resolveDragSwapTargetIndex(currentIndex = 2, draggedMidY = 350f, itemCount = 3, visibleSlots = slots))
+        assertEquals(null, resolveDragSwapTargetIndex(currentIndex = 5, draggedMidY = 150f, itemCount = 6, visibleSlots = slots))
     }
 }
