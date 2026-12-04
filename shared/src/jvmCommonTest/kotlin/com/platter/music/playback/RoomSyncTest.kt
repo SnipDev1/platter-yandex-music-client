@@ -2,9 +2,11 @@ package com.platter.music.playback
 
 import com.platter.music.data.api.RoomStateWireResponse
 import com.platter.music.domain.model.Track
+import com.platter.music.ui.components.RoomQrCodec
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -190,5 +192,36 @@ class RoomSyncTest {
         assertFalse(stateAsLena.canChangeSource)
         assertEquals(false, lenaUi.overrides.enqueue)
         assertNull(lenaUi.overrides.editQueue)
+    }
+
+    @Test
+    fun roomQrCodec_encodesAndDecodesRoomInviteArgbRoundTrip() {
+        val url = "https://platter.dmitry.dprits.ru:8443/r/k7m2qp"
+        val qr = RoomQrCodec.encode(url)
+        assertNotNull(qr)
+        qr!!
+
+        val scale = 6
+        val quiet = 4 * scale
+        val dim = qr.size * scale + quiet * 2
+        val pixels = IntArray(dim * dim) { 0xFFFFFFFF.toInt() }
+        for (my in 0 until qr.size) {
+            for (mx in 0 until qr.size) {
+                if (qr.darkBits[my * qr.size + mx]) {
+                    val startX = quiet + mx * scale
+                    val startY = quiet + my * scale
+                    for (py in startY until startY + scale) {
+                        val row = py * dim
+                        for (px in startX until startX + scale) {
+                            pixels[row + px] = 0xFF000000.toInt()
+                        }
+                    }
+                }
+            }
+        }
+
+        val decoded = RoomQrCodec.decodeFromArgb(dim, dim, pixels)
+        assertEquals(url, decoded)
+        assertEquals("K7M2QP", RoomSyncRules.parseRoomCodeInput(decoded!!))
     }
 }

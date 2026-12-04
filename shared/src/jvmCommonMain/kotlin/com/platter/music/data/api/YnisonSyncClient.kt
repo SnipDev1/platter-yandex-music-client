@@ -8,6 +8,7 @@ import java.net.URLEncoder
 import java.security.MessageDigest
 import com.platter.music.platform.AppConfig
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.random.Random
 import kotlinx.coroutines.CompletableDeferred
@@ -84,11 +85,19 @@ class YnisonSyncClient(
     private val deviceTitleProvider: (() -> String)? = null,
     private val deviceTypeProvider: (() -> String)? = null,
 ) {
+    private val wsHttpClient: OkHttpClient = httpClient.newBuilder()
+        .pingInterval(20, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.SECONDS)
+        .build()
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var syncJob: Job? = null
 
     @Volatile
     private var activeStateSocket: WebSocket? = null
+
+    @Volatile
+    private var onConnectedCallback: (() -> Unit)? = null
 
     @Volatile
     private var onRemoteStateCallback: ((YnisonRemoteState) -> Unit)? = null
@@ -107,7 +116,11 @@ class YnisonSyncClient(
     private fun currentDeviceType(): String =
         deviceTypeProvider?.invoke()?.trim()?.takeIf { it.isNotBlank() } ?: "ANDROID"
 
-    fun start(onRemoteState: (YnisonRemoteState) -> Unit) {
+    fun start(
+        onConnected: (() -> Unit)? = null,
+        onRemoteState: (YnisonRemoteState) -> Unit,
+    ) {
+        onConnectedCallback = onConnected
         onRemoteStateCallback = onRemoteState
         if (syncJob?.isActive == true) return
         syncJob = scope.launch {
@@ -120,6 +133,7 @@ class YnisonSyncClient(
         syncJob = null
         activeStateSocket?.close(1000, "logout")
         activeStateSocket = null
+        onConnectedCallback = null
         onRemoteStateCallback = null
     }
 
@@ -226,7 +240,7 @@ class YnisonSyncClient(
             .build()
 
         var receivedFrame = false
-        val ws = httpClient.newWebSocket(
+        val ws = wsHttpClient.newWebSocket(
             stateReq,
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -247,6 +261,7 @@ class YnisonSyncClient(
                         deviceType = currentDeviceType(),
                     )
                     webSocket.send(initJson)
+                    onConnectedCallback?.invoke()
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
@@ -296,10 +311,13 @@ class YnisonSyncClient(
             .url("wss://ynison.music.yandex.ru/redirector.YnisonRedirectService/GetRedirectToYnison")
             .header("Origin", YNISON_ORIGIN)
             .header("Authorization", "OAuth $token")
-            .header("Sec-WebSocket-Protocol", buildHandshakeProtocolHeader(deviceId = deviceId))
+            .header(
+                "Sec-WebSocket-Protocol",
+                buildHandshakeProtocolHeader(deviceId = deviceId, deviceTitle = currentDeviceTitle()),
+            )
             .build()
 
-        val ws = httpClient.newWebSocket(
+        val ws = wsHttpClient.newWebSocket(
             req,
             object : WebSocketListener() {
                 override fun onMessage(webSocket: WebSocket, text: String) {

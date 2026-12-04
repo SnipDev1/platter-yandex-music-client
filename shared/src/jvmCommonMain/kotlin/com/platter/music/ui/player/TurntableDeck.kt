@@ -76,7 +76,6 @@ import com.platter.music.ui.theme.PlatterDeckColors
 import com.platter.music.ui.theme.liquidGlass
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -379,17 +378,22 @@ fun TurntableDeck(
                         if (distToPlatter <= platterRadius * 1.08f) {
                             down.consume()
 
-                            // If user catches an actively coasting disc, re-enter scrub immediately without waiting 180ms
-                            val caughtCoasting = isCoastingScrub
+                            val onCenterLabel = distToPlatter <=
+                                platterRadius * TonearmGeometry.LABEL_RADIUS_FRAC * 1.25f
+                            if (onCenterLabel && isCoastingScrub) {
+                                isCoastingScrub = false
+                                coastVelocityDegPerSec = 0f
+                            }
+                            // If user catches an actively coasting outer groove, re-enter scrub immediately without waiting 180ms
+                            val caughtCoasting = isCoastingScrub && !onCenterLabel
                             var enteredScrub = caughtCoasting
                             var enteredSwipe = false
                             var initialMoveChange = down
-                            val onCenterLabel = distToPlatter <=
-                                platterRadius * TonearmGeometry.LABEL_RADIUS_FRAC * 1.15f
 
                             if (!caughtCoasting) {
-                                // Center cover opens menu on long-press (~460 ms); outer vinyl scrubs after 180 ms.
-                                val holdMs = if (onCenterLabel) 460L else 180L
+                                // Center cover opens menu on long-press (~350 ms); outer vinyl scrubs after 180 ms.
+                                val holdMs = if (onCenterLabel) 350L else 180L
+                                val holdSlopPx = if (onCenterLabel) touchSlopPx * 2.4f else touchSlopPx
                                 val timedOut = withTimeoutOrNull(holdMs) {
                                     while (true) {
                                         val event = awaitPointerEvent()
@@ -398,15 +402,24 @@ fun TurntableDeck(
                                         val dx = change.position.x - down.position.x
                                         val dy = change.position.y - down.position.y
                                         val dist = hypot(dx, dy)
-                                        if (dist > touchSlopPx) {
+                                        if (dist > holdSlopPx) {
                                             initialMoveChange = change
-                                            if (abs(dx) >= abs(dy) * 0.85f) {
-                                                enteredSwipe = true
+                                            if (onCenterLabel) {
+                                                if (abs(dx) >= abs(dy) * 1.1f) {
+                                                    enteredSwipe = true
+                                                    change.consume()
+                                                    break
+                                                }
+                                                // Small vertical drift on center cover does not cancel the long-press.
                                             } else {
-                                                enteredScrub = true
+                                                if (abs(dx) >= abs(dy) * 0.85f) {
+                                                    enteredSwipe = true
+                                                } else {
+                                                    enteredScrub = true
+                                                }
+                                                change.consume()
+                                                break
                                             }
-                                            change.consume()
-                                            break
                                         }
                                         change.consume()
                                     }

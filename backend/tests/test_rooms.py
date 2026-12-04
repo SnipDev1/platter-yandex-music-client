@@ -393,3 +393,53 @@ def test_granular_permissions_overrides_persist_and_remote_actions(room_client: 
         guest_after = next(p for p in st_rejoin["participants"] if p["device_id"] == "d-guest")
         assert guest_after["overrides"]["enqueue"] is False
         assert guest_after["permissions"]["playback"] is True
+
+
+def test_playback_ws_relay_and_late_join(room_client: TestClient) -> None:
+    hdr = {"Authorization": f"Bearer {_jwt(888111)}"}
+    with (
+        room_client.websocket_connect(
+            "/v1/playback/ws?device_id=dev-phone&device_name=Pixel&device_type=ANDROID",
+            headers=hdr,
+        ) as ws_phone,
+        room_client.websocket_connect(
+            "/v1/playback/ws?device_id=dev-desktop&device_name=LinuxBox&device_type=DESKTOP",
+            headers=hdr,
+        ) as ws_desktop,
+    ):
+        ws_phone.send_json({
+            "type": "publish",
+            "paused": False,
+            "progress_ms": 15000,
+            "duration_ms": 180000,
+            "current_index": 0,
+            "repeat_mode": "ALL",
+            "crate": {"id": "pl_1_3", "type": "USER_PLAYLIST", "title": "Mix"},
+            "queue": [_track("501", "First").model_dump()],
+        })
+
+        relayed = ws_desktop.receive_json()
+        assert relayed["type"] == "remote_state"
+        assert relayed["device_id"] == "dev-phone"
+        assert relayed["device_name"] == "Pixel"
+        assert relayed["paused"] is False
+        assert relayed["progress_ms"] == 15000
+        assert relayed["current_index"] == 0
+        assert [t["id"] for t in relayed["queue"]] == ["501"]
+
+        # Publisher must not receive its own broadcast echo; ping replies directly with pong
+        ws_phone.send_json({"type": "ping"})
+        pong = ws_phone.receive_json()
+        assert pong["type"] == "pong"
+
+    # Late-joining third device receives cached active playback snapshot on connect
+    with room_client.websocket_connect(
+        "/v1/playback/ws?device_id=dev-tablet&device_name=Tab&device_type=ANDROID",
+        headers=hdr,
+    ) as ws_tablet:
+        snap = ws_tablet.receive_json()
+        assert snap["type"] == "remote_state"
+        assert snap["device_id"] == "dev-phone"
+        assert snap["elapsed_ms"] >= 0
+        assert snap["crate"]["id"] == "pl_1_3"
+        assert snap["queue"][0]["id"] == "501"

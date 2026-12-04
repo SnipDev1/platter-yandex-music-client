@@ -60,6 +60,7 @@ kotlin {
             dependencies {
                 api("com.squareup.okhttp3:okhttp:4.12.0")
                 api("io.coil-kt.coil3:coil-network-okhttp:3.0.4")
+                api("com.google.zxing:core:3.5.3")
             }
         }
 
@@ -79,6 +80,10 @@ kotlin {
                 api("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
                 api("androidx.palette:palette-ktx:1.0.0")
                 api("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+                implementation("androidx.camera:camera-core:1.4.1")
+                implementation("androidx.camera:camera-camera2:1.4.1")
+                implementation("androidx.camera:camera-lifecycle:1.4.1")
+                implementation("androidx.camera:camera-view:1.4.1")
             }
         }
 

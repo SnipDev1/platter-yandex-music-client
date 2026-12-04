@@ -1,5 +1,7 @@
 package com.platter.music.playback
 
+import com.platter.music.data.api.CloudPlaybackSyncClient
+import com.platter.music.data.api.CloudRemotePlaybackState
 import com.platter.music.data.api.HostStateWireRequest
 import com.platter.music.data.api.RoomActionWireRequest
 import com.platter.music.data.api.RoomClientEvent
@@ -349,6 +351,7 @@ class PlaybackController(
     private val ynisonClient: YnisonSyncClient,
     private val roomClient: RoomSyncClient,
     private val coverAccentExtractor: CoverAccentExtractor,
+    private val cloudSyncClient: CloudPlaybackSyncClient? = null,
     private val isDesktop: Boolean = false,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -378,6 +381,7 @@ class PlaybackController(
     private var pendingAutoWave: PendingAutoWave? = null
     private var lastYnisonHeartbeatClockMs: Long = 0L
     private var lastLocalTakeoverClockMs: Long = 0L
+    private var lastCloudSyncAppliedMonoMs: Long = 0L
     private var remoteAnchorPosMs: Long = 0L
     private var remoteAnchorMonoMs: Long = 0L
     private var remoteHydratingKey: String? = null
@@ -783,15 +787,14 @@ class PlaybackController(
                             persistPlaybackSnapshot(pushRemote = shouldRemote)
                         }
                         if (!_roomState.value.isActive &&
-                            !track.id.startsWith("local_") &&
                             isBoundToCurrent &&
-                            clockNow - lastYnisonHeartbeatClockMs >= 10_000L
+                            clockNow - lastYnisonHeartbeatClockMs >= 8_000L
                         ) {
                             lastYnisonHeartbeatClockMs = clockNow
-                            ynisonClient.publishPlayingStatus(
-                                positionMs = pos,
-                                durationMs = dur,
-                                paused = false,
+                            publishPlaybackToRemotes(
+                                fullQueue = false,
+                                positionMsOverride = pos,
+                                pausedOverride = false,
                             )
                         }
                     }
@@ -834,11 +837,68 @@ class PlaybackController(
         }
     }
 
+    private fun publishPlaybackToRemotes(
+        fullQueue: Boolean,
+        positionMsOverride: Long? = null,
+        pausedOverride: Boolean? = null,
+    ) {
+        if (_roomState.value.isActive) return
+        val s = _state.value
+        if (s.isRemoteMirror) return
+        val track = s.currentTrack ?: return
+        val crate = s.activeCrate ?: return
+        val pos = (positionMsOverride ?: livePositionMs()).coerceAtLeast(0L)
+        val dur = s.durationMs.takeIf { it > 0L } ?: track.durationMs
+        val paused = pausedOverride ?: !s.isPlaying
+        if (!track.id.startsWith("local_")) {
+            if (fullQueue) {
+                ynisonClient.publishFullState(
+                    crate = crate,
+                    queue = s.queue,
+                    currentIndex = s.currentIndex,
+                    positionMs = pos,
+                    durationMs = dur,
+                    paused = paused,
+                    repeatMode = s.repeatMode,
+                    isCurrentlyActive = !paused,
+                )
+            } else {
+                ynisonClient.publishPlayingStatus(
+                    positionMs = pos,
+                    durationMs = dur,
+                    paused = paused,
+                )
+            }
+        }
+        cloudSyncClient?.publish(
+            crate = crate,
+            queue = s.queue,
+            currentIndex = s.currentIndex,
+            positionMs = pos,
+            durationMs = dur,
+            paused = paused,
+            repeatMode = s.repeatMode,
+        )
+    }
+
     fun startRemoteSync() {
         if (!prefs.settings.value.autoSyncAcrossDevices) return
-        ynisonClient.start { remote ->
+        val onConnectedRepublish: () -> Unit = {
+            scope.launch {
+                val cur = _state.value
+                if (!_roomState.value.isActive && !cur.isRemoteMirror && cur.isPlaying && cur.currentTrack != null) {
+                    publishPlaybackToRemotes(fullQueue = true, pausedOverride = false)
+                }
+            }
+        }
+        ynisonClient.start(onConnected = onConnectedRepublish) { remote ->
             scope.launch {
                 applyRemoteYnisonState(remote)
+            }
+        }
+        cloudSyncClient?.start(onConnected = onConnectedRepublish) { remote ->
+            scope.launch {
+                applyCloudSyncPlaybackState(remote)
             }
         }
         scope.launch {
@@ -899,6 +959,7 @@ class PlaybackController(
         latestRemoteSnapshotForHydration = null
         lastAppliedRemoteSignature = null
         ynisonClient.stop()
+        cloudSyncClient?.stop()
         clearRemoteMirrorState()
     }
 
@@ -947,6 +1008,92 @@ class PlaybackController(
         return if (durationMs > 0L) base.coerceIn(0L, durationMs) else base
     }
 
+    private fun applyCloudSyncPlaybackState(remote: CloudRemotePlaybackState) {
+        if (!prefs.settings.value.autoSyncAcrossDevices || _roomState.value.isActive) return
+        val localDevId = cloudSyncClient?.currentDeviceId() ?: prefs.getOrCreateDeviceId()
+        if (remote.deviceId == localDevId || remote.queue.isEmpty()) return
+
+        val curState = _state.value
+        val inLocalTakeoverCooldown = (monotonicMs() - lastLocalTakeoverClockMs) < 2_500L
+        if (inLocalTakeoverCooldown && (curState.isPlaying || curState.isTonearmOnRecord || remote.paused)) {
+            return
+        }
+
+        var wasLocallyPlaying = curState.isPlaying
+        if (!remote.paused && (curState.isPlaying || curState.isTonearmOnRecord)) {
+            pendingAutoWave = null
+            loadJob?.cancel()
+            prefetchNextJob?.cancel()
+            backend.pause()
+            scrubAudioBuffer.updateAudioMetrics(0f, 0f)
+            _state.update { it.copy(isPlaying = false, isTonearmOnRecord = false) }
+            updateCracklePlayback()
+            wasLocallyPlaying = false
+        }
+        if (wasLocallyPlaying && curState.currentTrack != null && remote.paused) {
+            return
+        }
+
+        lastCloudSyncAppliedMonoMs = monotonicMs()
+        val enrichedQueue = remote.queue.map(::applyAuthoritativeReactions)
+        val safeIdx = remote.currentIndex.coerceIn(0, enrichedQueue.lastIndex)
+        val targetTrack = enrichedQueue[safeIdx]
+        val dur = (targetTrack.durationMs.takeIf { it > 0L } ?: remote.durationMs).coerceAtLeast(remote.progressMs)
+        val syncedPos = (remote.progressMs + if (!remote.paused) remote.elapsedMs else 0L)
+            .let { p -> if (dur > 0L) p.coerceIn(0L, dur) else p.coerceAtLeast(0L) }
+
+        val sameTrack = curState.currentTrack?.id == targetTrack.id
+        val currentLivePos = if (sameTrack && curState.isRemoteMirror && curState.isRemotePlaying && !remote.paused) {
+            livePositionMs()
+        } else {
+            syncedPos
+        }
+        val drift = abs(currentLivePos - syncedPos)
+        val shouldSnapAnchor = !sameTrack || !curState.isRemoteMirror || !curState.isRemotePlaying || remote.paused || drift >= 1_500L
+        val anchorPos = if (shouldSnapAnchor) syncedPos else currentLivePos
+        remoteAnchorPosMs = anchorPos
+        remoteAnchorMonoMs = monotonicMs()
+        _positionMs.value = anchorPos
+
+        if (!sameTrack) {
+            originalQueue = enrichedQueue
+            excludedWaveIds.clear()
+            pendingAutoWave = null
+            extractCoverAccent(targetTrack.coverUrl(300))
+            if (!targetTrack.id.startsWith("local_")) {
+                fetchLyricsForTrack(targetTrack.id)
+            } else {
+                _state.update { it.copy(isLyricsLoading = false, lyricsResult = LyricsResult.Unavailable) }
+            }
+        }
+        val prevCover = curState.currentTrack?.coverUrl(600)
+        _state.update { s ->
+            s.copy(
+                activeCrate = remote.crate.copy(trackCount = enrichedQueue.size),
+                queue = enrichedQueue,
+                currentIndex = safeIdx,
+                currentTrack = targetTrack,
+                positionMs = anchorPos,
+                durationMs = dur,
+                repeatMode = remote.repeatMode,
+                isPlaying = false,
+                isTonearmOnRecord = false,
+                isBuffering = false,
+                isRemoteMirror = true,
+                isRemotePlaying = !remote.paused,
+                remoteDeviceName = remote.deviceName,
+                remoteDeviceType = remote.deviceType,
+                previousCoverUrl = if (!sameTrack) prevCover else s.previousCoverUrl,
+                recordSwapDirection = if (!sameTrack) 1 else s.recordSwapDirection,
+                recordSwapEpoch = if (!sameTrack && s.currentTrack != null) s.recordSwapEpoch + 1 else s.recordSwapEpoch,
+                errorMessage = null,
+            )
+        }
+        if (!sameTrack) {
+            syncServiceTrackState()
+        }
+    }
+
     private fun applyRemoteYnisonState(remote: YnisonRemoteState) {
         if (!prefs.settings.value.autoSyncAcrossDevices || _roomState.value.isActive) return
         val localDeviceId = ynisonClient.currentDeviceId()
@@ -961,6 +1108,9 @@ class PlaybackController(
         val remoteCurId = remoteCurRef.id
 
         val curState = _state.value
+        if ((monotonicMs() - lastCloudSyncAppliedMonoMs) < 3_500L && curState.isRemoteMirror && curState.currentTrack?.id == remoteCurId) {
+            return
+        }
         val inLocalTakeoverCooldown = (monotonicMs() - lastLocalTakeoverClockMs) < 2_500L
         if (inLocalTakeoverCooldown && (curState.isPlaying || curState.isTonearmOnRecord || remote.paused)) {
             return
@@ -1334,17 +1484,11 @@ class PlaybackController(
             _state.update { it.copy(isTonearmOnRecord = true) }
             controller.play()
             broadcastHostRoomUpdate(positionMs = finalPosMs, isPlaying = true, barrier = false)
-            if (!_roomState.value.isActive && !track.id.startsWith("local_")) {
-                ynisonClient.publishFullState(
-                    crate = s.activeCrate,
-                    queue = s.queue,
-                    currentIndex = s.currentIndex,
-                    positionMs = finalPosMs,
-                    durationMs = s.durationMs.takeIf { it > 0L } ?: track.durationMs,
-                    paused = false,
-                    repeatMode = s.repeatMode,
-                )
-            }
+            publishPlaybackToRemotes(
+                fullQueue = true,
+                positionMsOverride = finalPosMs,
+                pausedOverride = false,
+            )
         }
     }
 
@@ -1401,12 +1545,10 @@ class PlaybackController(
             persistPlaybackSnapshot(pushRemote = true)
             if (notifyYnison) {
                 broadcastHostRoomUpdate(positionMs = livePos, isPlaying = false, barrier = false)
-            }
-            if (notifyYnison && !_roomState.value.isActive && track != null && !track.id.startsWith("local_")) {
-                ynisonClient.publishPlayingStatus(
-                    positionMs = livePos,
-                    durationMs = s.durationMs.takeIf { it > 0L } ?: track.durationMs,
-                    paused = true,
+                publishPlaybackToRemotes(
+                    fullQueue = false,
+                    positionMsOverride = livePos,
+                    pausedOverride = true,
                 )
             }
         }
@@ -1448,9 +1590,11 @@ class PlaybackController(
         _state.update { it.copy(positionMs = clamped) }
         persistPlaybackSnapshot(pushRemote = true)
         broadcastHostRoomUpdate(positionMs = clamped, isPlaying = s.isPlaying, barrier = false)
-        if (!_roomState.value.isActive && s.currentTrack != null && !s.currentTrack.id.startsWith("local_")) {
-            ynisonClient.publishPlayingStatus(positionMs = clamped, durationMs = dur, paused = !s.isPlaying)
-        }
+        publishPlaybackToRemotes(
+            fullQueue = false,
+            positionMsOverride = clamped,
+            pausedOverride = !s.isPlaying,
+        )
     }
 
     fun beginPlatterScrub() {
@@ -1558,13 +1702,11 @@ class PlaybackController(
             isPlaying = wasPlayingBeforeScrub || s.isTonearmOnRecord,
             barrier = false,
         )
-        if (!_roomState.value.isActive && s.currentTrack != null && !s.currentTrack.id.startsWith("local_")) {
-            ynisonClient.publishPlayingStatus(
-                positionMs = clamped,
-                durationMs = dur,
-                paused = !(wasPlayingBeforeScrub || s.isTonearmOnRecord),
-            )
-        }
+        publishPlaybackToRemotes(
+            fullQueue = false,
+            positionMsOverride = clamped,
+            pausedOverride = !(wasPlayingBeforeScrub || s.isTonearmOnRecord),
+        )
     }
 
     fun skipNext() {
@@ -1729,18 +1871,7 @@ class PlaybackController(
             maybePrefetchWave(res.newCurrentIndex)
             syncUpcomingExoPlayerItem()
             broadcastHostRoomUpdate(includeQueue = true)
-            val curTrack = s.currentTrack
-            if (!_roomState.value.isActive && curTrack != null && !curTrack.id.startsWith("local_")) {
-                ynisonClient.publishFullState(
-                    crate = s.activeCrate,
-                    queue = res.queue,
-                    currentIndex = res.newCurrentIndex,
-                    positionMs = livePositionMs(),
-                    durationMs = s.durationMs.takeIf { it > 0L } ?: curTrack.durationMs,
-                    paused = !s.isPlaying,
-                    repeatMode = s.repeatMode,
-                )
-            }
+            publishPlaybackToRemotes(fullQueue = true)
             scope.launch {
                 s.activeCrate?.let { c -> cloudQueueId = repository.syncQueue(c, res.queue, res.newCurrentIndex) }
             }
@@ -1783,18 +1914,7 @@ class PlaybackController(
         maybePrefetchWave(newCurrentIndex)
         syncUpcomingExoPlayerItem()
         broadcastHostRoomUpdate(includeQueue = true)
-        val curTrack = _state.value.currentTrack
-        if (!_roomState.value.isActive && curTrack != null && !curTrack.id.startsWith("local_")) {
-            ynisonClient.publishFullState(
-                crate = s.activeCrate,
-                queue = updatedQueue,
-                currentIndex = newCurrentIndex,
-                positionMs = livePositionMs(),
-                durationMs = s.durationMs.takeIf { it > 0L } ?: curTrack.durationMs,
-                paused = !s.isPlaying,
-                repeatMode = s.repeatMode,
-            )
-        }
+        publishPlaybackToRemotes(fullQueue = true)
         scope.launch {
             s.activeCrate?.let { c -> cloudQueueId = repository.syncQueue(c, updatedQueue, newCurrentIndex) }
         }
@@ -2316,18 +2436,11 @@ class PlaybackController(
             isPlaying = true,
             barrier = false,
         )
-        if (!_roomState.value.isActive && !nextTrack.id.startsWith("local_")) {
-            val curState = _state.value
-            ynisonClient.publishFullState(
-                crate = curState.activeCrate,
-                queue = curState.queue,
-                currentIndex = targetIdx,
-                positionMs = 0L,
-                durationMs = curState.durationMs.takeIf { it > 0L } ?: nextTrack.durationMs,
-                paused = false,
-                repeatMode = curState.repeatMode,
-            )
-        }
+        publishPlaybackToRemotes(
+            fullQueue = true,
+            positionMsOverride = 0L,
+            pausedOverride = false,
+        )
         val sid = _state.value.waveSessionId
         if (sid != null) {
             scope.launch {
@@ -2481,18 +2594,11 @@ class PlaybackController(
                     controller.play()
                 }
 
-                if (!_roomState.value.isActive && !track.id.startsWith("local_")) {
-                    val curState = _state.value
-                    ynisonClient.publishFullState(
-                        crate = curState.activeCrate,
-                        queue = curState.queue,
-                        currentIndex = curState.currentIndex,
-                        positionMs = initialPositionMs,
-                        durationMs = curState.durationMs.takeIf { it > 0L } ?: track.durationMs,
-                        paused = false,
-                        repeatMode = curState.repeatMode,
-                    )
-                }
+                publishPlaybackToRemotes(
+                    fullQueue = true,
+                    positionMsOverride = initialPositionMs,
+                    pausedOverride = false,
+                )
 
                 val sid = _state.value.waveSessionId
                 if (sid != null) {

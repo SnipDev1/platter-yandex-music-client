@@ -4,8 +4,11 @@ import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.RepeatMode
 import com.platter.music.domain.model.Track
+import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -167,5 +170,53 @@ class YnisonSyncClientTest {
         assertEquals("Pixel 9", parsed.state.activeDeviceTitle)
         assertEquals("ANDROID", parsed.state.activeDeviceType)
         assertEquals("Pixel 9", parsed.state.statusDeviceTitle)
+    }
+
+    @Test
+    fun `parseIncomingFrame decodes CloudPlaybackSyncClient remote_state and ignores non-remote frames`() {
+        val client = CloudPlaybackSyncClient(
+            httpClient = OkHttpClient(),
+            jwtProvider = { null },
+            deviceIdProvider = { "platter-desktop-222" },
+            deviceNameProvider = { "Linux" },
+            deviceTypeProvider = { "DESKTOP" },
+        )
+
+        val remoteFrame = """
+            {
+              "type": "remote_state",
+              "device_id": "platter-android-111",
+              "device_name": "Pixel 9",
+              "device_type": "ANDROID",
+              "paused": false,
+              "progress_ms": 12345,
+              "elapsed_ms": 250,
+              "duration_ms": 200000,
+              "current_index": 0,
+              "repeat_mode": "ONE",
+              "crate": {"id": "pl_1_3", "type": "USER_PLAYLIST", "title": "Mix"},
+              "queue": [
+                {"id": "501", "album_id": "5001", "title": "Song", "artists": "Artist", "duration_ms": 200000}
+              ],
+              "server_ms": 1700000000000
+            }
+        """.trimIndent()
+
+        val parsed = client.parseIncomingFrame(remoteFrame)
+        assertNotNull(parsed)
+        parsed!!
+        assertEquals("platter-android-111", parsed.deviceId)
+        assertEquals("Pixel 9", parsed.deviceName)
+        assertEquals("ANDROID", parsed.deviceType)
+        assertFalse(parsed.paused)
+        assertEquals(12345L, parsed.progressMs)
+        assertEquals(250L, parsed.elapsedMs)
+        assertEquals(RepeatMode.ONE, parsed.repeatMode)
+        assertEquals("Mix", parsed.crate.title)
+        assertEquals(listOf("501"), parsed.queue.map { it.id })
+
+        assertNull(client.parseIncomingFrame("""{"type":"pong","server_ms":123}"""))
+        assertNull(client.parseIncomingFrame("""{"type":"remote_state","device_id":"a","queue":[]}"""))
+        assertNull(client.parseIncomingFrame("not-json"))
     }
 }

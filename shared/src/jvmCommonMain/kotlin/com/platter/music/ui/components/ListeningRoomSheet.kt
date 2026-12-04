@@ -3,7 +3,10 @@ package com.platter.music.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +24,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ExitToApp
@@ -31,6 +37,8 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Tune
@@ -63,8 +71,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -103,14 +116,43 @@ fun ListeningRoomSheet(
     val scope = rememberCoroutineScope()
 
     var nicknameInput by remember(roomState.myNickname) { mutableStateOf(roomState.myNickname) }
-    var joinInput by remember(prefilledJoinCode) { mutableStateOf(prefilledJoinCode.orEmpty()) }
+    var joinInput by remember(prefilledJoinCode) { mutableStateOf(normalizeRoomCodeDraft(prefilledJoinCode.orEmpty())) }
     var createGuestPermissions by remember { mutableStateOf(RoomPermissions()) }
     var createAdvancedExpanded by remember { mutableStateOf(false) }
     var isBusy by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var copiedBanner by remember { mutableStateOf(false) }
+    var showQrScanner by remember { mutableStateOf(false) }
+    var showQrDialog by remember { mutableStateOf(false) }
     var confirmTransferTarget by remember { mutableStateOf<RoomParticipantUi?>(null) }
     var editingParticipantDeviceId by remember { mutableStateOf<String?>(null) }
+
+    fun submitJoin(raw: String) {
+        if (isBusy) return
+        val parsed = RoomSyncRules.parseRoomCodeInput(raw)
+        if (parsed == null) {
+            errorMessage = strings.roomInvalidCodeMsg
+            return
+        }
+        val trimmedName = nicknameInput.trim()
+        if (trimmedName.isNotEmpty() && trimmedName != roomState.myNickname) {
+            onUpdateNickname(trimmedName)
+        }
+        errorMessage = null
+        isBusy = true
+        scope.launch {
+            val res = onJoinRoom(parsed)
+            isBusy = false
+            if (res.isFailure) {
+                val msg = res.exceptionOrNull()?.message.orEmpty()
+                errorMessage = if (msg.contains("not_found", ignoreCase = true)) {
+                    strings.roomNotFoundMsg
+                } else {
+                    res.exceptionOrNull()?.localizedMessage ?: strings.roomNotFoundMsg
+                }
+            }
+        }
+    }
 
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(roomState.isActive, roomState.hostOffline, roomState.hostCloseDeadlineMs) {
@@ -347,48 +389,44 @@ fun ListeningRoomSheet(
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                         )
-                        OutlinedTextField(
+                        Text(
+                            text = strings.roomCodeHint,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colorScheme.onSurfaceVariant,
+                        )
+                        RoomCodeSixCellInput(
                             value = joinInput,
-                            onValueChange = {
-                                joinInput = it
+                            enabled = !isBusy,
+                            onValueChange = { raw ->
+                                joinInput = normalizeRoomCodeDraft(raw)
                                 errorMessage = null
                             },
-                            label = { Text(strings.roomCodeHint) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
+                            onSubmit = { submitJoin(joinInput) },
                         )
                         OutlinedButton(
-                            onClick = {
-                                if (isBusy) return@OutlinedButton
-                                val parsed = RoomSyncRules.parseRoomCodeInput(joinInput)
-                                if (parsed == null) {
-                                    errorMessage = strings.roomInvalidCodeMsg
-                                    return@OutlinedButton
-                                }
-                                val trimmedName = nicknameInput.trim()
-                                if (trimmedName.isNotEmpty() && trimmedName != roomState.myNickname) {
-                                    onUpdateNickname(trimmedName)
-                                }
-                                errorMessage = null
-                                isBusy = true
-                                scope.launch {
-                                    val res = onJoinRoom(parsed)
-                                    isBusy = false
-                                    if (res.isFailure) {
-                                        val msg = res.exceptionOrNull()?.message.orEmpty()
-                                        errorMessage = if (msg.contains("not_found", ignoreCase = true)) {
-                                            strings.roomNotFoundMsg
-                                        } else {
-                                            res.exceptionOrNull()?.localizedMessage ?: strings.roomNotFoundMsg
-                                        }
-                                    }
-                                }
-                            },
-                            enabled = !isBusy && joinInput.isNotBlank(),
+                            onClick = { submitJoin(joinInput) },
+                            enabled = !isBusy && joinInput.length == 6,
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(14.dp),
                         ) {
                             Text(strings.roomJoinAction, fontWeight = FontWeight.SemiBold)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                errorMessage = null
+                                showQrScanner = true
+                            },
+                            enabled = !isBusy,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.QrCodeScanner,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(strings.roomScanQrAction, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -440,7 +478,16 @@ fun ListeningRoomSheet(
                                     color = colorScheme.onSurfaceVariant,
                                 )
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                IconButton(
+                                    onClick = { showQrDialog = true },
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.QrCode2,
+                                        contentDescription = strings.roomShowQrAction,
+                                        tint = colorScheme.onSurface,
+                                    )
+                                }
                                 IconButton(
                                     onClick = {
                                         uiActions.copyToClipboard("Platter Room Code", roomState.code)
@@ -725,6 +772,56 @@ fun ListeningRoomSheet(
         }
     }
 
+    if (showQrDialog && roomState.isActive) {
+        val qrContent = roomState.shareUrl.ifBlank { "platter://room/${roomState.code}" }
+        AlertDialog(
+            onDismissRequest = { showQrDialog = false },
+            title = {
+                Text(strings.roomShowQrAction, fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    RoomQrCodeCanvas(
+                        content = qrContent,
+                        modifier = Modifier.size(220.dp),
+                    )
+                    Text(
+                        text = roomState.code.chunked(3).joinToString(" "),
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showQrDialog = false }) {
+                    Text(strings.roomDoneAction)
+                }
+            },
+        )
+    }
+
+    if (showQrScanner && !roomState.isActive) {
+        RoomQrScanDialog(
+            onDecoded = { decoded ->
+                val parsed = RoomSyncRules.parseRoomCodeInput(decoded)
+                if (parsed == null) {
+                    showQrScanner = false
+                    errorMessage = strings.roomQrNotRecognizedMsg
+                } else {
+                    showQrScanner = false
+                    joinInput = parsed
+                    submitJoin(parsed)
+                }
+            },
+            onDismiss = { showQrScanner = false },
+        )
+    }
+
     confirmTransferTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { confirmTransferTarget = null },
@@ -910,22 +1007,26 @@ private fun ParticipantPermissionsDialog(
                 ) {
                     TextButton(
                         onClick = {
-                            onUpdateOverrides(
-                                ParticipantPermissionOverrides(
-                                    enqueue = true,
-                                    playback = true,
-                                    skip = true,
-                                    editQueue = true,
-                                    changeSource = true,
-                                ),
+                            val updated = ParticipantPermissionOverrides(
+                                enqueue = true,
+                                playback = true,
+                                skip = true,
+                                editQueue = true,
+                                changeSource = true,
                             )
+                            draftOverrides = updated
+                            onUpdateOverrides(updated)
                         },
                     ) {
                         Text(strings.roomGrantAllAction)
                     }
                     TextButton(
-                        enabled = participant.overrides.hasAnyOverride(),
-                        onClick = { onUpdateOverrides(ParticipantPermissionOverrides()) },
+                        enabled = draftOverrides.hasAnyOverride(),
+                        onClick = {
+                            val cleared = ParticipantPermissionOverrides()
+                            draftOverrides = cleared
+                            onUpdateOverrides(cleared)
+                        },
                     ) {
                         Text(strings.roomResetOverridesAction)
                     }
@@ -938,4 +1039,113 @@ private fun ParticipantPermissionsDialog(
             }
         },
     )
+}
+
+@Composable
+private fun RoomCodeSixCellInput(
+    value: String,
+    enabled: Boolean,
+    onValueChange: (String) -> Unit,
+    onSubmit: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val interactionSource = remember { MutableInteractionSource() }
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    val activeIndex = value.length.coerceAtMost(5)
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        enabled = enabled,
+        singleLine = true,
+        interactionSource = interactionSource,
+        textStyle = TextStyle(
+            color = Color.Transparent,
+            fontSize = 20.sp,
+            textAlign = TextAlign.Center,
+        ),
+        cursorBrush = SolidColor(Color.Transparent),
+        keyboardOptions = KeyboardOptions(
+            capitalization = KeyboardCapitalization.Characters,
+            autoCorrectEnabled = false,
+            imeAction = ImeAction.Done,
+        ),
+        keyboardActions = KeyboardActions(
+            onDone = {
+                if (value.length == 6) onSubmit()
+            },
+        ),
+        modifier = modifier.fillMaxWidth(),
+        decorationBox = { innerTextField ->
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    repeat(6) { index ->
+                        val ch = value.getOrNull(index)
+                        val isCurrentCell = isFocused && (
+                            (value.length < 6 && index == value.length) ||
+                                (value.length == 6 && index == 5)
+                            )
+                        val borderColor = when {
+                            isCurrentCell -> colorScheme.primary
+                            ch != null -> colorScheme.primary.copy(alpha = 0.55f)
+                            else -> colorScheme.outline.copy(alpha = 0.45f)
+                        }
+                        val bgColor = when {
+                            ch != null -> colorScheme.primaryContainer.copy(alpha = 0.24f)
+                            isCurrentCell -> colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                            else -> colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                        }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(52.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(bgColor)
+                                .border(
+                                    width = if (isCurrentCell) 2.dp else 1.2.dp,
+                                    color = borderColor,
+                                    shape = RoundedCornerShape(12.dp),
+                                ),
+                        ) {
+                            if (ch != null) {
+                                Text(
+                                    text = ch.toString(),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colorScheme.onSurface,
+                                    textAlign = TextAlign.Center,
+                                )
+                            } else if (isFocused && index == activeIndex) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(2.dp)
+                                        .height(22.dp)
+                                        .clip(CircleShape)
+                                        .background(colorScheme.primary),
+                                )
+                            }
+                        }
+                    }
+                }
+                Box(modifier = Modifier.matchParentSize()) {
+                    innerTextField()
+                }
+            }
+        },
+    )
+}
+
+private val ROOM_LINK_CODE_REGEX = Regex("(?:platter://room/|/r/)([A-Za-z0-9]{6})", RegexOption.IGNORE_CASE)
+
+private fun normalizeRoomCodeDraft(raw: String): String {
+    val linkMatch = ROOM_LINK_CODE_REGEX.find(raw)
+    if (linkMatch != null) {
+        return linkMatch.groupValues[1].uppercase()
+    }
+    return raw.filter { it.isLetterOrDigit() }.uppercase().take(6)
 }

@@ -44,7 +44,6 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreHoriz
@@ -1159,13 +1158,12 @@ private fun TopQueueBar(
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 12.dp),
+                        .padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.Center,
                 ) {
-                    Spacer(modifier = Modifier.size(if (compact) 18.dp else 20.dp))
                     Column(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
@@ -1195,12 +1193,6 @@ private fun TopQueueBar(
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
-                    Icon(
-                        Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = strings.openQueueDesc,
-                        tint = colorScheme.primary,
-                        modifier = Modifier.size(if (compact) 18.dp else 20.dp),
-                    )
                 }
             }
 

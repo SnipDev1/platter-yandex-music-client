@@ -1,5 +1,6 @@
 package com.platter.music
 
+import com.platter.music.data.api.CloudPlaybackSyncClient
 import com.platter.music.data.api.PlatterStatsApi
 import com.platter.music.data.api.RoomSyncClient
 import com.platter.music.data.api.YandexMusicApi
@@ -40,7 +41,7 @@ class PlatterContainer(
         tokenProvider = { tokenStore.getToken() },
         deviceIdProvider = { preferences.getOrCreateDeviceId() },
         deviceTitleProvider = { uiActions.deviceDisplayName },
-        deviceTypeProvider = { if (uiActions.isDesktop) "DESKTOP" else "ANDROID" },
+        deviceTypeProvider = { if (uiActions.isDesktop) "WEB" else "ANDROID" },
     )
     val offlineManager = OfflineDownloadManager(
         paths = paths,
@@ -67,6 +68,13 @@ class PlatterContainer(
             preferences.getRoomNickname(info?.displayName ?: info?.login)
         },
     )
+    val cloudSyncClient = CloudPlaybackSyncClient(
+        httpClient = api.httpClient,
+        jwtProvider = { force -> repository.getOrRefreshStatsJwt(force) },
+        deviceIdProvider = { preferences.getOrCreateDeviceId() },
+        deviceNameProvider = { uiActions.deviceDisplayName },
+        deviceTypeProvider = { if (uiActions.isDesktop) "DESKTOP" else "ANDROID" },
+    )
     val vinylSound = VinylSoundEngine(vinylAudioOutput)
     val playbackController = PlaybackController(
         backend = playbackBackend,
@@ -77,6 +85,7 @@ class PlatterContainer(
         ynisonClient = ynisonClient,
         roomClient = roomClient,
         coverAccentExtractor = coverAccentExtractor,
+        cloudSyncClient = cloudSyncClient,
         isDesktop = uiActions.isDesktop,
     )
 }

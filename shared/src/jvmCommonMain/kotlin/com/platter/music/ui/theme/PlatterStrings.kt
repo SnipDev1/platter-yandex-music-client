@@ -1147,6 +1147,60 @@ interface PlatterStrings {
         else -> "Enter a 6-character code or invite link"
     }
 
+    val roomScanQrAction: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Войти по QR-коду"
+        AppLanguage.UKRAINIAN -> "Увійти за QR-кодом"
+        else -> "Scan QR code"
+    }
+
+    val roomShowQrAction: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "QR-код комнаты"
+        AppLanguage.UKRAINIAN -> "QR-код кімнати"
+        else -> "Room QR code"
+    }
+
+    val roomQrNotRecognizedMsg: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "QR-код комнаты не распознан"
+        AppLanguage.UKRAINIAN -> "QR-код кімнати не розпізнано"
+        else -> "Could not recognize a room QR code"
+    }
+
+    val roomQrPickImageAction: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Выбрать фото"
+        AppLanguage.UKRAINIAN -> "Обрати фото"
+        else -> "Choose image"
+    }
+
+    val roomQrPasteClipboardAction: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Вставить из буфера"
+        AppLanguage.UKRAINIAN -> "Вставити з буфера"
+        else -> "Paste from clipboard"
+    }
+
+    val roomQrCameraPermissionMsg: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Разрешите доступ к камере для сканирования QR-кода комнаты"
+        AppLanguage.UKRAINIAN -> "Дозвольте доступ до камери для сканування QR-коду кімнати"
+        else -> "Allow camera access to scan a room QR code"
+    }
+
+    val roomQrAllowCameraAction: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Разрешить камеру"
+        AppLanguage.UKRAINIAN -> "Дозволити камеру"
+        else -> "Allow camera"
+    }
+
+    val roomQrScannerHint: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Наведите камеру на QR-код комнаты"
+        AppLanguage.UKRAINIAN -> "Наведіть камеру на QR-код кімнати"
+        else -> "Point the camera at a room QR code"
+    }
+
+    val roomQrDesktopHint: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Выберите файл с QR-кодом или вставьте скриншот из буфера обмена"
+        AppLanguage.UKRAINIAN -> "Оберіть файл із QR-кодом або вставте скріншот з буфера обміну"
+        else -> "Choose a QR image file or paste a screenshot from clipboard"
+    }
+
     val roomClosedHostLeftMsg: String get() = when (effectiveLanguage) {
         AppLanguage.RUSSIAN -> "Комната закрыта хостом"
         AppLanguage.UKRAINIAN -> "Кімнату закрито хостом"

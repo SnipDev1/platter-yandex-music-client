@@ -865,14 +865,16 @@ fun CrossedHeartIcon(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val start = Offset(size.width * 0.16f, size.height * 0.16f)
             val end = Offset(size.width * 0.84f, size.height * 0.84f)
-            drawLine(
-                color = Color.Black,
-                start = start,
-                end = end,
-                strokeWidth = 3.8.dp.toPx(),
-                cap = StrokeCap.Round,
-                blendMode = BlendMode.Clear,
-            )
+            if (isDisliked) {
+                drawLine(
+                    color = Color.Black,
+                    start = start,
+                    end = end,
+                    strokeWidth = 3.8.dp.toPx(),
+                    cap = StrokeCap.Round,
+                    blendMode = BlendMode.Clear,
+                )
+            }
             drawLine(
                 color = tint,
                 start = start,

@@ -48,6 +48,7 @@ from app.rate_limit import (
     write_ip_limiter,
     write_uid_limiter,
 )
+from app.playback_sync import UserPlaybackSyncHub
 from app.rooms import RoomManager, render_room_landing_html
 
 
@@ -57,6 +58,14 @@ def _get_rooms(app_obj: FastAPI) -> RoomManager:
         rooms = RoomManager()
         app_obj.state.rooms = rooms
     return rooms
+
+
+def _get_sync_hub(app_obj: FastAPI) -> UserPlaybackSyncHub:
+    hub: UserPlaybackSyncHub | None = getattr(app_obj.state, "sync_hub", None)
+    if hub is None:
+        hub = UserPlaybackSyncHub()
+        app_obj.state.sync_hub = hub
+    return hub
 
 
 def _extract_ws_uid(websocket: WebSocket, query_token: str | None) -> int | None:
@@ -271,3 +280,28 @@ async def room_websocket(
         pass
     finally:
         await rooms.disconnect_participant(code, participant.device_id, websocket)
+
+
+@app.websocket("/v1/playback/ws")
+async def playback_sync_websocket(
+    websocket: WebSocket,
+    device_id: str = Query(min_length=1, max_length=120),
+    device_name: str = Query(default="", max_length=64),
+    device_type: str = Query(default="ANDROID", max_length=24),
+    token: str | None = Query(default=None),
+) -> None:
+    await websocket.accept()
+    uid = _extract_ws_uid(websocket, token)
+    if uid is None:
+        await websocket.close(code=4401, reason="unauthorized")
+        return
+    hub = _get_sync_hub(websocket.app)
+    await hub.connect(uid, device_id, device_name, device_type, websocket)
+    try:
+        while websocket.application_state == WebSocketState.CONNECTED:
+            text = await websocket.receive_text()
+            await hub.handle_message(uid, device_id, device_name, device_type, websocket, text)
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+    finally:
+        await hub.disconnect(uid, device_id, websocket)
