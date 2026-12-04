@@ -168,6 +168,17 @@ class DesktopPlaybackBackendTest {
         }
     }
 
+    @Test
+    fun `resolveLinuxSystemLibDrmCandidates preserves LD_LIBRARY_PATH priority and multi-distro paths`() {
+        val customPath = listOf("/custom/gl", "/custom/gl", "/opt/dri").joinToString(File.pathSeparator)
+        val candidates = DesktopPlaybackBackend.resolveLinuxSystemLibDrmCandidates(customPath)
+        assertEquals(File("/custom/gl", "libdrm.so.2").path, candidates[0])
+        assertEquals(File("/opt/dri", "libdrm.so.2").path, candidates[1])
+        assertTrue(candidates.contains("/lib64/libdrm.so.2"))
+        assertTrue(candidates.contains("/usr/lib/x86_64-linux-gnu/libdrm.so.2"))
+        assertEquals(candidates.size, candidates.distinct().size)
+    }
+
     private fun buildStereoPcmWav(
         sampleRate: Int = 44_100,
         durationMs: Long,

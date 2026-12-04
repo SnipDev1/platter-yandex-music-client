@@ -70,6 +70,7 @@ import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.platter.music.domain.PlayStatsPeriod
+import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.PlatformFireOverlay
 import com.platter.music.platform.PlatformVinylRimFireRing
 import com.platter.music.ui.theme.LocalPlatterDeckColors
@@ -134,7 +135,7 @@ internal fun smoothExp(current: Float, target: Float, ratePerSec: Float, dtSec: 
  */
 @Composable
 fun rememberLikedPulseAlphaState(enabled: Boolean): State<Float> {
-    if (!enabled) return ZeroPulseAlphaState
+    if (!enabled || !LocalPlatterAnimationsActive.current) return ZeroPulseAlphaState
     val transition = rememberInfiniteTransition(label = "likedPulse")
     return transition.animateFloat(
         initialValue = 0.22f,
@@ -234,9 +235,11 @@ fun FloatingHeartsOverlay(
         }
     }
 
+    val animationsActive = LocalPlatterAnimationsActive.current
     var timeSec by remember { mutableFloatStateOf(0f) }
     var smoothedBeat by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(animationsActive) {
+        if (!animationsActive) return@LaunchedEffect
         val startNanos = System.nanoTime()
         var lastNanos = 0L
         while (true) {
@@ -381,9 +384,11 @@ internal fun FallbackCanvasFireOverlay(
     edgeToEdge: Boolean,
     circularOverflow: Boolean,
 ) {
+    val animationsActive = LocalPlatterAnimationsActive.current
     var timeSec by remember { mutableFloatStateOf(0f) }
     var smoothedEnergy by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(animationsActive) {
+        if (!animationsActive) return@LaunchedEffect
         val startNanos = System.nanoTime()
         var lastNanos = 0L
         while (true) {
@@ -737,10 +742,12 @@ internal fun FallbackVinylRimFireRing(
     var smoothedEnergy by remember { mutableFloatStateOf(0f) }
     var smoothedSpinVel by remember { mutableFloatStateOf(0f) }
     var spinDriftRad by remember { mutableFloatStateOf(0f) }
+    val animationsActive = LocalPlatterAnimationsActive.current
     val latestAngleProvider by rememberUpdatedState(platterAngleProvider)
     val latestEnergyProvider by rememberUpdatedState(energyProvider)
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(animationsActive) {
+        if (!animationsActive) return@LaunchedEffect
         var lastNanos = 0L
         var lastAngle = latestAngleProvider()
         val twoPi = (2.0 * PI).toFloat()

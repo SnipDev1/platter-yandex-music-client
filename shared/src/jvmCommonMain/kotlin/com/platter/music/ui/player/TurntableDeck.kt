@@ -37,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.platter.music.domain.PlayStatsPeriod
+import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.ui.components.FireStyle
 import com.platter.music.ui.components.PlayCountCornerRibbon
 import com.platter.music.ui.components.RibbonCorner
@@ -72,6 +74,7 @@ import com.platter.music.ui.components.smoothExp
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.PlatterDeckColors
 import com.platter.music.ui.theme.liquidGlass
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.PI
@@ -130,6 +133,7 @@ fun TurntableDeck(
     val scope = rememberCoroutineScope()
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
+    val animationsActive = LocalPlatterAnimationsActive.current
 
     val latestIsPlaying by rememberUpdatedState(isPlaying)
     val latestIsTonearmOnRecord by rememberUpdatedState(isTonearmOnRecord)
@@ -188,10 +192,23 @@ fun TurntableDeck(
         }
     }
 
-    // Frame-rate-independent inertial spin, coast, audio-reactive smoothing, and tonearm sweep
-    LaunchedEffect(Unit) {
+    // Frame-rate-independent inertial spin, coast, audio-reactive smoothing, and tonearm sweep.
+    // Suspends cleanly via snapshotFlow whenever paused and settled so idle windows consume 0 FPS.
+    LaunchedEffect(animationsActive) {
+        if (!animationsActive) return@LaunchedEffect
+        fun shouldTickFrame(): Boolean {
+            if (latestIsPlaying || latestIsTonearmOnRecord || isCoastingScrub || dragMode != DragMode.NONE) return true
+            if (abs(angularVelocityDegPerSec) > 0.2f) return true
+            if (displayBeat > 0.002f || displayEnergy > 0.002f) return true
+            if (swapProgress.value < 0.999f) return true
+            return abs(TonearmGeometry.PARKED_ANGLE_DEG - tonearmAngleDeg) >= 0.005f
+        }
         var lastNanos = 0L
         while (true) {
+            if (!shouldTickFrame()) {
+                lastNanos = 0L
+                snapshotFlow { shouldTickFrame() }.first { it }
+            }
             withFrameNanos { nanos ->
                 if (lastNanos != 0L) {
                     val dt = ((nanos - lastNanos) / 1_000_000_000.0f).coerceIn(0f, 0.05f)

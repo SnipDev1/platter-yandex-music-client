@@ -76,6 +76,7 @@ import com.platter.music.ui.components.smoothExp
 import com.platter.music.ui.theme.LIQUID_GLASS_AGSL_SHADER
 import com.platter.music.ui.theme.LiquidGlassBackdrop
 import com.platter.music.ui.theme.LocalPlatterStrings
+import com.platter.music.platform.LocalPlatterAnimationsActive
 import kotlin.math.PI
 
 @Composable
@@ -269,13 +270,15 @@ private fun AgslFireOverlay(
     edgeToEdge: Boolean,
     circularOverflow: Boolean,
 ) {
+    val animationsActive = LocalPlatterAnimationsActive.current
     val shader = remember { RuntimeShader(FIRE_AGSL_SHADER) }
     val nativePaint = remember { Paint() }
     var timeSec by remember { mutableFloatStateOf(0f) }
     var smoothedEnergy by remember { mutableFloatStateOf(0f) }
     val latestEnergyProvider by rememberUpdatedState(energyProvider)
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(animationsActive) {
+        if (!animationsActive) return@LaunchedEffect
         var lastNanos = 0L
         while (true) {
             withFrameNanos { nanos ->
@@ -355,6 +358,7 @@ private fun AgslVinylRimFireRing(
     energyProvider: () -> Float,
     modifier: Modifier,
 ) {
+    val animationsActive = LocalPlatterAnimationsActive.current
     var timeSec by remember { mutableFloatStateOf(0f) }
     var smoothedEnergy by remember { mutableFloatStateOf(0f) }
     var smoothedSpinVel by remember { mutableFloatStateOf(0f) }
@@ -362,7 +366,8 @@ private fun AgslVinylRimFireRing(
     val latestAngleProvider by rememberUpdatedState(platterAngleProvider)
     val latestEnergyProvider by rememberUpdatedState(energyProvider)
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(animationsActive) {
+        if (!animationsActive) return@LaunchedEffect
         var lastNanos = 0L
         var lastAngle = latestAngleProvider()
         val twoPi = (2.0 * PI).toFloat()

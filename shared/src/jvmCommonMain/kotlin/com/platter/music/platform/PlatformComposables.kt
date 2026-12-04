@@ -2,6 +2,7 @@ package com.platter.music.platform
 
 import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -14,6 +15,8 @@ import com.platter.music.ui.theme.LiquidGlassBackdrop
 val LocalPlatformUiActions = staticCompositionLocalOf<PlatformUiActions> {
     error("LocalPlatformUiActions not provided")
 }
+
+val LocalPlatterAnimationsActive = compositionLocalOf { true }
 
 @Composable
 expect fun PlatformBackHandler(

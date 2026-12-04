@@ -2,13 +2,17 @@ package com.platter.music.ui
 
 import com.platter.music.playback.DesktopPlaybackBackend
 import com.platter.music.platform.DesktopShaderCache
+import com.platter.music.platform.isSoftwareGraphicsApi
 import org.jetbrains.skia.FilterTileMode
 import org.jetbrains.skia.ImageFilter
 import org.jetbrains.skia.Paint
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.RuntimeShaderBuilder
 import org.jetbrains.skia.Surface
+import org.jetbrains.skiko.GraphicsApi
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.BeforeClass
 import org.junit.Test
 
@@ -89,5 +93,13 @@ class DesktopShadersTest {
             glassFilter.close()
             blurFilter.close()
         }
+    }
+
+    @Test
+    fun `software GraphicsApi detection flags only software backends`() {
+        assertTrue(isSoftwareGraphicsApi(GraphicsApi.SOFTWARE_FAST))
+        assertTrue(isSoftwareGraphicsApi(GraphicsApi.SOFTWARE_COMPAT))
+        assertFalse(isSoftwareGraphicsApi(GraphicsApi.OPENGL))
+        assertFalse(isSoftwareGraphicsApi(GraphicsApi.UNKNOWN))
     }
 }

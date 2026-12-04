@@ -49,13 +49,16 @@ import com.platter.music.platform.DesktopSecureTokenStore
 import com.platter.music.platform.DesktopSingleInstance
 import com.platter.music.platform.LocalDesktopBackDispatcher
 import com.platter.music.platform.LocalDesktopJcefDir
+import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.PlaybackBackend
+import com.platter.music.platform.updateDesktopSoftwareRenderFromWindow
 import com.platter.music.ui.PlatterAppScreen
 import com.platter.music.ui.theme.resolveStrings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
@@ -103,13 +106,13 @@ fun main(args: Array<String>) {
         ImageLoader.Builder(PlatformContext.INSTANCE)
             .memoryCache {
                 MemoryCache.Builder()
-                    .maxSizeBytes(96L * 1024L * 1024L)
+                    .maxSizeBytes(24L * 1024L * 1024L)
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
                     .directory(paths.imageCacheDir.toOkioPath())
-                    .maxSizeBytes(128L * 1024L * 1024L)
+                    .maxSizeBytes(64L * 1024L * 1024L)
                     .build()
             }
             .build()
@@ -367,6 +370,8 @@ fun main(args: Array<String>) {
             awtWindowRef = window
             LaunchedEffect(window) {
                 window.minimumSize = Dimension(420, 620)
+                delay(250L)
+                updateDesktopSoftwareRenderFromWindow(window)
             }
             LaunchedEffect(focusNonce) {
                 if (focusNonce > 0) {
@@ -378,6 +383,7 @@ fun main(args: Array<String>) {
             CompositionLocalProvider(
                 LocalDesktopBackDispatcher provides backDispatcher,
                 LocalDesktopJcefDir provides paths.jcefDir,
+                LocalPlatterAnimationsActive provides windowVisible,
             ) {
                 PlatterAppScreen(container = container)
             }

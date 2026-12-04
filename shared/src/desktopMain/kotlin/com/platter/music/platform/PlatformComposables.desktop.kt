@@ -89,7 +89,11 @@ import org.jetbrains.skia.Paint as SkiaPaint
 import org.jetbrains.skia.Rect as SkiaRect
 import org.jetbrains.skia.RuntimeEffect
 import org.jetbrains.skia.RuntimeShaderBuilder
+import org.jetbrains.skiko.GraphicsApi
+import org.jetbrains.skiko.SkiaLayer
 import java.awt.BorderLayout
+import java.awt.Container
+import java.awt.Window as AwtWindow
 import java.io.File
 import javax.swing.JPanel
 import javax.swing.SwingUtilities
@@ -133,9 +137,36 @@ actual fun PlatformBackHandler(
 @Composable
 actual fun platformDynamicColorScheme(darkTheme: Boolean): ColorScheme? = null
 
-actual fun supportsAmbientImageBlur(): Boolean = true
+internal var desktopSoftwareRenderDetected by mutableStateOf(false)
+    private set
 
-actual fun Modifier.platformAmbientBlur(radius: Dp): Modifier = this.blur(radius)
+internal fun isSoftwareGraphicsApi(api: GraphicsApi): Boolean =
+    api == GraphicsApi.SOFTWARE_FAST ||
+        api == GraphicsApi.SOFTWARE_COMPAT
+
+private fun findSkiaLayer(container: Container?): SkiaLayer? {
+    if (container == null) return null
+    for (i in 0 until container.componentCount) {
+        val child = container.getComponent(i)
+        if (child is SkiaLayer) return child
+        if (child is Container) {
+            findSkiaLayer(child)?.let { return it }
+        }
+    }
+    return null
+}
+
+fun updateDesktopSoftwareRenderFromWindow(window: AwtWindow?) {
+    val api = findSkiaLayer(window)?.renderApi ?: return
+    if (api != GraphicsApi.UNKNOWN) {
+        desktopSoftwareRenderDetected = isSoftwareGraphicsApi(api)
+    }
+}
+
+actual fun supportsAmbientImageBlur(): Boolean = !desktopSoftwareRenderDetected
+
+actual fun Modifier.platformAmbientBlur(radius: Dp): Modifier =
+    if (desktopSoftwareRenderDetected) this else this.blur(radius)
 
 internal object DesktopShaderCache {
     val liquidGlassEffect: RuntimeEffect? by lazy { compileShader(LIQUID_GLASS_AGSL_SHADER) }
@@ -179,6 +210,7 @@ actual fun rememberPlatformLiquidGlassModifier(
     darkEdgeFactor: Float,
     shape: Shape,
 ): Modifier? {
+    if (desktopSoftwareRenderDetected) return null
     val effect = DesktopShaderCache.liquidGlassEffect
     if (backdrop == null || effect == null) return null
 
@@ -298,7 +330,7 @@ actual fun PlatformFireOverlay(
     circularOverflow: Boolean,
 ) {
     val effect = DesktopShaderCache.fireEffect
-    if (effect == null) {
+    if (effect == null || desktopSoftwareRenderDetected) {
         FallbackCanvasFireOverlay(
             modifier = modifier,
             style = style,
@@ -311,13 +343,15 @@ actual fun PlatformFireOverlay(
         return
     }
 
+    val animationsActive = LocalPlatterAnimationsActive.current
     val builder = remember(effect) { RuntimeShaderBuilder(effect) }
     val skiaPaint = remember { SkiaPaint().apply { isAntiAlias = true } }
     var timeSec by remember { mutableFloatStateOf(0f) }
     var smoothedEnergy by remember { mutableFloatStateOf(0f) }
     val latestEnergyProvider by rememberUpdatedState(energyProvider)
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(animationsActive) {
+        if (!animationsActive) return@LaunchedEffect
         var lastNanos = 0L
         while (true) {
             withFrameNanos { nanos ->
@@ -377,7 +411,7 @@ actual fun PlatformVinylRimFireRing(
     modifier: Modifier,
 ) {
     val effect = DesktopShaderCache.discRimFireEffect
-    if (effect == null) {
+    if (effect == null || desktopSoftwareRenderDetected) {
         FallbackVinylRimFireRing(
             platterCenter = platterCenter,
             platterRadius = platterRadius,
@@ -389,6 +423,7 @@ actual fun PlatformVinylRimFireRing(
         return
     }
 
+    val animationsActive = LocalPlatterAnimationsActive.current
     var timeSec by remember { mutableFloatStateOf(0f) }
     var smoothedEnergy by remember { mutableFloatStateOf(0f) }
     var smoothedSpinVel by remember { mutableFloatStateOf(0f) }
@@ -396,7 +431,8 @@ actual fun PlatformVinylRimFireRing(
     val latestAngleProvider by rememberUpdatedState(platterAngleProvider)
     val latestEnergyProvider by rememberUpdatedState(energyProvider)
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(animationsActive) {
+        if (!animationsActive) return@LaunchedEffect
         var lastNanos = 0L
         var lastAngle = latestAngleProvider()
         val twoPi = (2.0 * PI).toFloat()

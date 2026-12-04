@@ -25,8 +25,8 @@ android {
         applicationId = "com.platter.music"
         minSdk = 26
         targetSdk = 35
-        versionCode = 33
-        versionName = "1.8.0"
+        versionCode = 34
+        versionName = "1.8.1"
 
         buildConfigField("String", "STATS_SERVER_URL", "\"https://platter.dmitry.dprits.ru:8443\"")
 

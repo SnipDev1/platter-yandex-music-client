@@ -1,5 +1,6 @@
 package com.platter.music.playback
 
+import com.platter.music.platform.DesktopOs
 import com.platter.music.platform.PlaybackBackend
 import java.io.File
 import java.io.RandomAccessFile
@@ -80,14 +81,52 @@ class DesktopPlaybackBackend(
         @Volatile
         private var nativeLibsPreloaded = false
 
+        internal fun resolveLinuxSystemLibDrmCandidates(
+            ldLibraryPath: String? = System.getenv("LD_LIBRARY_PATH"),
+        ): List<String> = buildList {
+            ldLibraryPath
+                ?.split(File.pathSeparatorChar)
+                ?.filter { it.isNotBlank() }
+                ?.forEach { add(File(it, "libdrm.so.2").path) }
+            add("/run/opengl-driver/lib/libdrm.so.2")
+            add("/lib64/libdrm.so.2")
+            add("/usr/lib64/libdrm.so.2")
+            add("/lib/x86_64-linux-gnu/libdrm.so.2")
+            add("/usr/lib/x86_64-linux-gnu/libdrm.so.2")
+            add("/lib/aarch64-linux-gnu/libdrm.so.2")
+            add("/usr/lib/aarch64-linux-gnu/libdrm.so.2")
+            add("/usr/lib/libdrm.so.2")
+            add("/lib/libdrm.so.2")
+        }.distinct()
+
         /**
-         * Preloads FFmpeg JNI libraries before Skiko / AWT / SQLite load so glibc
-         * resolves system libstdc++ symbols cleanly prior to Skiko's embedded symbols on Linux.
+         * Preloads the host OS libdrm.so.2 before JavaCPP extracts/loads Bytedeco's bundled
+         * libdrm.so.2, so Mesa GLX/DRI (radeonsi/iris/nouveau) resolves modern host DRM symbols
+         * instead of falling back to CPU software rendering in Skiko.
+         */
+        internal fun loadSystemLibDrmOnLinux(): String? {
+            if (!DesktopOs.isLinux) return null
+            for (candidate in resolveLinuxSystemLibDrmCandidates()) {
+                val file = File(candidate)
+                if (file.isFile) {
+                    val canonical = runCatching { file.canonicalPath }.getOrDefault(file.path)
+                    if (runCatching { System.load(canonical) }.isSuccess) {
+                        return canonical
+                    }
+                }
+            }
+            if (runCatching { System.loadLibrary("drm") }.isSuccess) return "drm"
+            return null
+        }
+
+        /**
+         * Preloads FFmpeg JNI libraries safely on Desktop.
          */
         fun preloadNativeLibs() {
             if (nativeLibsPreloaded) return
             synchronized(this) {
                 if (nativeLibsPreloaded) return
+                loadSystemLibDrmOnLinux()
                 runCatching {
                     Loader.load(avutil::class.java)
                     Loader.load(avcodec::class.java)
