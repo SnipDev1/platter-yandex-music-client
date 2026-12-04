@@ -1,0 +1,25 @@
+#!/bin/sh
+set -e
+
+case "$1" in
+    remove|deconfigure)
+        rm -f /usr/share/applications/APPLICATION_PACKAGE.desktop \
+              /usr/share/applications/APPLICATION_PACKAGE-Platter.desktop \
+              /usr/local/share/applications/APPLICATION_PACKAGE-Platter.desktop \
+              /usr/share/icons/hicolor/256x256/apps/APPLICATION_PACKAGE.png \
+              /usr/bin/APPLICATION_PACKAGE
+        update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
+        touch -c /usr/share/icons/hicolor >/dev/null 2>&1 || true
+        gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
+    ;;
+
+    upgrade|failed-upgrade)
+    ;;
+
+    *)
+        echo "prerm called with unknown argument \`$1'" >&2
+        exit 1
+    ;;
+esac
+
+exit 0

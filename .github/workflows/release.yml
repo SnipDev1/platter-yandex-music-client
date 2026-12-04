@@ -172,6 +172,8 @@ jobs:
             'Exec=Platter %U' \
             'Icon=platter' \
             'Categories=AudioVideo;Audio;Player;' \
+            'MimeType=x-scheme-handler/platter;' \
+            'StartupWMClass=com-platter-music-desktop-MainKt' \
             'Terminal=false' > build-appdir/platter.desktop
           printf '%s\n' \
             '#!/bin/sh' \

@@ -1,0 +1,40 @@
+#!/bin/sh
+set -e
+
+case "$1" in
+    configure)
+        install -d -m 755 /usr/share/applications /usr/share/icons/hicolor/256x256/apps /usr/bin
+        cat > /usr/share/applications/APPLICATION_PACKAGE.desktop <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Platter
+Comment=Platter - vinyl turntable client for Yandex Music
+Exec=/opt/APPLICATION_PACKAGE/bin/Platter %U
+Icon=APPLICATION_PACKAGE
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+MimeType=x-scheme-handler/platter;
+StartupWMClass=com-platter-music-desktop-MainKt
+EOF
+        chmod 644 /usr/share/applications/APPLICATION_PACKAGE.desktop
+        if [ -f /opt/APPLICATION_PACKAGE/lib/Platter.png ]; then
+            install -m 644 /opt/APPLICATION_PACKAGE/lib/Platter.png /usr/share/icons/hicolor/256x256/apps/APPLICATION_PACKAGE.png
+        fi
+        ln -sf /opt/APPLICATION_PACKAGE/bin/Platter /usr/bin/APPLICATION_PACKAGE
+        rm -f /usr/local/share/applications/APPLICATION_PACKAGE-Platter.desktop \
+              /usr/share/applications/APPLICATION_PACKAGE-Platter.desktop 2>/dev/null || true
+        update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
+        touch -c /usr/share/icons/hicolor >/dev/null 2>&1 || true
+        gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
+    ;;
+
+    abort-upgrade|abort-remove|abort-deconfigure)
+    ;;
+
+    *)
+        echo "postinst called with unknown argument \`$1'" >&2
+        exit 1
+    ;;
+esac
+
+exit 0

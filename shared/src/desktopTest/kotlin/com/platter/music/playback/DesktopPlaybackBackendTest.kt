@@ -18,6 +18,7 @@ import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.PI
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -164,6 +165,67 @@ class DesktopPlaybackBackendTest {
             backend.release()
         } finally {
             server.shutdown()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `FFmpeg survives GC, finalization, and seeks across more than 10 sequential tracks without exhausting JavaCPP callback slots`() {
+        val tempDir = Files.createTempDirectory("platter-avio-gc-test").toFile()
+        try {
+            // > 64KB AVIO_BUFFER_SIZE so FFmpeg invokes multiple read and seek callbacks per track.
+            val wavFile = File(tempDir, "long_tone.wav").apply {
+                writeBytes(buildStereoPcmWav(durationMs = 900L, freqHz = 440.0))
+            }
+            val scrub = ScrubAudioBuffer()
+            val backend = DesktopPlaybackBackend(
+                cacheDir = tempDir,
+                httpClient = OkHttpClient(),
+                scrubAudioBuffer = scrub,
+            )
+            val errors = CopyOnWriteArrayList<String>()
+            val readyLatchRef = AtomicReference(CountDownLatch(1))
+
+            backend.addListener(object : PlaybackBackend.Listener {
+                override fun onIsPlayingChanged(isPlaying: Boolean) = Unit
+                override fun onPlaybackStateChanged(isBuffering: Boolean, isReady: Boolean, isEnded: Boolean) {
+                    if (isReady) readyLatchRef.get().countDown()
+                }
+                override fun onAutoTransition(mediaId: String) = Unit
+                override fun onPlayerError(message: String) {
+                    errors.add(message)
+                }
+            })
+
+            try {
+                for (index in 1..12) {
+                    val trackLatch = CountDownLatch(1)
+                    readyLatchRef.set(trackLatch)
+                    backend.setMediaItem(
+                        mediaId = "gc-track-$index",
+                        url = wavFile.toURI().toString(),
+                        title = "Track $index",
+                        artist = "Test",
+                        album = null,
+                        artworkUrl = null,
+                    )
+                    backend.play()
+                    assertTrue("Track $index did not become ready (errors=$errors)", trackLatch.await(15, TimeUnit.SECONDS))
+                    System.gc()
+                    @Suppress("DEPRECATION")
+                    System.runFinalization()
+                    backend.seekTo(450L)
+                    Thread.sleep(60L)
+                    System.gc()
+                    @Suppress("DEPRECATION")
+                    System.runFinalization()
+                    Thread.sleep(40L)
+                }
+                assertTrue("Unexpected FFmpeg errors across tracks: $errors", errors.isEmpty())
+            } finally {
+                backend.release()
+            }
+        } finally {
             tempDir.deleteRecursively()
         }
     }

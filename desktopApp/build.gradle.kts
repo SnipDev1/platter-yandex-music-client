@@ -1,4 +1,6 @@
+import java.io.File
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask
 
 plugins {
     id("org.jetbrains.kotlin.jvm")
@@ -73,7 +75,7 @@ compose.desktop {
                 TargetFormat.AppImage,
             )
             packageName = "Platter"
-            packageVersion = "1.8.1"
+            packageVersion = "1.8.2"
             description = "Platter — vinyl turntable client for Yandex Music"
             vendor = "Platter"
 
@@ -90,7 +92,7 @@ compose.desktop {
 
             linux {
                 packageName = "platter"
-                shortcut = true
+                shortcut = false
                 menuGroup = "AudioVideo;Audio;Player;"
                 appCategory = "AudioVideo"
                 iconFile.set(project.file("icons/platter.png"))
@@ -101,6 +103,51 @@ compose.desktop {
                 perUserInstall = true
                 upgradeUuid = "b84f1d2e-9a4b-4b02-8d95-86c9f62f7a11"
                 iconFile.set(project.file("icons/platter.ico"))
+            }
+        }
+    }
+}
+
+val linuxPackagingDir = layout.projectDirectory.dir("packaging/linux")
+afterEvaluate {
+    val createDistributableTask = tasks.findByName("createDistributable") as? AbstractJPackageTask
+        ?: return@afterEvaluate
+    val linuxPackagers = listOf("packageRpm" to "rpm", "packageDeb" to "deb")
+    linuxPackagers.forEach { (taskName, jpackageType) ->
+        val task = tasks.findByName(taskName) as? AbstractJPackageTask ?: return@forEach
+        task.dependsOn(createDistributableTask)
+        task.inputs.dir(linuxPackagingDir)
+        val appImageDir = createDistributableTask.destinationDir.dir("Platter")
+        val outputDir = task.destinationDir
+        val appName = task.packageName
+        val appVer = task.packageVersion
+        val appDesc = task.packageDescription
+        val appVendor = task.packageVendor
+        val linuxPkgName = task.linuxPackageName
+        val linuxCat = task.linuxAppCategory
+        val jHome = task.javaHome
+        val resDir = linuxPackagingDir.asFile
+        task.actions.clear()
+        task.doLast {
+            val dest = outputDir.get().asFile
+            dest.listFiles()?.forEach { it.deleteRecursively() }
+            dest.mkdirs()
+            val cmd = listOf(
+                File(jHome.get(), "bin/jpackage").absolutePath,
+                "--type", jpackageType,
+                "--app-image", appImageDir.get().asFile.absolutePath,
+                "--resource-dir", resDir.absolutePath,
+                "--name", appName.get(),
+                "--app-version", appVer.get(),
+                "--description", appDesc.get(),
+                "--vendor", appVendor.get(),
+                "--linux-package-name", linuxPkgName.get(),
+                "--linux-app-category", linuxCat.get(),
+                "--dest", dest.absolutePath,
+            )
+            val exit = ProcessBuilder(cmd).inheritIO().start().waitFor()
+            if (exit != 0) {
+                error("jpackage ($jpackageType) failed with exit code $exit")
             }
         }
     }

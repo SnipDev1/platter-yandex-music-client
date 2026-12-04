@@ -4,9 +4,11 @@ import com.platter.music.platform.DesktopOs
 import com.platter.music.platform.PlaybackBackend
 import java.io.File
 import java.io.RandomAccessFile
+import java.lang.ref.Reference
 import java.net.URI
 import java.security.MessageDigest
 import java.util.BitSet
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -80,6 +82,84 @@ class DesktopPlaybackBackend(
 
         @Volatile
         private var nativeLibsPreloaded = false
+
+        private class AvioSession(
+            val source: SeekableByteSource,
+            val positionRef: AtomicLong,
+            val shouldStop: () -> Boolean,
+        ) {
+            val tempBuf = ByteArray(AVIO_BUFFER_SIZE)
+        }
+
+        private class AvioOpaquePointer(id: Long) : Pointer() {
+            init {
+                address = id
+            }
+        }
+
+        private val nextAvioSessionId = AtomicLong(1L)
+        private val avioSessions = ConcurrentHashMap<Long, AvioSession>()
+
+        // Retain one native read/seek callback pair for the process lifetime: JavaCPP allocates
+        // a small fixed pool of global callback slots and clears a slot via Cleaner/GC if a local
+        // FunctionPointer becomes unreachable mid-playback. Never throw across C libavformat frames.
+        private val sharedReadCallback: Read_packet_Pointer_BytePointer_int by lazy {
+            preloadNativeLibs()
+            object : Read_packet_Pointer_BytePointer_int() {
+                override fun call(opaque: Pointer?, buf: BytePointer?, bufSize: Int): Int =
+                    try {
+                        val session = opaque?.address()?.let(avioSessions::get)
+                        if (session == null || session.shouldStop() || buf == null || bufSize <= 0) {
+                            -1
+                        } else {
+                            val toRead = minOf(bufSize, session.tempBuf.size)
+                            val offset = session.positionRef.get()
+                            val n = session.source.readAt(offset, session.tempBuf, toRead)
+                            if (n <= 0) {
+                                AVERROR_EOF
+                            } else {
+                                buf.position(0)
+                                buf.put(session.tempBuf, 0, n)
+                                session.positionRef.addAndGet(n.toLong())
+                                n
+                            }
+                        }
+                    } catch (_: Throwable) {
+                        -1
+                    }
+            }
+        }
+
+        private val sharedSeekCallback: Seek_Pointer_long_int by lazy {
+            preloadNativeLibs()
+            object : Seek_Pointer_long_int() {
+                override fun call(opaque: Pointer?, offset: Long, whence: Int): Long =
+                    try {
+                        val session = opaque?.address()?.let(avioSessions::get)
+                        if (session == null) {
+                            -1L
+                        } else if (whence == AVSEEK_SIZE) {
+                            session.source.totalSize()
+                        } else {
+                            val total = session.source.totalSize()
+                            val nextPos = when (whence and 0x3) {
+                                SEEK_SET -> offset
+                                SEEK_CUR -> session.positionRef.get() + offset
+                                SEEK_END -> if (total >= 0L) total + offset else -1L
+                                else -> -1L
+                            }
+                            if (nextPos < 0L) {
+                                -1L
+                            } else {
+                                session.positionRef.set(nextPos)
+                                nextPos
+                            }
+                        }
+                    } catch (_: Throwable) {
+                        -1L
+                    }
+            }
+        }
 
         internal fun resolveLinuxSystemLibDrmCandidates(
             ldLibraryPath: String? = System.getenv("LD_LIBRARY_PATH"),
@@ -554,8 +634,8 @@ class DesktopPlaybackBackend(
         var fmtCtx: AVFormatContext? = null
         var avioCtx: AVIOContext? = null
         var ioBufferPtr: BytePointer? = null
-        var readCallback: Read_packet_Pointer_BytePointer_int? = null
-        var seekCallback: Seek_Pointer_long_int? = null
+        var avioSessionId = 0L
+        var opaquePtr: AvioOpaquePointer? = null
         var codecCtx: AVCodecContext? = null
         var swrCtx: SwrContext? = null
         var packet: AVPacket? = null
@@ -568,59 +648,39 @@ class DesktopPlaybackBackend(
             source = openSeekableSource(item.url)
             val src = source
 
-            ioBufferPtr = BytePointer(avutil.av_malloc(AVIO_BUFFER_SIZE.toLong()))
+            val mallocPtr = avutil.av_malloc(AVIO_BUFFER_SIZE.toLong())
+            if (mallocPtr == null || mallocPtr.isNull) {
+                error("Failed to allocate AVIO buffer")
+            }
+            ioBufferPtr = BytePointer(mallocPtr)
             val positionRef = AtomicLong(0L)
-
-            readCallback = object : Read_packet_Pointer_BytePointer_int() {
-                private val tempBuf = ByteArray(AVIO_BUFFER_SIZE)
-                override fun call(opaque: Pointer?, buf: BytePointer?, bufSize: Int): Int {
-                    if (localStop.get() || sessionGeneration != gen) return -1
-                    if (buf == null || bufSize <= 0) return -1
-                    val toRead = minOf(bufSize, tempBuf.size)
-                    val offset = positionRef.get()
-                    val n = runCatching { src.readAt(offset, tempBuf, toRead) }.getOrElse { -1 }
-                    if (n <= 0) return AVERROR_EOF
-                    buf.position(0)
-                    buf.put(tempBuf, 0, n)
-                    positionRef.addAndGet(n.toLong())
-                    return n
-                }
+            val sessionId = nextAvioSessionId.getAndIncrement()
+            avioSessions[sessionId] = AvioSession(src, positionRef) {
+                localStop.get() || sessionGeneration != gen
             }
-
-            seekCallback = object : Seek_Pointer_long_int() {
-                override fun call(opaque: Pointer?, offset: Long, whence: Int): Long {
-                    if (whence == AVSEEK_SIZE) {
-                        return src.totalSize()
-                    }
-                    val total = src.totalSize()
-                    val nextPos = when (whence and 0x3) {
-                        SEEK_SET -> offset
-                        SEEK_CUR -> positionRef.get() + offset
-                        SEEK_END -> if (total >= 0L) total + offset else return -1L
-                        else -> return -1L
-                    }
-                    if (nextPos < 0L) return -1L
-                    positionRef.set(nextPos)
-                    return nextPos
-                }
-            }
+            avioSessionId = sessionId
+            opaquePtr = AvioOpaquePointer(sessionId)
 
             avioCtx = avformat.avio_alloc_context(
                 ioBufferPtr,
                 AVIO_BUFFER_SIZE,
                 0,
+                opaquePtr,
+                sharedReadCallback,
                 null,
-                readCallback,
-                null,
-                seekCallback,
+                sharedSeekCallback,
             ) ?: error("Failed to allocate AVIOContext")
+            ioBufferPtr = null
 
             fmtCtx = avformat.avformat_alloc_context() ?: error("Failed to allocate AVFormatContext")
             fmtCtx.pb(avioCtx)
             fmtCtx.flags(fmtCtx.flags() or AVFormatContext.AVFMT_FLAG_CUSTOM_IO)
 
             val openRes = avformat.avformat_open_input(fmtCtx, null as String?, null, null as AVDictionary?)
-            if (openRes < 0) error("Unable to open audio stream (FFmpeg $openRes)")
+            if (openRes < 0) {
+                fmtCtx = null
+                error("Unable to open audio stream (FFmpeg $openRes)")
+            }
 
             val findRes = avformat.avformat_find_stream_info(fmtCtx, null as PointerPointer<*>?)
             if (findRes < 0) error("Unable to probe audio stream (FFmpeg $findRes)")
@@ -918,15 +978,26 @@ class DesktopPlaybackBackend(
         } finally {
             outPtrArray?.deallocate()
             outStereoBuf?.deallocate()
+            runCatching { avutil.av_channel_layout_uninit(outChannelLayout) }
+            outChannelLayout.close()
             frame?.let { avutil.av_frame_free(it) }
             packet?.let { avcodec.av_packet_free(it) }
             swrCtx?.let { swresample.swr_free(it) }
             codecCtx?.let { avcodec.avcodec_free_context(it) }
             fmtCtx?.let { avformat.avformat_close_input(it) }
-            avioCtx?.let { avformat.avio_context_free(it) }
-            // Keep callbacks alive until avformat & avio are fully freed
-            readCallback = null
-            seekCallback = null
+            avioCtx?.let {
+                val bufPtr = it.buffer()
+                if (bufPtr != null && !bufPtr.isNull) {
+                    it.buffer(null)
+                    avutil.av_free(bufPtr)
+                }
+                avformat.avio_context_free(it)
+            }
+            ioBufferPtr?.let { if (!it.isNull) avutil.av_free(it) }
+            if (avioSessionId != 0L) {
+                avioSessions.remove(avioSessionId)
+            }
+            Reference.reachabilityFence(opaquePtr)
             runCatching { source?.close() }
         }
     }
