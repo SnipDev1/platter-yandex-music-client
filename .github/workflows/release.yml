@@ -54,8 +54,10 @@ jobs:
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
+          set -euo pipefail
           if [ -n "${ANDROID_KEYSTORE_BASE64}" ]; then
-            echo "${ANDROID_KEYSTORE_BASE64}" | base64 -d > "${RUNNER_TEMP}/release.jks"
+            printf '%s' "${ANDROID_KEYSTORE_BASE64}" | tr -d '[:space:]' | base64 -d > "${RUNNER_TEMP}/release.jks"
+            test -s "${RUNNER_TEMP}/release.jks"
             export RELEASE_STORE_FILE="${RUNNER_TEMP}/release.jks"
           fi
           ./gradlew :app:assembleRelease --no-daemon
@@ -65,7 +67,14 @@ jobs:
           SIGNED="app/build/outputs/apk/release/app-release.apk"
           UNSIGNED="app/build/outputs/apk/release/app-release-unsigned.apk"
           if [ -f "${SIGNED}" ]; then
+            APKSIGNER="$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
+            if [ -n "${APKSIGNER}" ]; then
+              "${APKSIGNER}" verify --print-certs "${SIGNED}"
+            fi
             cp "${SIGNED}" "dist-android/Platter-${TAG}.apk"
+          elif [ -n "${ANDROID_KEYSTORE_BASE64}" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 is configured, but signed APK was not produced"
+            exit 1
           elif [ -f "${UNSIGNED}" ]; then
             echo "::warning::ANDROID_KEYSTORE_BASE64 not configured; publishing unsigned APK"
             cp "${UNSIGNED}" "dist-android/Platter-${TAG}-unsigned.apk"
