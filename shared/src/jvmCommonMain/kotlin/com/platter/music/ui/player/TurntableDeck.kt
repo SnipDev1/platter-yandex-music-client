@@ -384,9 +384,13 @@ fun TurntableDeck(
                             var enteredScrub = caughtCoasting
                             var enteredSwipe = false
                             var initialMoveChange = down
+                            val onCenterLabel = distToPlatter <=
+                                platterRadius * TonearmGeometry.LABEL_RADIUS_FRAC * 1.15f
 
                             if (!caughtCoasting) {
-                                val timedOut = withTimeoutOrNull(180L) {
+                                // Center cover opens menu on long-press (~460 ms); outer vinyl scrubs after 180 ms.
+                                val holdMs = if (onCenterLabel) 460L else 180L
+                                val timedOut = withTimeoutOrNull(holdMs) {
                                     while (true) {
                                         val event = awaitPointerEvent()
                                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
@@ -407,18 +411,30 @@ fun TurntableDeck(
                                         change.consume()
                                     }
                                 } == null
-                                if (timedOut && !enteredSwipe) {
-                                    enteredScrub = true
+                                if (timedOut) {
+                                    if (onCenterLabel && !enteredSwipe && !enteredScrub) {
+                                        if (latestOnCenterCoverClick != null) {
+                                            if (latestHapticsEnabled) {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            }
+                                            latestOnCenterCoverClick?.invoke()
+                                        }
+                                        // Consume until finger lifts so holding the cover does not bleed into scrubbing.
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                            change.consume()
+                                            if (!change.pressed) break
+                                        }
+                                        return@awaitEachGesture
+                                    }
+                                    if (!enteredSwipe) {
+                                        enteredScrub = true
+                                    }
                                 }
                             }
 
                             if (!caughtCoasting && !enteredSwipe && !enteredScrub) {
-                                if (distToPlatter <= platterRadius * TonearmGeometry.LABEL_RADIUS_FRAC * 1.15f) {
-                                    if (latestHapticsEnabled) {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    }
-                                    latestOnCenterCoverClick?.invoke()
-                                }
                                 return@awaitEachGesture
                             }
 

@@ -152,7 +152,7 @@ async def sync_snapshot(
         hidden_tracks=body.hidden_tracks,
         tz_name=tz,
     )
-    return SyncAckResponse(history_upserts=hist_upserts, baselines_upserts=base_upserts)
+    return SyncAckResponse(history_upserted=hist_upserts, baselines_upserted=base_upserts)
 
 
 @app.get("/v1/stats/summary", response_model=StatsSummaryResponse)

@@ -7,6 +7,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -98,6 +99,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -440,10 +442,15 @@ fun PlatterRoot(
 
     LaunchedEffect(isAuthenticated) {
         if (isAuthenticated) {
-            app.playbackController.startRemoteSync()
             isSyncing = true
             runCatching { app.repository.syncLibrary() }
             isSyncing = false
+        }
+    }
+
+    LaunchedEffect(isAuthenticated, settings.autoSyncAcrossDevices) {
+        if (isAuthenticated && settings.autoSyncAcrossDevices) {
+            app.playbackController.startRemoteSync()
         } else {
             app.playbackController.stopRemoteSync()
         }
@@ -941,6 +948,7 @@ fun PlatterRoot(
                 val pagerContent: @Composable PagerScope.(Int) -> Unit = { page ->
                     when (PlatterTab.entries[page]) {
                         PlatterTab.PLAYER -> {
+                            val desktopVolume by app.playbackController.volumeFlow.collectAsStateWithLifecycle()
                             PlayerScreen(
                                 playerState = playerState,
                                 positionMsFlow = app.playbackController.positionMsFlow,
@@ -1016,6 +1024,10 @@ fun PlatterRoot(
                                 onOpenAlbum = ::openAlbumForTrack,
                                 onLongPressTrack = ::handleLongPressTrack,
                                 onOpenTrackMenu = { activeMenuTrack = it },
+                                volume = desktopVolume,
+                                onVolumeChange = app.playbackController::setVolume,
+                                onToggleMute = app.playbackController::toggleMute,
+                                onTakeOverRemotePlayback = app.playbackController::takeOverRemotePlayback,
                                 bottomNavClearance = navBarClearance,
                             )
                         }
@@ -1317,6 +1329,7 @@ fun PlatterRoot(
                             onToggleHaptics = { app.preferences.setHapticsEnabled(it) },
                             onToggleNeedleSound = { app.preferences.setNeedleSoundEnabled(it) },
                             onToggleCrackle = { app.preferences.setVinylCrackleEnabled(it) },
+                            onToggleAutoSyncDevices = { app.preferences.setAutoSyncAcrossDevicesEnabled(it) },
                             onClearOffline = { scope.launch { app.offlineManager.clearAll() } },
                             onClearCloudStats = {
                                 scope.launch {
@@ -1701,38 +1714,85 @@ fun PlatterRoot(
                             shapeOverride = CircleShape,
                         ),
                 ) {
-                    Row(modifier = Modifier.padding(3.dp)) {
-                        PlatterTab.entries.forEachIndexed { index, tab ->
-                            val selected = !showSearch && pagerState.currentPage == index
-                            val tabTitle = if (tab == PlatterTab.PLAYER) strings.tabPlayer else strings.tabCollection
-                            Row(
+                    BoxWithConstraints(modifier = Modifier.padding(3.dp)) {
+                        val tabCount = PlatterTab.entries.size
+                        val tabWidth = maxWidth / tabCount
+                        val livePage = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                            .coerceIn(0f, (tabCount - 1).toFloat())
+                        val animatedTabPos by animateFloatAsState(
+                            targetValue = livePage,
+                            animationSpec = if (pagerState.isScrollInProgress) {
+                                snap()
+                            } else {
+                                spring(dampingRatio = 0.78f, stiffness = 420f)
+                            },
+                            label = "navIslandSlide",
+                        )
+                        val indicatorAlpha by animateFloatAsState(
+                            targetValue = if (showSearch) 0f else 1f,
+                            animationSpec = tween(200),
+                            label = "navIslandAlpha",
+                        )
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            Box(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .clip(CircleShape)
-                                    .background(if (selected) colorScheme.primary.copy(alpha = 0.88f) else Color.Transparent)
-                                    .clickable {
-                                        showSearch = false
-                                        scope.launch { pagerState.animateScrollToPage(index) }
-                                    }
-                                    .padding(vertical = 8.dp, horizontal = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center,
+                                    .matchParentSize()
+                                    .graphicsLayer { alpha = indicatorAlpha },
                             ) {
-                                Icon(
-                                    imageVector = tab.icon,
-                                    contentDescription = tabTitle,
-                                    tint = if (selected) colorScheme.onPrimary else colorScheme.onSurface,
-                                    modifier = Modifier.size(17.dp),
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .width(tabWidth)
+                                        .graphicsLayer {
+                                            translationX = tabWidth.toPx() * animatedTabPos
+                                        }
+                                        .clip(CircleShape)
+                                        .background(colorScheme.primary.copy(alpha = 0.88f)),
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = tabTitle,
-                                    fontSize = 13.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (selected) colorScheme.onPrimary else colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                            }
+                            Row(modifier = Modifier.fillMaxWidth()) {
+                                PlatterTab.entries.forEachIndexed { index, tab ->
+                                    val selectedWeight = if (showSearch) {
+                                        0f
+                                    } else {
+                                        (1f - kotlin.math.abs(animatedTabPos - index)).coerceIn(0f, 1f)
+                                    }
+                                    val tabTitle = if (tab == PlatterTab.PLAYER) strings.tabPlayer else strings.tabCollection
+                                    val contentColor = lerp(colorScheme.onSurface, colorScheme.onPrimary, selectedWeight)
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                showSearch = false
+                                                scope.launch { pagerState.animateScrollToPage(index) }
+                                            }
+                                            .padding(vertical = 8.dp, horizontal = 8.dp)
+                                            .graphicsLayer {
+                                                val s = 0.96f + 0.05f * selectedWeight
+                                                scaleX = s
+                                                scaleY = s
+                                            },
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = tab.icon,
+                                            contentDescription = tabTitle,
+                                            tint = contentColor,
+                                            modifier = Modifier.size(17.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = tabTitle,
+                                            fontSize = 13.sp,
+                                            fontWeight = if (selectedWeight >= 0.5f) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = contentColor,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1872,6 +1932,7 @@ fun PlatterRoot(
             } else {
                 null
             },
+            canEditQueue = roomState.canEditQueue,
             onOpenPlayer = {
                 openedCrate = null
                 showQueueSheet = false
@@ -2091,38 +2152,73 @@ private fun LandscapeNavRail(
                     shapeOverride = RoundedCornerShape(32.dp),
                 ),
         ) {
-            Column(
-                modifier = Modifier.padding(vertical = 6.dp, horizontal = 5.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                PlatterTab.entries.forEachIndexed { index, tab ->
-                    val selected = !isSearchActive && selectedTabIndex == index
-                    val tabTitle = if (tab == PlatterTab.PLAYER) strings.tabPlayer else strings.tabCollection
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(if (selected) colorScheme.primary.copy(alpha = 0.88f) else Color.Transparent)
-                            .clickable { onSelectTab(index) }
-                            .padding(vertical = 10.dp, horizontal = 4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Icon(
-                            imageVector = tab.icon,
-                            contentDescription = tabTitle,
-                            tint = if (selected) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Text(
-                            text = tabTitle,
-                            fontSize = 10.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (selected) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+            val targetTabIndex = selectedTabIndex.coerceIn(0, PlatterTab.entries.lastIndex)
+            val animatedRailIdx by animateFloatAsState(
+                targetValue = targetTabIndex.toFloat(),
+                animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+                label = "railSlide",
+            )
+            val railIndicatorAlpha by animateFloatAsState(
+                targetValue = if (isSearchActive) 0f else 1f,
+                animationSpec = tween(200),
+                label = "railAlpha",
+            )
+            val itemHeight = 60.dp
+            val itemSpacing = 6.dp
+            Box(modifier = Modifier.padding(vertical = 6.dp, horizontal = 5.dp)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(itemHeight)
+                        .graphicsLayer {
+                            alpha = railIndicatorAlpha
+                            translationY = (itemHeight + itemSpacing).toPx() * animatedRailIdx
+                        }
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(colorScheme.primary.copy(alpha = 0.88f)),
+                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(itemSpacing),
+                ) {
+                    PlatterTab.entries.forEachIndexed { index, tab ->
+                        val selectedWeight = if (isSearchActive) {
+                            0f
+                        } else {
+                            (1f - kotlin.math.abs(animatedRailIdx - index)).coerceIn(0f, 1f)
+                        }
+                        val tabTitle = if (tab == PlatterTab.PLAYER) strings.tabPlayer else strings.tabCollection
+                        val contentColor = lerp(colorScheme.onSurfaceVariant, colorScheme.onPrimary, selectedWeight)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(itemHeight)
+                                .clip(RoundedCornerShape(24.dp))
+                                .clickable { onSelectTab(index) }
+                                .padding(horizontal = 4.dp)
+                                .graphicsLayer {
+                                    val s = 0.96f + 0.05f * selectedWeight
+                                    scaleX = s
+                                    scaleY = s
+                                },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                        ) {
+                            Icon(
+                                imageVector = tab.icon,
+                                contentDescription = tabTitle,
+                                tint = contentColor,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(
+                                text = tabTitle,
+                                fontSize = 10.sp,
+                                fontWeight = if (selectedWeight >= 0.5f) FontWeight.SemiBold else FontWeight.Medium,
+                                color = contentColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }

@@ -118,4 +118,54 @@ class YnisonSyncClientTest {
         val err = YnisonSyncClient.parseIncomingStateFrame(displacedJson) as YnisonParsedFrame.ServerError
         assertTrue(err.terminal)
     }
+
+    @Test
+    fun `deviceIdProvider differentiates Android and Desktop sharing one OAuth token and parses device names`() {
+        val sharedToken = "y0_same_user_token"
+        val androidClient = YnisonSyncClient(
+            httpClient = okhttp3.OkHttpClient(),
+            tokenProvider = { sharedToken },
+            deviceIdProvider = { "platter-android-111" },
+            deviceTitleProvider = { "Pixel 9" },
+            deviceTypeProvider = { "ANDROID" },
+        )
+        val desktopClient = YnisonSyncClient(
+            httpClient = okhttp3.OkHttpClient(),
+            tokenProvider = { sharedToken },
+            deviceIdProvider = { "platter-desktop-222" },
+            deviceTitleProvider = { "dmitry-linux" },
+            deviceTypeProvider = { "DESKTOP" },
+        )
+        assertEquals("platter-android-111", androidClient.currentDeviceId())
+        assertEquals("platter-desktop-222", desktopClient.currentDeviceId())
+        assertTrue(androidClient.currentDeviceId() != desktopClient.currentDeviceId())
+
+        val multiDeviceFrame = """
+            {
+              "active_device_id_optional": "platter-android-111",
+              "devices": [
+                {"info": {"device_id": "platter-android-111", "title": "Pixel 9", "type": "ANDROID"}},
+                {"info": {"device_id": "platter-desktop-222", "title": "dmitry-linux", "type": "DESKTOP"}}
+              ],
+              "player_state": {
+                "status": {
+                  "paused": false,
+                  "progress_ms": 12500,
+                  "duration_ms": 210000,
+                  "version": {"device_id": "platter-android-111", "timestamp_ms": 5000}
+                },
+                "player_queue": {
+                  "entity_id": "pl1",
+                  "entity_type": "PLAYLIST",
+                  "current_playable_index": 0,
+                  "playable_list": [{"playable_id": "777", "title": "Song"}]
+                }
+              }
+            }
+        """.trimIndent()
+        val parsed = YnisonSyncClient.parseIncomingStateFrame(multiDeviceFrame) as YnisonParsedFrame.State
+        assertEquals("Pixel 9", parsed.state.activeDeviceTitle)
+        assertEquals("ANDROID", parsed.state.activeDeviceType)
+        assertEquals("Pixel 9", parsed.state.statusDeviceTitle)
+    }
 }

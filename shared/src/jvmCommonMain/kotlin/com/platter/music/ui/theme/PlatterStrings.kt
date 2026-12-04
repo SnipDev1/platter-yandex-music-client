@@ -578,6 +578,67 @@ interface PlatterStrings {
             else -> "Keep playing in background when closing the window"
         }
 
+    val autoSyncDevicesTitle: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Синхронизация между устройствами"
+            AppLanguage.UKRAINIAN -> "Синхронізація між пристроями"
+            else -> "Cross-device sync"
+        }
+
+    val autoSyncDevicesSubtitle: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Показывать в реальном времени, что играет на другом устройстве"
+            AppLanguage.UKRAINIAN -> "Показувати в реальному часі, що грає на іншому пристрої"
+            else -> "Mirror playback from your other device in real time without audio"
+        }
+
+    fun playingOnDeviceLabel(deviceName: String): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Воспроизводится на $deviceName"
+        AppLanguage.UKRAINIAN -> "Відтворюється на $deviceName"
+        else -> "Playing on $deviceName"
+    }
+
+    fun pausedOnDeviceLabel(deviceName: String): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "На паузе · $deviceName"
+        AppLanguage.UKRAINIAN -> "На паузі · $deviceName"
+        else -> "Paused · $deviceName"
+    }
+
+    val playHereAction: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Слушать здесь"
+            AppLanguage.UKRAINIAN -> "Слухати тут"
+            else -> "Listen here"
+        }
+
+    val otherDeviceFallback: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "другом устройстве"
+            AppLanguage.UKRAINIAN -> "іншому пристрої"
+            else -> "another device"
+        }
+
+    val volumeLabel: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Громкость"
+            AppLanguage.UKRAINIAN -> "Гучність"
+            else -> "Volume"
+        }
+
+    val muteLabel: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Выключить звук"
+            AppLanguage.UKRAINIAN -> "Вимкнути звук"
+            else -> "Mute"
+        }
+
+    val unmuteLabel: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Включить звук"
+            AppLanguage.UKRAINIAN -> "Увімкнути звук"
+            else -> "Unmute"
+        }
+
     val localMusicFoldersTitle: String
         get() = when (effectiveLanguage) {
             AppLanguage.RUSSIAN -> "Папки с локальной музыкой"

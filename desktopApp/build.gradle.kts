@@ -10,8 +10,15 @@ plugins {
 
 val desktopTarget = providers.gradleProperty("platter.desktopTarget").orElse("current").get()
 
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+
 kotlin {
-    jvmToolchain(17)
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
 }
 
 dependencies {
@@ -57,6 +64,7 @@ compose.desktop {
 
         jvmArgs(
             "--add-opens=java.desktop/sun.awt=ALL-UNNAMED",
+            "--add-opens=java.desktop/sun.awt.X11=ALL-UNNAMED",
             "--add-opens=java.desktop/java.awt.peer=ALL-UNNAMED",
             "-Xms24m",
             "-Xmx224m",
@@ -75,7 +83,7 @@ compose.desktop {
                 TargetFormat.AppImage,
             )
             packageName = "Platter"
-            packageVersion = "1.8.3"
+            packageVersion = "1.8.7"
             description = "Platter — vinyl turntable client for Yandex Music"
             vendor = "Platter"
 

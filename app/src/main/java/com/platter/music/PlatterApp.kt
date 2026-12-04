@@ -83,6 +83,15 @@ class PlatterApp : Application() {
         val uiActions = object : PlatformUiActions {
             override val appVersionName: String = BuildConfig.VERSION_NAME
             override val isDesktop: Boolean = false
+            override val deviceDisplayName: String = run {
+                val model = android.os.Build.MODEL?.trim().orEmpty()
+                val brand = android.os.Build.MANUFACTURER?.trim().orEmpty()
+                when {
+                    model.isBlank() -> brand.ifBlank { "Android" }
+                    brand.isBlank() || model.startsWith(brand, ignoreCase = true) -> model
+                    else -> "$brand $model"
+                }
+            }
 
             override fun hasLocalAudioPermission(): Boolean = localAudioProvider.hasPermission()
 

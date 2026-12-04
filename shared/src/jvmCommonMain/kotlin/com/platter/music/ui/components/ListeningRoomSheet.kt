@@ -500,8 +500,13 @@ fun ListeningRoomSheet(
 
                         // Room-wide guest permissions (host) or my effective permissions summary (participant)
                         if (roomState.isHost) {
-                            val defaults = roomState.resolvedGuestPermissions
-                            val enabledCount = RoomPermission.entries.count { defaults.isAllowed(it) }
+                            var pendingDefaults by remember(roomState.code) {
+                                mutableStateOf(roomState.resolvedGuestPermissions)
+                            }
+                            LaunchedEffect(roomState.resolvedGuestPermissions) {
+                                pendingDefaults = roomState.resolvedGuestPermissions
+                            }
+                            val enabledCount = RoomPermission.entries.count { pendingDefaults.isAllowed(it) }
                             HorizontalDivider(color = cardBorder)
                             Text(
                                 text = "${strings.roomPermissionsSectionLabel} ($enabledCount/${RoomPermission.entries.size})",
@@ -513,9 +518,11 @@ fun ListeningRoomSheet(
                                 RoomPermission.entries.forEach { perm ->
                                     PermissionSwitchRow(
                                         label = strings.roomPermissionLabel(perm),
-                                        checked = defaults.isAllowed(perm),
+                                        checked = pendingDefaults.isAllowed(perm),
                                         onCheckedChange = { checked ->
-                                            onUpdateGuestPermissions(defaults.withPermission(perm, checked))
+                                            val updated = pendingDefaults.withPermission(perm, checked)
+                                            pendingDefaults = updated
+                                            onUpdateGuestPermissions(updated)
                                         },
                                     )
                                 }
@@ -795,6 +802,10 @@ private fun ParticipantPermissionsDialog(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val strings = LocalPlatterStrings.current
+    var draftOverrides by remember(participant.deviceId) { mutableStateOf(participant.overrides) }
+    LaunchedEffect(participant.overrides) {
+        draftOverrides = participant.overrides
+    }
     val triOptions: List<Pair<Boolean?, String>> = listOf(
         null to strings.roomOverrideAutoLabel,
         true to strings.roomOverrideAllowLabel,
@@ -819,7 +830,7 @@ private fun ParticipantPermissionsDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 RoomPermission.entries.forEach { perm ->
-                    val overrideVal = participant.overrides.overrideFor(perm)
+                    val overrideVal = draftOverrides.overrideFor(perm)
                     val effective = overrideVal ?: roomDefaults.isAllowed(perm)
                     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Row(
@@ -870,7 +881,9 @@ private fun ParticipantPermissionsDialog(
                                         .weight(1f)
                                         .clip(RoundedCornerShape(9.dp))
                                         .clickable {
-                                            onUpdateOverrides(participant.overrides.withOverride(perm, value))
+                                            val updated = draftOverrides.withOverride(perm, value)
+                                            draftOverrides = updated
+                                            onUpdateOverrides(updated)
                                         },
                                 ) {
                                     Box(

@@ -38,6 +38,9 @@ class PlatterContainer(
     val ynisonClient = YnisonSyncClient(
         httpClient = api.httpClient,
         tokenProvider = { tokenStore.getToken() },
+        deviceIdProvider = { preferences.getOrCreateDeviceId() },
+        deviceTitleProvider = { uiActions.deviceDisplayName },
+        deviceTypeProvider = { if (uiActions.isDesktop) "DESKTOP" else "ANDROID" },
     )
     val offlineManager = OfflineDownloadManager(
         paths = paths,
@@ -74,5 +77,6 @@ class PlatterContainer(
         ynisonClient = ynisonClient,
         roomClient = roomClient,
         coverAccentExtractor = coverAccentExtractor,
+        isDesktop = uiActions.isDesktop,
     )
 }

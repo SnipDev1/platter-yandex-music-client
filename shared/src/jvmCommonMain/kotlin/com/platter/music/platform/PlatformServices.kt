@@ -119,6 +119,7 @@ sealed interface ShareOutcome {
 interface PlatformUiActions {
     val appVersionName: String
     val isDesktop: Boolean
+    val deviceDisplayName: String get() = "Platter"
 
     fun hasLocalAudioPermission(): Boolean
     fun requestLocalAudioPermission(onResult: (Boolean) -> Unit)

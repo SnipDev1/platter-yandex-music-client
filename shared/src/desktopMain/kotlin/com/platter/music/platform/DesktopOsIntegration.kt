@@ -477,6 +477,13 @@ class DesktopPlatformUiActions(
 
     override val appVersionName: String = AppConfig.APP_VERSION_NAME
     override val isDesktop: Boolean = true
+    override val deviceDisplayName: String by lazy {
+        val host = runCatching { java.net.InetAddress.getLocalHost().hostName }
+            .getOrNull()
+            ?.trim()
+            ?.takeIf { it.isNotBlank() && !it.equals("localhost", ignoreCase = true) }
+        host ?: System.getProperty("os.name")?.trim()?.takeIf { it.isNotBlank() } ?: "Desktop"
+    }
 
     override fun hasLocalAudioPermission(): Boolean = true
 

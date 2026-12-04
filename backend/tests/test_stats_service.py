@@ -104,3 +104,18 @@ def test_rate_limiter_blocks_excess_requests() -> None:
     assert exc.value.status_code == 429
     # Independent key unaffected
     limiter.check("ip2")
+
+
+def test_sync_ack_response_uses_expected_field_names() -> None:
+    from app.models import SyncAckResponse
+
+    ack = SyncAckResponse(history_upserted=5, baselines_upserted=3)
+    dumped = ack.model_dump()
+    assert dumped == {"history_upserted": 5, "baselines_upserted": 3}
+
+    import inspect
+    from app import main as app_main
+
+    src = inspect.getsource(app_main.sync_snapshot)
+    assert "history_upserted=" in src
+    assert "baselines_upserted=" in src

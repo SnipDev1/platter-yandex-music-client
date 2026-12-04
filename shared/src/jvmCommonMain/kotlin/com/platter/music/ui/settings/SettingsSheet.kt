@@ -74,6 +74,7 @@ fun SettingsScreen(
     onToggleHaptics: (Boolean) -> Unit,
     onToggleNeedleSound: (Boolean) -> Unit,
     onToggleCrackle: (Boolean) -> Unit,
+    onToggleAutoSyncDevices: (Boolean) -> Unit = {},
     onClearOffline: () -> Unit,
     onClearCloudStats: () -> Unit = {},
     onRescanLocalMusic: () -> Unit = {},
@@ -327,6 +328,12 @@ fun SettingsScreen(
             subtitle = strings.vinylCrackleSubtitle,
             checked = settings.vinylCrackleEnabled,
             onCheckedChange = onToggleCrackle,
+        )
+        SettingToggleRow(
+            title = strings.autoSyncDevicesTitle,
+            subtitle = strings.autoSyncDevicesSubtitle,
+            checked = settings.autoSyncAcrossDevices,
+            onCheckedChange = onToggleAutoSyncDevices,
         )
 
         if (uiActions.supportsTraySetting() || uiActions.supportsCustomMusicFolders()) {

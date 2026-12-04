@@ -58,6 +58,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -118,6 +119,7 @@ fun TrackMenuSheet(
     onPlayNext: () -> Unit,
     onAddToQueue: () -> Unit,
     canEnqueueInRoom: Boolean = true,
+    canEditQueue: Boolean = true,
     playbackLocked: Boolean = false,
     onOpenDetails: () -> Unit,
     onToggleDislike: () -> Unit,
@@ -402,6 +404,7 @@ fun TrackMenuSheet(
                         icon = Icons.Rounded.Shuffle,
                         label = strings.shuffleModeLabel(isShuffleEnabled),
                         active = isShuffleEnabled,
+                        enabled = canEditQueue,
                         onClick = onToggleShuffle,
                         modifier = Modifier.weight(1f),
                     )
@@ -409,6 +412,7 @@ fun TrackMenuSheet(
                         icon = if (repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                         label = strings.repeatModeLabel(repeatMode),
                         active = repeatMode != RepeatMode.OFF,
+                        enabled = canEditQueue,
                         onClick = onCycleRepeat,
                         modifier = Modifier.weight(1f),
                     )
@@ -529,13 +533,15 @@ private fun PlaybackModePill(
     icon: ImageVector,
     label: String,
     active: Boolean,
+    enabled: Boolean = true,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     Surface(
         onClick = onClick,
-        modifier = modifier,
+        enabled = enabled,
+        modifier = modifier.alpha(if (enabled) 1f else 0.42f),
         shape = RoundedCornerShape(12.dp),
         color = if (active) colorScheme.primary.copy(alpha = 0.16f) else colorScheme.surfaceVariant,
         border = BorderStroke(1.dp, if (active) colorScheme.primary else colorScheme.outline),

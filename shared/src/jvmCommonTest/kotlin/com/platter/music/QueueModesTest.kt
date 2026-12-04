@@ -251,4 +251,25 @@ class QueueModesTest {
         assertEquals(512, dto.artists.length)
         assertEquals(512, dto.albumTitle?.length)
     }
+
+    @Test
+    fun `remote mirror visual flags drive turntable visually without requiring local audio playback`() {
+        val idle = PlayerState()
+        assertFalse(idle.isVisuallyPlaying)
+        assertFalse(idle.isVisuallyTonearmOnRecord)
+
+        val remotePlaying = idle.copy(
+            isPlaying = false,
+            isTonearmOnRecord = false,
+            isRemoteMirror = true,
+            isRemotePlaying = true,
+            remoteDeviceName = "Pixel 9",
+        )
+        assertTrue(remotePlaying.isVisuallyPlaying)
+        assertTrue(remotePlaying.isVisuallyTonearmOnRecord)
+
+        val remotePaused = remotePlaying.copy(isRemotePlaying = false)
+        assertFalse(remotePaused.isVisuallyPlaying)
+        assertFalse(remotePaused.isVisuallyTonearmOnRecord)
+    }
 }

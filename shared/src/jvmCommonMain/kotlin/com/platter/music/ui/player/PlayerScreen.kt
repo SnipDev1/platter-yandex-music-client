@@ -38,6 +38,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeDown
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Groups
@@ -53,6 +56,8 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -67,6 +72,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,10 +83,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -96,6 +104,7 @@ import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.RepeatMode
 import com.platter.music.domain.model.Track
 import com.platter.music.domain.model.WaveTuning
+import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.playback.ListeningRoomState
 import com.platter.music.playback.PlayerState
 import com.platter.music.ui.components.ArtistPickerDialog
@@ -112,6 +121,7 @@ import com.platter.music.ui.theme.formatDurationMs
 import com.platter.music.ui.theme.liquidGlass
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.StateFlow
 
 internal enum class VerticalSwipeAction {
@@ -192,11 +202,16 @@ fun PlayerScreen(
     onOpenAlbum: (Track) -> Unit,
     onLongPressTrack: (Track) -> Unit,
     onOpenTrackMenu: (Track) -> Unit = onLongPressTrack,
+    volume: Float = 1f,
+    onVolumeChange: (Float) -> Unit = {},
+    onToggleMute: () -> Unit = {},
+    onTakeOverRemotePlayback: () -> Unit = {},
     bottomNavClearance: Dp = 0.dp,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val strings = LocalPlatterStrings.current
+    val uiActions = LocalPlatformUiActions.current
     val haptics = LocalHapticFeedback.current
     var showLyrics by remember { mutableStateOf(false) }
     var showArtistPickerFor by remember { mutableStateOf<List<ArtistRef>?>(null) }
@@ -225,7 +240,18 @@ fun PlayerScreen(
         null
     }
 
-    val sourceHeader = strings.playerSourceHeader(track?.albumTitle, activeCrate)
+    val playingSourceTitle = activeCrate?.let { strings.crateTitle(it) }?.trim()?.takeIf { it.isNotBlank() }
+    val trackOriginTitle = track?.albumTitle?.trim()?.takeIf { it.isNotBlank() }
+    val sourceHeader = when {
+        playingSourceTitle != null &&
+            trackOriginTitle != null &&
+            !playingSourceTitle.equals(trackOriginTitle, ignoreCase = true) -> {
+            "$playingSourceTitle · $trackOriginTitle"
+        }
+        playingSourceTitle != null -> playingSourceTitle
+        trackOriginTitle != null -> trackOriginTitle
+        else -> strings.startMyWaveCta
+    }
 
     val upcoming = remember(playerState.queue, playerState.currentIndex, playerState.repeatMode) {
         playerState.upcomingTracks(4)
@@ -425,6 +451,16 @@ fun PlayerScreen(
                             modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(if (compactLandscape) 2.dp else 6.dp),
                         ) {
+                            AnimatedVisibility(visible = playerState.isRemoteMirror && track != null) {
+                                RemoteMirrorBanner(
+                                    deviceName = playerState.remoteDeviceName ?: strings.otherDeviceFallback,
+                                    deviceType = playerState.remoteDeviceType,
+                                    isRemotePlaying = playerState.isRemotePlaying,
+                                    compact = compactLandscape,
+                                    onTakeOver = onTakeOverRemotePlayback,
+                                )
+                            }
+
                             PlayerTrackHeader(
                                 track = track,
                                 isTrackLiked = isTrackLiked,
@@ -445,19 +481,32 @@ fun PlayerScreen(
                             )
                         }
 
-                        PlayerTransportRow(
-                            track = track,
-                            playerState = playerState,
-                            showLyrics = showLyrics,
-                            compact = compactLandscape,
-                            playbackLocked = playbackLocked,
-                            skipLocked = skipLocked,
-                            onOpenActions = { track?.let(onOpenTrackMenu) },
-                            onPrev = onPrev,
-                            onTogglePlayPause = onTogglePlayPause,
-                            onNext = onNext,
-                            onToggleLyrics = { showLyrics = !showLyrics },
-                        )
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(if (compactLandscape) 4.dp else 6.dp),
+                        ) {
+                            PlayerTransportRow(
+                                track = track,
+                                playerState = playerState,
+                                showLyrics = showLyrics,
+                                compact = compactLandscape,
+                                playbackLocked = playbackLocked,
+                                skipLocked = skipLocked,
+                                onOpenActions = { track?.let(onOpenTrackMenu) },
+                                onPrev = onPrev,
+                                onTogglePlayPause = onTogglePlayPause,
+                                onNext = onNext,
+                                onToggleLyrics = { showLyrics = !showLyrics },
+                            )
+                            if (uiActions.isDesktop) {
+                                DesktopVolumeBar(
+                                    volume = volume,
+                                    compact = compactLandscape,
+                                    onVolumeChange = onVolumeChange,
+                                    onToggleMute = onToggleMute,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -494,6 +543,17 @@ fun PlayerScreen(
                     coverTint = playerState.coverPrimaryArgb?.let(::Color) ?: Color.Transparent,
                     compact = false,
                 )
+
+                AnimatedVisibility(visible = playerState.isRemoteMirror && track != null) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    RemoteMirrorBanner(
+                        deviceName = playerState.remoteDeviceName ?: strings.otherDeviceFallback,
+                        deviceType = playerState.remoteDeviceType,
+                        isRemotePlaying = playerState.isRemotePlaying,
+                        compact = false,
+                        onTakeOver = onTakeOverRemotePlayback,
+                    )
+                }
 
                 PlayerDeckStage(
                     track = track,
@@ -561,6 +621,16 @@ fun PlayerScreen(
                     onToggleLyrics = { showLyrics = !showLyrics },
                 )
 
+                if (uiActions.isDesktop) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    DesktopVolumeBar(
+                        volume = volume,
+                        compact = false,
+                        onVolumeChange = onVolumeChange,
+                        onToggleMute = onToggleMute,
+                    )
+                }
+
                 Spacer(modifier = Modifier.height(6.dp))
             }
         }
@@ -627,8 +697,8 @@ private fun PlayerDeckStage(
                 recordSwapDirection = playerState.recordSwapDirection,
                 streamBadge = playerState.streamBadge,
                 accentColor = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary,
-                isPlaying = playerState.isPlaying,
-                isTonearmOnRecord = playerState.isTonearmOnRecord,
+                isPlaying = playerState.isVisuallyPlaying,
+                isTonearmOnRecord = playerState.isVisuallyTonearmOnRecord,
                 fireStyle = currentFireStyle,
                 playCount = if (track != null) listeningStats.countFor(track.id, playStatsPeriod, track.playCount) else 0,
                 playStatsPeriod = playStatsPeriod,
@@ -1089,22 +1159,26 @@ private fun TopQueueBar(
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 14.dp),
+                        .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
+                    Spacer(modifier = Modifier.size(if (compact) 18.dp else 20.dp))
                     Column(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(
-                            text = if (crate != null) "${strings.queueLabel} · $sourceHeader" else strings.startMyWaveCta,
+                            text = if (crate != null) sourceHeader else strings.startMyWaveCta,
                             fontSize = if (compact) 11.sp else 11.5.sp,
                             lineHeight = if (compact) 12.5.sp else 13.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = colorScheme.onSurface,
+                            textAlign = TextAlign.Center,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth(),
                         )
                         Text(
                             text = if (crate != null && totalCount > 0) {
@@ -1115,8 +1189,10 @@ private fun TopQueueBar(
                             fontSize = if (compact) 9.sp else 9.5.sp,
                             lineHeight = if (compact) 10.sp else 11.sp,
                             color = colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                     Icon(
@@ -1235,6 +1311,174 @@ private fun TopQueueBar(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun RemoteMirrorBanner(
+    deviceName: String,
+    deviceType: String?,
+    isRemotePlaying: Boolean,
+    compact: Boolean,
+    onTakeOver: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
+    val strings = LocalPlatterStrings.current
+    val isDesktopDevice = deviceType?.contains("DESKTOP", ignoreCase = true) == true
+    Surface(
+        shape = CircleShape,
+        color = Color.Transparent,
+        shadowElevation = 0.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .liquidGlass(
+                cornerRadius = 50.dp,
+                isDark = deckColors.isDark,
+                tint = colorScheme.primary.copy(alpha = 0.25f),
+                useContentBackdrop = false,
+                blurRadius = 0.dp,
+                refractionThickness = 14.dp,
+                shapeOverride = CircleShape,
+            )
+            .clickable(onClick = onTakeOver),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = if (compact) 10.dp else 12.dp, vertical = if (compact) 5.dp else 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(if (isRemotePlaying) Color(0xFF4CD964) else colorScheme.onSurfaceVariant.copy(alpha = 0.55f)),
+            )
+            Icon(
+                imageVector = if (isDesktopDevice) Icons.Rounded.Computer else Icons.Rounded.Smartphone,
+                contentDescription = null,
+                tint = colorScheme.primary,
+                modifier = Modifier.size(if (compact) 15.dp else 17.dp),
+            )
+            Text(
+                text = if (isRemotePlaying) {
+                    strings.playingOnDeviceLabel(deviceName)
+                } else {
+                    strings.pausedOnDeviceLabel(deviceName)
+                },
+                fontSize = if (compact) 11.sp else 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Surface(
+                shape = CircleShape,
+                color = colorScheme.primary.copy(alpha = 0.16f),
+            ) {
+                Text(
+                    text = strings.playHereAction,
+                    fontSize = if (compact) 10.5.sp else 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colorScheme.primary,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DesktopVolumeBar(
+    volume: Float,
+    compact: Boolean,
+    onVolumeChange: (Float) -> Unit,
+    onToggleMute: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
+    val strings = LocalPlatterStrings.current
+    val clamped = volume.coerceIn(0f, 1f)
+    val latestVol by rememberUpdatedState(clamped)
+    val latestOnChange by rememberUpdatedState(onVolumeChange)
+    val icon = when {
+        clamped <= 0.005f -> Icons.AutoMirrored.Rounded.VolumeOff
+        clamped < 0.5f -> Icons.AutoMirrored.Rounded.VolumeDown
+        else -> Icons.AutoMirrored.Rounded.VolumeUp
+    }
+    Surface(
+        shape = CircleShape,
+        color = Color.Transparent,
+        shadowElevation = 0.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .liquidGlass(
+                cornerRadius = 50.dp,
+                isDark = deckColors.isDark,
+                useContentBackdrop = false,
+                blurRadius = 0.dp,
+                refractionThickness = 12.dp,
+                shapeOverride = CircleShape,
+            )
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        if (event.type == PointerEventType.Scroll) {
+                            val scrollY = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
+                            if (scrollY != 0f) {
+                                latestOnChange((latestVol - scrollY * 0.04f).coerceIn(0f, 1f))
+                                event.changes.forEach { it.consume() }
+                            }
+                        }
+                    }
+                }
+            },
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = if (compact) 2.dp else 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            IconButton(
+                onClick = onToggleMute,
+                modifier = Modifier.size(if (compact) 28.dp else 32.dp),
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = if (clamped <= 0.005f) strings.unmuteLabel else strings.muteLabel,
+                    tint = if (clamped <= 0.005f) colorScheme.onSurfaceVariant else colorScheme.primary,
+                    modifier = Modifier.size(if (compact) 18.dp else 20.dp),
+                )
+            }
+            Slider(
+                value = clamped,
+                onValueChange = { onVolumeChange(it.coerceIn(0f, 1f)) },
+                valueRange = 0f..1f,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(if (compact) 22.dp else 26.dp),
+                colors = SliderDefaults.colors(
+                    thumbColor = colorScheme.primary,
+                    activeTrackColor = colorScheme.primary,
+                    inactiveTrackColor = colorScheme.onSurfaceVariant.copy(alpha = 0.25f),
+                ),
+            )
+            Text(
+                text = "${(clamped * 100f).roundToInt()}%",
+                fontSize = if (compact) 10.5.sp else 11.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.End,
+                modifier = Modifier.width(if (compact) 34.dp else 38.dp),
+            )
         }
     }
 }

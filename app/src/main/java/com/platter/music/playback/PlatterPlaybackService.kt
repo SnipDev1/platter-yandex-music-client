@@ -1,8 +1,10 @@
 package com.platter.music.playback
 
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -175,26 +177,52 @@ class PlatterPlaybackService : MediaSessionService() {
             }
         }
 
+        val initialPlaybackState = app.playbackController.state.value
+        val initialTrack = initialPlaybackState.currentTrack
+        playerWrapper.queueHasNext = initialPlaybackState.hasNextTrack
+        playerWrapper.queueHasPrev = initialPlaybackState.queue.isNotEmpty()
+        val initialButtons = buildCustomButtons(
+            initialTrack?.isLiked == true,
+            initialTrack?.isDisliked == true,
+        )
+
         val session = MediaSession.Builder(this, playerWrapper)
             .setSessionActivity(pendingIntent)
             .setCallback(sessionCallback)
+            .setMediaButtonPreferences(initialButtons)
+            .setCustomLayout(initialButtons)
             .build()
         mediaSession = session
 
         app.onServiceSyncTrackState = { isLiked, isDisliked, hasNext, hasPrev ->
             playerWrapper.queueHasNext = hasNext
             playerWrapper.queueHasPrev = hasPrev
-            session.setCustomLayout(buildCustomButtons(isLiked, isDisliked))
+            val buttons = buildCustomButtons(isLiked, isDisliked)
+            // Media3 1.5+ builds notification & system media widget buttons from mediaButtonPreferences.
+            session.setMediaButtonPreferences(buttons)
+            session.setCustomLayout(buttons)
+            session.mediaNotificationControllerInfo?.let { notifCtrl ->
+                session.setMediaButtonPreferences(notifCtrl, buttons)
+            }
         }
         app.onServiceTimelineReset = { posMs ->
             processor.syncTimelineMs(posMs)
         }
+    }
 
-        val state = app.playbackController.state.value
-        val track = state.currentTrack
-        playerWrapper.queueHasNext = state.currentIndex + 1 < state.queue.size
-        playerWrapper.queueHasPrev = state.queue.isNotEmpty()
-        session.setCustomLayout(buildCustomButtons(track?.isLiked == true, track?.isDisliked == true))
+    override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+        try {
+            super.onUpdateNotification(session, startInForegroundRequired)
+        } catch (e: IllegalStateException) {
+            if (startInForegroundRequired &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                e is ForegroundServiceStartNotAllowedException
+            ) {
+                super.onUpdateNotification(session, false)
+            } else {
+                throw e
+            }
+        }
     }
 
     private fun currentStrings(): PlatterStrings {
@@ -204,9 +232,11 @@ class PlatterPlaybackService : MediaSessionService() {
 
     private fun buildCustomButtons(isLiked: Boolean, isDisliked: Boolean): List<CommandButton> {
         val s = currentStrings()
-        val likeBtn = CommandButton.Builder()
+        val likeBtn = CommandButton.Builder(
+            if (isLiked) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED,
+        )
             .setDisplayName(if (isLiked) s.unlikeDesc else s.likeDesc)
-            .setIconResId(if (isLiked) R.drawable.ic_media_heart_filled else R.drawable.ic_media_heart_outline)
+            .setCustomIconResId(if (isLiked) R.drawable.ic_media_heart_filled else R.drawable.ic_media_heart_outline)
             .setSessionCommand(CMD_TOGGLE_LIKE)
             .build()
         val dislikeBtn = CommandButton.Builder()
@@ -214,7 +244,7 @@ class PlatterPlaybackService : MediaSessionService() {
             .setIconResId(if (isDisliked) R.drawable.ic_media_dislike_filled else R.drawable.ic_media_dislike_outline)
             .setSessionCommand(CMD_TOGGLE_DISLIKE)
             .build()
-        return listOf(likeBtn, dislikeBtn)
+        return listOf(dislikeBtn, likeBtn)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession

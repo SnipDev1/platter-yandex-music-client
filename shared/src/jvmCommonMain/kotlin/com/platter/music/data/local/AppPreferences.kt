@@ -37,6 +37,7 @@ data class AppSettings(
     val needleSoundEnabled: Boolean = true,
     val vinylCrackleEnabled: Boolean = false,
     val moderateGlassEnabled: Boolean = false,
+    val autoSyncAcrossDevices: Boolean = true,
     val accountInfo: AccountInfo? = null,
 )
 
@@ -79,6 +80,11 @@ class AppPreferences(private val store: KeyValueStore) {
     fun setModerateGlassEnabled(enabled: Boolean) {
         store.putBoolean(KEY_MODERATE_GLASS, enabled)
         _settings.value = _settings.value.copy(moderateGlassEnabled = enabled)
+    }
+
+    fun setAutoSyncAcrossDevicesEnabled(enabled: Boolean) {
+        store.putBoolean(KEY_AUTO_SYNC_ACROSS_DEVICES, enabled)
+        _settings.value = _settings.value.copy(autoSyncAcrossDevices = enabled)
     }
 
     fun setAccountInfo(info: AccountInfo?) {
@@ -237,6 +243,13 @@ class AppPreferences(private val store: KeyValueStore) {
         store.putBoolean(KEY_DESKTOP_MINIMIZE_TO_TRAY, enabled)
     }
 
+    fun getDesktopVolume(): Float =
+        store.getLong(KEY_DESKTOP_VOLUME_PERMIL, 1000L).coerceIn(0L, 1000L) / 1000f
+
+    fun setDesktopVolume(volume: Float) {
+        store.putLong(KEY_DESKTOP_VOLUME_PERMIL, (volume.coerceIn(0f, 1f) * 1000f).toLong())
+    }
+
     private fun readSettings(): AppSettings {
         val themeMode = store.getString(KEY_THEME_MODE, null)?.let { name ->
             ThemeMode.entries.firstOrNull { it.name == name }
@@ -262,6 +275,7 @@ class AppPreferences(private val store: KeyValueStore) {
             needleSoundEnabled = store.getBoolean(KEY_NEEDLE_SOUND, true),
             vinylCrackleEnabled = store.getBoolean(KEY_CRACKLE, false),
             moderateGlassEnabled = store.getBoolean(KEY_MODERATE_GLASS, false),
+            autoSyncAcrossDevices = store.getBoolean(KEY_AUTO_SYNC_ACROSS_DEVICES, true),
             accountInfo = account,
         )
     }
@@ -288,5 +302,7 @@ class AppPreferences(private val store: KeyValueStore) {
         const val KEY_ROOM_NICKNAME = "listening_room_nickname"
         const val KEY_DESKTOP_MUSIC_FOLDERS = "desktop_local_music_folders"
         const val KEY_DESKTOP_MINIMIZE_TO_TRAY = "desktop_minimize_to_tray"
+        const val KEY_AUTO_SYNC_ACROSS_DEVICES = "auto_sync_across_devices"
+        const val KEY_DESKTOP_VOLUME_PERMIL = "desktop_volume_permil"
     }
 }

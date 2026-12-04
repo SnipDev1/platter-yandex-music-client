@@ -58,6 +58,10 @@ data class YnisonRemoteState(
     val playableList: List<YnisonPlayableRef>,
     val statusTimestampMs: Long = 0L,
     val queueTimestampMs: Long = 0L,
+    val activeDeviceTitle: String? = null,
+    val activeDeviceType: String? = null,
+    val statusDeviceTitle: String? = null,
+    val statusDeviceType: String? = null,
 )
 
 sealed class YnisonParsedFrame {
@@ -76,6 +80,9 @@ sealed class YnisonParsedFrame {
 class YnisonSyncClient(
     private val httpClient: OkHttpClient,
     private val tokenProvider: () -> String?,
+    private val deviceIdProvider: (() -> String)? = null,
+    private val deviceTitleProvider: (() -> String)? = null,
+    private val deviceTypeProvider: (() -> String)? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var syncJob: Job? = null
@@ -90,7 +97,15 @@ class YnisonSyncClient(
 
     fun currentDeviceId(): String? = tokenProvider()
         ?.takeIf { it.isNotBlank() }
-        ?.let(::deriveDeviceId)
+        ?.let { token ->
+            deviceIdProvider?.invoke()?.trim()?.takeIf { it.isNotBlank() } ?: deriveDeviceId(token)
+        }
+
+    private fun currentDeviceTitle(): String =
+        deviceTitleProvider?.invoke()?.trim()?.takeIf { it.isNotBlank() } ?: APP_NAME
+
+    private fun currentDeviceType(): String =
+        deviceTypeProvider?.invoke()?.trim()?.takeIf { it.isNotBlank() } ?: "ANDROID"
 
     fun start(onRemoteState: (YnisonRemoteState) -> Unit) {
         onRemoteStateCallback = onRemoteState
@@ -116,6 +131,7 @@ class YnisonSyncClient(
         durationMs: Long,
         paused: Boolean,
         repeatMode: RepeatMode,
+        isCurrentlyActive: Boolean = !paused,
     ) {
         val devId = currentDeviceId() ?: return
         val socket = activeStateSocket ?: return
@@ -129,6 +145,9 @@ class YnisonSyncClient(
             paused = paused,
             repeatMode = repeatMode,
             versionNumber = System.currentTimeMillis() * 1000L + (versionSeq.incrementAndGet() % 1000L),
+            isCurrentlyActive = isCurrentlyActive,
+            deviceTitle = currentDeviceTitle(),
+            deviceType = currentDeviceType(),
         )
         socket.send(jsonPayload)
     }
@@ -171,7 +190,7 @@ class YnisonSyncClient(
                 delay(2_000L)
                 continue
             }
-            val deviceId = deriveDeviceId(token)
+            val deviceId = currentDeviceId() ?: deriveDeviceId(token)
             val outcome = runCatching { connectSession(token, deviceId) }
             val err = outcome.exceptionOrNull()
             if (err is kotlinx.coroutines.CancellationException) throw err
@@ -201,6 +220,7 @@ class YnisonSyncClient(
                     deviceId = deviceId,
                     redirectTicket = redirect.ticket,
                     sessionId = redirect.sessionId,
+                    deviceTitle = currentDeviceTitle(),
                 ),
             )
             .build()
@@ -223,6 +243,8 @@ class YnisonSyncClient(
                         versionNumber = 0L,
                         versionTimestampMs = 0L,
                         isCurrentlyActive = false,
+                        deviceTitle = currentDeviceTitle(),
+                        deviceType = currentDeviceType(),
                     )
                     webSocket.send(initJson)
                 }
@@ -381,6 +403,7 @@ class YnisonSyncClient(
             versionTimestampMs: Long = System.currentTimeMillis(),
             isCurrentlyActive: Boolean = !paused,
             deviceTitle: String = APP_NAME,
+            deviceType: String = "ANDROID",
         ): String {
             val nowMs = versionTimestampMs
             val nonLocalTracks = queue.filter { !it.id.startsWith("local_") }.take(100)
@@ -457,7 +480,7 @@ class YnisonSyncClient(
                         ),
                         info = YnisonDeviceInfo(
                             deviceId = deviceId,
-                            type = "ANDROID",
+                            type = deviceType,
                             title = deviceTitle,
                             appName = APP_NAME,
                             appVersion = AppConfig.APP_VERSION_NAME,
@@ -514,6 +537,22 @@ class YnisonSyncClient(
             val currentIdx = (queueObj["current_playable_index"] as? JsonPrimitive)?.intOrNull ?: -1
             val entityId = (queueObj["entity_id"] as? JsonPrimitive)?.contentOrNull
             val entityType = (queueObj["entity_type"] as? JsonPrimitive)?.contentOrNull
+            val deviceInfoById = (root["devices"] as? JsonArray)
+                ?.mapNotNull { devElem ->
+                    val devObj = devElem as? JsonObject ?: return@mapNotNull null
+                    val infoObj = (devObj["info"] as? JsonObject) ?: devObj
+                    val id = ((infoObj["device_id"] as? JsonPrimitive) ?: (devObj["device_id"] as? JsonPrimitive))
+                        ?.contentOrNull
+                        ?.takeIf { it.isNotBlank() }
+                        ?: return@mapNotNull null
+                    val title = (infoObj["title"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+                    val type = (infoObj["type"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+                    id to (title to type)
+                }
+                ?.toMap()
+                .orEmpty()
+            val activeInfo = activeDeviceId?.let { deviceInfoById[it] }
+            val statusInfo = statusDeviceId?.let { deviceInfoById[it] }
 
             YnisonParsedFrame.State(
                 YnisonRemoteState(
@@ -528,6 +567,10 @@ class YnisonSyncClient(
                     playableList = playables,
                     statusTimestampMs = statusTs,
                     queueTimestampMs = queueTs,
+                    activeDeviceTitle = activeInfo?.first,
+                    activeDeviceType = activeInfo?.second,
+                    statusDeviceTitle = statusInfo?.first,
+                    statusDeviceType = statusInfo?.second,
                 ),
             )
         }.getOrDefault(YnisonParsedFrame.Ignored)

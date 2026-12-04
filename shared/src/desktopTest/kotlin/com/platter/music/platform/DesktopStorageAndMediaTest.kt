@@ -357,4 +357,102 @@ class DesktopStorageAndMediaTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `DesktopLinuxTray encodes big-endian ARGB32 icon bytes and registers SNI plus dbusmenu when watcher is live`() {
+        val img = BufferedImage(2, 1, BufferedImage.TYPE_INT_ARGB).apply {
+            setRGB(0, 0, 0x80112233.toInt())
+            setRGB(1, 0, 0xFF445566.toInt())
+        }
+        val bytes = DesktopLinuxTray.bufferedImageToArgbBytes(img)
+        assertEquals(
+            listOf(0x80, 0x11, 0x22, 0x33, 0xFF, 0x44, 0x55, 0x66).map { it.toByte() },
+            bytes.toList(),
+        )
+
+        val dbusSend = File("/usr/bin/dbus-send")
+        if (!DesktopOs.isLinux || !dbusSend.canExecute() || System.getenv("DBUS_SESSION_BUS_ADDRESS").isNullOrBlank()) {
+            return
+        }
+        val exitSignal = CountDownLatch(1)
+        val activateSignal = CountDownLatch(1)
+        val tray = DesktopLinuxTray(
+            icons = listOf(BufferedImage(24, 24, BufferedImage.TYPE_INT_ARGB)),
+            callbacks = object : LinuxTrayCallbacks {
+                override fun onShowOrToggleWindow() { activateSignal.countDown() }
+                override fun onTogglePlayPause() = Unit
+                override fun onNextTrack() = Unit
+                override fun onPrevTrack() = Unit
+                override fun onToggleLike() = Unit
+                override fun onExit() { exitSignal.countDown() }
+            },
+        )
+        try {
+            val watcherCheck = ProcessBuilder(
+                dbusSend.absolutePath,
+                "--session",
+                "--print-reply",
+                "--dest=org.freedesktop.DBus",
+                "/org/freedesktop/DBus",
+                "org.freedesktop.DBus.NameHasOwner",
+                "string:org.kde.StatusNotifierWatcher",
+            ).redirectErrorStream(true).start()
+            watcherCheck.waitFor(3, TimeUnit.SECONDS)
+            val watcherLive = watcherCheck.inputStream.bufferedReader().readText().contains("boolean true")
+            val started = tray.start()
+            if (!watcherLive && !started) return // No StatusNotifierWatcher in headless CI
+            assertTrue("DesktopLinuxTray.start() failed despite live watcher: ${tray.lastStartError}", started)
+            tray.updateState(LinuxTrayMenuState(windowVisible = false, nowPlayingLabel = "Song — Artist", exitLabel = "Quit"))
+
+            val destName = tray.registeredBusName ?: error("Missing registered SNI bus name")
+            // Inspect StatusNotifierItem properties & Menu GetLayout directly over D-Bus
+            val propsProc = ProcessBuilder(
+                dbusSend.absolutePath,
+                "--session",
+                "--print-reply",
+                "--dest=$destName",
+                "/StatusNotifierItem",
+                "org.freedesktop.DBus.Properties.GetAll",
+                "string:org.kde.StatusNotifierItem",
+            ).redirectErrorStream(true).start()
+            assertTrue(propsProc.waitFor(5, TimeUnit.SECONDS))
+            val propsOut = propsProc.inputStream.bufferedReader().readText()
+            assertEquals("SNI GetAll failed: $propsOut", 0, propsProc.exitValue())
+            assertTrue("Missing /MenuBar in SNI props: $propsOut", propsOut.contains("/MenuBar"))
+
+            val menuProc = ProcessBuilder(
+                dbusSend.absolutePath,
+                "--session",
+                "--print-reply",
+                "--dest=$destName",
+                "/MenuBar",
+                "com.canonical.dbusmenu.GetLayout",
+                "int32:0",
+                "int32:-1",
+                "array:string:",
+            ).redirectErrorStream(true).start()
+            assertTrue(menuProc.waitFor(5, TimeUnit.SECONDS))
+            val menuOut = menuProc.inputStream.bufferedReader().readText()
+            assertEquals("Menu GetLayout failed: $menuOut", 0, menuProc.exitValue())
+            assertTrue("Missing Exit label in dbusmenu: $menuOut", menuOut.contains("Quit"))
+
+            val exitProc = ProcessBuilder(
+                dbusSend.absolutePath,
+                "--session",
+                "--print-reply",
+                "--dest=$destName",
+                "/MenuBar",
+                "com.canonical.dbusmenu.Event",
+                "int32:9",
+                "string:clicked",
+                "variant:string:",
+                "uint32:0",
+            ).redirectErrorStream(true).start()
+            assertTrue(exitProc.waitFor(5, TimeUnit.SECONDS))
+            assertEquals(0, exitProc.exitValue())
+            assertTrue("Expected Exit menu item callback to invoke onExit()", exitSignal.await(2, TimeUnit.SECONDS))
+        } finally {
+            tray.close()
+        }
+    }
 }

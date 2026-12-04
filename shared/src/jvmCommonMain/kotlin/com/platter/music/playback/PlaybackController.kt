@@ -41,6 +41,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -73,7 +74,16 @@ data class PlayerState(
     val recordSwapDirection: Int = 1,
     val repeatMode: RepeatMode = RepeatMode.OFF,
     val isShuffleEnabled: Boolean = false,
+    val isRemoteMirror: Boolean = false,
+    val isRemotePlaying: Boolean = false,
+    val remoteDeviceName: String? = null,
+    val remoteDeviceType: String? = null,
 ) {
+    val isVisuallyPlaying: Boolean
+        get() = isPlaying || (isRemoteMirror && isRemotePlaying)
+
+    val isVisuallyTonearmOnRecord: Boolean
+        get() = isTonearmOnRecord || (isRemoteMirror && isRemotePlaying)
     val displayedPositionMs: Long
         get() = if (isScrubbing) scrubPositionMs else positionMs
 
@@ -339,6 +349,7 @@ class PlaybackController(
     private val ynisonClient: YnisonSyncClient,
     private val roomClient: RoomSyncClient,
     private val coverAccentExtractor: CoverAccentExtractor,
+    private val isDesktop: Boolean = false,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -349,6 +360,34 @@ class PlaybackController(
 
     private val _positionMs = MutableStateFlow(0L)
     val positionMsFlow: StateFlow<Long> = _positionMs.asStateFlow()
+
+    private val _volume = MutableStateFlow(if (isDesktop) prefs.getDesktopVolume() else 1f)
+    val volumeFlow: StateFlow<Float> = _volume.asStateFlow()
+    private var volumeBeforeMute: Float = _volume.value.takeIf { it > 0.02f } ?: 1f
+
+    private data class PendingAutoWave(
+        val sourceTrackId: String,
+        val waveCrate: Crate,
+        val sessionId: String,
+        val batchId: String?,
+        val tracks: List<Track>,
+        val firstTrack: Track,
+        val resolvedSource: StreamSource,
+    )
+
+    private var pendingAutoWave: PendingAutoWave? = null
+    private var lastYnisonHeartbeatClockMs: Long = 0L
+    private var lastLocalTakeoverClockMs: Long = 0L
+    private var remoteAnchorPosMs: Long = 0L
+    private var remoteAnchorMonoMs: Long = 0L
+    private var remoteHydratingKey: String? = null
+    private var latestRemoteSnapshotForHydration: YnisonRemoteState? = null
+    @Volatile
+    private var latestLikedIds: Set<String> = emptySet()
+    @Volatile
+    private var latestDislikedIds: Set<String> = emptySet()
+    @Volatile
+    private var hasLoadedAuthoritativeLikes: Boolean = false
 
     private val _roomState = MutableStateFlow(
         ListeningRoomState(
@@ -385,9 +424,14 @@ class PlaybackController(
     private var readyWaiter: Pair<String, CompletableDeferred<Unit>>? = null
 
     private fun livePositionMs(): Long {
-        val track = _state.value.currentTrack
-        if (track != null && backend.currentMediaId == track.id) {
+        val s = _state.value
+        val track = s.currentTrack
+        if (!s.isRemoteMirror && track != null && backend.currentMediaId == track.id) {
             return backend.currentPositionMs.coerceAtLeast(0L)
+        }
+        if (s.isRemoteMirror && s.isRemotePlaying) {
+            val dur = (s.durationMs.takeIf { it > 0L } ?: track?.durationMs ?: 0L).coerceAtLeast(remoteAnchorPosMs)
+            return (remoteAnchorPosMs + (monotonicMs() - remoteAnchorMonoMs).coerceAtLeast(0L)).coerceIn(0L, dur)
         }
         return _positionMs.value
     }
@@ -469,6 +513,7 @@ class PlaybackController(
                 if (dur > 0L) {
                     _state.update { it.copy(durationMs = dur) }
                 }
+                syncServiceTrackState()
             } else if (isEnded) {
                 handleTrackCompleted()
             }
@@ -523,6 +568,9 @@ class PlaybackController(
     }
 
     init {
+        if (isDesktop) {
+            backend.volume = _volume.value
+        }
         backend.addListener(playerListener)
         roomClient.setEventListener { ev ->
             scope.launch { handleRoomClientEvent(ev) }
@@ -553,15 +601,19 @@ class PlaybackController(
         _state.update { s ->
             s.copy(
                 activeCrate = snap.crate,
-                queue = snap.queue,
+                queue = snap.queue.map(::applyAuthoritativeReactions),
                 currentIndex = snap.currentIndex,
-                currentTrack = targetTrack,
+                currentTrack = applyAuthoritativeReactions(targetTrack),
                 positionMs = pos,
                 durationMs = dur,
                 isPlaying = false,
                 isTonearmOnRecord = false,
                 isBuffering = false,
                 isScrubbing = false,
+                isRemoteMirror = false,
+                isRemotePlaying = false,
+                remoteDeviceName = null,
+                remoteDeviceType = null,
                 previousCoverUrl = null,
                 errorMessage = null,
                 repeatMode = snap.repeatMode,
@@ -603,17 +655,68 @@ class PlaybackController(
         }
     }
 
+    fun setVolume(volume: Float) {
+        val clamped = volume.coerceIn(0f, 1f)
+        if (clamped > 0.02f) volumeBeforeMute = clamped
+        _volume.value = clamped
+        if (!_state.value.isScrubbing) {
+            backend.volume = clamped
+        } else {
+            volumeBeforeScrub = clamped
+        }
+        if (isDesktop) {
+            prefs.setDesktopVolume(clamped)
+        }
+    }
+
+    fun toggleMute() {
+        if (_volume.value > 0.005f) {
+            volumeBeforeMute = _volume.value
+            setVolume(0f)
+        } else {
+            setVolume(volumeBeforeMute.coerceAtLeast(0.25f))
+        }
+    }
+
+    private fun applyAuthoritativeReactions(track: Track): Track {
+        if (track.id.startsWith("local_")) return track
+        val liked = if (hasLoadedAuthoritativeLikes) latestLikedIds.contains(track.id) else track.isLiked
+        val disliked = latestDislikedIds.contains(track.id) || track.isDisliked
+        return if (liked == track.isLiked && disliked == track.isDisliked) {
+            track
+        } else {
+            track.copy(isLiked = liked, isDisliked = disliked)
+        }
+    }
+
     private fun observeAuthoritativeLikes() {
         scope.launch {
-            repository.likedIdsFlow.collect { likedIds ->
+            var hasSeenDislikes = false
+            combine(repository.likedIdsFlow, repository.dislikedIdsFlow) { liked, disliked ->
+                liked to disliked
+            }.collect { (likedIds, dislikedIds) ->
+                if (likedIds.isNotEmpty()) {
+                    hasLoadedAuthoritativeLikes = true
+                }
+                latestLikedIds = likedIds
+                latestDislikedIds = dislikedIds
+                hasSeenDislikes = true
                 _state.update { s ->
                     val updatedQueue = s.queue.map { t ->
-                        val shouldLike = likedIds.contains(t.id)
-                        if (t.isLiked == shouldLike) t else t.copy(isLiked = shouldLike)
+                        if (t.id.startsWith("local_")) t else {
+                            val shouldLike = if (hasLoadedAuthoritativeLikes) likedIds.contains(t.id) else t.isLiked
+                            val shouldDislike = if (hasSeenDislikes) dislikedIds.contains(t.id) else t.isDisliked
+                            if (t.isLiked == shouldLike && t.isDisliked == shouldDislike) t
+                            else t.copy(isLiked = shouldLike, isDisliked = shouldDislike)
+                        }
                     }
                     val updatedCurrent = s.currentTrack?.let { cur ->
-                        val shouldLike = likedIds.contains(cur.id)
-                        if (cur.isLiked == shouldLike) cur else cur.copy(isLiked = shouldLike)
+                        if (cur.id.startsWith("local_")) cur else {
+                            val shouldLike = if (hasLoadedAuthoritativeLikes) likedIds.contains(cur.id) else cur.isLiked
+                            val shouldDislike = if (hasSeenDislikes) dislikedIds.contains(cur.id) else cur.isDisliked
+                            if (cur.isLiked == shouldLike && cur.isDisliked == shouldDislike) cur
+                            else cur.copy(isLiked = shouldLike, isDisliked = shouldDislike)
+                        }
                     }
                     s.copy(queue = updatedQueue, currentTrack = updatedCurrent)
                 }
@@ -644,7 +747,18 @@ class PlaybackController(
             while (isActive) {
                 val s = _state.value
                 val track = s.currentTrack
-                if (backend.isConnected && !s.isScrubbing && track != null) {
+                if (!s.isScrubbing && track != null && s.isRemoteMirror && !s.isPlaying) {
+                    if (s.isRemotePlaying) {
+                        val dur = (s.durationMs.takeIf { it > 0L } ?: track.durationMs).coerceAtLeast(remoteAnchorPosMs)
+                        val elapsed = (monotonicMs() - remoteAnchorMonoMs).coerceAtLeast(0L)
+                        val liveMirrorPos = (remoteAnchorPosMs + elapsed).let { p ->
+                            if (dur > 0L) p.coerceIn(0L, dur) else p
+                        }
+                        if (liveMirrorPos != _positionMs.value) {
+                            _positionMs.value = liveMirrorPos
+                        }
+                    }
+                } else if (backend.isConnected && !s.isScrubbing && track != null) {
                     val isBoundToCurrent = backend.currentMediaId == track.id
                     val pos = if (isBoundToCurrent) backend.currentPositionMs.coerceAtLeast(0L) else _positionMs.value
                     val dur = (if (isBoundToCurrent) backend.durationMs.takeIf { it > 0L } else null) ?: track.durationMs
@@ -667,6 +781,18 @@ class PlaybackController(
                         val shouldLocal = shouldRemote || (clockNow - lastLocalPersistClockMs >= 10_000L)
                         if (shouldLocal) {
                             persistPlaybackSnapshot(pushRemote = shouldRemote)
+                        }
+                        if (!_roomState.value.isActive &&
+                            !track.id.startsWith("local_") &&
+                            isBoundToCurrent &&
+                            clockNow - lastYnisonHeartbeatClockMs >= 10_000L
+                        ) {
+                            lastYnisonHeartbeatClockMs = clockNow
+                            ynisonClient.publishPlayingStatus(
+                                positionMs = pos,
+                                durationMs = dur,
+                                paused = false,
+                            )
                         }
                     }
                     if (s.isPlaying && !milestoneScrobbleSent && !track.id.startsWith("local_")) {
@@ -709,6 +835,7 @@ class PlaybackController(
     }
 
     fun startRemoteSync() {
+        if (!prefs.settings.value.autoSyncAcrossDevices) return
         ynisonClient.start { remote ->
             scope.launch {
                 applyRemoteYnisonState(remote)
@@ -721,6 +848,7 @@ class PlaybackController(
             val serverSnap = runPlaybackCatching { repository.fetchCloudPlaybackState() }.getOrNull()
             if (serverSnap != null &&
                 _pendingYandexLink.value == null &&
+                !_state.value.isRemoteMirror &&
                 !_state.value.isPlaying &&
                 !_state.value.isBuffering &&
                 !_state.value.isTonearmOnRecord &&
@@ -730,17 +858,18 @@ class PlaybackController(
                 return@launch
             }
             delay(450L)
-            if (_state.value.currentTrack != null || _pendingYandexLink.value != null) return@launch
+            if (_state.value.currentTrack != null || _state.value.isRemoteMirror || _pendingYandexLink.value != null) return@launch
             val cloud = runPlaybackCatching { repository.fetchLatestCloudQueue() }.getOrNull() ?: return@launch
-            if (_state.value.currentTrack != null) return@launch
+            if (_state.value.currentTrack != null || _state.value.isRemoteMirror) return@launch
             val (crate, safeIdx, hydrated) = cloud
-            val targetTrack = hydrated[safeIdx]
-            originalQueue = hydrated
+            val enriched = hydrated.map(::applyAuthoritativeReactions)
+            val targetTrack = enriched[safeIdx]
+            originalQueue = enriched
             _positionMs.value = 0L
             _state.update { s ->
                 s.copy(
                     activeCrate = crate,
-                    queue = hydrated,
+                    queue = enriched,
                     currentIndex = safeIdx,
                     currentTrack = targetTrack,
                     positionMs = 0L,
@@ -748,6 +877,10 @@ class PlaybackController(
                     isPlaying = false,
                     isTonearmOnRecord = false,
                     isBuffering = false,
+                    isRemoteMirror = false,
+                    isRemotePlaying = false,
+                    remoteDeviceName = null,
+                    remoteDeviceType = null,
                     previousCoverUrl = null,
                     errorMessage = null,
                 )
@@ -762,14 +895,63 @@ class PlaybackController(
 
     fun stopRemoteSync() {
         remoteSyncJob?.cancel()
+        remoteHydratingKey = null
+        latestRemoteSnapshotForHydration = null
         lastAppliedRemoteSignature = null
         ynisonClient.stop()
+        clearRemoteMirrorState()
+    }
+
+    fun clearRemoteMirrorState() {
+        remoteAnchorPosMs = 0L
+        remoteAnchorMonoMs = 0L
+        if (_state.value.isRemoteMirror) {
+            _state.update {
+                it.copy(
+                    isRemoteMirror = false,
+                    isRemotePlaying = false,
+                    remoteDeviceName = null,
+                    remoteDeviceType = null,
+                )
+            }
+        }
+    }
+
+    private fun markLocalTakeoverAndClearMirror() {
+        lastLocalTakeoverClockMs = monotonicMs()
+        remoteSyncJob?.cancel()
+        remoteHydratingKey = null
+        latestRemoteSnapshotForHydration = null
+        clearRemoteMirrorState()
+    }
+
+    fun takeOverRemotePlayback() {
+        val s = _state.value
+        if (s.currentTrack == null) return
+        val resumeAt = livePositionMs()
+        markLocalTakeoverAndClearMirror()
+        _positionMs.value = resumeAt
+        _state.update { it.copy(positionMs = resumeAt) }
+        dropTonearm(progress = null)
+    }
+
+    private fun computeSyncedRemotePositionMs(remote: YnisonRemoteState, durationMs: Long): Long {
+        val nowWall = System.currentTimeMillis()
+        val elapsedSinceStatus = if (!remote.paused && remote.statusTimestampMs > 0L) {
+            val delta = nowWall - remote.statusTimestampMs
+            if (delta in 0L..120_000L) delta else 0L
+        } else {
+            0L
+        }
+        val base = (remote.progressMs.coerceAtLeast(0L) + elapsedSinceStatus).coerceAtLeast(0L)
+        return if (durationMs > 0L) base.coerceIn(0L, durationMs) else base
     }
 
     private fun applyRemoteYnisonState(remote: YnisonRemoteState) {
-        if (_roomState.value.isActive) return
+        if (!prefs.settings.value.autoSyncAcrossDevices || _roomState.value.isActive) return
         val localDeviceId = ynisonClient.currentDeviceId()
-        if (localDeviceId != null && (remote.activeDeviceId == localDeviceId || remote.statusDeviceId == localDeviceId)) {
+        val sourceDeviceId = remote.activeDeviceId ?: remote.statusDeviceId
+        if (sourceDeviceId == null || (localDeviceId != null && (remote.activeDeviceId == localDeviceId || remote.statusDeviceId == localDeviceId))) {
             return
         }
         val refs = remote.playableList
@@ -779,98 +961,168 @@ class PlaybackController(
         val remoteCurId = remoteCurRef.id
 
         val curState = _state.value
-        val remoteTs = maxOf(remote.statusTimestampMs, remote.queueTimestampMs)
-        if (curState.currentTrack != null && remoteTs > 0L && remoteTs < lastLocalActionTsMs - 1_000L) {
+        val inLocalTakeoverCooldown = (monotonicMs() - lastLocalTakeoverClockMs) < 2_500L
+        if (inLocalTakeoverCooldown && (curState.isPlaying || curState.isTonearmOnRecord || remote.paused)) {
             return
         }
 
-        // If another Yandex client just started playing while Platter was active, pause Platter synchronously first.
+        // If the other device started playing while Platter was playing locally, yield cleanly and mirror silently.
         var wasLocallyPlaying = curState.isPlaying
         if (!remote.paused && (curState.isPlaying || curState.isTonearmOnRecord)) {
+            pendingAutoWave = null
+            loadJob?.cancel()
+            prefetchNextJob?.cancel()
             backend.pause()
             scrubAudioBuffer.updateAudioMetrics(0f, 0f)
             _state.update { it.copy(isPlaying = false, isTonearmOnRecord = false) }
             updateCracklePlayback()
             wasLocallyPlaying = false
         }
-
-        // Same track, already loaded in Platter and paused -> keep progress/duration synced smoothly in real time.
-        val sameTrack = curState.currentTrack?.id == remoteCurId
-        val sig = "${remote.activeDeviceId}|${remote.statusDeviceId}|$remoteCurId|$remoteIdx|${remote.paused}|${remote.progressMs / 1000L}"
-        if (sig == lastAppliedRemoteSignature) return
-        lastAppliedRemoteSignature = sig
-
-        if (sameTrack && !wasLocallyPlaying) {
-            val remotePos = remote.progressMs.coerceAtMost(
-                (curState.durationMs.takeIf { it > 0L } ?: remote.durationMs).coerceAtLeast(remote.progressMs),
-            )
-            _positionMs.value = remotePos
-            _state.update { s ->
-                s.copy(
-                    positionMs = remotePos,
-                    durationMs = s.durationMs.takeIf { it > 0L } ?: remote.durationMs,
-                )
-            }
+        if (wasLocallyPlaying && curState.currentTrack != null && remote.paused) {
             return
         }
 
-        // Don't clobber active local playback if Platter wasn't paused above (i.e. remote is itself paused elsewhere).
-        if (wasLocallyPlaying && curState.currentTrack != null) return
+        val remoteDeviceName = remote.activeDeviceTitle
+            ?: remote.statusDeviceTitle
+            ?: currentStrings().otherDeviceFallback
+        val remoteDeviceType = remote.activeDeviceType ?: remote.statusDeviceType
+        val curTrack = curState.currentTrack
+        val sameEntity = remote.entityId == null || curState.activeCrate?.id == "ynison_${remote.entityId}"
+        val cachedIdx = if (curState.isRemoteMirror && sameEntity) {
+            curState.queue.indexOfFirst { it.id == remoteCurId }.takeIf { it >= 0 }
+        } else {
+            null
+        }
 
+        if (curTrack?.id == remoteCurId || cachedIdx != null) {
+            val resolvedTrack = if (curTrack?.id == remoteCurId) curTrack else curState.queue[cachedIdx!!]
+            val dur = (resolvedTrack.durationMs.takeIf { it > 0L } ?: remote.durationMs).coerceAtLeast(remote.progressMs)
+            val syncedPos = computeSyncedRemotePositionMs(remote, dur)
+            val currentLivePos = if (curState.isRemoteMirror && curState.isRemotePlaying && !remote.paused && curTrack?.id == remoteCurId) {
+                livePositionMs()
+            } else {
+                syncedPos
+            }
+            val drift = abs(currentLivePos - syncedPos)
+            val shouldSnapAnchor = curTrack?.id != remoteCurId || !curState.isRemoteMirror || !curState.isRemotePlaying || remote.paused || drift >= 1_500L
+            val anchorPos = if (shouldSnapAnchor) syncedPos else currentLivePos
+            remoteAnchorPosMs = anchorPos
+            remoteAnchorMonoMs = monotonicMs()
+            _positionMs.value = anchorPos
+            if (curTrack?.id != remoteCurId) {
+                extractCoverAccent(resolvedTrack.coverUrl(300))
+                if (!resolvedTrack.id.startsWith("local_")) {
+                    fetchLyricsForTrack(resolvedTrack.id)
+                }
+            }
+            _state.update { s ->
+                val trackSwitched = curTrack?.id != remoteCurId
+                s.copy(
+                    currentIndex = cachedIdx ?: s.currentIndex,
+                    currentTrack = resolvedTrack,
+                    positionMs = anchorPos,
+                    durationMs = dur,
+                    isPlaying = false,
+                    isTonearmOnRecord = false,
+                    isBuffering = false,
+                    isRemoteMirror = true,
+                    isRemotePlaying = !remote.paused,
+                    remoteDeviceName = remoteDeviceName,
+                    remoteDeviceType = remoteDeviceType,
+                    previousCoverUrl = if (trackSwitched) curTrack?.coverUrl(600) else s.previousCoverUrl,
+                    recordSwapDirection = if (trackSwitched) 1 else s.recordSwapDirection,
+                    recordSwapEpoch = if (trackSwitched) s.recordSwapEpoch + 1 else s.recordSwapEpoch,
+                    errorMessage = null,
+                )
+            }
+            if (curTrack?.id != remoteCurId) {
+                syncServiceTrackState()
+            }
+            latestRemoteSnapshotForHydration = remote
+            return
+        }
+
+        val hydrationKey = "${remote.entityId}|$remoteCurId|${refs.size}"
+        latestRemoteSnapshotForHydration = remote
+        if (remoteHydratingKey == hydrationKey && remoteSyncJob?.isActive == true) {
+            return
+        }
+        remoteHydratingKey = hydrationKey
         remoteSyncJob?.cancel()
         remoteSyncJob = scope.launch {
-            // Window up to 40 tracks centered around remoteIdx so current track is always hydrated.
             val startIdx = (remoteIdx - 10).coerceAtLeast(0)
             val endIdx = (startIdx + 40).coerceAtMost(refs.size)
             val windowRefs = refs.subList(startIdx, endIdx)
             val idsToFetch = windowRefs.map { ref ->
                 if (!ref.albumId.isNullOrBlank()) "${ref.id}:${ref.albumId}" else ref.id
             }
-            val hydrated = repository.hydrateTrackIds(idsToFetch)
-            if (hydrated.isEmpty()) return@launch
+            val hydrated = repository.hydrateTrackIds(idsToFetch).map(::applyAuthoritativeReactions)
+            if (hydrated.isEmpty()) {
+                if (remoteHydratingKey == hydrationKey) remoteHydratingKey = null
+                return@launch
+            }
+            val latestRemote = latestRemoteSnapshotForHydration ?: remote
+            val latestIdx = latestRemote.currentPlayableIndex.coerceIn(0, latestRemote.playableList.lastIndex)
+            val latestCurId = latestRemote.playableList[latestIdx].id
+            val resolvedName = latestRemote.activeDeviceTitle
+                ?: latestRemote.statusDeviceTitle
+                ?: currentStrings().otherDeviceFallback
+            val resolvedType = latestRemote.activeDeviceType ?: latestRemote.statusDeviceType
 
-            val safeIdx = hydrated.indexOfFirst { it.id == remoteCurId }.takeIf { it >= 0 }
+            val safeIdx = hydrated.indexOfFirst { it.id == latestCurId }.takeIf { it >= 0 }
                 ?: (remoteIdx - startIdx).coerceIn(0, hydrated.lastIndex)
             val targetTrack = hydrated[safeIdx]
             val targetCrate = Crate(
-                id = "ynison_${remote.entityId ?: "remote"}",
-                type = when (remote.entityType?.uppercase()) {
+                id = "ynison_${latestRemote.entityId ?: "remote"}",
+                type = when (latestRemote.entityType?.uppercase()) {
                     "ALBUM" -> CrateType.ALBUM
                     "ARTIST" -> CrateType.ARTIST
                     "RADIO" -> CrateType.MY_WAVE
                     else -> CrateType.USER_PLAYLIST
                 },
                 title = targetTrack.albumTitle?.takeIf { it.isNotBlank() } ?: currentStrings().yandexMusic,
-                subtitle = currentStrings().synced,
+                subtitle = resolvedName,
                 coverUri = targetTrack.coverUri,
                 trackCount = hydrated.size,
             )
 
-            originalQueue = hydrated
-            excludedWaveIds.clear()
-            val dur = targetTrack.durationMs.takeIf { it > 0L } ?: remote.durationMs
-            val targetPos = if (remote.progressMs > 0L) remote.progressMs.coerceAtMost(dur.coerceAtLeast(remote.progressMs)) else 0L
-            _positionMs.value = targetPos
-            _state.update { s ->
-                s.copy(
-                    activeCrate = targetCrate,
-                    queue = hydrated,
-                    currentIndex = safeIdx,
-                    currentTrack = targetTrack,
-                    positionMs = targetPos,
-                    durationMs = dur,
-                    isPlaying = false,
-                    isTonearmOnRecord = false,
-                    isBuffering = false,
-                    previousCoverUrl = null,
-                    errorMessage = null,
-                )
+            if (!_state.value.isPlaying && !_state.value.isTonearmOnRecord) {
+                originalQueue = hydrated
+                excludedWaveIds.clear()
+                pendingAutoWave = null
+                val dur = (targetTrack.durationMs.takeIf { it > 0L } ?: latestRemote.durationMs)
+                    .coerceAtLeast(latestRemote.progressMs)
+                val targetPos = computeSyncedRemotePositionMs(latestRemote, dur)
+                remoteAnchorPosMs = targetPos
+                remoteAnchorMonoMs = monotonicMs()
+                _positionMs.value = targetPos
+                _state.update { s ->
+                    s.copy(
+                        activeCrate = targetCrate,
+                        queue = hydrated,
+                        currentIndex = safeIdx,
+                        currentTrack = targetTrack,
+                        positionMs = targetPos,
+                        durationMs = dur,
+                        isPlaying = false,
+                        isTonearmOnRecord = false,
+                        isBuffering = false,
+                        isRemoteMirror = true,
+                        isRemotePlaying = !latestRemote.paused,
+                        remoteDeviceName = resolvedName,
+                        remoteDeviceType = resolvedType,
+                        previousCoverUrl = s.currentTrack?.coverUrl(600),
+                        recordSwapEpoch = if (s.currentTrack != null) s.recordSwapEpoch + 1 else s.recordSwapEpoch,
+                        errorMessage = null,
+                    )
+                }
+                syncServiceTrackState()
+                extractCoverAccent(targetTrack.coverUrl(300))
+                if (!targetTrack.id.startsWith("local_")) {
+                    fetchLyricsForTrack(targetTrack.id)
+                }
             }
-            syncServiceTrackState()
-            extractCoverAccent(targetTrack.coverUrl(300))
-            if (!targetTrack.id.startsWith("local_")) {
-                fetchLyricsForTrack(targetTrack.id)
-            }
+            if (remoteHydratingKey == hydrationKey) remoteHydratingKey = null
         }
     }
 
@@ -901,15 +1153,21 @@ class PlaybackController(
             reportCurrentFinishedOrSkipped(skipped = true)
         }
         val safeIdx = filteredStart.coerceIn(0, filteredTracks.lastIndex)
-        originalQueue = filteredTracks
+        val pickedOriginal = filteredTracks[safeIdx]
+        val uniqueTracks = filteredTracks.distinctBy { it.id }.map(::applyAuthoritativeReactions)
+        val uniqueSafeIdx = uniqueTracks.indexOfFirst { it.id == pickedOriginal.id }
+            .takeIf { it >= 0 } ?: 0
+        pendingAutoWave = null
+        markLocalTakeoverAndClearMirror()
+        originalQueue = uniqueTracks
         excludedWaveIds.clear()
-        val activeList = if (_state.value.isShuffleEnabled && filteredTracks.size > 1) {
-            val picked = filteredTracks[safeIdx]
-            listOf(picked) + filteredTracks.filterIndexed { idx, _ -> idx != safeIdx }.shuffled()
+        val activeList = if (_state.value.isShuffleEnabled && uniqueTracks.size > 1) {
+            val picked = uniqueTracks[uniqueSafeIdx]
+            listOf(picked) + uniqueTracks.filterIndexed { idx, _ -> idx != uniqueSafeIdx }.shuffled()
         } else {
-            filteredTracks
+            uniqueTracks
         }
-        val effectiveIdx = if (_state.value.isShuffleEnabled && filteredTracks.size > 1) 0 else safeIdx
+        val effectiveIdx = if (_state.value.isShuffleEnabled && uniqueTracks.size > 1) 0 else uniqueSafeIdx
         _state.update {
             it.copy(
                 activeCrate = crate,
@@ -988,12 +1246,14 @@ class PlaybackController(
                     }
                     return@runPlaybackCatching
                 }
-                originalQueue = batch.tracks
+                originalQueue = batch.tracks.distinctBy { it.id }.map(::applyAuthoritativeReactions)
                 excludedWaveIds.clear()
+                pendingAutoWave = null
+                markLocalTakeoverAndClearMirror()
                 _state.update {
                     it.copy(
-                        activeCrate = waveCrate,
-                        queue = batch.tracks,
+                        activeCrate = waveCrate.copy(trackCount = originalQueue.size),
+                        queue = originalQueue,
                         currentIndex = 0,
                         isShuffleEnabled = false,
                         waveSessionId = batch.sessionId,
@@ -1035,6 +1295,8 @@ class PlaybackController(
             )
             return
         }
+        val mirrorSnapshotPos = if (_state.value.isRemoteMirror && progress == null) livePositionMs() else null
+        markLocalTakeoverAndClearMirror()
         scope.launch {
             lastLocalActionTsMs = System.currentTimeMillis()
             val s = _state.value
@@ -1045,7 +1307,7 @@ class PlaybackController(
                 val startMs = if (progress != null) {
                     (dur * progress.coerceIn(0f, 1f)).toLong()
                 } else {
-                    livePositionMs()
+                    mirrorSnapshotPos ?: livePositionMs()
                 }
                 loadAndPlayIndex(
                     index = s.currentIndex,
@@ -1170,6 +1432,10 @@ class PlaybackController(
         val s = _state.value
         val dur = s.durationMs.takeIf { it > 0L } ?: s.currentTrack?.durationMs ?: return
         val clamped = positionMs.coerceIn(0L, dur)
+        if (s.isRemoteMirror && dur > 0L) {
+            dropTonearm(progress = clamped.toFloat() / dur.toFloat())
+            return
+        }
         if (isRoomParticipant) {
             roomClient.sendRoomAction(
                 RoomActionWireRequest(action = "seek", positionMs = clamped),
@@ -1307,6 +1573,7 @@ class PlaybackController(
             roomClient.sendRoomAction(RoomActionWireRequest(action = "skip_next"))
             return
         }
+        markLocalTakeoverAndClearMirror()
         val s = _state.value
         val nextIdx = if (s.repeatMode == RepeatMode.ONE) s.nextTrackIndex() ?: s.currentIndex else s.nextTrackIndex()
         if (nextIdx != null && nextIdx in s.queue.indices) {
@@ -1326,6 +1593,7 @@ class PlaybackController(
             roomClient.sendRoomAction(RoomActionWireRequest(action = "skip_prev"))
             return
         }
+        markLocalTakeoverAndClearMirror()
         val s = _state.value
         val prevIdx = s.prevTrackIndex()
         if (livePositionMs() > 4_000L || prevIdx == null) {
@@ -1342,6 +1610,7 @@ class PlaybackController(
             roomClient.sendRoomAction(RoomActionWireRequest(action = "skip_next"))
             return
         }
+        markLocalTakeoverAndClearMirror()
         val s = _state.value
         val nextIdx = s.nextTrackIndex()
         if (nextIdx != null) {
@@ -1366,6 +1635,7 @@ class PlaybackController(
             roomClient.sendRoomAction(RoomActionWireRequest(action = "skip_prev"))
             return
         }
+        markLocalTakeoverAndClearMirror()
         val s = _state.value
         val prevIdx = s.prevTrackIndex() ?: return
 
@@ -1593,9 +1863,11 @@ class PlaybackController(
         val targetShuffle = !s.isShuffleEnabled
         val current = s.currentTrack
         if (targetShuffle) {
-            originalQueue = s.queue
-            val rest = s.queue.filterIndexed { idx, _ -> idx != s.currentIndex }.shuffled()
-            val shuffled = if (current != null) listOf(current) + rest else s.queue.shuffled()
+            val baseQueue = s.queue.distinctBy { it.id }
+            originalQueue = baseQueue
+            val curId = current?.id
+            val rest = baseQueue.filter { it.id != curId }.shuffled()
+            val shuffled = if (current != null) listOf(current) + rest else baseQueue.shuffled()
             _state.update {
                 it.copy(
                     isShuffleEnabled = true,
@@ -1605,9 +1877,9 @@ class PlaybackController(
             }
         } else {
             val byId = s.queue.associateBy { it.id }
-            val restored = (if (originalQueue.isNotEmpty()) originalQueue else s.queue).map { t ->
-                byId[t.id] ?: t
-            }
+            val restored = (if (originalQueue.isNotEmpty()) originalQueue else s.queue)
+                .distinctBy { it.id }
+                .map { t -> byId[t.id] ?: t }
             val newIdx = current?.let { cur -> restored.indexOfFirst { it.id == cur.id } }
                 ?.takeIf { it >= 0 } ?: 0
             _state.update {
@@ -1826,6 +2098,7 @@ class PlaybackController(
     }
 
     private fun syncUpcomingExoPlayerItem() {
+        pendingAutoWave = null
         val curTrack = _state.value.currentTrack
         if (backend.isConnected && curTrack != null && backend.currentMediaId == curTrack.id) {
             backend.clearUpcomingMediaItems()
@@ -1837,36 +2110,92 @@ class PlaybackController(
         prefetchNextJob?.cancel()
         val snapshot = _state.value
         val curTrack = snapshot.currentTrack ?: return
-        val nextIdx = snapshot.nextTrackIndex()
-        if (snapshot.repeatMode == RepeatMode.ONE || nextIdx == null || nextIdx == snapshot.currentIndex) return
-        val nextTrack = snapshot.queue.getOrNull(nextIdx) ?: return
+        if (isRoomParticipant || snapshot.isRemoteMirror || snapshot.repeatMode == RepeatMode.ONE) return
         val expectedCurId = curTrack.id
+        val nextIdx = snapshot.nextTrackIndex()
+        if (nextIdx != null && nextIdx != snapshot.currentIndex) {
+            pendingAutoWave = null
+            val nextTrack = snapshot.queue.getOrNull(nextIdx) ?: return
+            prefetchNextJob = scope.launch {
+                delay(1_500L)
+                val source = runPlaybackCatching {
+                    prefetchedSources[nextTrack.id] ?: repository.resolvePlayableSource(nextTrack).also {
+                        cachePrefetchedSource(nextTrack.id, it)
+                    }
+                }.getOrNull() ?: return@launch
 
-        prefetchNextJob = scope.launch {
-            delay(1_500L)
-            val source = runPlaybackCatching {
-                prefetchedSources[nextTrack.id] ?: repository.resolvePlayableSource(nextTrack).also {
-                    cachePrefetchedSource(nextTrack.id, it)
+                val liveState = _state.value
+                if (isRoomParticipant ||
+                    liveState.isRemoteMirror ||
+                    liveState.currentTrack?.id != expectedCurId ||
+                    liveState.repeatMode == RepeatMode.ONE ||
+                    liveState.nextTrackIndex() != nextIdx
+                ) {
+                    return@launch
                 }
-            }.getOrNull() ?: return@launch
+                if (!backend.isConnected || backend.currentMediaId != expectedCurId) return@launch
+                backend.setNextMediaItem(
+                    mediaId = nextTrack.id,
+                    url = source.url,
+                    title = nextTrack.title,
+                    artist = nextTrack.artists,
+                    album = nextTrack.albumTitle,
+                    artworkUrl = nextTrack.coverUrl(600),
+                )
+            }
+            return
+        }
 
-            val liveState = _state.value
+        if (snapshot.repeatMode != RepeatMode.OFF || snapshot.queue.isEmpty()) return
+        prefetchNextJob = scope.launch {
+            delay(1_200L)
+            val live0 = _state.value
             if (isRoomParticipant ||
-                liveState.currentTrack?.id != expectedCurId ||
-                liveState.repeatMode == RepeatMode.ONE ||
-                liveState.nextTrackIndex() != nextIdx
+                live0.isRemoteMirror ||
+                live0.currentTrack?.id != expectedCurId ||
+                live0.repeatMode != RepeatMode.OFF ||
+                live0.nextTrackIndex() != null
             ) {
                 return@launch
             }
-            if (!backend.isConnected) return@launch
-            if (backend.currentMediaId != expectedCurId) return@launch
+            val batch = runPlaybackCatching { fetchNextWaveBatchForState(live0) }.getOrNull() ?: return@launch
+            val firstTrack = batch.freshTracks.firstOrNull() ?: return@launch
+            val source = runPlaybackCatching { resolvePlayableSourceWithRetry(firstTrack) }.getOrNull()
+                ?: return@launch
+
+            val live1 = _state.value
+            if (isRoomParticipant ||
+                live1.isRemoteMirror ||
+                live1.currentTrack?.id != expectedCurId ||
+                live1.repeatMode != RepeatMode.OFF ||
+                live1.nextTrackIndex() != null
+            ) {
+                return@launch
+            }
+            if (!backend.isConnected || backend.currentMediaId != expectedCurId) return@launch
+            val updatedCrate = if (batch.keepExistingSession) {
+                live1.activeCrate?.copy(trackCount = live1.queue.size + batch.freshTracks.size) ?: batch.waveCrate
+            } else {
+                batch.waveCrate.copy(trackCount = live1.queue.size + batch.freshTracks.size)
+            }
+            val pending = PendingAutoWave(
+                sourceTrackId = expectedCurId,
+                waveCrate = updatedCrate,
+                sessionId = batch.sessionId,
+                batchId = batch.batchId,
+                tracks = batch.freshTracks,
+                firstTrack = firstTrack,
+                resolvedSource = source,
+            )
+            pendingAutoWave = pending
+            cachePrefetchedSource(firstTrack.id, source)
             backend.setNextMediaItem(
-                mediaId = nextTrack.id,
+                mediaId = firstTrack.id,
                 url = source.url,
-                title = nextTrack.title,
-                artist = nextTrack.artists,
-                album = nextTrack.albumTitle,
-                artworkUrl = nextTrack.coverUrl(600),
+                title = firstTrack.title,
+                artist = firstTrack.artists,
+                album = firstTrack.albumTitle,
+                artworkUrl = firstTrack.coverUrl(600),
             )
         }
     }
@@ -1876,21 +2205,69 @@ class PlaybackController(
         val s = _state.value
         val prevTrack = s.currentTrack
         if (prevTrack != null && prevTrack.id == mediaId && s.repeatMode != RepeatMode.ONE) return
+
+        val pendingWave = pendingAutoWave
+        val isPendingWaveHit = pendingWave != null &&
+            pendingWave.firstTrack.id == mediaId &&
+            (prevTrack == null || pendingWave.sourceTrackId == prevTrack.id)
+
         val expectedNext = s.nextTrackIndex()
-        val targetIdx = when {
-            expectedNext != null && s.queue.getOrNull(expectedNext)?.id == mediaId -> expectedNext
-            else -> s.queue.indexOfFirst { it.id == mediaId }
+        val workingQueue: List<Track>
+        val targetIdx: Int
+        val promotedCrate: Crate?
+        val promotedSessionId: String?
+        val promotedBatchId: String?
+
+        if (expectedNext != null && s.queue.getOrNull(expectedNext)?.id == mediaId) {
+            workingQueue = s.queue
+            targetIdx = expectedNext
+            promotedCrate = s.activeCrate
+            promotedSessionId = s.waveSessionId
+            promotedBatchId = s.waveBatchId
+        } else {
+            val queueIdx = s.queue.indexOfFirst { it.id == mediaId }
+            if (queueIdx in s.queue.indices) {
+                workingQueue = s.queue
+                targetIdx = queueIdx
+                promotedCrate = s.activeCrate
+                promotedSessionId = s.waveSessionId
+                promotedBatchId = s.waveBatchId
+            } else if (isPendingWaveHit) {
+                val pending = checkNotNull(pendingWave)
+                val existingIds = s.queue.mapTo(HashSet()) { it.id }
+                val freshEnriched = pending.tracks
+                    .filter { existingIds.add(it.id) }
+                    .map(::applyAuthoritativeReactions)
+                val existingOrigIds = originalQueue.mapTo(HashSet()) { it.id }
+                originalQueue = originalQueue + freshEnriched.filter { existingOrigIds.add(it.id) }
+                workingQueue = s.queue + freshEnriched
+                targetIdx = workingQueue.indexOfFirst { it.id == mediaId }
+                promotedCrate = pending.waveCrate.copy(trackCount = workingQueue.size)
+                promotedSessionId = pending.sessionId
+                promotedBatchId = pending.batchId ?: s.waveBatchId
+                pendingAutoWave = null
+                if (s.waveSessionId != promotedSessionId) {
+                    scope.launch {
+                        runPlaybackCatching {
+                            repository.sendWaveFeedback(promotedSessionId, "radioStarted", batchId = promotedBatchId)
+                        }
+                    }
+                }
+            } else {
+                return
+            }
         }
-        if (targetIdx !in s.queue.indices) return
+        if (targetIdx !in workingQueue.indices) return
 
         reportCurrentFinishedOrSkipped(skipped = false)
-        val nextTrack = s.queue[targetIdx]
+        val nextTrack = applyAuthoritativeReactions(workingQueue[targetIdx])
         val cachedSource = prefetchedSources[nextTrack.id]
         autoRetryCount = 0
         currentPlayId = UUID.randomUUID().toString()
         milestoneScrobbleSent = false
         accumulatedPlayedMs = 0L
         lastPlayingTickMs = monotonicMs()
+        lastYnisonHeartbeatClockMs = lastPlayingTickMs
         lastFlushedPlayedMs = 0L
 
         grainBurstJob?.cancel()
@@ -1899,14 +2276,22 @@ class PlaybackController(
         _positionMs.value = 0L
         _state.update {
             it.copy(
+                activeCrate = promotedCrate,
+                queue = workingQueue.mapIndexed { idx, tr -> if (idx == targetIdx) nextTrack else applyAuthoritativeReactions(tr) },
                 currentIndex = targetIdx,
                 currentTrack = nextTrack,
+                waveSessionId = promotedSessionId,
+                waveBatchId = promotedBatchId,
                 positionMs = 0L,
                 durationMs = nextTrack.durationMs,
                 isBuffering = false,
                 isScrubbing = false,
                 isTonearmOnRecord = true,
                 isPlaying = backend.isPlaying,
+                isRemoteMirror = false,
+                isRemotePlaying = false,
+                remoteDeviceName = null,
+                remoteDeviceType = null,
                 errorMessage = null,
                 previousCoverUrl = prevCover,
                 recordSwapDirection = 1,
@@ -1966,12 +2351,15 @@ class PlaybackController(
         keepRetryCount: Boolean = false,
     ) {
         val s = _state.value
-        val track = s.queue.getOrNull(index) ?: return
+        val track = s.queue.getOrNull(index)?.let(::applyAuthoritativeReactions) ?: return
         if (isRoomHost && !RoomSyncRules.isSupportedTrack(track)) {
             emitRoomNotice(RoomNoticeType.LOCAL_TRACK_BLOCKED)
             return
         }
+        pendingAutoWave = null
+        markLocalTakeoverAndClearMirror()
         lastLocalActionTsMs = System.currentTimeMillis()
+        lastYnisonHeartbeatClockMs = monotonicMs()
         val prevCover = s.currentTrack?.coverUrl(600)
         if (!keepRetryCount) {
             autoRetryCount = 0
@@ -2003,6 +2391,10 @@ class PlaybackController(
                     isBuffering = true,
                     isScrubbing = false,
                     isTonearmOnRecord = true,
+                    isRemoteMirror = false,
+                    isRemotePlaying = false,
+                    remoteDeviceName = null,
+                    remoteDeviceType = null,
                     errorMessage = null,
                     previousCoverUrl = prevCover,
                     recordSwapDirection = direction,
@@ -2041,6 +2433,9 @@ class PlaybackController(
             sourceResult.onSuccess { source ->
                 val controller = awaitController()
                 controller.setPlaybackParams(1.0f, 1.0f)
+                if (isDesktop) {
+                    controller.volume = _volume.value
+                }
                 controller.setPlayWhenReady(!useBarrier)
                 controller.setMediaItem(
                     mediaId = track.id,
@@ -2122,12 +2517,40 @@ class PlaybackController(
         }
     }
 
+    private data class PreparedWaveBatch(
+        val keepExistingSession: Boolean,
+        val waveCrate: Crate,
+        val sessionId: String,
+        val batchId: String?,
+        val freshTracks: List<Track>,
+    )
+
     private fun advanceOrFetchWaveNext(playNeedleDrop: Boolean, animateSwap: Boolean) {
         if (waveAdvanceJob?.isActive == true) return
         waveAdvanceJob = scope.launch {
             _state.update { it.copy(isBuffering = true, errorMessage = null) }
             prefetchJob?.join()
-            if (_state.value.nextTrackIndex() == null) {
+            val cur = _state.value
+            val cachedAuto = pendingAutoWave
+            if (cur.nextTrackIndex() == null &&
+                cachedAuto != null &&
+                cachedAuto.sourceTrackId == cur.currentTrack?.id &&
+                cachedAuto.tracks.isNotEmpty()
+            ) {
+                pendingAutoWave = null
+                val existingOrigIds = originalQueue.mapTo(HashSet()) { it.id }
+                val freshEnriched = cachedAuto.tracks.map(::applyAuthoritativeReactions)
+                originalQueue = originalQueue + freshEnriched.filter { existingOrigIds.add(it.id) }
+                _state.update { stateNow ->
+                    val merged = stateNow.queue + freshEnriched
+                    stateNow.copy(
+                        queue = merged,
+                        activeCrate = cachedAuto.waveCrate.copy(trackCount = merged.size),
+                        waveSessionId = cachedAuto.sessionId,
+                        waveBatchId = cachedAuto.batchId ?: stateNow.waveBatchId,
+                    )
+                }
+            } else if (_state.value.nextTrackIndex() == null) {
                 prefetchJob = launch {
                     runPlaybackCatching { fetchAndAppendWaveTracks() }
                 }
@@ -2160,8 +2583,7 @@ class PlaybackController(
         repository.startWave(seeds, playedIds)
     }
 
-    private suspend fun fetchAndAppendWaveTracks(): Int {
-        val snapshot = _state.value
+    private suspend fun fetchNextWaveBatchForState(snapshot: PlayerState): PreparedWaveBatch? {
         val strings = currentStrings()
         val spec = resolveWaveContinuationSpec(
             crate = snapshot.activeCrate,
@@ -2170,7 +2592,7 @@ class PlaybackController(
             waveTuning = snapshot.waveTuning,
             waveTitlePrefix = strings.vibeWavePrefix,
             waveSubtitle = strings.myWavePersonalSubtitle,
-        ) ?: return 0
+        ) ?: return null
         val seeds = spec.seeds
         val playedIds = buildWavePlayedIds(snapshot.queue, excludedWaveIds, maxCount = 30)
 
@@ -2182,7 +2604,7 @@ class PlaybackController(
             null
         }
         val initialFresh = initialBatch?.let {
-            filterFreshWaveTracks(it.tracks, _state.value.queue, excludedWaveIds)
+            filterFreshWaveTracks(it.tracks, snapshot.queue, excludedWaveIds)
         }.orEmpty()
 
         val finalBatch = if (
@@ -2211,10 +2633,10 @@ class PlaybackController(
                     continue
                 }
                 recoveredBatch = candidate
-                val candidateFresh = filterFreshWaveTracks(candidate.tracks, _state.value.queue, excludedWaveIds)
+                val candidateFresh = filterFreshWaveTracks(candidate.tracks, snapshot.queue, excludedWaveIds)
                     .ifEmpty {
                         candidate.tracks.filterNot {
-                            excludedWaveIds.contains(it.compositeId) || it.id == _state.value.currentTrack?.id
+                            excludedWaveIds.contains(it.compositeId) || it.id == snapshot.currentTrack?.id
                         }.distinctBy { it.id }
                     }
                 if (candidateFresh.isNotEmpty()) {
@@ -2227,37 +2649,51 @@ class PlaybackController(
             recoveredBatch ?: throw (lastThrowable ?: IllegalStateException("Wave recovery failed"))
         }
 
-        val liveState = _state.value
-        val fresh = filterFreshWaveTracks(finalBatch.tracks, liveState.queue, excludedWaveIds)
+        val fresh = filterFreshWaveTracks(finalBatch.tracks, snapshot.queue, excludedWaveIds)
             .ifEmpty {
                 finalBatch.tracks.filterNot {
-                    excludedWaveIds.contains(it.compositeId) || it.id == liveState.currentTrack?.id
+                    excludedWaveIds.contains(it.compositeId) || it.id == snapshot.currentTrack?.id
                 }.distinctBy { it.id }
             }
-        if (fresh.isEmpty()) {
+            .map(::applyAuthoritativeReactions)
+        return PreparedWaveBatch(
+            keepExistingSession = spec.keepExistingSession,
+            waveCrate = spec.waveCrate,
+            sessionId = finalBatch.sessionId,
+            batchId = finalBatch.batchId,
+            freshTracks = fresh,
+        )
+    }
+
+    private suspend fun fetchAndAppendWaveTracks(): Int {
+        val snapshot = _state.value
+        val prepared = fetchNextWaveBatchForState(snapshot) ?: return 0
+        if (prepared.freshTracks.isEmpty()) {
             _state.update {
                 it.copy(
-                    waveSessionId = finalBatch.sessionId,
-                    waveBatchId = finalBatch.batchId ?: it.waveBatchId,
+                    waveSessionId = prepared.sessionId,
+                    waveBatchId = prepared.batchId ?: it.waveBatchId,
                 )
             }
             return 0
         }
 
         val existingOrigIds = originalQueue.mapTo(HashSet()) { it.id }
-        originalQueue = originalQueue + fresh.filter { existingOrigIds.add(it.id) }
+        originalQueue = originalQueue + prepared.freshTracks.filter { existingOrigIds.add(it.id) }
         _state.update { cur ->
-            val merged = cur.queue + fresh
-            val updatedCrate = if (spec.keepExistingSession) {
+            val existingQueueIds = cur.queue.mapTo(HashSet()) { it.id }
+            val uniqueFresh = prepared.freshTracks.filter { existingQueueIds.add(it.id) }
+            val merged = cur.queue + uniqueFresh
+            val updatedCrate = if (prepared.keepExistingSession) {
                 cur.activeCrate?.copy(trackCount = merged.size)
             } else {
-                spec.waveCrate.copy(trackCount = merged.size)
+                prepared.waveCrate.copy(trackCount = merged.size)
             }
             cur.copy(
                 queue = merged,
                 activeCrate = updatedCrate,
-                waveSessionId = finalBatch.sessionId,
-                waveBatchId = finalBatch.batchId ?: cur.waveBatchId,
+                waveSessionId = prepared.sessionId,
+                waveBatchId = prepared.batchId ?: cur.waveBatchId,
             )
         }
         syncServiceTrackState()
@@ -2265,7 +2701,7 @@ class PlaybackController(
         if (isRoomHost) {
             broadcastHostRoomUpdate(includeCrate = true, includeQueue = true)
         }
-        return fresh.size
+        return prepared.freshTracks.size
     }
 
     private fun maybePrefetchWave(currentIndex: Int) {
@@ -2436,6 +2872,12 @@ class PlaybackController(
 
     fun setRoomGuestPermissions(permissions: RoomPermissions) {
         if (!isRoomHost) return
+        _roomState.update {
+            it.copy(
+                guestPermissions = permissions,
+                allowGuestsQueue = permissions.enqueue,
+            )
+        }
         roomClient.sendSetGuestPermissions(permissions)
     }
 
@@ -2444,6 +2886,12 @@ class PlaybackController(
         overrides: ParticipantPermissionOverrides,
     ) {
         if (!isRoomHost) return
+        _roomState.update { cur ->
+            val updatedParticipants = cur.participants.map { p ->
+                if (p.deviceId == targetDeviceId) p.copy(overrides = overrides) else p
+            }
+            cur.copy(participants = updatedParticipants)
+        }
         roomClient.sendSetParticipantPermissions(targetDeviceId, overrides)
     }
 

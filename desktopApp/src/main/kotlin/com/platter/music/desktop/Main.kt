@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
@@ -41,12 +42,15 @@ import com.platter.music.platform.DesktopCoverAccentExtractor
 import com.platter.music.platform.DesktopKeyValueStore
 import com.platter.music.platform.DesktopLocalAudioProvider
 import com.platter.music.platform.DesktopMediaKeysController
+import com.platter.music.platform.DesktopLinuxTray
 import com.platter.music.platform.DesktopMprisController
 import com.platter.music.platform.DesktopOAuthBrowserHost
 import com.platter.music.platform.DesktopPlatformPaths
 import com.platter.music.platform.DesktopPlatformUiActions
 import com.platter.music.platform.DesktopSecureTokenStore
 import com.platter.music.platform.DesktopSingleInstance
+import com.platter.music.platform.LinuxTrayCallbacks
+import com.platter.music.platform.LinuxTrayMenuState
 import com.platter.music.platform.LocalDesktopBackDispatcher
 import com.platter.music.platform.LocalDesktopJcefDir
 import com.platter.music.platform.LocalPlatterAnimationsActive
@@ -62,16 +66,19 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
+import java.awt.BasicStroke
 import java.awt.Color as AwtColor
 import java.awt.Dimension
 import java.awt.Frame
 import java.awt.Graphics2D
 import java.awt.RadialGradientPaint
 import java.awt.RenderingHints
+import java.awt.Toolkit
 import java.awt.geom.Ellipse2D
 import java.awt.image.BufferedImage
 import java.io.File
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.SwingUtilities
 import javax.swing.UIManager
 import kotlin.system.exitProcess
@@ -80,6 +87,7 @@ fun main(args: Array<String>) {
     // Load FFmpeg natives before Skiko/Compose initializes so system libstdc++ binds cleanly on Linux
     DesktopPlaybackBackend.preloadNativeLibs()
     System.setProperty("apple.awt.application.name", "Platter")
+    configureLinuxWindowClass("com-platter-music-desktop-MainKt")
     runCatching { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()) }
 
     val paths = DesktopPlatformPaths()
@@ -170,6 +178,7 @@ fun main(args: Array<String>) {
     }
 
     var exitAppCallback: (() -> Unit)? = null
+    var toggleWindowRequest: (() -> Unit)? = null
 
     val mprisController = DesktopMprisController(
         scope = appScope,
@@ -185,9 +194,52 @@ fun main(args: Array<String>) {
         controllerProvider = { container.playbackController },
     ).apply { start() }
 
+    val isLinux = isLinuxDesktop()
+    val linuxTrayController = if (isLinux) {
+        DesktopLinuxTray(
+            icons = listOf(24, 32, 64).map(::createVinylIconBitmap),
+            callbacks = object : LinuxTrayCallbacks {
+                override fun onShowOrToggleWindow() {
+                    toggleWindowRequest?.invoke()
+                }
+
+                override fun onTogglePlayPause() {
+                    container.playbackController.togglePlayPause()
+                }
+
+                override fun onNextTrack() {
+                    container.playbackController.skipNext()
+                }
+
+                override fun onPrevTrack() {
+                    container.playbackController.skipPrevious()
+                }
+
+                override fun onToggleLike() {
+                    container.playbackController.toggleLikeCurrent()
+                }
+
+                override fun onExit() {
+                    exitAppCallback?.invoke()
+                }
+            },
+        )
+    } else {
+        null
+    }
+    val linuxTrayStarted = linuxTrayController?.start() == true
+    val isWaylandSession = isLinux &&
+        (!System.getenv("WAYLAND_DISPLAY").isNullOrBlank() ||
+            System.getenv("XDG_SESSION_TYPE").orEmpty().equals("wayland", ignoreCase = true))
+    val useAwtTray = !linuxTrayStarted && !isWaylandSession && isTraySupported
+    val canMinimizeToTray = linuxTrayStarted || useAwtTray
+
+    val hasShutDown = AtomicBoolean(false)
     fun shutdownAll() {
+        if (!hasShutDown.compareAndSet(false, true)) return
         runCatching { container.playbackController.persistLocalSnapshotNow() }
         runCatching { container.playbackController.stopRemoteSync() }
+        runCatching { linuxTrayController?.close() }
         runCatching { mprisController.close() }
         runCatching { mediaKeysController.close() }
         runCatching { singleInstance?.close() }
@@ -199,7 +251,8 @@ fun main(args: Array<String>) {
 
     Runtime.getRuntime().addShutdownHook(Thread { shutdownAll() })
 
-    val windowIconPainter = BitmapPainter(createVinylIconBitmap(128).toComposeImageBitmap())
+    val windowBitmap = createVinylIconBitmap(128)
+    val windowIconPainter = BitmapPainter(windowBitmap.toComposeImageBitmap())
     val trayIconPainter = BitmapPainter(createVinylIconBitmap(64).toComposeImageBitmap())
     val backDispatcher = DesktopBackDispatcher()
 
@@ -215,9 +268,18 @@ fun main(args: Array<String>) {
 
         fun quitCompletely() {
             shutdownAll()
-            exitApplication()
+            runCatching { exitApplication() }
+            exitProcess(0)
         }
         exitAppCallback = {
+            Thread {
+                Thread.sleep(450L)
+                shutdownAll()
+                exitProcess(0)
+            }.apply {
+                isDaemon = true
+                start()
+            }
             SwingUtilities.invokeLater { quitCompletely() }
         }
         windowFocusRequest = {
@@ -229,6 +291,15 @@ fun main(args: Array<String>) {
                     w.isVisible = true
                     w.toFront()
                     w.requestFocus()
+                }
+            }
+        }
+        toggleWindowRequest = {
+            SwingUtilities.invokeLater {
+                if (windowVisible) {
+                    windowVisible = false
+                } else {
+                    windowFocusRequest?.invoke()
                 }
             }
         }
@@ -257,9 +328,31 @@ fun main(args: Array<String>) {
             }
         }
 
-        if (isTraySupported) {
+        val trayLabel = trackMeta?.let { "${it.title} — ${it.artist}" } ?: "Platter"
+        if (linuxTrayStarted) {
+            LaunchedEffect(windowVisible, isPlaying, trackMeta, strings) {
+                linuxTrayController?.updateState(
+                    LinuxTrayMenuState(
+                        windowVisible = windowVisible,
+                        showLabel = strings.trayShowLabel,
+                        hideLabel = "Platter (${strings.trayHideLabel})",
+                        nowPlayingLabel = trayLabel,
+                        playPauseLabel = if (isPlaying) strings.pauseDesc else strings.playDesc,
+                        nextLabel = strings.nextTrackDesc,
+                        hasNext = trackMeta?.hasNext != false,
+                        prevLabel = strings.prevTrackDesc,
+                        hasPrev = trackMeta?.hasPrev != false,
+                        likeLabel = trackMeta?.let { meta ->
+                            if (meta.isLiked) strings.unlikeDesc else strings.likeDesc
+                        },
+                        exitLabel = strings.trayExitLabel,
+                    ),
+                )
+            }
+        }
+
+        if (useAwtTray) {
             val trayState = rememberTrayState()
-            val trayLabel = trackMeta?.let { "${it.title} — ${it.artist}" } ?: "Platter"
             Tray(
                 icon = trayIconPainter,
                 state = trayState,
@@ -315,7 +408,7 @@ fun main(args: Array<String>) {
             visible = windowVisible,
             onCloseRequest = {
                 container.playbackController.persistLocalSnapshotNow()
-                if (isTraySupported && container.preferences.isMinimizeToTrayEnabled()) {
+                if (canMinimizeToTray && container.preferences.isMinimizeToTrayEnabled()) {
                     windowVisible = false
                 } else {
                     quitCompletely()
@@ -363,12 +456,17 @@ fun main(args: Array<String>) {
                         container.playbackController.toggleLikeCurrent()
                         true
                     }
+                    event.key == Key.Q && (event.isCtrlPressed || event.isMetaPressed) -> {
+                        quitCompletely()
+                        true
+                    }
                     else -> false
                 }
             },
         ) {
             awtWindowRef = window
             LaunchedEffect(window) {
+                window.iconImage = windowBitmap
                 window.minimumSize = Dimension(420, 620)
                 delay(250L)
                 updateDesktopSoftwareRenderFromWindow(window)
@@ -410,8 +508,14 @@ private fun createVinylIconBitmap(size: Int): BufferedImage {
         )
         g.fill(Ellipse2D.Float(pad, pad, d, d))
 
+        // High-contrast light outer rim so disc stays crisp on dark Wayland/Plasma panels
+        g.color = AwtColor(244, 240, 232, 225)
+        g.stroke = BasicStroke(maxOf(1.5f, s * 0.045f))
+        g.draw(Ellipse2D.Float(pad, pad, d, d))
+
         // Subtle grooves
-        g.color = AwtColor(255, 255, 255, 24)
+        g.stroke = BasicStroke(1f)
+        g.color = AwtColor(255, 255, 255, 32)
         for (ratio in listOf(0.84f, 0.72f, 0.60f, 0.48f)) {
             val gd = d * ratio
             val gp = (s - gd) / 2f
@@ -439,4 +543,20 @@ private fun createVinylIconBitmap(size: Int): BufferedImage {
         g.dispose()
     }
     return img
+}
+
+private fun isLinuxDesktop(): Boolean =
+    System.getProperty("os.name").orEmpty().contains("linux", ignoreCase = true)
+
+private fun configureLinuxWindowClass(wmClass: String) {
+    if (!isLinuxDesktop()) return
+    runCatching {
+        val toolkit = Toolkit.getDefaultToolkit()
+        val xToolkitClass = Class.forName("sun.awt.X11.XToolkit")
+        if (xToolkitClass.isInstance(toolkit)) {
+            val field = xToolkitClass.getDeclaredField("awtAppClassName")
+            field.isAccessible = true
+            field.set(null, wmClass)
+        }
+    }
 }
