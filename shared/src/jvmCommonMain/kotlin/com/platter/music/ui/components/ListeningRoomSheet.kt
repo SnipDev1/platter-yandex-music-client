@@ -1,15 +1,19 @@
 package com.platter.music.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -23,15 +27,19 @@ import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -61,8 +69,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.platter.music.playback.ListeningRoomState
+import com.platter.music.playback.ParticipantPermissionOverrides
 import com.platter.music.playback.RoomConnectionState
 import com.platter.music.playback.RoomParticipantUi
+import com.platter.music.playback.RoomPermission
+import com.platter.music.playback.RoomPermissions
 import com.platter.music.playback.RoomPlaybackStatus
 import com.platter.music.playback.RoomSyncRules
 import com.platter.music.platform.LocalPlatformUiActions
@@ -71,16 +82,17 @@ import com.platter.music.ui.theme.LocalPlatterStrings
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ListeningRoomSheet(
     roomState: ListeningRoomState,
     prefilledJoinCode: String? = null,
-    onCreateRoom: suspend (allowGuestsQueue: Boolean) -> Result<ListeningRoomState>,
+    onCreateRoom: suspend (guestPermissions: RoomPermissions) -> Result<ListeningRoomState>,
     onJoinRoom: suspend (codeOrLink: String) -> Result<ListeningRoomState>,
     onLeaveOrCloseRoom: () -> Unit,
     onTransferHost: (targetDeviceId: String) -> Unit,
-    onToggleAllowGuestsQueue: (enabled: Boolean) -> Unit,
+    onUpdateGuestPermissions: (permissions: RoomPermissions) -> Unit,
+    onUpdateParticipantPermissions: (targetDeviceId: String, overrides: ParticipantPermissionOverrides) -> Unit,
     onUpdateNickname: (nickname: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -92,11 +104,13 @@ fun ListeningRoomSheet(
 
     var nicknameInput by remember(roomState.myNickname) { mutableStateOf(roomState.myNickname) }
     var joinInput by remember(prefilledJoinCode) { mutableStateOf(prefilledJoinCode.orEmpty()) }
-    var createAllowGuestsQueue by remember { mutableStateOf(false) }
+    var createGuestPermissions by remember { mutableStateOf(RoomPermissions()) }
+    var createAdvancedExpanded by remember { mutableStateOf(false) }
     var isBusy by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var copiedBanner by remember { mutableStateOf(false) }
     var confirmTransferTarget by remember { mutableStateOf<RoomParticipantUi?>(null) }
+    var editingParticipantDeviceId by remember { mutableStateOf<String?>(null) }
 
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(roomState.isActive, roomState.hostOffline, roomState.hostCloseDeadlineMs) {
@@ -235,26 +249,52 @@ fun ListeningRoomSheet(
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                         )
+                        PermissionSwitchRow(
+                            label = strings.roomPermissionLabel(RoomPermission.ENQUEUE),
+                            checked = createGuestPermissions.enqueue,
+                            onCheckedChange = { createGuestPermissions = createGuestPermissions.withPermission(RoomPermission.ENQUEUE, it) },
+                        )
+                        val extraPerms = remember {
+                            RoomPermission.entries.filter { it != RoomPermission.ENQUEUE }
+                        }
+                        val extraEnabledCount = extraPerms.count { createGuestPermissions.isAllowed(it) }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .clickable { createAllowGuestsQueue = !createAllowGuestsQueue }
+                                .clickable { createAdvancedExpanded = !createAdvancedExpanded }
                                 .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text(
-                                text = strings.roomAllowGuestsQueueLabel,
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(end = 12.dp),
+                                text = if (extraEnabledCount > 0) {
+                                    "${strings.roomExtraPermissionsExpandLabel} ($extraEnabledCount/${extraPerms.size})"
+                                } else {
+                                    strings.roomExtraPermissionsExpandLabel
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colorScheme.onSurfaceVariant,
                             )
-                            Switch(
-                                checked = createAllowGuestsQueue,
-                                onCheckedChange = { createAllowGuestsQueue = it },
+                            Icon(
+                                imageVector = if (createAdvancedExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = null,
+                                tint = colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
                             )
+                        }
+                        AnimatedVisibility(visible = createAdvancedExpanded) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                extraPerms.forEach { perm ->
+                                    PermissionSwitchRow(
+                                        label = strings.roomPermissionLabel(perm),
+                                        checked = createGuestPermissions.isAllowed(perm),
+                                        onCheckedChange = {
+                                            createGuestPermissions = createGuestPermissions.withPermission(perm, it)
+                                        },
+                                    )
+                                }
+                            }
                         }
                         Button(
                             onClick = {
@@ -266,7 +306,7 @@ fun ListeningRoomSheet(
                                 }
                                 isBusy = true
                                 scope.launch {
-                                    val res = onCreateRoom(createAllowGuestsQueue)
+                                    val res = onCreateRoom(createGuestPermissions)
                                     isBusy = false
                                     if (res.isFailure) {
                                         errorMessage = res.exceptionOrNull()?.localizedMessage ?: strings.syncFailedMsg
@@ -458,50 +498,71 @@ fun ListeningRoomSheet(
                             }
                         }
 
-                        // Queue permission toggle (host) or read-only banner (guest)
+                        // Room-wide guest permissions (host) or my effective permissions summary (participant)
                         if (roomState.isHost) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { onToggleAllowGuestsQueue(!roomState.allowGuestsQueue) }
-                                    .padding(vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(
-                                    text = strings.roomAllowGuestsQueueLabel,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(end = 12.dp),
-                                )
-                                Switch(
-                                    checked = roomState.allowGuestsQueue,
-                                    onCheckedChange = onToggleAllowGuestsQueue,
-                                )
+                            val defaults = roomState.resolvedGuestPermissions
+                            val enabledCount = RoomPermission.entries.count { defaults.isAllowed(it) }
+                            HorizontalDivider(color = cardBorder)
+                            Text(
+                                text = "${strings.roomPermissionsSectionLabel} ($enabledCount/${RoomPermission.entries.size})",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colorScheme.onSurface,
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                RoomPermission.entries.forEach { perm ->
+                                    PermissionSwitchRow(
+                                        label = strings.roomPermissionLabel(perm),
+                                        checked = defaults.isAllowed(perm),
+                                        onCheckedChange = { checked ->
+                                            onUpdateGuestPermissions(defaults.withPermission(perm, checked))
+                                        },
+                                    )
+                                }
                             }
                         } else {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Lock,
-                                    contentDescription = null,
-                                    tint = colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Text(
-                                    text = if (roomState.allowGuestsQueue) {
-                                        strings.roomGuestsQueueAllowedHint
-                                    } else {
-                                        strings.roomGuestsQueueLockedHint
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colorScheme.onSurfaceVariant,
-                                )
+                            val myPerms = roomState.myEffectivePermissions
+                            val badges = strings.formatRoomPermissionsBadges(myPerms)
+                            HorizontalDivider(color = cardBorder)
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Lock,
+                                        contentDescription = null,
+                                        tint = if (badges.isEmpty()) colorScheme.onSurfaceVariant else colorScheme.primary,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                    Text(
+                                        text = if (badges.isEmpty()) strings.roomNoExtraRightsHint else strings.roomMyRightsHeader,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (badges.isEmpty()) colorScheme.onSurfaceVariant else colorScheme.onSurface,
+                                    )
+                                }
+                                if (badges.isNotEmpty()) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        badges.forEach { badge ->
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = colorScheme.primary.copy(alpha = 0.14f),
+                                            ) {
+                                                Text(
+                                                    text = badge,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = colorScheme.primary,
+                                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -526,8 +587,19 @@ fun ListeningRoomSheet(
                         )
                         roomState.participants.forEach { participant ->
                             val isMe = participant.deviceId == roomState.myDeviceId
+                            val canEditParticipant = roomState.isHost && !participant.isHost
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .then(
+                                        if (canEditParticipant) {
+                                            Modifier.clickable { editingParticipantDeviceId = participant.deviceId }
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
+                                    .padding(vertical = 3.dp, horizontal = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
@@ -556,6 +628,9 @@ fun ListeningRoomSheet(
                                             if (participant.isHost) add(strings.roomHostBadge)
                                             if (isMe) add(strings.roomYouBadge)
                                             if (!participant.isOnline) add(strings.roomOfflineBadge)
+                                            if (!participant.isHost && participant.overrides.hasAnyOverride()) {
+                                                add(strings.roomCustomRightsBadge)
+                                            }
                                         }
                                         if (tags.isNotEmpty()) {
                                             Text(
@@ -564,19 +639,50 @@ fun ListeningRoomSheet(
                                                 color = if (participant.isHost) colorScheme.primary else colorScheme.onSurfaceVariant,
                                             )
                                         }
+                                        if (!participant.isHost) {
+                                            val permBadges = strings.formatRoomPermissionsBadges(participant.permissions)
+                                            Text(
+                                                text = if (permBadges.isEmpty()) {
+                                                    strings.roomNoExtraRightsHint
+                                                } else {
+                                                    permBadges.joinToString(" · ")
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (permBadges.isEmpty()) {
+                                                    colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                                                } else {
+                                                    colorScheme.primary
+                                                },
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
                                     }
                                 }
-                                if (roomState.isHost && !participant.isHost && participant.isOnline) {
-                                    TextButton(
-                                        onClick = { confirmTransferTarget = participant },
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.SwapHoriz,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                        Spacer(Modifier.width(4.dp))
-                                        Text(strings.roomMakeHostAction, style = MaterialTheme.typography.labelMedium)
+                                if (canEditParticipant) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(
+                                            onClick = { editingParticipantDeviceId = participant.deviceId },
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Tune,
+                                                contentDescription = strings.roomManagePermissionsAction,
+                                                tint = colorScheme.primary,
+                                                modifier = Modifier.size(19.dp),
+                                            )
+                                        }
+                                        if (participant.isOnline) {
+                                            IconButton(
+                                                onClick = { confirmTransferTarget = participant },
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.SwapHoriz,
+                                                    contentDescription = strings.roomMakeHostAction,
+                                                    tint = colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(19.dp),
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -635,4 +741,188 @@ fun ListeningRoomSheet(
             },
         )
     }
+
+    val editingTarget = editingParticipantDeviceId?.let { devId ->
+        roomState.participants.firstOrNull { it.deviceId == devId && !it.isHost }
+    }
+    if (roomState.isHost && editingTarget != null) {
+        ParticipantPermissionsDialog(
+            participant = editingTarget,
+            roomDefaults = roomState.resolvedGuestPermissions,
+            onUpdateOverrides = { updated ->
+                onUpdateParticipantPermissions(editingTarget.deviceId, updated)
+            },
+            onDismiss = { editingParticipantDeviceId = null },
+        )
+    }
+}
+
+@Composable
+private fun PermissionSwitchRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 10.dp),
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+        )
+    }
+}
+
+@Composable
+private fun ParticipantPermissionsDialog(
+    participant: RoomParticipantUi,
+    roomDefaults: RoomPermissions,
+    onUpdateOverrides: (ParticipantPermissionOverrides) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
+    val triOptions: List<Pair<Boolean?, String>> = listOf(
+        null to strings.roomOverrideAutoLabel,
+        true to strings.roomOverrideAllowLabel,
+        false to strings.roomOverrideDenyLabel,
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = strings.roomParticipantPermissionsTitle(participant.nickname),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                RoomPermission.entries.forEach { perm ->
+                    val overrideVal = participant.overrides.overrideFor(perm)
+                    val effective = overrideVal ?: roomDefaults.isAllowed(perm)
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = strings.roomPermissionLabel(perm),
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (effective) Color(0xFF4CD964) else colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                                    ),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            triOptions.forEach { (value, label) ->
+                                val selected = overrideVal == value
+                                val pillBg = when {
+                                    !selected -> colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                    value == true -> Color(0xFF4CD964).copy(alpha = 0.22f)
+                                    value == false -> colorScheme.error.copy(alpha = 0.22f)
+                                    else -> colorScheme.primary.copy(alpha = 0.20f)
+                                }
+                                val pillTextColor = when {
+                                    !selected -> colorScheme.onSurfaceVariant
+                                    value == true -> Color(0xFF4CD964)
+                                    value == false -> colorScheme.error
+                                    else -> colorScheme.primary
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = pillBg,
+                                    border = if (selected) BorderStroke(1.dp, pillTextColor.copy(alpha = 0.55f)) else null,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .clickable {
+                                            onUpdateOverrides(participant.overrides.withOverride(perm, value))
+                                        },
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = pillTextColor,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    TextButton(
+                        onClick = {
+                            onUpdateOverrides(
+                                ParticipantPermissionOverrides(
+                                    enqueue = true,
+                                    playback = true,
+                                    skip = true,
+                                    editQueue = true,
+                                    changeSource = true,
+                                ),
+                            )
+                        },
+                    ) {
+                        Text(strings.roomGrantAllAction)
+                    }
+                    TextButton(
+                        enabled = participant.overrides.hasAnyOverride(),
+                        onClick = { onUpdateOverrides(ParticipantPermissionOverrides()) },
+                    ) {
+                        Text(strings.roomResetOverridesAction)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(strings.roomDoneAction)
+            }
+        },
+    )
 }

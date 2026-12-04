@@ -1,6 +1,7 @@
 package com.platter.music.playback
 
 import com.platter.music.data.api.HostStateWireRequest
+import com.platter.music.data.api.RoomActionWireRequest
 import com.platter.music.data.api.RoomClientEvent
 import com.platter.music.data.api.RoomPlaybackSnapshotWire
 import com.platter.music.data.api.RoomStateWireResponse
@@ -369,13 +370,14 @@ class PlaybackController(
     val isRoomHost: Boolean
         get() = _roomState.value.let { it.isActive && it.isHost }
 
-    val isRoomGuestLocked: Boolean
+    val isRoomParticipant: Boolean
         get() = _roomState.value.let { it.isActive && !it.isHost }
 
     private var lastRoomWire: RoomStateWireResponse? = null
     private var lastReadySentSyncSeq: Long = 0L
     private var lastHostBarrierSyncSeq: Long = 0L
     private var pendingHostBarrierPlay: Boolean = false
+    private var pendingRemoteBarrierSyncSeq: Long = 0L
     private var roomStartJob: Job? = null
     private var guestLoadJob: Job? = null
     private var guestLoadingTrackId: String? = null
@@ -574,7 +576,7 @@ class PlaybackController(
     }
 
     private fun persistPlaybackSnapshot(pushRemote: Boolean) {
-        if (isRoomGuestLocked) return
+        if (isRoomParticipant) return
         val s = _state.value
         val crate = s.activeCrate ?: return
         if (s.queue.isEmpty() || s.currentIndex !in s.queue.indices) return
@@ -652,7 +654,7 @@ class PlaybackController(
                     if (dur != s.durationMs) {
                         _state.update { it.copy(durationMs = dur) }
                     }
-                    if (isBoundToCurrent && isRoomGuestLocked && s.isPlaying) {
+                    if (isBoundToCurrent && isRoomParticipant && s.isPlaying) {
                         val clockNow = monotonicMs()
                         if (clockNow - lastDriftCheckClockMs >= 750L) {
                             lastDriftCheckClockMs = clockNow
@@ -878,9 +880,23 @@ class PlaybackController(
 
     fun playCrate(crate: Crate, tracks: List<Track>, startIndex: Int = 0) {
         if (tracks.isEmpty()) return
-        if (!guardHostOrStandalone()) return
-        val (filteredTracks, filteredStart) = filterTracksIfRoomHost(tracks, startIndex)
+        if (!guardRoomPermission(RoomPermission.CHANGE_SOURCE)) return
+        val (filteredTracks, filteredStart) = filterTracksIfInRoom(tracks, startIndex)
         if (filteredTracks.isEmpty()) return
+        if (isRoomParticipant) {
+            val (windowQueue, mappedIdx) = RoomSyncRules.windowRoomQueue(filteredTracks, filteredStart)
+            if (windowQueue.isEmpty()) return
+            roomClient.sendRoomAction(
+                RoomActionWireRequest(
+                    action = "set_source",
+                    crate = crate.copy(trackCount = windowQueue.size).toCloudPlaybackDto(),
+                    queue = windowQueue.map { it.toCloudPlaybackDto() },
+                    currentIndex = mappedIdx,
+                    isShuffle = false,
+                ),
+            )
+            return
+        }
         if (_state.value.currentTrack != null) {
             reportCurrentFinishedOrSkipped(skipped = true)
         }
@@ -927,8 +943,8 @@ class PlaybackController(
         title: String = currentStrings().myWaveTitle,
         tuning: WaveTuning = _state.value.waveTuning,
     ) {
-        if (!guardHostOrStandalone()) return
-        if (_state.value.currentTrack != null) {
+        if (!guardRoomPermission(RoomPermission.CHANGE_SOURCE)) return
+        if (!isRoomParticipant && _state.value.currentTrack != null) {
             reportCurrentFinishedOrSkipped(skipped = true)
         }
         val baseSeed = seeds.firstOrNull() ?: "user:onyourwave"
@@ -953,6 +969,25 @@ class PlaybackController(
                     trackCount = batch.tracks.size,
                     seeds = combinedSeeds,
                 )
+                repository.sendWaveFeedback(batch.sessionId, "radioStarted", batchId = batch.batchId)
+                if (isRoomParticipant) {
+                    val (filtered, mapped) = RoomSyncRules.windowRoomQueue(batch.tracks, 0)
+                    _state.update { it.copy(isBuffering = false) }
+                    if (filtered.isNotEmpty()) {
+                        roomClient.sendRoomAction(
+                            RoomActionWireRequest(
+                                action = "set_source",
+                                crate = waveCrate.copy(trackCount = filtered.size).toCloudPlaybackDto(),
+                                queue = filtered.map { it.toCloudPlaybackDto() },
+                                currentIndex = mapped,
+                                isShuffle = false,
+                            ),
+                        )
+                    } else {
+                        _state.update { it.copy(errorMessage = s.waveFindFailedMsg) }
+                    }
+                    return@runPlaybackCatching
+                }
                 originalQueue = batch.tracks
                 excludedWaveIds.clear()
                 _state.update {
@@ -965,7 +1000,6 @@ class PlaybackController(
                         waveBatchId = batch.batchId,
                     )
                 }
-                repository.sendWaveFeedback(batch.sessionId, "radioStarted", batchId = batch.batchId)
                 if (batch.tracks.isNotEmpty()) {
                     loadAndPlayIndex(0, playNeedleDrop = true)
                     cloudQueueId = repository.syncQueue(waveCrate, batch.tracks, 0)
@@ -988,7 +1022,19 @@ class PlaybackController(
      * Drops the tonearm onto the record (optionally seeking to [progress] 0..1) and resumes playback.
      */
     fun dropTonearm(progress: Float? = null) {
-        if (!guardHostOrStandalone()) return
+        if (!guardRoomPermission(RoomPermission.PLAYBACK)) return
+        if (isRoomParticipant) {
+            val s = _state.value
+            val dur = s.durationMs.takeIf { it > 0L } ?: s.currentTrack?.durationMs ?: 0L
+            val targetMs = progress?.let { (dur * it.coerceIn(0f, 1f)).toLong() }
+            if (prefs.settings.value.needleSoundEnabled && (!s.isTonearmOnRecord || !s.isPlaying)) {
+                vinylSound.playNeedleDrop()
+            }
+            roomClient.sendRoomAction(
+                RoomActionWireRequest(action = "play", positionMs = targetMs),
+            )
+            return
+        }
         scope.launch {
             lastLocalActionTsMs = System.currentTimeMillis()
             val s = _state.value
@@ -1044,7 +1090,17 @@ class PlaybackController(
      * Lifts the tonearm onto the rest post and pauses playback.
      */
     fun liftTonearm(notifyYnison: Boolean = true) {
-        if (notifyYnison && !guardHostOrStandalone()) return
+        if (notifyYnison && !guardRoomPermission(RoomPermission.PLAYBACK)) return
+        if (notifyYnison && isRoomParticipant) {
+            val s = _state.value
+            if ((s.isTonearmOnRecord || s.isPlaying) && prefs.settings.value.needleSoundEnabled) {
+                vinylSound.playNeedleLift()
+            }
+            roomClient.sendRoomAction(
+                RoomActionWireRequest(action = "pause", positionMs = livePositionMs()),
+            )
+            return
+        }
         scope.launch {
             if (notifyYnison) lastLocalActionTsMs = System.currentTimeMillis()
             val s = _state.value
@@ -1095,12 +1151,12 @@ class PlaybackController(
     }
 
     fun togglePlayPause() {
-        if (!guardHostOrStandalone()) return
         val s = _state.value
         if (s.currentTrack == null) {
             playWave()
             return
         }
+        if (!guardRoomPermission(RoomPermission.PLAYBACK)) return
         if (s.isPlaying) {
             liftTonearm()
         } else {
@@ -1109,11 +1165,17 @@ class PlaybackController(
     }
 
     fun seekToMs(positionMs: Long) {
-        if (!guardHostOrStandalone()) return
+        if (!guardRoomPermission(RoomPermission.PLAYBACK)) return
         lastLocalActionTsMs = System.currentTimeMillis()
         val s = _state.value
         val dur = s.durationMs.takeIf { it > 0L } ?: s.currentTrack?.durationMs ?: return
         val clamped = positionMs.coerceIn(0L, dur)
+        if (isRoomParticipant) {
+            roomClient.sendRoomAction(
+                RoomActionWireRequest(action = "seek", positionMs = clamped),
+            )
+            return
+        }
         backend.resetTimeline(clamped)
         backend.seekTo(clamped)
         _positionMs.value = clamped
@@ -1126,7 +1188,7 @@ class PlaybackController(
     }
 
     fun beginPlatterScrub() {
-        if (!guardHostOrStandalone()) return
+        if (!guardRoomPermission(RoomPermission.PLAYBACK)) return
         if (!backend.isConnected) return
         val s = _state.value
         if (s.currentTrack == null) return
@@ -1218,6 +1280,12 @@ class PlaybackController(
             backend.play()
         }
         updateCracklePlayback()
+        if (isRoomParticipant) {
+            roomClient.sendRoomAction(
+                RoomActionWireRequest(action = "seek", positionMs = clamped),
+            )
+            return
+        }
         persistPlaybackSnapshot(pushRemote = true)
         broadcastHostRoomUpdate(
             positionMs = clamped,
@@ -1234,7 +1302,11 @@ class PlaybackController(
     }
 
     fun skipNext() {
-        if (!guardHostOrStandalone()) return
+        if (!guardRoomPermission(RoomPermission.SKIP)) return
+        if (isRoomParticipant) {
+            roomClient.sendRoomAction(RoomActionWireRequest(action = "skip_next"))
+            return
+        }
         val s = _state.value
         val nextIdx = if (s.repeatMode == RepeatMode.ONE) s.nextTrackIndex() ?: s.currentIndex else s.nextTrackIndex()
         if (nextIdx != null && nextIdx in s.queue.indices) {
@@ -1249,7 +1321,11 @@ class PlaybackController(
     }
 
     fun skipPrevious() {
-        if (!guardHostOrStandalone()) return
+        if (!guardRoomPermission(RoomPermission.SKIP)) return
+        if (isRoomParticipant) {
+            roomClient.sendRoomAction(RoomActionWireRequest(action = "skip_prev"))
+            return
+        }
         val s = _state.value
         val prevIdx = s.prevTrackIndex()
         if (livePositionMs() > 4_000L || prevIdx == null) {
@@ -1261,7 +1337,11 @@ class PlaybackController(
     }
 
     fun commitLiveSwipeNext() {
-        if (!guardHostOrStandalone()) return
+        if (!guardRoomPermission(RoomPermission.SKIP)) return
+        if (isRoomParticipant) {
+            roomClient.sendRoomAction(RoomActionWireRequest(action = "skip_next"))
+            return
+        }
         val s = _state.value
         val nextIdx = s.nextTrackIndex()
         if (nextIdx != null) {
@@ -1281,7 +1361,11 @@ class PlaybackController(
     }
 
     fun commitLiveSwipePrev() {
-        if (!guardHostOrStandalone()) return
+        if (!guardRoomPermission(RoomPermission.SKIP)) return
+        if (isRoomParticipant) {
+            roomClient.sendRoomAction(RoomActionWireRequest(action = "skip_prev"))
+            return
+        }
         val s = _state.value
         val prevIdx = s.prevTrackIndex() ?: return
 
@@ -1290,7 +1374,17 @@ class PlaybackController(
     }
 
     fun selectQueueIndex(index: Int) {
-        if (!guardHostOrStandalone()) return
+        if (!guardRoomPermission(RoomPermission.SKIP)) return
+        if (isRoomParticipant) {
+            val s = _state.value
+            if (index !in s.queue.indices) return
+            if (index == s.currentIndex) {
+                if (!s.isPlaying) dropTonearm(null)
+            } else {
+                roomClient.sendRoomAction(RoomActionWireRequest(action = "select_index", index = index))
+            }
+            return
+        }
         val s = _state.value
         if (index !in s.queue.indices) return
         if (index == s.currentIndex) {
@@ -1303,7 +1397,11 @@ class PlaybackController(
     }
 
     fun removeQueueIndex(index: Int) {
-        if (!guardHostOrStandalone()) return
+        if (!guardRoomPermission(RoomPermission.EDIT_QUEUE)) return
+        if (isRoomParticipant) {
+            roomClient.sendRoomAction(RoomActionWireRequest(action = "remove_queue", index = index))
+            return
+        }
         val s = _state.value
         val res = computeQueueAfterRemoval(s.queue, s.currentIndex, index) ?: return
         val removedTrack = s.queue[index]
@@ -1389,9 +1487,15 @@ class PlaybackController(
     }
 
     fun moveQueueTrack(fromIndex: Int, toIndex: Int) {
-        if (!guardHostOrStandalone()) return
+        if (!guardRoomPermission(RoomPermission.EDIT_QUEUE)) return
         val s = _state.value
         if (fromIndex !in s.queue.indices || toIndex !in s.queue.indices || fromIndex == toIndex) return
+        if (isRoomParticipant) {
+            roomClient.sendRoomAction(
+                RoomActionWireRequest(action = "move_queue", fromIndex = fromIndex, toIndex = toIndex),
+            )
+            return
+        }
         val (updatedQueue, newCurrentIndex) = computeQueueWithMovedIndex(
             queue = s.queue,
             currentIndex = s.currentIndex,
@@ -1432,11 +1536,8 @@ class PlaybackController(
             emitRoomNotice(RoomNoticeType.LOCAL_TRACK_BLOCKED)
             return
         }
-        if (isRoomGuestLocked) {
-            if (!_roomState.value.allowGuestsQueue) {
-                emitRoomNotice(RoomNoticeType.GUEST_QUEUE_DISABLED)
-                return
-            }
+        if (isRoomParticipant) {
+            if (!guardRoomPermission(RoomPermission.ENQUEUE)) return
             roomClient.sendGuestEnqueue(track.toCloudPlaybackDto(), insertNext = insertNext)
             return
         }
@@ -1477,7 +1578,11 @@ class PlaybackController(
     }
 
     fun toggleShuffle() {
-        if (!guardHostOrStandalone()) return
+        if (!guardRoomPermission(RoomPermission.EDIT_QUEUE)) return
+        if (isRoomParticipant) {
+            roomClient.sendRoomAction(RoomActionWireRequest(action = "toggle_shuffle"))
+            return
+        }
         val s = _state.value
         if (s.queue.size <= 1) {
             _state.update { it.copy(isShuffleEnabled = !it.isShuffleEnabled) }
@@ -1527,7 +1632,11 @@ class PlaybackController(
     }
 
     fun cycleRepeatMode() {
-        if (!guardHostOrStandalone()) return
+        if (!guardRoomPermission(RoomPermission.EDIT_QUEUE)) return
+        if (isRoomParticipant) {
+            roomClient.sendRoomAction(RoomActionWireRequest(action = "cycle_repeat"))
+            return
+        }
         _state.update { cur ->
             val next = when (cur.repeatMode) {
                 RepeatMode.OFF -> RepeatMode.ALL
@@ -1583,11 +1692,8 @@ class PlaybackController(
                         batchId = _state.value.waveBatchId,
                     )
                 }
-                if (updated.isDisliked) {
-                    val nextIdx = _state.value.nextTrackIndex()
-                    if (nextIdx != null) {
-                        loadAndPlayIndex(nextIdx, playNeedleDrop = true)
-                    }
+                if (updated.isDisliked && _roomState.value.canSkipTracks) {
+                    skipNext()
                 }
             }.onFailure { err ->
                 _state.update { it.copy(errorMessage = err.localizedMessage) }
@@ -1618,7 +1724,7 @@ class PlaybackController(
 
     private fun handleTrackCompleted() {
         reportCurrentFinishedOrSkipped(skipped = false)
-        if (isRoomGuestLocked) {
+        if (isRoomParticipant) {
             _state.update { it.copy(isPlaying = false, isTonearmOnRecord = true) }
             updateCracklePlayback()
             return
@@ -1745,7 +1851,7 @@ class PlaybackController(
             }.getOrNull() ?: return@launch
 
             val liveState = _state.value
-            if (isRoomGuestLocked ||
+            if (isRoomParticipant ||
                 liveState.currentTrack?.id != expectedCurId ||
                 liveState.repeatMode == RepeatMode.ONE ||
                 liveState.nextTrackIndex() != nextIdx
@@ -1766,7 +1872,7 @@ class PlaybackController(
     }
 
     private fun handleAutoTransitionToTrack(mediaId: String) {
-        if (isRoomGuestLocked) return
+        if (isRoomParticipant) return
         val s = _state.value
         val prevTrack = s.currentTrack
         if (prevTrack != null && prevTrack.id == mediaId && s.repeatMode != RepeatMode.ONE) return
@@ -2156,10 +2262,14 @@ class PlaybackController(
         }
         syncServiceTrackState()
         syncUpcomingExoPlayerItem()
+        if (isRoomHost) {
+            broadcastHostRoomUpdate(includeCrate = true, includeQueue = true)
+        }
         return fresh.size
     }
 
     private fun maybePrefetchWave(currentIndex: Int) {
+        if (isRoomParticipant) return
         val s = _state.value
         if (!isWaveCrate(s.activeCrate)) return
         if (s.queue.size - currentIndex > 5) return
@@ -2233,7 +2343,9 @@ class PlaybackController(
         }
     }
 
-    suspend fun createListeningRoom(allowGuestsQueue: Boolean = false): Result<ListeningRoomState> {
+    suspend fun createListeningRoom(
+        guestPermissions: RoomPermissions = RoomPermissions(),
+    ): Result<ListeningRoomState> {
         val s = _state.value
         val curTrack = s.currentTrack
         val hadUnsupported = s.queue.any { !RoomSyncRules.isSupportedTrack(it) }
@@ -2251,7 +2363,7 @@ class PlaybackController(
         } else {
             null
         }
-        val result = roomClient.createRoom(allowGuestsQueue, initialPlayback)
+        val result = roomClient.createRoom(guestPermissions, initialPlayback)
         return result.map { created ->
             if (hadUnsupported) {
                 emitRoomNotice(RoomNoticeType.LOCAL_TRACK_BLOCKED)
@@ -2274,7 +2386,7 @@ class PlaybackController(
                 shareUrl = created.shareUrl,
                 deepLink = created.deepLink,
                 isHost = true,
-                allowGuestsQueue = created.allowGuestsQueue,
+                guestPermissions = created.resolvedGuestPermissions(),
             )
             _roomState.value
         }
@@ -2294,7 +2406,7 @@ class PlaybackController(
             shareUrl = "${AppConfig.STATS_SERVER_URL.trimEnd('/')}/r/${info.code}",
             deepLink = "platter://room/${info.code}",
             isHost = false,
-            allowGuestsQueue = info.allowGuestsQueue,
+            guestPermissions = info.resolvedGuestPermissions(),
         )
         return Result.success(_roomState.value)
     }
@@ -2319,7 +2431,20 @@ class PlaybackController(
 
     fun setRoomAllowGuestsQueue(enabled: Boolean) {
         if (!isRoomHost) return
-        roomClient.sendSetAllowGuestsQueue(enabled)
+        setRoomGuestPermissions(_roomState.value.resolvedGuestPermissions.copy(enqueue = enabled))
+    }
+
+    fun setRoomGuestPermissions(permissions: RoomPermissions) {
+        if (!isRoomHost) return
+        roomClient.sendSetGuestPermissions(permissions)
+    }
+
+    fun setRoomParticipantPermissions(
+        targetDeviceId: String,
+        overrides: ParticipantPermissionOverrides,
+    ) {
+        if (!isRoomHost) return
+        roomClient.sendSetParticipantPermissions(targetDeviceId, overrides)
     }
 
     private fun enterRoomConnection(
@@ -2327,7 +2452,7 @@ class PlaybackController(
         shareUrl: String,
         deepLink: String,
         isHost: Boolean,
-        allowGuestsQueue: Boolean,
+        guestPermissions: RoomPermissions,
     ) {
         val devId = prefs.getOrCreateDeviceId()
         val nick = defaultRoomNickname()
@@ -2336,6 +2461,7 @@ class PlaybackController(
         lastReadySentSyncSeq = 0L
         lastHostBarrierSyncSeq = 0L
         pendingHostBarrierPlay = false
+        pendingRemoteBarrierSyncSeq = 0L
         roomStartJob?.cancel()
         guestLoadJob?.cancel()
         guestLoadingTrackId = null
@@ -2347,7 +2473,8 @@ class PlaybackController(
             myDeviceId = devId,
             myNickname = nick,
             hostDeviceId = if (isHost) devId else "",
-            allowGuestsQueue = allowGuestsQueue,
+            allowGuestsQueue = guestPermissions.enqueue,
+            guestPermissions = guestPermissions,
             connectionState = RoomConnectionState.CONNECTING,
         )
         roomClient.connect(code)
@@ -2358,6 +2485,7 @@ class PlaybackController(
         guestLoadJob?.cancel()
         guestLoadingTrackId = null
         pendingHostBarrierPlay = false
+        pendingRemoteBarrierSyncSeq = 0L
         lastRoomWire = null
         lastReadySentSyncSeq = 0L
         lastHostBarrierSyncSeq = 0L
@@ -2377,16 +2505,21 @@ class PlaybackController(
         }
     }
 
-    private fun guardHostOrStandalone(): Boolean {
-        if (isRoomGuestLocked) {
-            emitRoomNotice(RoomNoticeType.GUEST_CONTROLS_LOCKED)
-            return false
+    private fun guardRoomPermission(permission: RoomPermission): Boolean {
+        val rs = _roomState.value
+        if (!rs.isActive || rs.isHost) return true
+        if (rs.myEffectivePermissions.isAllowed(permission)) return true
+        val notice = when (permission) {
+            RoomPermission.ENQUEUE -> RoomNoticeType.GUEST_QUEUE_DISABLED
+            RoomPermission.PLAYBACK -> RoomNoticeType.GUEST_CONTROLS_LOCKED
+            else -> RoomNoticeType.PERMISSION_DENIED
         }
-        return true
+        emitRoomNotice(notice)
+        return false
     }
 
-    private fun filterTracksIfRoomHost(tracks: List<Track>, startIndex: Int): Pair<List<Track>, Int> {
-        if (!isRoomHost) return tracks to startIndex
+    private fun filterTracksIfInRoom(tracks: List<Track>, startIndex: Int): Pair<List<Track>, Int> {
+        if (!_roomState.value.isActive) return tracks to startIndex
         val filteredWithIdx = tracks.withIndex().filter { RoomSyncRules.isSupportedTrack(it.value) }
         if (filteredWithIdx.size < tracks.size) {
             emitRoomNotice(RoomNoticeType.LOCAL_TRACK_BLOCKED)
@@ -2469,15 +2602,16 @@ class PlaybackController(
                     "local_track_forbidden" -> RoomNoticeType.LOCAL_TRACK_BLOCKED
                     "queue_forbidden" -> RoomNoticeType.GUEST_QUEUE_DISABLED
                     "not_host" -> RoomNoticeType.GUEST_CONTROLS_LOCKED
+                    "permission_denied" -> RoomNoticeType.PERMISSION_DENIED
                     else -> RoomNoticeType.ERROR
                 }
                 emitRoomNotice(mapped, detail = event.message)
             }
 
             is RoomClientEvent.RoomClosed -> {
-                val wasGuest = isRoomGuestLocked
+                val wasParticipant = isRoomParticipant
                 roomClient.disconnect(sendLeave = false)
-                teardownLocalRoomState(pauseAudio = wasGuest)
+                teardownLocalRoomState(pauseAudio = wasParticipant)
                 val noticeType = when (event.reason) {
                     "host_timeout" -> RoomNoticeType.ROOM_CLOSED_HOST_TIMEOUT
                     "room_not_found" -> RoomNoticeType.ROOM_NOT_FOUND
@@ -2501,11 +2635,16 @@ class PlaybackController(
         lastRoomWire = wire
 
         val resolvedStatus = wire.playbackStatus()
+        val resolvedDefaults = wire.resolvedGuestPermissions()
+        val mappedParticipants = wire.participants.map { it.toUi(resolvedDefaults) }
+        val prevPerms = prevRoom.myEffectivePermissions
+
         _roomState.update { cur ->
             cur.copy(
                 code = wire.code.ifBlank { cur.code },
                 hostDeviceId = wire.hostDeviceId,
-                allowGuestsQueue = wire.allowGuestsQueue,
+                allowGuestsQueue = resolvedDefaults.enqueue,
+                guestPermissions = resolvedDefaults,
                 hostOffline = wire.hostOffline,
                 hostCloseDeadlineMs = wire.hostCloseDeadlineMs,
                 connectionState = if (cur.connectionState == RoomConnectionState.DISCONNECTED) {
@@ -2514,15 +2653,31 @@ class PlaybackController(
                     cur.connectionState
                 },
                 status = resolvedStatus,
-                participants = wire.participants.map { it.toUi() },
+                participants = mappedParticipants,
                 syncSeq = wire.syncSeq,
                 seq = wire.seq,
             )
         }
+        val newPerms = _roomState.value.myEffectivePermissions
 
         if (prevRoom.seq > 0L) {
             when (wire.event) {
                 "guest_enqueued" -> emitRoomNotice(RoomNoticeType.GUEST_ENQUEUED, actor = wire.eventActor, detail = wire.eventDetail)
+                "source_changed" -> if (wire.eventActorDeviceId != myDev) {
+                    emitRoomNotice(RoomNoticeType.REMOTE_SOURCE_CHANGED, actor = wire.eventActor, detail = wire.eventDetail)
+                }
+                "participant_permissions_updated" -> if (!amHost && wire.eventTargetDeviceId == myDev && newPerms != prevPerms) {
+                    emitRoomNotice(
+                        RoomNoticeType.PERMISSIONS_UPDATED,
+                        detail = RoomPermission.entries.filter { newPerms.isAllowed(it) }.joinToString(",") { it.name },
+                    )
+                }
+                "settings_updated" -> if (!amHost && newPerms != prevPerms) {
+                    emitRoomNotice(
+                        RoomNoticeType.PERMISSIONS_UPDATED,
+                        detail = RoomPermission.entries.filter { newPerms.isAllowed(it) }.joinToString(",") { it.name },
+                    )
+                }
                 "host_transferred" -> emitRoomNotice(RoomNoticeType.HOST_TRANSFERRED, actor = wire.eventActor)
             }
         }
@@ -2533,6 +2688,8 @@ class PlaybackController(
                 guestLoadingTrackId = null
                 roomStartJob?.cancel()
                 backend.setPlaybackParams(1.0f, 1.0f)
+                pendingHostBarrierPlay = false
+                pendingRemoteBarrierSyncSeq = 0L
             }
             if (wire.event == "guest_enqueued") {
                 val remoteQueue = wire.queue.map { it.toDomain() }
@@ -2544,6 +2701,28 @@ class PlaybackController(
                     maybePrefetchWave(idx)
                     syncUpcomingExoPlayerItem()
                 }
+                return
+            }
+            if (wire.event == "source_changed" && wire.eventActorDeviceId != myDev) {
+                excludedWaveIds.clear()
+                _state.update { it.copy(waveSessionId = null, waveBatchId = null) }
+                pendingHostBarrierPlay = false
+                pendingRemoteBarrierSyncSeq = if (resolvedStatus == RoomPlaybackStatus.PREPARING) wire.syncSeq else 0L
+                applyRoomSynchronizedWire(wire)
+                return
+            }
+            if (wire.event in REMOTE_MUTATION_EVENTS && wire.eventActorDeviceId != myDev) {
+                if (resolvedStatus == RoomPlaybackStatus.PREPARING) {
+                    pendingHostBarrierPlay = false
+                    pendingRemoteBarrierSyncSeq = wire.syncSeq
+                }
+                applyRoomSynchronizedWire(wire)
+                return
+            }
+            if (wire.event == "start_playback" && pendingRemoteBarrierSyncSeq == wire.syncSeq) {
+                pendingRemoteBarrierSyncSeq = 0L
+                applyRoomSynchronizedWire(wire)
+                return
             }
             if (pendingHostBarrierPlay && resolvedStatus == RoomPlaybackStatus.PREPARING) {
                 val curTrack = _state.value.currentTrack
@@ -2568,18 +2747,20 @@ class PlaybackController(
             return
         }
 
-        // Guest synchronization path
-        applyGuestRoomWire(wire)
+        // Participant synchronization path
+        applyRoomSynchronizedWire(wire)
     }
 
-    private fun applyGuestRoomWire(wire: RoomStateWireResponse) {
+    private fun applyRoomSynchronizedWire(wire: RoomStateWireResponse) {
         val remoteQueue = wire.queue.map { it.toDomain() }
         val remoteCrate = wire.crate?.toDomain()
         val remoteIdx = if (remoteQueue.isEmpty()) -1 else wire.currentIndex.coerceIn(0, remoteQueue.lastIndex)
         val remoteTrack = remoteQueue.getOrNull(remoteIdx)
         val remoteRepeat = runCatching { RepeatMode.valueOf(wire.repeatMode.uppercase()) }.getOrDefault(RepeatMode.OFF)
 
-        originalQueue = remoteQueue
+        if (!wire.isShuffle) {
+            originalQueue = remoteQueue
+        }
         _state.update { s ->
             s.copy(
                 activeCrate = remoteCrate,
@@ -2588,6 +2769,9 @@ class PlaybackController(
                 repeatMode = remoteRepeat,
                 isShuffleEnabled = wire.isShuffle,
             )
+        }
+        if (isRoomHost && remoteIdx >= 0) {
+            maybePrefetchWave(remoteIdx)
         }
 
         val status = wire.playbackStatus()
@@ -2623,16 +2807,18 @@ class PlaybackController(
             (controllerBoundId != remoteTrack.id && guestLoadingTrackId != remoteTrack.id)
 
         if (needsTrackLoad) {
-            loadGuestRoomTrack(remoteTrack, remoteIdx, wire)
+            loadSyncedRoomTrack(remoteTrack, remoteIdx, wire)
             return
         }
 
         if (guestLoadingTrackId == remoteTrack.id) {
-            // Still resolving/preparing this track; post-ready continuation reads latest lastRoomWire.
             return
         }
 
         syncServiceTrackState()
+        if (isRoomHost) {
+            syncUpcomingExoPlayerItem()
+        }
         if (!backend.isConnected) return
 
         when (status) {
@@ -2641,11 +2827,12 @@ class PlaybackController(
                 backend.setPlaybackParams(1.0f, 1.0f)
                 backend.setPlayWhenReady(false)
                 backend.pause()
-                backend.seekTo(wire.anchorPositionMs.coerceAtLeast(0L))
-                _positionMs.value = wire.anchorPositionMs.coerceAtLeast(0L)
+                val targetPos = wire.anchorPositionMs.coerceAtLeast(0L)
+                backend.seekTo(targetPos)
+                _positionMs.value = targetPos
                 _state.update {
                     it.copy(
-                        positionMs = wire.anchorPositionMs.coerceAtLeast(0L),
+                        positionMs = targetPos,
                         isTonearmOnRecord = true,
                         isPlaying = false,
                     )
@@ -2668,7 +2855,7 @@ class PlaybackController(
                 _state.update {
                     it.copy(
                         positionMs = targetPos,
-                        isTonearmOnRecord = true,
+                        isTonearmOnRecord = false,
                         isPlaying = false,
                         isBuffering = false,
                     )
@@ -2678,14 +2865,14 @@ class PlaybackController(
 
             RoomPlaybackStatus.PLAYING -> {
                 if (!wire.isPlaying) return
-                scheduleGuestPlaybackStart(remoteTrack.durationMs, wire)
+                scheduleSyncedPlaybackStart(remoteTrack.durationMs, wire)
             }
 
             RoomPlaybackStatus.IDLE -> Unit
         }
     }
 
-    private fun loadGuestRoomTrack(track: Track, index: Int, wire: RoomStateWireResponse) {
+    private fun loadSyncedRoomTrack(track: Track, index: Int, wire: RoomStateWireResponse) {
         roomStartJob?.cancel()
         guestLoadJob?.cancel()
         guestLoadingTrackId = track.id
@@ -2725,7 +2912,7 @@ class PlaybackController(
             sourceResult.onSuccess { source ->
                 val latestWire = lastRoomWire ?: wire
                 val latestTrackId = latestWire.queue.getOrNull(latestWire.currentIndex)?.id
-                if (latestTrackId != track.id || !isRoomGuestLocked) {
+                if (latestTrackId != track.id || !_roomState.value.isActive) {
                     if (guestLoadingTrackId == track.id) guestLoadingTrackId = null
                     return@onSuccess
                 }
@@ -2768,7 +2955,7 @@ class PlaybackController(
                         }
                     }
                     RoomPlaybackStatus.PLAYING -> if (postWire.isPlaying) {
-                        scheduleGuestPlaybackStart(track.durationMs, postWire)
+                        scheduleSyncedPlaybackStart(track.durationMs, postWire)
                     }
                     else -> {
                         controller.pause()
@@ -2788,7 +2975,7 @@ class PlaybackController(
         }
     }
 
-    private fun scheduleGuestPlaybackStart(
+    private fun scheduleSyncedPlaybackStart(
         durationMs: Long,
         wire: RoomStateWireResponse,
     ) {
@@ -2802,7 +2989,7 @@ class PlaybackController(
             roomStartJob = scope.launch {
                 delay(waitMs.coerceAtMost(3_000L))
                 val latest = lastRoomWire ?: wire
-                if (!isRoomGuestLocked || latest.playbackStatus() != RoomPlaybackStatus.PLAYING || !latest.isPlaying) return@launch
+                if (!_roomState.value.isActive || latest.playbackStatus() != RoomPlaybackStatus.PLAYING || !latest.isPlaying) return@launch
                 backend.setPlaybackParams(1.0f, 1.0f)
                 backend.seekTo(latest.anchorPositionMs.coerceAtLeast(0L))
                 backend.play()
@@ -2820,7 +3007,8 @@ class PlaybackController(
                 clockOffsetMs = roomClient.clockTracker.offsetMs,
             )
             backend.setPlaybackParams(1.0f, 1.0f)
-            if (abs(backend.currentPositionMs.coerceAtLeast(0L) - expected) > 450L || !backend.isPlaying) {
+            val snapTolerance = if (wire.event == "remote_playback") 150L else 450L
+            if (abs(backend.currentPositionMs.coerceAtLeast(0L) - expected) > snapTolerance || !backend.isPlaying) {
                 backend.seekTo(expected)
             }
             backend.play()
@@ -2877,6 +3065,14 @@ class PlaybackController(
         }
         val kbps = if (bitrate > 0) " $bitrate" else ""
         return "$prefix$label$kbps"
+    }
+
+    private companion object {
+        val REMOTE_MUTATION_EVENTS = setOf(
+            "remote_playback",
+            "remote_skip",
+            "remote_queue_edited",
+        )
     }
 }
 

@@ -164,6 +164,7 @@ fun RecordCrateSheet(
     onChangePlaylistCover: ((Crate) -> Unit)? = null,
     onDeletePlaylist: ((Crate) -> Unit)? = null,
     playbackLocked: Boolean = false,
+    queueEditLocked: Boolean = playbackLocked,
     onWillDismiss: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
@@ -582,14 +583,14 @@ fun RecordCrateSheet(
                                     onLongPress = { idx, track ->
                                         onLongPressTrack(resolveOriginalIndex(idx, track), track)
                                     },
-                                    onRemove = if (!playbackLocked && onRemoveTrack != null) {
+                                    onRemove = if (!queueEditLocked && onRemoveTrack != null) {
                                         { idx, track ->
                                             onRemoveTrack(resolveOriginalIndex(idx, track), track)
                                         }
                                     } else {
                                         null
                                     },
-                                    onMove = if (!playbackLocked && searchQuery.isBlank()) onMoveTrack else null,
+                                    onMove = if (!queueEditLocked && searchQuery.isBlank()) onMoveTrack else null,
                                 )
                             }
                         }

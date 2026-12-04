@@ -409,11 +409,36 @@ class RoomPlaybackSnapshotIn(BaseModel):
         return self
 
 
+class RoomPermissionsModel(BaseModel):
+    enqueue: bool = False
+    playback: bool = False
+    skip: bool = False
+    edit_queue: bool = False
+    change_source: bool = False
+
+
+class ParticipantPermissionOverridesModel(BaseModel):
+    enqueue: bool | None = None
+    playback: bool | None = None
+    skip: bool | None = None
+    edit_queue: bool | None = None
+    change_source: bool | None = None
+
+
 class RoomCreateRequest(BaseModel):
     device_id: str = Field(min_length=1, max_length=120)
     nickname: str = Field(default="", max_length=40)
     allow_guests_queue: bool = False
+    guest_permissions: RoomPermissionsModel | None = None
     initial_playback: RoomPlaybackSnapshotIn | None = None
+
+    @model_validator(mode="after")
+    def sync_permissions(self) -> "RoomCreateRequest":
+        if self.guest_permissions is None:
+            self.guest_permissions = RoomPermissionsModel(enqueue=self.allow_guests_queue)
+        else:
+            self.allow_guests_queue = self.guest_permissions.enqueue
+        return self
 
 
 class RoomCreateResponse(BaseModel):
@@ -422,6 +447,7 @@ class RoomCreateResponse(BaseModel):
     deep_link: str
     host_device_id: str
     allow_guests_queue: bool
+    guest_permissions: RoomPermissionsModel = Field(default_factory=RoomPermissionsModel)
 
 
 class RoomInfoResponse(BaseModel):
@@ -430,4 +456,5 @@ class RoomInfoResponse(BaseModel):
     participant_count: int = 0
     host_nickname: str = ""
     allow_guests_queue: bool = False
+    guest_permissions: RoomPermissionsModel = Field(default_factory=RoomPermissionsModel)
     host_offline: bool = False

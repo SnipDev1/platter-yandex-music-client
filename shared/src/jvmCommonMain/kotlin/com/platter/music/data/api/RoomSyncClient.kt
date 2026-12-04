@@ -3,8 +3,10 @@ package com.platter.music.data.api
 import com.platter.music.platform.AppConfig
 import com.platter.music.domain.model.RepeatMode
 import com.platter.music.playback.ClockSyncTracker
+import com.platter.music.playback.ParticipantPermissionOverrides
 import com.platter.music.playback.RoomConnectionState
 import com.platter.music.playback.RoomParticipantUi
+import com.platter.music.playback.RoomPermissions
 import com.platter.music.playback.RoomPlaybackStatus
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -45,10 +47,66 @@ data class RoomPlaybackSnapshotWire(
 )
 
 @Serializable
+data class RoomPermissionsWire(
+    val enqueue: Boolean = false,
+    val playback: Boolean = false,
+    val skip: Boolean = false,
+    @SerialName("edit_queue") val editQueue: Boolean = false,
+    @SerialName("change_source") val changeSource: Boolean = false,
+) {
+    fun toDomain(): RoomPermissions = RoomPermissions(
+        enqueue = enqueue,
+        playback = playback,
+        skip = skip,
+        editQueue = editQueue,
+        changeSource = changeSource,
+    )
+
+    companion object {
+        fun fromDomain(perms: RoomPermissions): RoomPermissionsWire = RoomPermissionsWire(
+            enqueue = perms.enqueue,
+            playback = perms.playback,
+            skip = perms.skip,
+            editQueue = perms.editQueue,
+            changeSource = perms.changeSource,
+        )
+    }
+}
+
+@Serializable
+data class ParticipantPermissionOverridesWire(
+    val enqueue: Boolean? = null,
+    val playback: Boolean? = null,
+    val skip: Boolean? = null,
+    @SerialName("edit_queue") val editQueue: Boolean? = null,
+    @SerialName("change_source") val changeSource: Boolean? = null,
+) {
+    fun toDomain(): ParticipantPermissionOverrides = ParticipantPermissionOverrides(
+        enqueue = enqueue,
+        playback = playback,
+        skip = skip,
+        editQueue = editQueue,
+        changeSource = changeSource,
+    )
+
+    companion object {
+        fun fromDomain(ov: ParticipantPermissionOverrides): ParticipantPermissionOverridesWire =
+            ParticipantPermissionOverridesWire(
+                enqueue = ov.enqueue,
+                playback = ov.playback,
+                skip = ov.skip,
+                editQueue = ov.editQueue,
+                changeSource = ov.changeSource,
+            )
+    }
+}
+
+@Serializable
 data class RoomCreateWireRequest(
     @SerialName("device_id") val deviceId: String,
     val nickname: String = "",
     @SerialName("allow_guests_queue") val allowGuestsQueue: Boolean = false,
+    @SerialName("guest_permissions") val guestPermissions: RoomPermissionsWire? = null,
     @SerialName("initial_playback") val initialPlayback: RoomPlaybackSnapshotWire? = null,
 )
 
@@ -59,7 +117,11 @@ data class RoomCreateWireResponse(
     @SerialName("deep_link") val deepLink: String,
     @SerialName("host_device_id") val hostDeviceId: String,
     @SerialName("allow_guests_queue") val allowGuestsQueue: Boolean = false,
-)
+    @SerialName("guest_permissions") val guestPermissions: RoomPermissionsWire? = null,
+) {
+    fun resolvedGuestPermissions(): RoomPermissions =
+        guestPermissions?.toDomain() ?: RoomPermissions(enqueue = allowGuestsQueue)
+}
 
 @Serializable
 data class RoomInfoWireResponse(
@@ -68,8 +130,12 @@ data class RoomInfoWireResponse(
     @SerialName("participant_count") val participantCount: Int = 0,
     @SerialName("host_nickname") val hostNickname: String = "",
     @SerialName("allow_guests_queue") val allowGuestsQueue: Boolean = false,
+    @SerialName("guest_permissions") val guestPermissions: RoomPermissionsWire? = null,
     @SerialName("host_offline") val hostOffline: Boolean = false,
-)
+) {
+    fun resolvedGuestPermissions(): RoomPermissions =
+        guestPermissions?.toDomain() ?: RoomPermissions(enqueue = allowGuestsQueue)
+}
 
 @Serializable
 data class RoomParticipantWire(
@@ -78,14 +144,32 @@ data class RoomParticipantWire(
     val nickname: String,
     @SerialName("is_host") val isHost: Boolean = false,
     @SerialName("is_online") val isOnline: Boolean = true,
+    val overrides: ParticipantPermissionOverridesWire? = null,
+    val permissions: RoomPermissionsWire? = null,
 ) {
-    fun toUi(): RoomParticipantUi = RoomParticipantUi(
-        deviceId = deviceId,
-        uid = uid,
-        nickname = nickname,
-        isHost = isHost,
-        isOnline = isOnline,
-    )
+    fun toUi(roomDefaults: RoomPermissions = RoomPermissions()): RoomParticipantUi {
+        val domainOverrides = overrides?.toDomain() ?: ParticipantPermissionOverrides()
+        val domainPermissions = when {
+            isHost -> RoomPermissions.ALL
+            permissions != null -> permissions.toDomain()
+            else -> RoomPermissions(
+                enqueue = domainOverrides.enqueue ?: roomDefaults.enqueue,
+                playback = domainOverrides.playback ?: roomDefaults.playback,
+                skip = domainOverrides.skip ?: roomDefaults.skip,
+                editQueue = domainOverrides.editQueue ?: roomDefaults.editQueue,
+                changeSource = domainOverrides.changeSource ?: roomDefaults.changeSource,
+            )
+        }
+        return RoomParticipantUi(
+            deviceId = deviceId,
+            uid = uid,
+            nickname = nickname,
+            isHost = isHost,
+            isOnline = isOnline,
+            overrides = domainOverrides,
+            permissions = domainPermissions,
+        )
+    }
 }
 
 @Serializable
@@ -97,6 +181,7 @@ data class RoomStateWireResponse(
     @SerialName("sync_seq") val syncSeq: Long = 0L,
     @SerialName("host_device_id") val hostDeviceId: String = "",
     @SerialName("allow_guests_queue") val allowGuestsQueue: Boolean = false,
+    @SerialName("guest_permissions") val guestPermissions: RoomPermissionsWire? = null,
     @SerialName("host_offline") val hostOffline: Boolean = false,
     @SerialName("host_close_deadline_ms") val hostCloseDeadlineMs: Long? = null,
     val status: String = "IDLE",
@@ -112,8 +197,13 @@ data class RoomStateWireResponse(
     val participants: List<RoomParticipantWire> = emptyList(),
     val event: String? = null,
     @SerialName("event_actor") val eventActor: String? = null,
+    @SerialName("event_actor_device_id") val eventActorDeviceId: String? = null,
+    @SerialName("event_target_device_id") val eventTargetDeviceId: String? = null,
     @SerialName("event_detail") val eventDetail: String? = null,
 ) {
+    fun resolvedGuestPermissions(): RoomPermissions =
+        guestPermissions?.toDomain() ?: RoomPermissions(enqueue = allowGuestsQueue)
+
     fun playbackStatus(): RoomPlaybackStatus = when (status.uppercase()) {
         "PREPARING" -> RoomPlaybackStatus.PREPARING
         "PLAYING" -> RoomPlaybackStatus.PLAYING
@@ -141,6 +231,34 @@ private data class GuestEnqueueWireRequest(
     val type: String = "guest_enqueue",
     val track: CloudPlaybackTrackDto,
     val mode: String = "end",
+)
+
+@Serializable
+private data class SetGuestPermissionsWireRequest(
+    val type: String = "set_guest_permissions",
+    @SerialName("guest_permissions") val guestPermissions: RoomPermissionsWire,
+)
+
+@Serializable
+private data class SetParticipantPermissionsWireRequest(
+    val type: String = "set_participant_permissions",
+    @SerialName("target_device_id") val targetDeviceId: String,
+    val overrides: ParticipantPermissionOverridesWire,
+)
+
+@Serializable
+data class RoomActionWireRequest(
+    val type: String = "room_action",
+    val action: String,
+    @SerialName("position_ms") val positionMs: Long? = null,
+    val index: Int? = null,
+    @SerialName("from_index") val fromIndex: Int? = null,
+    @SerialName("to_index") val toIndex: Int? = null,
+    val crate: CloudPlaybackCrateDto? = null,
+    val queue: List<CloudPlaybackTrackDto>? = null,
+    @SerialName("current_index") val currentIndex: Int? = null,
+    @SerialName("repeat_mode") val repeatMode: String? = null,
+    @SerialName("is_shuffle") val isShuffle: Boolean? = null,
 )
 
 @Serializable
@@ -205,13 +323,14 @@ class RoomSyncClient(
     }
 
     suspend fun createRoom(
-        allowGuestsQueue: Boolean,
+        guestPermissions: RoomPermissions,
         initialPlayback: RoomPlaybackSnapshotWire?,
     ): Result<RoomCreateWireResponse> = withContext(Dispatchers.IO) {
         val reqBody = RoomCreateWireRequest(
             deviceId = deviceIdProvider(),
             nickname = nicknameProvider(),
-            allowGuestsQueue = allowGuestsQueue,
+            allowGuestsQueue = guestPermissions.enqueue,
+            guestPermissions = RoomPermissionsWire.fromDomain(guestPermissions),
             initialPlayback = initialPlayback,
         )
         runCatching {
@@ -306,6 +425,31 @@ class RoomSyncClient(
 
     fun sendSetAllowGuestsQueue(enabled: Boolean): Boolean =
         sendJson(json.encodeToString(SimpleTypeWireRequest(type = "set_allow_guests_queue", enabled = enabled)))
+
+    fun sendSetGuestPermissions(permissions: RoomPermissions): Boolean =
+        sendJson(
+            json.encodeToString(
+                SetGuestPermissionsWireRequest(
+                    guestPermissions = RoomPermissionsWire.fromDomain(permissions),
+                ),
+            ),
+        )
+
+    fun sendSetParticipantPermissions(
+        targetDeviceId: String,
+        overrides: ParticipantPermissionOverrides,
+    ): Boolean =
+        sendJson(
+            json.encodeToString(
+                SetParticipantPermissionsWireRequest(
+                    targetDeviceId = targetDeviceId,
+                    overrides = ParticipantPermissionOverridesWire.fromDomain(overrides),
+                ),
+            ),
+        )
+
+    fun sendRoomAction(request: RoomActionWireRequest): Boolean =
+        sendJson(json.encodeToString(request))
 
     fun sendUpdateNickname(nickname: String): Boolean =
         sendJson(json.encodeToString(SimpleTypeWireRequest(type = "update_nickname", nickname = nickname)))

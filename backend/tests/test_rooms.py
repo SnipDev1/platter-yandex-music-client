@@ -37,12 +37,23 @@ def _clear_limiters() -> None:
         lim._hits.clear()
 
 
+class _DummyPool:
+    async def close(self) -> None:
+        pass
+
+
 @pytest.fixture
-def room_client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
+def room_client(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("JWT_SECRET", "s" * 64)
     _clear_limiters()
+
+    async def _fake_pool():
+        return _DummyPool()
+
+    monkeypatch.setattr("app.main.create_db_pool", _fake_pool)
     app.state.rooms = RoomManager(host_disconnect_grace_sec=0.15, barrier_timeout_ms=80, guest_disconnect_grace_sec=0.1)
-    return TestClient(app)
+    with TestClient(app) as client:
+        yield client
 
 
 def _recv_until(ws, predicate, limit: int = 8) -> dict:
@@ -145,11 +156,8 @@ def test_same_uid_two_devices_barrier_and_guest_queue(room_client: TestClient) -
         assert started["current_index"] == 1
 
 
-def test_host_transfer_and_no_auto_handoff_on_leave(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("JWT_SECRET", "s" * 64)
-    _clear_limiters()
-    app.state.rooms = RoomManager(host_disconnect_grace_sec=0.15, barrier_timeout_ms=80)
-    client = TestClient(app)
+def test_host_transfer_and_no_auto_handoff_on_leave(room_client: TestClient) -> None:
+    client = room_client
 
     h_hdr = {"Authorization": f"Bearer {_jwt(111)}"}
     g_hdr = {"Authorization": f"Bearer {_jwt(222)}"}
@@ -268,3 +276,120 @@ async def test_barrier_timeout_starts_playback_without_hanging() -> None:
     assert room.is_playing is True
     assert any('"event":"start_playback"' in msg for msg in ws_guest.sent)
     await mgr.close_all()
+
+
+def test_granular_permissions_overrides_persist_and_remote_actions(room_client: TestClient) -> None:
+    h_hdr = {"Authorization": f"Bearer {_jwt(101)}"}
+    g_hdr = {"Authorization": f"Bearer {_jwt(202)}"}
+    res = room_client.post(
+        "/v1/rooms",
+        headers=h_hdr,
+        json={
+            "device_id": "d-host",
+            "nickname": "Host",
+            "guest_permissions": {
+                "enqueue": True,
+                "playback": False,
+                "skip": False,
+                "edit_queue": False,
+                "change_source": False,
+            },
+            "initial_playback": RoomPlaybackSnapshotIn(
+                queue=[_track("1", "One"), _track("2", "Two"), _track("3", "Three")],
+                current_index=0,
+                is_playing=False,
+            ).model_dump(),
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    code = body["code"]
+    assert body["allow_guests_queue"] is True
+    assert body["guest_permissions"]["enqueue"] is True
+
+    with (
+        room_client.websocket_connect(f"/v1/rooms/{code}/ws?device_id=d-host&nickname=Host", headers=h_hdr) as ws_host,
+        room_client.websocket_connect(f"/v1/rooms/{code}/ws?device_id=d-guest&nickname=Lena", headers=g_hdr) as ws_guest,
+    ):
+        _recv_until(ws_host, lambda d: d.get("type") == "room_state" and len(d.get("participants", [])) == 2)
+        _recv_until(ws_guest, lambda d: d.get("type") == "room_state" and len(d.get("participants", [])) == 2)
+
+        # Missing playback permission -> denied
+        ws_guest.send_json({"type": "room_action", "action": "play"})
+        err = _recv_until(ws_guest, lambda d: d.get("type") == "error")
+        assert err["code"] == "permission_denied"
+
+        # Non-host cannot modify room or participant permissions
+        ws_guest.send_json({
+            "type": "set_guest_permissions",
+            "guest_permissions": {"enqueue": True, "playback": True, "skip": True, "edit_queue": True, "change_source": True},
+        })
+        err2 = _recv_until(ws_guest, lambda d: d.get("type") == "error")
+        assert err2["code"] == "not_host"
+
+        # Host grants Lena playback/skip/edit_queue/change_source while explicitly denying enqueue (overriding room default!)
+        ws_host.send_json({
+            "type": "set_participant_permissions",
+            "target_device_id": "d-guest",
+            "overrides": {
+                "enqueue": False,
+                "playback": True,
+                "skip": True,
+                "edit_queue": True,
+                "change_source": True,
+            },
+        })
+        upd = _recv_until(
+            ws_guest,
+            lambda d: d.get("type") == "room_state" and d.get("event") == "participant_permissions_updated",
+        )
+        assert upd["event_target_device_id"] == "d-guest"
+        guest_entry = next(p for p in upd["participants"] if p["device_id"] == "d-guest")
+        assert guest_entry["permissions"] == {
+            "enqueue": False,
+            "playback": True,
+            "skip": True,
+            "edit_queue": True,
+            "change_source": True,
+        }
+
+        # Denied enqueue override blocks guest_enqueue despite room default allow_guests_queue=True
+        ws_guest.send_json({"type": "guest_enqueue", "track": _track("9", "Blocked").model_dump(), "mode": "end"})
+        q_err = _recv_until(ws_guest, lambda d: d.get("type") == "error")
+        assert q_err["code"] == "queue_forbidden"
+
+        # Playback, seek, move_queue, skip, repeat, source change all work for authorized guest
+        ws_guest.send_json({"type": "room_action", "action": "play"})
+        st_play = _recv_until(ws_host, lambda d: d.get("type") == "room_state" and d.get("event") == "remote_playback")
+        assert st_play["is_playing"] is True
+        assert st_play["event_actor_device_id"] == "d-guest"
+
+        ws_guest.send_json({"type": "room_action", "action": "seek", "position_ms": 42000})
+        st_seek = _recv_until(ws_host, lambda d: d.get("type") == "room_state" and d.get("anchor_position_ms") == 42000)
+        assert st_seek["is_playing"] is True
+
+        ws_guest.send_json({"type": "room_action", "action": "move_queue", "from_index": 2, "to_index": 1})
+        st_mv = _recv_until(ws_host, lambda d: d.get("type") == "room_state" and d.get("event") == "remote_queue_edited")
+        assert [t["id"] for t in st_mv["queue"]] == ["1", "3", "2"]
+
+        ws_guest.send_json({"type": "room_action", "action": "skip_next"})
+        st_skip = _recv_until(ws_guest, lambda d: d.get("type") == "room_state" and d.get("event") == "remote_skip")
+        assert st_skip["current_index"] == 1
+
+        ws_guest.send_json({
+            "type": "room_action",
+            "action": "set_source",
+            "crate": {"id": "alb_77", "type": "ALBUM", "title": "Guest Album", "subtitle": "Band", "track_count": 1},
+            "queue": [_track("777", "Fresh Track").model_dump()],
+            "current_index": 0,
+        })
+        st_src = _recv_until(ws_host, lambda d: d.get("type") == "room_state" and d.get("event") == "source_changed")
+        assert st_src["event_detail"] == "Guest Album"
+        assert [t["id"] for t in st_src["queue"]] == ["777"]
+
+    # Rejoin with same device_id: overrides persist for the lifetime of the room
+    with room_client.websocket_connect(f"/v1/rooms/{code}/ws?device_id=d-guest&nickname=Lena", headers=g_hdr) as ws_rejoin:
+        st_rejoin = _recv_until(ws_rejoin, lambda d: d.get("type") == "room_state")
+        guest_after = next(p for p in st_rejoin["participants"] if p["device_id"] == "d-guest")
+        assert guest_after["overrides"]["enqueue"] is False
+        assert guest_after["permissions"]["playback"] is True

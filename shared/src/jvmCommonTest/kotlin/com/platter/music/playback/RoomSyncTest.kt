@@ -1,6 +1,8 @@
 package com.platter.music.playback
 
+import com.platter.music.data.api.RoomStateWireResponse
 import com.platter.music.domain.model.Track
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -115,5 +117,78 @@ class RoomSyncTest {
         assertTrue(transferredHost.isHost)
         assertTrue(transferredHost.canControlPlayback)
         assertTrue(transferredHost.canEnqueueTracks)
+        assertTrue(transferredHost.canSkipTracks)
+        assertTrue(transferredHost.canEditQueue)
+        assertTrue(transferredHost.canChangeSource)
+    }
+
+    @Test
+    fun roomPermissions_resolveTriStateOverridesAndWireDefaults() {
+        val rawJson = """
+            {
+              "type": "room_state",
+              "code": "AB12CD",
+              "seq": 4,
+              "host_device_id": "dev-host",
+              "allow_guests_queue": true,
+              "guest_permissions": {
+                "enqueue": true,
+                "playback": false,
+                "skip": false,
+                "edit_queue": false,
+                "change_source": false
+              },
+              "participants": [
+                {
+                  "device_id": "dev-host",
+                  "uid": 1,
+                  "nickname": "Host",
+                  "is_host": true,
+                  "is_online": true
+                },
+                {
+                  "device_id": "dev-lena",
+                  "uid": 2,
+                  "nickname": "Lena",
+                  "is_host": false,
+                  "is_online": true,
+                  "overrides": {
+                    "enqueue": false,
+                    "playback": true,
+                    "skip": true
+                  },
+                  "permissions": {
+                    "enqueue": false,
+                    "playback": true,
+                    "skip": true,
+                    "edit_queue": false,
+                    "change_source": false
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        val json = Json { ignoreUnknownKeys = true }
+        val wire = json.decodeFromString<RoomStateWireResponse>(rawJson)
+        val defaults = wire.resolvedGuestPermissions()
+        assertTrue(defaults.enqueue)
+        assertFalse(defaults.playback)
+
+        val lenaUi = wire.participants.first { it.deviceId == "dev-lena" }.toUi(defaults)
+        val stateAsLena = ListeningRoomState(
+            isActive = true,
+            myDeviceId = "dev-lena",
+            hostDeviceId = wire.hostDeviceId,
+            allowGuestsQueue = wire.allowGuestsQueue,
+            guestPermissions = defaults,
+            participants = wire.participants.map { it.toUi(defaults) },
+        )
+        assertFalse(stateAsLena.canEnqueueTracks) // explicit deny overrides room default allow
+        assertTrue(stateAsLena.canControlPlayback) // explicit allow overrides room default deny
+        assertTrue(stateAsLena.canSkipTracks)
+        assertFalse(stateAsLena.canEditQueue)
+        assertFalse(stateAsLena.canChangeSource)
+        assertEquals(false, lenaUi.overrides.enqueue)
+        assertNull(lenaUi.overrides.editQueue)
     }
 }

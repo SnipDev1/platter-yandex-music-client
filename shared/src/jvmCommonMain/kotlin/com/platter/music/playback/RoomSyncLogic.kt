@@ -7,11 +7,83 @@ enum class RoomPlaybackStatus { IDLE, PREPARING, PLAYING, PAUSED }
 
 enum class RoomConnectionState { DISCONNECTED, CONNECTING, CONNECTED, RECONNECTING }
 
+enum class RoomPermission {
+    ENQUEUE,
+    PLAYBACK,
+    SKIP,
+    EDIT_QUEUE,
+    CHANGE_SOURCE,
+}
+
+data class RoomPermissions(
+    val enqueue: Boolean = false,
+    val playback: Boolean = false,
+    val skip: Boolean = false,
+    val editQueue: Boolean = false,
+    val changeSource: Boolean = false,
+) {
+    fun isAllowed(permission: RoomPermission): Boolean = when (permission) {
+        RoomPermission.ENQUEUE -> enqueue
+        RoomPermission.PLAYBACK -> playback
+        RoomPermission.SKIP -> skip
+        RoomPermission.EDIT_QUEUE -> editQueue
+        RoomPermission.CHANGE_SOURCE -> changeSource
+    }
+
+    fun withPermission(permission: RoomPermission, allowed: Boolean): RoomPermissions = when (permission) {
+        RoomPermission.ENQUEUE -> copy(enqueue = allowed)
+        RoomPermission.PLAYBACK -> copy(playback = allowed)
+        RoomPermission.SKIP -> copy(skip = allowed)
+        RoomPermission.EDIT_QUEUE -> copy(editQueue = allowed)
+        RoomPermission.CHANGE_SOURCE -> copy(changeSource = allowed)
+    }
+
+    companion object {
+        val ALL = RoomPermissions(
+            enqueue = true,
+            playback = true,
+            skip = true,
+            editQueue = true,
+            changeSource = true,
+        )
+    }
+}
+
+data class ParticipantPermissionOverrides(
+    val enqueue: Boolean? = null,
+    val playback: Boolean? = null,
+    val skip: Boolean? = null,
+    val editQueue: Boolean? = null,
+    val changeSource: Boolean? = null,
+) {
+    fun overrideFor(permission: RoomPermission): Boolean? = when (permission) {
+        RoomPermission.ENQUEUE -> enqueue
+        RoomPermission.PLAYBACK -> playback
+        RoomPermission.SKIP -> skip
+        RoomPermission.EDIT_QUEUE -> editQueue
+        RoomPermission.CHANGE_SOURCE -> changeSource
+    }
+
+    fun withOverride(permission: RoomPermission, value: Boolean?): ParticipantPermissionOverrides = when (permission) {
+        RoomPermission.ENQUEUE -> copy(enqueue = value)
+        RoomPermission.PLAYBACK -> copy(playback = value)
+        RoomPermission.SKIP -> copy(skip = value)
+        RoomPermission.EDIT_QUEUE -> copy(editQueue = value)
+        RoomPermission.CHANGE_SOURCE -> copy(changeSource = value)
+    }
+
+    fun hasAnyOverride(): Boolean =
+        enqueue != null || playback != null || skip != null || editQueue != null || changeSource != null
+}
+
 enum class RoomNoticeType {
     LOCAL_TRACK_BLOCKED,
     GUEST_CONTROLS_LOCKED,
     GUEST_QUEUE_DISABLED,
+    PERMISSION_DENIED,
     GUEST_ENQUEUED,
+    REMOTE_SOURCE_CHANGED,
+    PERMISSIONS_UPDATED,
     HOST_TRANSFERRED,
     ROOM_CLOSED_HOST_LEFT,
     ROOM_CLOSED_HOST_TIMEOUT,
@@ -32,6 +104,8 @@ data class RoomParticipantUi(
     val nickname: String,
     val isHost: Boolean,
     val isOnline: Boolean,
+    val overrides: ParticipantPermissionOverrides = ParticipantPermissionOverrides(),
+    val permissions: RoomPermissions = RoomPermissions(),
 )
 
 data class ListeningRoomState(
@@ -43,6 +117,7 @@ data class ListeningRoomState(
     val myNickname: String = "",
     val hostDeviceId: String = "",
     val allowGuestsQueue: Boolean = false,
+    val guestPermissions: RoomPermissions = RoomPermissions(),
     val hostOffline: Boolean = false,
     val hostCloseDeadlineMs: Long? = null,
     val connectionState: RoomConnectionState = RoomConnectionState.DISCONNECTED,
@@ -54,8 +129,21 @@ data class ListeningRoomState(
     val lastSyncDriftMs: Long = 0L,
 ) {
     val isHost: Boolean get() = isActive && myDeviceId.isNotBlank() && myDeviceId == hostDeviceId
-    val canControlPlayback: Boolean get() = !isActive || isHost
-    val canEnqueueTracks: Boolean get() = !isActive || isHost || allowGuestsQueue
+    val resolvedGuestPermissions: RoomPermissions
+        get() = guestPermissions.copy(enqueue = guestPermissions.enqueue || allowGuestsQueue)
+    val myParticipant: RoomParticipantUi?
+        get() = participants.firstOrNull { it.deviceId == myDeviceId }
+    val myEffectivePermissions: RoomPermissions
+        get() = when {
+            !isActive || isHost -> RoomPermissions.ALL
+            myParticipant != null -> myParticipant!!.permissions
+            else -> resolvedGuestPermissions
+        }
+    val canEnqueueTracks: Boolean get() = !isActive || myEffectivePermissions.enqueue
+    val canControlPlayback: Boolean get() = !isActive || myEffectivePermissions.playback
+    val canSkipTracks: Boolean get() = !isActive || myEffectivePermissions.skip
+    val canEditQueue: Boolean get() = !isActive || myEffectivePermissions.editQueue
+    val canChangeSource: Boolean get() = !isActive || myEffectivePermissions.changeSource
     val onlineCount: Int get() = participants.count { it.isOnline }
 }
 

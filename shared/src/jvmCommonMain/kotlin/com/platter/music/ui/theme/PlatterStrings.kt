@@ -833,6 +833,145 @@ interface PlatterStrings {
         else -> "Only the host can edit the queue"
     }
 
+    val roomPermissionsSectionLabel: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Права гостей по умолчанию"
+        AppLanguage.UKRAINIAN -> "Права гостей за замовчуванням"
+        else -> "Default guest permissions"
+    }
+
+    val roomExtraPermissionsExpandLabel: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Расширенные права гостей"
+        AppLanguage.UKRAINIAN -> "Розширені права гостей"
+        else -> "More guest permissions"
+    }
+
+    val roomMyRightsHeader: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Ваши права"
+        AppLanguage.UKRAINIAN -> "Ваші права"
+        else -> "Your permissions"
+    }
+
+    val roomNoExtraRightsHint: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Только прослушивание"
+        AppLanguage.UKRAINIAN -> "Лише прослуховування"
+        else -> "Listen only"
+    }
+
+    val roomCustomRightsBadge: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Особые"
+        AppLanguage.UKRAINIAN -> "Особливі"
+        else -> "Custom"
+    }
+
+    val roomManagePermissionsAction: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Права"
+        AppLanguage.UKRAINIAN -> "Права"
+        else -> "Rights"
+    }
+
+    val roomOverrideAutoLabel: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Авто"
+        AppLanguage.UKRAINIAN -> "Авто"
+        else -> "Auto"
+    }
+
+    val roomOverrideAllowLabel: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Разрешить"
+        AppLanguage.UKRAINIAN -> "Дозволити"
+        else -> "Allow"
+    }
+
+    val roomOverrideDenyLabel: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Запретить"
+        AppLanguage.UKRAINIAN -> "Заборонити"
+        else -> "Deny"
+    }
+
+    val roomGrantAllAction: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Выдать все"
+        AppLanguage.UKRAINIAN -> "Видати всі"
+        else -> "Allow all"
+    }
+
+    val roomResetOverridesAction: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Сбросить в Авто"
+        AppLanguage.UKRAINIAN -> "Скинути в Авто"
+        else -> "Reset to Auto"
+    }
+
+    val roomDoneAction: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Готово"
+        AppLanguage.UKRAINIAN -> "Готово"
+        else -> "Done"
+    }
+
+    fun roomParticipantPermissionsTitle(name: String): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Права: $name"
+        AppLanguage.UKRAINIAN -> "Права: $name"
+        else -> "Permissions: $name"
+    }
+
+    fun roomPermissionLabel(permission: com.platter.music.playback.RoomPermission): String = when (permission) {
+        com.platter.music.playback.RoomPermission.ENQUEUE -> when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Добавлять треки в очередь"
+            AppLanguage.UKRAINIAN -> "Додавати треки в чергу"
+            else -> "Add tracks to queue"
+        }
+        com.platter.music.playback.RoomPermission.PLAYBACK -> when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Пауза, пуск и перемотка"
+            AppLanguage.UKRAINIAN -> "Пауза, пуск і перемотування"
+            else -> "Play, pause and seek"
+        }
+        com.platter.music.playback.RoomPermission.SKIP -> when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Переключать треки"
+            AppLanguage.UKRAINIAN -> "Перемикати треки"
+            else -> "Skip and select tracks"
+        }
+        com.platter.music.playback.RoomPermission.EDIT_QUEUE -> when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Редактировать очередь, repeat/shuffle"
+            AppLanguage.UKRAINIAN -> "Редагувати чергу, repeat/shuffle"
+            else -> "Edit queue, repeat/shuffle"
+        }
+        com.platter.music.playback.RoomPermission.CHANGE_SOURCE -> when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Менять альбом, плейлист или Волну"
+            AppLanguage.UKRAINIAN -> "Змінювати альбом, плейлист або Хвилю"
+            else -> "Change album, playlist or Wave"
+        }
+    }
+
+    fun roomPermissionShortBadge(permission: com.platter.music.playback.RoomPermission): String = when (permission) {
+        com.platter.music.playback.RoomPermission.ENQUEUE -> when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Очередь"
+            AppLanguage.UKRAINIAN -> "Черга"
+            else -> "Queue"
+        }
+        com.platter.music.playback.RoomPermission.PLAYBACK -> when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Плеер"
+            AppLanguage.UKRAINIAN -> "Плеєр"
+            else -> "Playback"
+        }
+        com.platter.music.playback.RoomPermission.SKIP -> when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Перекл."
+            AppLanguage.UKRAINIAN -> "Перем."
+            else -> "Skip"
+        }
+        com.platter.music.playback.RoomPermission.EDIT_QUEUE -> when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Редакт."
+            AppLanguage.UKRAINIAN -> "Редаг."
+            else -> "Edit"
+        }
+        com.platter.music.playback.RoomPermission.CHANGE_SOURCE -> when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Волна/альбом"
+            AppLanguage.UKRAINIAN -> "Хвиля/альбом"
+            else -> "Source"
+        }
+    }
+
+    fun formatRoomPermissionsBadges(perms: com.platter.music.playback.RoomPermissions): List<String> =
+        com.platter.music.playback.RoomPermission.entries
+            .filter { perms.isAllowed(it) }
+            .map { roomPermissionShortBadge(it) }
+
     val roomShareInviteAction: String get() = when (effectiveLanguage) {
         AppLanguage.RUSSIAN -> "Поделиться ссылкой"
         AppLanguage.UKRAINIAN -> "Поділитися посиланням"
@@ -975,6 +1114,40 @@ interface PlatterStrings {
         AppLanguage.RUSSIAN -> "$actor добавил(а) «$trackTitle»"
         AppLanguage.UKRAINIAN -> "$actor додав(ла) «$trackTitle»"
         else -> "$actor queued \"$trackTitle\""
+    }
+
+    val roomPermissionDeniedMsg: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Недостаточно прав для этого действия в комнате"
+        AppLanguage.UKRAINIAN -> "Недостатньо прав для цієї дії в кімнаті"
+        else -> "You don't have permission for this room action"
+    }
+
+    fun roomRemoteSourceChangedMsg(actor: String, sourceTitle: String): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> if (sourceTitle.isNotBlank()) "$actor включил(а): $sourceTitle" else "$actor сменил(а) музыку"
+        AppLanguage.UKRAINIAN -> if (sourceTitle.isNotBlank()) "$actor увімкнув(ла): $sourceTitle" else "$actor змінив(ла) музику"
+        else -> if (sourceTitle.isNotBlank()) "$actor started: $sourceTitle" else "$actor changed the music"
+    }
+
+    fun roomPermissionsUpdatedMsg(rawKeys: String): String {
+        val grantedNames = rawKeys.split(',')
+            .mapNotNull { key ->
+                com.platter.music.playback.RoomPermission.entries.firstOrNull { it.name == key.trim() }
+            }
+            .map { roomPermissionShortBadge(it) }
+        return if (grantedNames.isEmpty()) {
+            when (effectiveLanguage) {
+                AppLanguage.RUSSIAN -> "Ваши права в комнате обновлены: только прослушивание"
+                AppLanguage.UKRAINIAN -> "Ваші права в кімнаті оновлено: лише прослуховування"
+                else -> "Your room permissions updated: listen only"
+            }
+        } else {
+            val joined = grantedNames.joinToString(", ")
+            when (effectiveLanguage) {
+                AppLanguage.RUSSIAN -> "Ваши права обновлены: $joined"
+                AppLanguage.UKRAINIAN -> "Ваші права оновлено: $joined"
+                else -> "Your permissions updated: $joined"
+            }
+        }
     }
 
     fun roomShareText(code: String, url: String): String = when (effectiveLanguage) {

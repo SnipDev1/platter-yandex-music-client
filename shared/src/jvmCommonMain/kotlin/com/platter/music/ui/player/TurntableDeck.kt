@@ -125,6 +125,7 @@ fun TurntableDeck(
     hasNextTrack: Boolean = nextCoverUrl != null,
     hasPrevTrack: Boolean = prevQueueCoverUrl != null,
     controlsLocked: Boolean = false,
+    skipLocked: Boolean = controlsLocked,
     onCenterCoverClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -146,6 +147,7 @@ fun TurntableDeck(
     val latestHasNextTrack by rememberUpdatedState(hasNextTrack)
     val latestHasPrevTrack by rememberUpdatedState(hasPrevTrack)
     val latestControlsLocked by rememberUpdatedState(controlsLocked)
+    val latestSkipLocked by rememberUpdatedState(skipLocked)
     val latestOnCenterCoverClick by rememberUpdatedState(onCenterCoverClick)
 
     var platterAngleDeg by remember { mutableFloatStateOf(0f) }
@@ -426,11 +428,13 @@ fun TurntableDeck(
                                 var lastTimeMs = initialMoveChange.uptimeMillis
                                 var vxPxPerSec = 0f
 
+                                val canSwipeNext = !latestSkipLocked && latestHasNextTrack
+                                val canSwipePrev = !latestSkipLocked && latestHasPrevTrack
                                 val initDx = initialMoveChange.position.x - down.position.x
                                 val clampedInit = clampLiveSwipe(
                                     dx = initDx,
-                                    hasNext = latestHasNextTrack,
-                                    hasPrev = latestHasPrevTrack,
+                                    hasNext = canSwipeNext,
+                                    hasPrev = canSwipePrev,
                                     slideStepPx = slideStepPx,
                                 )
                                 scope.launch { liveSwipeOffset.snapTo(clampedInit) }
@@ -441,9 +445,9 @@ fun TurntableDeck(
                                     if (!change.pressed) {
                                         val currentOffset = liveSwipeOffset.value
                                         val commitNext = (currentOffset < -slideStepPx * 0.22f || vxPxPerSec < -650f) &&
-                                            latestHasNextTrack
+                                            canSwipeNext
                                         val commitPrev = (currentOffset > slideStepPx * 0.22f || vxPxPerSec > 650f) &&
-                                            latestHasPrevTrack
+                                            canSwipePrev
 
                                         dragMode = DragMode.NONE
                                         scope.launch {
@@ -487,8 +491,8 @@ fun TurntableDeck(
                                     val rawDx = change.position.x - down.position.x
                                     val clampedDx = clampLiveSwipe(
                                         dx = rawDx,
-                                        hasNext = latestHasNextTrack,
-                                        hasPrev = latestHasPrevTrack,
+                                        hasNext = canSwipeNext,
+                                        hasPrev = canSwipePrev,
                                         slideStepPx = slideStepPx,
                                     )
                                     scope.launch { liveSwipeOffset.snapTo(clampedDx) }

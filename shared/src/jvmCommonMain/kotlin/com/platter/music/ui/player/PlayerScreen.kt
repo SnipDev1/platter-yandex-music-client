@@ -202,7 +202,10 @@ fun PlayerScreen(
     var showArtistPickerFor by remember { mutableStateOf<List<ArtistRef>?>(null) }
 
     val blurDp by animateDpAsState(targetValue = if (showLyrics) 10.dp else 0.dp, label = "deckBlur")
-    val isGuestLocked = roomState.isActive && !roomState.isHost
+    val playbackLocked = !roomState.canControlPlayback
+    val skipLocked = !roomState.canSkipTracks
+    val sourceLocked = !roomState.canChangeSource
+    val isGuestLocked = playbackLocked && skipLocked && sourceLocked && !roomState.canEnqueueTracks && !roomState.canEditQueue
     val track = playerState.currentTrack
     val activeCrate = playerState.activeCrate
     val isTrackLiked = track != null && likedTrackIds.contains(track.id)
@@ -357,7 +360,8 @@ fun PlayerScreen(
                     hapticsEnabled = hapticsEnabled,
                     blurDp = blurDp,
                     showLyrics = showLyrics,
-                    controlsLocked = isGuestLocked,
+                    controlsLocked = playbackLocked,
+                    skipLocked = skipLocked,
                     onTogglePlayPause = onTogglePlayPause,
                     onBeginScrub = onBeginScrub,
                     onScrubPosition = onScrubPosition,
@@ -408,7 +412,8 @@ fun PlayerScreen(
                             onOpenWaveTuner = onOpenWaveTuner,
                             onOpenRoom = onOpenRoom,
                             roomState = roomState,
-                            controlsLocked = isGuestLocked,
+                            controlsLocked = sourceLocked,
+                            upcomingLocked = skipLocked,
                             onOpenSearch = onOpenSearch,
                             onSelectUpcomingIndex = onSelectQueueIndex,
                             onExpand = expandQueueOrWave,
@@ -434,7 +439,8 @@ fun PlayerScreen(
                                 track = track,
                                 playerState = playerState,
                                 positionMsFlow = positionMsFlow,
-                                controlsLocked = isGuestLocked,
+                                controlsLocked = playbackLocked,
+                                showRoomLockBadge = isGuestLocked,
                                 onSeekToMs = onSeekToMs,
                             )
                         }
@@ -444,7 +450,8 @@ fun PlayerScreen(
                             playerState = playerState,
                             showLyrics = showLyrics,
                             compact = compactLandscape,
-                            controlsLocked = isGuestLocked,
+                            playbackLocked = playbackLocked,
+                            skipLocked = skipLocked,
                             onOpenActions = { track?.let(onOpenTrackMenu) },
                             onPrev = onPrev,
                             onTogglePlayPause = onTogglePlayPause,
@@ -479,7 +486,8 @@ fun PlayerScreen(
                     onOpenWaveTuner = onOpenWaveTuner,
                     onOpenRoom = onOpenRoom,
                     roomState = roomState,
-                    controlsLocked = isGuestLocked,
+                    controlsLocked = sourceLocked,
+                    upcomingLocked = skipLocked,
                     onOpenSearch = onOpenSearch,
                     onSelectUpcomingIndex = onSelectQueueIndex,
                     onExpand = expandQueueOrWave,
@@ -501,7 +509,8 @@ fun PlayerScreen(
                     hapticsEnabled = hapticsEnabled,
                     blurDp = blurDp,
                     showLyrics = showLyrics,
-                    controlsLocked = isGuestLocked,
+                    controlsLocked = playbackLocked,
+                    skipLocked = skipLocked,
                     onTogglePlayPause = onTogglePlayPause,
                     onBeginScrub = onBeginScrub,
                     onScrubPosition = onScrubPosition,
@@ -533,7 +542,8 @@ fun PlayerScreen(
                     track = track,
                     playerState = playerState,
                     positionMsFlow = positionMsFlow,
-                    controlsLocked = isGuestLocked,
+                    controlsLocked = playbackLocked,
+                    showRoomLockBadge = isGuestLocked,
                     onSeekToMs = onSeekToMs,
                 )
 
@@ -542,7 +552,8 @@ fun PlayerScreen(
                     playerState = playerState,
                     showLyrics = showLyrics,
                     compact = false,
-                    controlsLocked = isGuestLocked,
+                    playbackLocked = playbackLocked,
+                    skipLocked = skipLocked,
                     onOpenActions = { track?.let(onOpenTrackMenu) },
                     onPrev = onPrev,
                     onTogglePlayPause = onTogglePlayPause,
@@ -584,6 +595,7 @@ private fun PlayerDeckStage(
     blurDp: androidx.compose.ui.unit.Dp,
     showLyrics: Boolean,
     controlsLocked: Boolean,
+    skipLocked: Boolean,
     onTogglePlayPause: () -> Unit,
     onBeginScrub: () -> Unit,
     onScrubPosition: (Long) -> Unit,
@@ -644,9 +656,10 @@ private fun PlayerDeckStage(
                 onScrubVelocity = onScrubVelocity,
                 onCommitLiveSwipeNext = onCommitLiveSwipeNext,
                 onCommitLiveSwipePrev = onCommitLiveSwipePrev,
-                hasNextTrack = !controlsLocked && playerState.hasNextTrack,
-                hasPrevTrack = !controlsLocked && playerState.hasPrevTrack,
+                hasNextTrack = !skipLocked && playerState.hasNextTrack,
+                hasPrevTrack = !skipLocked && playerState.hasPrevTrack,
                 controlsLocked = controlsLocked,
+                skipLocked = skipLocked,
                 onCenterCoverClick = onCenterCoverClick,
                 modifier = Modifier
                     .fillMaxSize()
@@ -766,6 +779,7 @@ private fun PlayerSeekSection(
     playerState: PlayerState,
     positionMsFlow: StateFlow<Long>,
     controlsLocked: Boolean,
+    showRoomLockBadge: Boolean,
     onSeekToMs: (Long) -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -815,12 +829,12 @@ private fun PlayerSeekSection(
                 color = colorScheme.onSurfaceVariant,
             )
 
-            if (controlsLocked || playerState.isShuffleEnabled || playerState.repeatMode != RepeatMode.OFF) {
+            if (showRoomLockBadge || playerState.isShuffleEnabled || playerState.repeatMode != RepeatMode.OFF) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (controlsLocked) {
+                    if (showRoomLockBadge) {
                         Icon(
                             Icons.Rounded.Lock,
                             contentDescription = strings.roomGuestControlledBadge,
@@ -871,7 +885,8 @@ private fun PlayerTransportRow(
     playerState: PlayerState,
     showLyrics: Boolean,
     compact: Boolean,
-    controlsLocked: Boolean,
+    playbackLocked: Boolean,
+    skipLocked: Boolean,
     onOpenActions: () -> Unit,
     onPrev: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -913,12 +928,13 @@ private fun PlayerTransportRow(
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 14.dp),
-            modifier = Modifier.alpha(if (controlsLocked) 0.42f else 1f),
         ) {
             IconButton(
                 onClick = onPrev,
-                enabled = !controlsLocked && track != null,
-                modifier = Modifier.size(sideBtnSize),
+                enabled = !skipLocked && track != null,
+                modifier = Modifier
+                    .size(sideBtnSize)
+                    .alpha(if (skipLocked) 0.42f else 1f),
             ) {
                 Icon(
                     Icons.Rounded.SkipPrevious,
@@ -930,11 +946,13 @@ private fun PlayerTransportRow(
 
             Surface(
                 onClick = onTogglePlayPause,
-                enabled = !controlsLocked,
+                enabled = !playbackLocked,
                 shape = CircleShape,
                 color = colorScheme.primary,
-                shadowElevation = if (controlsLocked) 0.dp else 6.dp,
-                modifier = Modifier.size(playSize),
+                shadowElevation = if (playbackLocked) 0.dp else 6.dp,
+                modifier = Modifier
+                    .size(playSize)
+                    .alpha(if (playbackLocked) 0.42f else 1f),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     if (playerState.isBuffering && !playerState.isPlaying) {
@@ -956,13 +974,15 @@ private fun PlayerTransportRow(
 
             IconButton(
                 onClick = onNext,
-                enabled = !controlsLocked && playerState.hasNextTrack,
-                modifier = Modifier.size(sideBtnSize),
+                enabled = !skipLocked && playerState.hasNextTrack,
+                modifier = Modifier
+                    .size(sideBtnSize)
+                    .alpha(if (skipLocked) 0.42f else 1f),
             ) {
                 Icon(
                     Icons.Rounded.SkipNext,
                     contentDescription = strings.nextTrackDesc,
-                    tint = if (!controlsLocked && playerState.hasNextTrack) {
+                    tint = if (!skipLocked && playerState.hasNextTrack) {
                         colorScheme.onBackground
                     } else {
                         colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
@@ -1005,6 +1025,7 @@ private fun TopQueueBar(
     onOpenRoom: () -> Unit,
     roomState: ListeningRoomState,
     controlsLocked: Boolean,
+    upcomingLocked: Boolean,
     onOpenSearch: () -> Unit,
     onSelectUpcomingIndex: (Int) -> Unit,
     onExpand: () -> Unit,
@@ -1171,7 +1192,7 @@ private fun TopQueueBar(
                                     stiffness = Spring.StiffnessMediumLow,
                                 ),
                             )
-                            .clickable(enabled = !controlsLocked) { onSelectUpcomingIndex(idx) },
+                            .clickable(enabled = !upcomingLocked) { onSelectUpcomingIndex(idx) },
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Box(

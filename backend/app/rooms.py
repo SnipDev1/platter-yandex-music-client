@@ -4,6 +4,7 @@ import asyncio
 import html
 import json
 import os
+import random
 import secrets
 import time
 from dataclasses import dataclass, field
@@ -14,11 +15,13 @@ from pydantic import BaseModel, Field, ValidationError
 
 from app.models import (
     MAX_ROOM_QUEUE,
+    ParticipantPermissionOverridesModel,
     PlaybackCrateIn,
     PlaybackTrackIn,
     RoomCreateRequest,
     RoomCreateResponse,
     RoomInfoResponse,
+    RoomPermissionsModel,
     is_local_track_id,
     normalize_room_code,
 )
@@ -77,6 +80,43 @@ class GuestEnqueuePayload(BaseModel):
     mode: Literal["next", "end"] = "end"
 
 
+class SetGuestPermissionsPayload(BaseModel):
+    guest_permissions: RoomPermissionsModel
+
+
+class SetParticipantPermissionsPayload(BaseModel):
+    target_device_id: str = Field(min_length=1, max_length=120)
+    overrides: ParticipantPermissionOverridesModel
+
+
+class RoomActionPayload(BaseModel):
+    action: Literal[
+        "play",
+        "pause",
+        "seek",
+        "skip_next",
+        "skip_prev",
+        "select_index",
+        "move_queue",
+        "remove_queue",
+        "toggle_shuffle",
+        "cycle_repeat",
+        "set_source",
+    ]
+    position_ms: int | None = Field(default=None, ge=0, le=86_400_000)
+    index: int | None = Field(default=None, ge=0, le=MAX_ROOM_QUEUE - 1)
+    from_index: int | None = Field(default=None, ge=0, le=MAX_ROOM_QUEUE - 1)
+    to_index: int | None = Field(default=None, ge=0, le=MAX_ROOM_QUEUE - 1)
+    crate: PlaybackCrateIn | None = None
+    queue: list[PlaybackTrackIn] | None = Field(default=None, max_length=MAX_ROOM_QUEUE)
+    current_index: int | None = Field(default=None, ge=0, le=MAX_ROOM_QUEUE - 1)
+    repeat_mode: Literal["OFF", "ALL", "ONE"] | None = None
+    is_shuffle: bool | None = None
+
+
+PERMISSION_KEYS = ("enqueue", "playback", "skip", "edit_queue", "change_source")
+
+
 @dataclass
 class RoomParticipant:
     device_id: str
@@ -94,6 +134,8 @@ class Room:
     code: str
     host_device_id: str
     allow_guests_queue: bool = False
+    guest_permissions: RoomPermissionsModel = field(default_factory=RoomPermissionsModel)
+    participant_overrides: dict[str, ParticipantPermissionOverridesModel] = field(default_factory=dict)
     seq: int = 1
     sync_seq: int = 0
     status: RoomStatus = "IDLE"
@@ -105,6 +147,7 @@ class Room:
     host_close_deadline_ms: int | None = None
     crate: PlaybackCrateIn | None = None
     queue: list[PlaybackTrackIn] = field(default_factory=list)
+    pre_shuffle_track_ids: list[str] = field(default_factory=list)
     current_index: int = 0
     repeat_mode: Literal["OFF", "ALL", "ONE"] = "OFF"
     is_shuffle: bool = False
@@ -112,6 +155,22 @@ class Room:
     barrier_task: asyncio.Task[None] | None = None
     host_grace_task: asyncio.Task[None] | None = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+    def resolve_permissions(self, device_id: str) -> RoomPermissionsModel:
+        if device_id == self.host_device_id:
+            return RoomPermissionsModel(
+                enqueue=True,
+                playback=True,
+                skip=True,
+                edit_queue=True,
+                change_source=True,
+            )
+        ov = self.participant_overrides.get(device_id)
+        resolved = {}
+        for key in PERMISSION_KEYS:
+            override_val = getattr(ov, key) if ov is not None else None
+            resolved[key] = getattr(self.guest_permissions, key) if override_val is None else override_val
+        return RoomPermissionsModel(**resolved)
 
     def current_position_ms(self, at_server_ms: int | None = None) -> int:
         ref = now_ms() if at_server_ms is None else at_server_ms
@@ -133,6 +192,8 @@ class Room:
         *,
         event: str | None = None,
         event_actor: str | None = None,
+        event_actor_device_id: str | None = None,
+        event_target_device_id: str | None = None,
         event_detail: str | None = None,
     ) -> dict[str, Any]:
         ts = now_ms()
@@ -143,7 +204,8 @@ class Room:
             "seq": self.seq,
             "sync_seq": self.sync_seq,
             "host_device_id": self.host_device_id,
-            "allow_guests_queue": self.allow_guests_queue,
+            "allow_guests_queue": self.guest_permissions.enqueue,
+            "guest_permissions": self.guest_permissions.model_dump(),
             "host_offline": self.host_offline,
             "host_close_deadline_ms": self.host_close_deadline_ms,
             "status": self.status,
@@ -163,11 +225,24 @@ class Room:
                     "nickname": p.nickname,
                     "is_host": p.device_id == self.host_device_id,
                     "is_online": p.is_online,
+                    "overrides": (
+                        ParticipantPermissionOverridesModel().model_dump()
+                        if p.device_id == self.host_device_id
+                        else (
+                            self.participant_overrides.get(
+                                p.device_id,
+                                ParticipantPermissionOverridesModel(),
+                            ).model_dump()
+                        )
+                    ),
+                    "permissions": self.resolve_permissions(p.device_id).model_dump(),
                 }
                 for p in sorted(self.participants.values(), key=lambda x: (x.device_id != self.host_device_id, x.joined_at_ms))
             ],
             "event": event,
             "event_actor": event_actor,
+            "event_actor_device_id": event_actor_device_id,
+            "event_target_device_id": event_target_device_id,
             "event_detail": event_detail,
         }
 
@@ -201,7 +276,8 @@ class RoomManager:
             code=norm,
             participant_count=len(room.participants),
             host_nickname=host.nickname if host else "",
-            allow_guests_queue=room.allow_guests_queue,
+            allow_guests_queue=room.guest_permissions.enqueue,
+            guest_permissions=room.guest_permissions.model_copy(),
             host_offline=room.host_offline,
         )
 
@@ -223,10 +299,16 @@ class RoomManager:
         has_queue = bool(snap and snap.queue)
         initially_playing = bool(has_queue and snap and snap.is_playing)
         deadline_ms = ts + int(self.host_disconnect_grace_sec * 1000)
+        guest_perms = (
+            req.guest_permissions.model_copy()
+            if req.guest_permissions is not None
+            else RoomPermissionsModel(enqueue=req.allow_guests_queue)
+        )
         room = Room(
             code=code,
             host_device_id=device_id,
-            allow_guests_queue=req.allow_guests_queue,
+            allow_guests_queue=guest_perms.enqueue,
+            guest_permissions=guest_perms,
             status=("PLAYING" if initially_playing else ("PAUSED" if has_queue else "IDLE")),
             is_playing=initially_playing,
             anchor_position_ms=(snap.position_ms if snap else 0),
@@ -255,7 +337,8 @@ class RoomManager:
             share_url=f"{base}/r/{code}",
             deep_link=f"platter://room/{code}",
             host_device_id=device_id,
-            allow_guests_queue=room.allow_guests_queue,
+            allow_guests_queue=room.guest_permissions.enqueue,
+            guest_permissions=room.guest_permissions.model_copy(),
         )
 
     async def close_all(self) -> None:
@@ -563,9 +646,62 @@ class RoomManager:
                 if not is_host:
                     error_payload = {"type": "error", "code": "not_host", "message": "only host can change settings"}
                 else:
-                    room.allow_guests_queue = bool(msg.get("enabled", False))
+                    enabled = bool(msg.get("enabled", False))
+                    room.guest_permissions.enqueue = enabled
+                    room.allow_guests_queue = enabled
                     room.seq += 1
-                    snapshot = room.snapshot_dict(event="settings_updated")
+                    snapshot = room.snapshot_dict(
+                        event="settings_updated",
+                        event_actor=participant.nickname,
+                        event_actor_device_id=device_id,
+                    )
+
+            elif mtype == "set_guest_permissions":
+                if not is_host:
+                    error_payload = {"type": "error", "code": "not_host", "message": "only host can change settings"}
+                else:
+                    try:
+                        req = SetGuestPermissionsPayload.model_validate(msg)
+                    except ValidationError as exc:
+                        error_payload = {"type": "error", "code": "bad_request", "message": str(exc)}
+                    else:
+                        room.guest_permissions = req.guest_permissions.model_copy()
+                        room.allow_guests_queue = room.guest_permissions.enqueue
+                        room.seq += 1
+                        snapshot = room.snapshot_dict(
+                            event="settings_updated",
+                            event_actor=participant.nickname,
+                            event_actor_device_id=device_id,
+                        )
+
+            elif mtype == "set_participant_permissions":
+                if not is_host:
+                    error_payload = {"type": "error", "code": "not_host", "message": "only host can change participant rights"}
+                else:
+                    try:
+                        req = SetParticipantPermissionsPayload.model_validate(msg)
+                    except ValidationError as exc:
+                        error_payload = {"type": "error", "code": "bad_request", "message": str(exc)}
+                    else:
+                        target_id = req.target_device_id.strip()
+                        if target_id == room.host_device_id or (
+                            target_id not in room.participants and target_id not in room.participant_overrides
+                        ):
+                            error_payload = {"type": "error", "code": "target_unavailable", "message": "target participant not found"}
+                        else:
+                            if all(getattr(req.overrides, key) is None for key in PERMISSION_KEYS):
+                                room.participant_overrides.pop(target_id, None)
+                            else:
+                                room.participant_overrides[target_id] = req.overrides.model_copy()
+                            room.seq += 1
+                            target_p = room.participants.get(target_id)
+                            snapshot = room.snapshot_dict(
+                                event="participant_permissions_updated",
+                                event_actor=participant.nickname,
+                                event_actor_device_id=device_id,
+                                event_target_device_id=target_id,
+                                event_detail=target_p.nickname if target_p is not None else None,
+                            )
 
             elif mtype == "transfer_host":
                 if not is_host:
@@ -583,7 +719,12 @@ class RoomManager:
                             room.host_grace_task.cancel()
                             room.host_grace_task = None
                         room.seq += 1
-                        snapshot = room.snapshot_dict(event="host_transferred", event_actor=target.nickname)
+                        snapshot = room.snapshot_dict(
+                            event="host_transferred",
+                            event_actor=target.nickname,
+                            event_actor_device_id=device_id,
+                            event_target_device_id=target_id,
+                        )
 
             elif mtype == "client_ready":
                 try:
@@ -595,7 +736,8 @@ class RoomManager:
                 snapshot, sockets = self._maybe_release_barrier_locked(room)
 
             elif mtype == "guest_enqueue":
-                if not is_host and not room.allow_guests_queue:
+                effective = room.resolve_permissions(device_id)
+                if not is_host and not effective.enqueue:
                     error_payload = {"type": "error", "code": "queue_forbidden", "message": "host disabled guest queueing"}
                 else:
                     try:
@@ -620,8 +762,21 @@ class RoomManager:
                             snapshot = room.snapshot_dict(
                                 event="guest_enqueued",
                                 event_actor=participant.nickname,
+                                event_actor_device_id=device_id,
                                 event_detail=req.track.title,
                             )
+
+            elif mtype == "room_action":
+                try:
+                    action_req = RoomActionPayload.model_validate(msg)
+                except ValidationError as exc:
+                    error_payload = {"type": "error", "code": "bad_request", "message": str(exc)}
+                else:
+                    snapshot, error_payload = self._apply_room_action_locked(
+                        room=room,
+                        participant=participant,
+                        action_req=action_req,
+                    )
 
             elif mtype == "host_state":
                 if not is_host:
@@ -635,8 +790,14 @@ class RoomManager:
                         if payload.queue is not None and any(is_local_track_id(tr.id) for tr in payload.queue):
                             error_payload = {"type": "error", "code": "local_track_forbidden", "message": "local tracks cannot be shared"}
                         else:
+                            if payload.queue is not None and payload.is_shuffle is False:
+                                room.pre_shuffle_track_ids = [tr.id for tr in payload.queue]
                             self._apply_host_state_locked(room, payload)
-                            snapshot = room.snapshot_dict(event="host_updated")
+                            snapshot = room.snapshot_dict(
+                                event="host_updated",
+                                event_actor=participant.nickname,
+                                event_actor_device_id=device_id,
+                            )
 
             else:
                 error_payload = {"type": "error", "code": "unknown_type", "message": f"unsupported message type: {mtype}"}
@@ -648,6 +809,228 @@ class RoomManager:
             await self._safe_send_json(ws, error_payload)
         elif snapshot is not None:
             await self._broadcast_sockets(sockets, snapshot)
+
+    _ACTION_PERMISSION_MAP: dict[str, str] = {
+        "play": "playback",
+        "pause": "playback",
+        "seek": "playback",
+        "skip_next": "skip",
+        "skip_prev": "skip",
+        "select_index": "skip",
+        "move_queue": "edit_queue",
+        "remove_queue": "edit_queue",
+        "toggle_shuffle": "edit_queue",
+        "cycle_repeat": "edit_queue",
+        "set_source": "change_source",
+    }
+
+    def _apply_room_action_locked(
+        self,
+        *,
+        room: Room,
+        participant: RoomParticipant,
+        action_req: RoomActionPayload,
+    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        perm_key = self._ACTION_PERMISSION_MAP[action_req.action]
+        effective = room.resolve_permissions(participant.device_id)
+        if not getattr(effective, perm_key):
+            return None, {
+                "type": "error",
+                "code": "permission_denied",
+                "message": f"missing permission: {perm_key}",
+            }
+
+        action = action_req.action
+        actor_name = participant.nickname
+        actor_dev = participant.device_id
+
+        if action == "set_source":
+            if not action_req.queue:
+                return None, {"type": "error", "code": "bad_request", "message": "queue must not be empty"}
+            if any(is_local_track_id(tr.id) for tr in action_req.queue):
+                return None, {"type": "error", "code": "local_track_forbidden", "message": "local tracks cannot be shared"}
+            idx = 0 if action_req.current_index is None else min(action_req.current_index, len(action_req.queue) - 1)
+            room.pre_shuffle_track_ids = [tr.id for tr in action_req.queue]
+            self._apply_host_state_locked(
+                room,
+                HostStatePayload(
+                    crate=action_req.crate,
+                    include_crate=True,
+                    queue=action_req.queue,
+                    current_index=idx,
+                    repeat_mode=action_req.repeat_mode,
+                    is_shuffle=(False if action_req.is_shuffle is None else action_req.is_shuffle),
+                    position_ms=(0 if action_req.position_ms is None else action_req.position_ms),
+                    is_playing=True,
+                    barrier=True,
+                ),
+            )
+            detail = (
+                action_req.crate.title
+                if action_req.crate is not None and action_req.crate.title
+                else action_req.queue[idx].title
+            )
+            return (
+                room.snapshot_dict(
+                    event="source_changed",
+                    event_actor=actor_name,
+                    event_actor_device_id=actor_dev,
+                    event_detail=detail,
+                ),
+                None,
+            )
+
+        if not room.queue and action != "cycle_repeat":
+            return None, None
+
+        if action in ("play", "pause", "seek"):
+            if action == "play":
+                payload = HostStatePayload(position_ms=action_req.position_ms, is_playing=True, barrier=False)
+            elif action == "pause":
+                payload = HostStatePayload(position_ms=action_req.position_ms, is_playing=False, barrier=False)
+            else:
+                if action_req.position_ms is None:
+                    return None, None
+                dur = room.queue[room.current_index].duration_ms if 0 <= room.current_index < len(room.queue) else 0
+                clamped = min(action_req.position_ms, dur) if dur > 0 else action_req.position_ms
+                payload = HostStatePayload(position_ms=clamped)
+            self._apply_host_state_locked(room, payload)
+            return (
+                room.snapshot_dict(
+                    event="remote_playback",
+                    event_actor=actor_name,
+                    event_actor_device_id=actor_dev,
+                ),
+                None,
+            )
+
+        if action in ("skip_next", "skip_prev", "select_index"):
+            target_idx: int | None = None
+            need_track_load = True
+            if action == "skip_next":
+                if room.current_index + 1 < len(room.queue):
+                    target_idx = room.current_index + 1
+                elif room.repeat_mode == "ALL":
+                    target_idx = 0
+                else:
+                    return None, None
+            elif action == "skip_prev":
+                if room.current_position_ms() > 3000:
+                    target_idx = room.current_index
+                    need_track_load = False
+                elif room.current_index > 0:
+                    target_idx = room.current_index - 1
+                elif room.repeat_mode == "ALL":
+                    target_idx = len(room.queue) - 1
+                else:
+                    target_idx = 0
+                    need_track_load = (room.current_index != 0)
+            else:
+                if action_req.index is None or not (0 <= action_req.index < len(room.queue)):
+                    return None, None
+                target_idx = action_req.index
+
+            self._apply_host_state_locked(
+                room,
+                HostStatePayload(
+                    current_index=target_idx,
+                    position_ms=0,
+                    is_playing=True,
+                    barrier=need_track_load,
+                ),
+            )
+            return (
+                room.snapshot_dict(
+                    event="remote_skip",
+                    event_actor=actor_name,
+                    event_actor_device_id=actor_dev,
+                ),
+                None,
+            )
+
+        if action == "move_queue":
+            f, t = action_req.from_index, action_req.to_index
+            if f is None or t is None or f == t or not (0 <= f < len(room.queue) and 0 <= t < len(room.queue)):
+                return None, None
+            item = room.queue.pop(f)
+            room.queue.insert(t, item)
+            cur = room.current_index
+            if cur == f:
+                room.current_index = t
+            elif f < cur <= t:
+                room.current_index = cur - 1
+            elif t <= cur < f:
+                room.current_index = cur + 1
+            if not room.is_shuffle:
+                room.pre_shuffle_track_ids = [tr.id for tr in room.queue]
+            room.seq += 1
+        elif action == "remove_queue":
+            idx = action_req.index
+            if idx is None or not (0 <= idx < len(room.queue)):
+                return None, None
+            removed = room.queue.pop(idx)
+            if removed.id in room.pre_shuffle_track_ids:
+                room.pre_shuffle_track_ids.remove(removed.id)
+            if not room.queue:
+                self._apply_host_state_locked(room, HostStatePayload(queue=[]))
+            elif idx < room.current_index:
+                room.current_index -= 1
+                room.seq += 1
+            elif idx == room.current_index:
+                next_idx = min(idx, len(room.queue) - 1)
+                self._apply_host_state_locked(
+                    room,
+                    HostStatePayload(
+                        current_index=next_idx,
+                        position_ms=0,
+                        is_playing=room.is_playing,
+                        barrier=room.is_playing,
+                    ),
+                )
+            else:
+                room.seq += 1
+        elif action == "toggle_shuffle":
+            if len(room.queue) <= 1:
+                room.is_shuffle = not room.is_shuffle
+            elif not room.is_shuffle:
+                room.pre_shuffle_track_ids = [tr.id for tr in room.queue]
+                cur_tr = room.queue[room.current_index]
+                rest = [tr for i, tr in enumerate(room.queue) if i != room.current_index]
+                random.shuffle(rest)
+                room.queue = [cur_tr] + rest
+                room.current_index = 0
+                room.is_shuffle = True
+            else:
+                cur_tr = room.queue[room.current_index]
+                if room.pre_shuffle_track_ids:
+                    by_id = {tr.id: tr for tr in room.queue}
+                    restored = [by_id[tid] for tid in room.pre_shuffle_track_ids if tid in by_id]
+                    restored_ids = {tr.id for tr in restored}
+                    restored.extend(tr for tr in room.queue if tr.id not in restored_ids)
+                    room.queue = restored
+                    room.current_index = next((i for i, tr in enumerate(room.queue) if tr.id == cur_tr.id), 0)
+                room.is_shuffle = False
+            room.seq += 1
+        elif action == "cycle_repeat":
+            if action_req.repeat_mode is not None:
+                room.repeat_mode = action_req.repeat_mode
+            else:
+                next_mode: dict[str, Literal["OFF", "ALL", "ONE"]] = {
+                    "OFF": "ALL",
+                    "ALL": "ONE",
+                    "ONE": "OFF",
+                }
+                room.repeat_mode = next_mode.get(room.repeat_mode, "OFF")
+            room.seq += 1
+
+        return (
+            room.snapshot_dict(
+                event="remote_queue_edited",
+                event_actor=actor_name,
+                event_actor_device_id=actor_dev,
+            ),
+            None,
+        )
 
     def _apply_host_state_locked(self, room: Room, payload: HostStatePayload) -> None:
         ts = now_ms()
