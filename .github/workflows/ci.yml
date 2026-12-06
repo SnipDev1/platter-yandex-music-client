@@ -27,10 +27,14 @@ jobs:
       - name: Run unit tests and compile targets
         run: ./gradlew :shared:testDebugUnitTest :shared:desktopTest :app:compileDebugKotlin :desktopApp:compileKotlin --no-daemon
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
       - name: Run backend tests
         run: |
-          python3 -m pip install --no-cache-dir -r backend/requirements.txt pytest-asyncio
-          cd backend && python3 -m pytest -q
+          python -m pip install --no-cache-dir -r backend/requirements.txt
+          cd backend && python -m pytest -q
 
       - name: Upload test reports on failure
         if: failure()
