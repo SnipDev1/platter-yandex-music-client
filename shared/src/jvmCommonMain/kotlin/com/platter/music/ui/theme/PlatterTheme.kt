@@ -19,6 +19,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.platter.music.domain.model.AppLanguage
+import com.platter.music.domain.model.ThemeMode
 import com.platter.music.platform.platformDynamicColorScheme
 import kotlin.math.max
 import kotlin.math.min
@@ -78,8 +79,8 @@ private val LightDeckColors = PlatterDeckColors(
 val LocalPlatterDeckColors = staticCompositionLocalOf { DarkDeckColors }
 
 private val FallbackDarkScheme = darkColorScheme(
-    primary = Color(0xFFFF5A26),
-    onPrimary = Color(0xFFF4F5F7),
+    primary = Color(0xFFF4F5F7),
+    onPrimary = Color(0xFF0E0F11),
     secondary = Color(0xFFD6DBE4),
     onSecondary = Color(0xFF0E0F11),
     background = Color(0xFF0E0F11),
@@ -93,7 +94,7 @@ private val FallbackDarkScheme = darkColorScheme(
 )
 
 private val FallbackLightScheme = lightColorScheme(
-    primary = Color(0xFFD9481A),
+    primary = Color(0xFF181B22),
     onPrimary = Color(0xFFFFFFFF),
     secondary = Color(0xFF4E5562),
     onSecondary = Color(0xFFFFFFFF),
@@ -182,17 +183,30 @@ fun ensureReadableAccent(
     return target
 }
 
+fun resolveEffectiveDarkTheme(
+    themeMode: ThemeMode,
+    systemDark: Boolean,
+    autoThemeFromCover: Boolean,
+    coverIsLight: Boolean?,
+): Boolean = when {
+    autoThemeFromCover && coverIsLight != null -> !coverIsLight
+    themeMode == ThemeMode.DARK -> true
+    themeMode == ThemeMode.LIGHT -> false
+    else -> systemDark
+}
+
 /** Adapts text, secondary text, outline, and primary accent colors for contrast against [effectiveBackdrop]. */
 fun adaptColorSchemeForBackdrop(
     base: ColorScheme,
     effectiveBackdrop: Color,
+    accentOverride: Color? = null,
 ): Pair<ColorScheme, Boolean> {
     val darkBackdrop = isBackdropDark(effectiveBackdrop)
     val onBg = if (darkBackdrop) Color(0xFFF5F6FA) else Color(0xFF111318)
     val onSurfVar = if (darkBackdrop) Color(0xFFC2C9D6) else Color(0xFF424A59)
     val outline = if (darkBackdrop) Color(0xFF4B5263) else Color(0xFF8C94A6)
     val readablePrimary = ensureReadableAccent(
-        accent = base.primary,
+        accent = accentOverride ?: base.primary,
         background = effectiveBackdrop,
         preferLightForeground = darkBackdrop,
     )
@@ -211,9 +225,10 @@ fun adaptColorSchemeForBackdrop(
 fun PlatterTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     appLanguage: AppLanguage = AppLanguage.SYSTEM,
+    useSystemDynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val colorScheme = platformDynamicColorScheme(darkTheme)
+    val colorScheme = (if (useSystemDynamicColor) platformDynamicColorScheme(darkTheme) else null)
         ?: if (darkTheme) FallbackDarkScheme else FallbackLightScheme
     val deckColors = if (darkTheme) DarkDeckColors else LightDeckColors
     val strings = resolveStrings(appLanguage)

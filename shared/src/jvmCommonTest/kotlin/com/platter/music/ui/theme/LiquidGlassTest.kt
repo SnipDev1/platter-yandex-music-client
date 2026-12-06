@@ -2,6 +2,7 @@ package com.platter.music.ui.theme
 
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.ui.graphics.Color
+import com.platter.music.domain.model.ThemeMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -47,5 +48,24 @@ class LiquidGlassTest {
         assertFalse(brightResult.second)
         assertTrue(computeContrastRatio(brightResult.first.onBackground, brightBg) >= 12f)
         assertTrue(computeContrastRatio(brightResult.first.primary, brightBg) >= 3.8f)
+    }
+
+    @Test
+    fun `resolveEffectiveDarkTheme follows cover brightness when autoThemeFromCover enabled`() {
+        assertFalse(resolveEffectiveDarkTheme(ThemeMode.DARK, systemDark = true, autoThemeFromCover = true, coverIsLight = true))
+        assertTrue(resolveEffectiveDarkTheme(ThemeMode.LIGHT, systemDark = false, autoThemeFromCover = true, coverIsLight = false))
+        assertTrue(resolveEffectiveDarkTheme(ThemeMode.SYSTEM, systemDark = true, autoThemeFromCover = true, coverIsLight = null))
+        assertTrue(resolveEffectiveDarkTheme(ThemeMode.DARK, systemDark = false, autoThemeFromCover = false, coverIsLight = true))
+        assertFalse(resolveEffectiveDarkTheme(ThemeMode.LIGHT, systemDark = true, autoThemeFromCover = false, coverIsLight = false))
+    }
+
+    @Test
+    fun `adaptColorSchemeForBackdrop applies cover accent override when contrasting`() {
+        val base = darkColorScheme(primary = Color(0xFFF4F5F7))
+        val coverAccent = Color(0xFFFF4D8D)
+        val adapted = adaptColorSchemeForBackdrop(base, Color(0xFF14161A), accentOverride = coverAccent).first
+        assertEquals(coverAccent, adapted.primary)
+        val mono = adaptColorSchemeForBackdrop(base, Color(0xFF14161A), accentOverride = null).first
+        assertEquals(base.primary, mono.primary)
     }
 }

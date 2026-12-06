@@ -52,8 +52,11 @@ class DesktopCoverAccentExtractor(
     },
 ) : CoverAccentExtractor {
 
-    override suspend fun extractColors(coverUrl: String?): Pair<Int?, Int?> {
-        if (coverUrl.isNullOrBlank()) return null to null
+    override suspend fun extractColors(coverUrl: String?): Pair<Int?, Int?> =
+        extractPalette(coverUrl).let { it.primaryArgb to it.secondaryArgb }
+
+    override suspend fun extractPalette(coverUrl: String?): CoverThemePalette {
+        if (coverUrl.isNullOrBlank()) return CoverThemePalette(null, null, null)
         val loader = imageLoaderProvider()
         if (loader != null) {
             val coilBitmap = withContext(Dispatchers.IO) {
@@ -67,7 +70,7 @@ class DesktopCoverAccentExtractor(
                 }
             }
             if (coilBitmap != null) {
-                return extractPaletteColorsFromBitmap(coilBitmap)
+                return extractPaletteColorsWithTheme(coilBitmap)
             }
         }
         val localFile = when {
@@ -77,17 +80,20 @@ class DesktopCoverAccentExtractor(
         if (localFile != null && localFile.isFile) {
             val bytes = withContext(Dispatchers.IO) {
                 runCatching { localFile.readBytes() }.getOrNull()
-            } ?: return null to null
-            return extractPaletteColorsFromImageBytes(bytes)
+            } ?: return CoverThemePalette(null, null, null)
+            return extractPaletteWithThemeFromBytes(bytes)
         }
-        return null to null
+        return CoverThemePalette(null, null, null)
     }
 
     internal companion object {
-        fun extractPaletteColorsFromImageBytes(bytes: ByteArray): Pair<Int?, Int?> {
-            val bmp = decodeScaledBitmapFromBytes(bytes) ?: return null to null
+        fun extractPaletteColorsFromImageBytes(bytes: ByteArray): Pair<Int?, Int?> =
+            extractPaletteWithThemeFromBytes(bytes).let { it.primaryArgb to it.secondaryArgb }
+
+        fun extractPaletteWithThemeFromBytes(bytes: ByteArray): CoverThemePalette {
+            val bmp = decodeScaledBitmapFromBytes(bytes) ?: return CoverThemePalette(null, null, null)
             return try {
-                extractPaletteColorsFromBitmap(bmp)
+                extractPaletteColorsWithTheme(bmp)
             } finally {
                 bmp.close()
             }
@@ -112,24 +118,32 @@ class DesktopCoverAccentExtractor(
             }
         }.getOrNull()
 
-        fun extractPaletteColorsFromBitmap(bitmap: Bitmap): Pair<Int?, Int?> {
+        fun extractPaletteColorsFromBitmap(bitmap: Bitmap): Pair<Int?, Int?> =
+            extractPaletteColorsWithTheme(bitmap).let { it.primaryArgb to it.secondaryArgb }
+
+        fun extractPaletteColorsWithTheme(bitmap: Bitmap): CoverThemePalette {
             val w = bitmap.width
             val h = bitmap.height
-            if (w <= 0 || h <= 0) return null to null
+            if (w <= 0 || h <= 0) return CoverThemePalette(null, null, null)
 
             val rgbaInfo = ImageInfo(w, h, ColorType.RGBA_8888, ColorAlphaType.UNPREMUL)
-            val pixels = bitmap.readPixels(rgbaInfo, w * 4) ?: return null to null
-            return extractPaletteColorsFromRgba(pixels, w * h)
+            val pixels = bitmap.readPixels(rgbaInfo, w * 4) ?: return CoverThemePalette(null, null, null)
+            return extractPaletteFromRgba(pixels, w * h)
         }
 
-        internal fun extractPaletteColorsFromRgba(rgba: ByteArray, pixelCount: Int): Pair<Int?, Int?> {
-            if (pixelCount <= 0 || rgba.size < pixelCount * 4) return null to null
+        internal fun extractPaletteColorsFromRgba(rgba: ByteArray, pixelCount: Int): Pair<Int?, Int?> =
+            extractPaletteFromRgba(rgba, pixelCount).let { it.primaryArgb to it.secondaryArgb }
+
+        internal fun extractPaletteFromRgba(rgba: ByteArray, pixelCount: Int): CoverThemePalette {
+            if (pixelCount <= 0 || rgba.size < pixelCount * 4) return CoverThemePalette(null, null, null)
 
             class Bucket(var count: Int = 0, var rSum: Long = 0, var gSum: Long = 0, var bSum: Long = 0)
 
             val buckets = HashMap<Int, Bucket>()
             val step = max(1, pixelCount / 4096)
             var i = 0
+            var lumaSum = 0.0
+            var opaqueCount = 0
             while (i < pixelCount) {
                 val off = i * 4
                 val a = rgba[off + 3].toInt() and 0xFF
@@ -137,6 +151,8 @@ class DesktopCoverAccentExtractor(
                     val r = rgba[off].toInt() and 0xFF
                     val g = rgba[off + 1].toInt() and 0xFF
                     val b = rgba[off + 2].toInt() and 0xFF
+                    lumaSum += (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+                    opaqueCount++
                     val key = ((r shr 3) shl 10) or ((g shr 3) shl 5) or (b shr 3)
                     val bucket = buckets.getOrPut(key) { Bucket() }
                     bucket.count++
@@ -146,7 +162,7 @@ class DesktopCoverAccentExtractor(
                 }
                 i += step
             }
-            if (buckets.isEmpty()) return null to null
+            if (buckets.isEmpty()) return CoverThemePalette(null, null, null)
 
             var maxCount = 1
             for (b in buckets.values) {
@@ -210,7 +226,8 @@ class DesktopCoverAccentExtractor(
                     lightnessMax = 0.48f,
                 )
             }
-            return primary to secondary
+            val isLight = if (opaqueCount > 0) (lumaSum / opaqueCount) >= 0.56 else null
+            return CoverThemePalette(primary, secondary, isLight)
         }
 
         private fun rgbSaturationLightness(r: Int, g: Int, b: Int): Pair<Float, Float> {

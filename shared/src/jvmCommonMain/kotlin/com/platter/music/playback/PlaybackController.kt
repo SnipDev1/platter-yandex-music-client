@@ -73,6 +73,7 @@ data class PlayerState(
     val isLyricsLoading: Boolean = false,
     val coverPrimaryArgb: Int? = null,
     val coverSecondaryArgb: Int? = null,
+    val coverIsLight: Boolean? = null,
     val errorMessage: String? = null,
     val recordSwapEpoch: Int = 0,
     val previousCoverUrl: String? = null,
@@ -2851,18 +2852,19 @@ class PlaybackController(
     private fun extractCoverAccent(coverUrl: String?) {
         paletteJob?.cancel()
         if (coverUrl == null) {
-            _state.update { it.copy(coverPrimaryArgb = null, coverSecondaryArgb = null) }
+            _state.update { it.copy(coverPrimaryArgb = null, coverSecondaryArgb = null, coverIsLight = null) }
             return
         }
         paletteJob = scope.launch {
-            val colors = withContext(Dispatchers.IO) {
-                runPlaybackCatching { coverAccentExtractor.extractColors(coverUrl) }.getOrNull()
+            val palette = withContext(Dispatchers.IO) {
+                runPlaybackCatching { coverAccentExtractor.extractPalette(coverUrl) }.getOrNull()
             }
             if (_state.value.currentTrack?.coverUrl(600) == coverUrl) {
                 _state.update {
                     it.copy(
-                        coverPrimaryArgb = colors?.first,
-                        coverSecondaryArgb = colors?.second,
+                        coverPrimaryArgb = palette?.primaryArgb,
+                        coverSecondaryArgb = palette?.secondaryArgb,
+                        coverIsLight = palette?.isLightCover,
                     )
                 }
             }

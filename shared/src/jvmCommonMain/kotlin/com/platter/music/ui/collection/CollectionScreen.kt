@@ -99,6 +99,7 @@ import com.platter.music.ui.components.RealisticFireOverlay
 import com.platter.music.ui.components.TopArtistsSection
 import com.platter.music.ui.components.likedPulseBorderAndTint
 import com.platter.music.ui.components.rememberLikedPulseAlphaState
+import com.platter.music.ui.theme.GlassCircleButton
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.liquidGlass
@@ -129,6 +130,7 @@ fun CollectionScreen(
     onOpenRoom: () -> Unit = {},
     onOpenArtist: (Long, String) -> Unit = { _, _ -> },
     onPlayMyWave: () -> Unit,
+    onOpenWaveTuner: () -> Unit = {},
     onCreatePlaylist: (String) -> Unit,
     onRenamePlaylist: (Crate, String) -> Unit = { _, _ -> },
     onChangePlaylistCover: (Crate) -> Unit = {},
@@ -254,129 +256,44 @@ fun CollectionScreen(
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = strings.libraryHeader,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colorScheme.primary,
-                    )
-                    Text(
-                        text = strings.collectionTitle,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colorScheme.onBackground,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+            Box(modifier = Modifier.fillMaxWidth()) {
+                GlassCircleButton(
+                    onClick = onOpenSettings,
+                    size = 42.dp,
+                    useContentBackdrop = false,
+                    modifier = Modifier.align(Alignment.CenterStart),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = strings.settingsTitle,
+                        tint = colorScheme.onBackground,
+                        modifier = Modifier.size(20.dp),
                     )
                 }
-                Spacer(modifier = Modifier.width(10.dp))
-                val deckColors = LocalPlatterDeckColors.current
-                Row(
+                Text(
+                    text = strings.collectionTitle,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
                     modifier = Modifier
-                        .liquidGlass(
-                            cornerRadius = 26.dp,
-                            isDark = deckColors.isDark,
-                            useContentBackdrop = false,
-                            refractionThickness = 16.dp,
-                            dispersion = 4.4f,
-                            shapeOverride = CircleShape,
-                        )
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        .align(Alignment.Center)
+                        .padding(horizontal = 54.dp),
+                )
+                GlassCircleButton(
+                    onClick = onOpenSearch,
+                    size = 42.dp,
+                    useContentBackdrop = false,
+                    modifier = Modifier.align(Alignment.CenterEnd),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .clickable(onClick = onOpenRecap),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.Rounded.AutoAwesome,
-                            contentDescription = strings.recapTitle,
-                            tint = colorScheme.primary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .clickable(onClick = onOpenRoom),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.Rounded.Groups,
-                            contentDescription = strings.roomTitle,
-                            tint = if (isRoomActive) colorScheme.primary else colorScheme.onBackground,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        if (isRoomActive) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(4.dp)
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(colorScheme.primary),
-                            )
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .clickable(onClick = onOpenSearch),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.Rounded.Search,
-                            contentDescription = strings.searchDesc,
-                            tint = colorScheme.onBackground,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .clickable(enabled = !isSyncing, onClick = onRefreshSync),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (isSyncing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = colorScheme.primary,
-                            )
-                        } else {
-                            Icon(
-                                Icons.Rounded.Refresh,
-                                contentDescription = strings.syncDesc,
-                                tint = colorScheme.onBackground,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .clickable(onClick = onOpenSettings),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.Rounded.Settings,
-                            contentDescription = strings.settingsTitle,
-                            tint = colorScheme.onBackground,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = strings.searchDesc,
+                        tint = colorScheme.onBackground,
+                        modifier = Modifier.size(20.dp),
+                    )
                 }
             }
         }
@@ -394,6 +311,7 @@ fun CollectionScreen(
                             isWaveActive = isWaveActive,
                             isWavePlaying = isWavePlaying,
                             activeWaveTitle = activeWaveTitle,
+                            onOpenTuner = onOpenWaveTuner,
                             onClick = onPlayMyWave,
                         )
                     }
@@ -406,6 +324,7 @@ fun CollectionScreen(
                     isWaveActive = isWaveActive,
                     isWavePlaying = isWavePlaying,
                     activeWaveTitle = activeWaveTitle,
+                    onOpenTuner = onOpenWaveTuner,
                     onClick = onPlayMyWave,
                 )
             }
@@ -1086,6 +1005,7 @@ private fun HeroWaveCard(
     isWaveActive: Boolean = false,
     isWavePlaying: Boolean = false,
     activeWaveTitle: String? = null,
+    onOpenTuner: () -> Unit = {},
     onClick: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -1097,7 +1017,7 @@ private fun HeroWaveCard(
             val customTitle = activeWaveTitle?.takeIf { it.isNotBlank() && it != strings.myWaveTitle }
             if (customTitle != null) "$status · $customTitle" else status
         }
-        else -> strings.myWavePersonalSubtitle
+        else -> strings.myWaveTunerSubtitle
     }
     Surface(
         modifier = Modifier
@@ -1142,14 +1062,15 @@ private fun HeroWaveCard(
                         modifier = Modifier
                             .size(50.dp)
                             .clip(CircleShape)
-                            .background(colorScheme.primary.copy(alpha = 0.92f)),
+                            .background(colorScheme.primary.copy(alpha = 0.92f))
+                            .clickable(onClick = onOpenTuner),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            Icons.Rounded.GraphicEq,
-                            contentDescription = null,
+                            Icons.Rounded.Settings,
+                            contentDescription = strings.myWaveTunerSubtitle,
                             tint = colorScheme.onPrimary,
-                            modifier = Modifier.size(27.dp),
+                            modifier = Modifier.size(26.dp),
                         )
                     }
                     Spacer(modifier = Modifier.width(14.dp))

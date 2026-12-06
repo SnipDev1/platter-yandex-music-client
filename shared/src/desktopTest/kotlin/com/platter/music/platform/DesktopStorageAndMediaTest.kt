@@ -171,6 +171,14 @@ class DesktopStorageAndMediaTest {
             )
             assertNotNull("Primary accent color should be extracted", primary)
             assertNotNull("Secondary accent color should be extracted", secondary)
+
+            val brightRgba = ByteArray(16 * 4) { idx -> if (idx % 4 == 3) 0xFF.toByte() else 0xF0.toByte() }
+            val brightPalette = DesktopCoverAccentExtractor.extractPaletteFromRgba(brightRgba, 16)
+            assertTrue("Bright pastel RGBA cover should be detected as light", brightPalette.isLightCover == true)
+
+            val darkRgba = ByteArray(16 * 4) { idx -> if (idx % 4 == 3) 0xFF.toByte() else 0x16.toByte() }
+            val darkPalette = DesktopCoverAccentExtractor.extractPaletteFromRgba(darkRgba, 16)
+            assertTrue("Dark RGBA cover should be detected as dark", darkPalette.isLightCover == false)
         } finally {
             tempDir.deleteRecursively()
         }

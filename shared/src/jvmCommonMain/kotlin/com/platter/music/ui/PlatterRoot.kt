@@ -1,7 +1,9 @@
 package com.platter.music.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -38,6 +40,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
@@ -49,6 +52,9 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerScope
 import androidx.compose.foundation.pager.VerticalPager
@@ -58,13 +64,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -94,6 +103,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -104,12 +114,14 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -129,6 +141,7 @@ import com.platter.music.domain.ListeningRecapCalculator
 import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
+import com.platter.music.domain.model.RepeatMode
 import com.platter.music.domain.model.ThemeMode
 import com.platter.music.domain.model.Track
 import com.platter.music.domain.model.formatYandexCoverUrl
@@ -144,6 +157,10 @@ import com.platter.music.ui.artist.ArtistScreen
 import com.platter.music.ui.auth.AuthScreen
 import com.platter.music.ui.collection.CollectionScreen
 import com.platter.music.ui.components.AddToPlaylistDialog
+import com.platter.music.ui.components.BeatWaterRipplesBackground
+import com.platter.music.ui.components.CrossedHeartIcon
+import com.platter.music.ui.components.FireworkBurstOverlay
+import com.platter.music.ui.components.HoldReactionButton
 import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.ListeningRecapOverlay
 import com.platter.music.ui.components.ListeningRoomSheet
@@ -167,10 +184,13 @@ import com.platter.music.ui.theme.deckColorsFor
 import com.platter.music.ui.theme.liquidGlass
 import com.platter.music.ui.theme.liquidGlassBackdropSource
 import com.platter.music.ui.theme.rememberLiquidGlassBackdrop
+import com.platter.music.ui.theme.resolveEffectiveDarkTheme
 import kotlin.math.roundToLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 private enum class PlatterTab(val icon: ImageVector) {
@@ -193,11 +213,17 @@ fun PlatterAppScreen(
 ) {
     val settings by container.preferences.settings.collectAsStateWithLifecycle()
     val systemDark = isSystemInDarkTheme()
-    val isDarkTheme = when (settings.themeMode) {
-        ThemeMode.SYSTEM -> systemDark
-        ThemeMode.DARK -> true
-        ThemeMode.LIGHT -> false
-    }
+    val coverIsLight by remember(container.playbackController) {
+        container.playbackController.state
+            .map { it.coverIsLight }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = null)
+    val isDarkTheme = resolveEffectiveDarkTheme(
+        themeMode = settings.themeMode,
+        systemDark = systemDark,
+        autoThemeFromCover = settings.autoThemeFromCover,
+        coverIsLight = coverIsLight,
+    )
     var effectiveDark by remember { mutableStateOf(isDarkTheme) }
     LaunchedEffect(isDarkTheme) {
         effectiveDark = isDarkTheme
@@ -207,7 +233,11 @@ fun PlatterAppScreen(
     }
 
     CompositionLocalProvider(LocalPlatformUiActions provides container.uiActions) {
-        PlatterTheme(darkTheme = isDarkTheme, appLanguage = settings.appLanguage) {
+        PlatterTheme(
+            darkTheme = isDarkTheme,
+            useSystemDynamicColor = !settings.coverAccentEnabled,
+            appLanguage = settings.appLanguage,
+        ) {
             PlatterRoot(
                 app = container,
                 onEffectiveDarkChanged = { effectiveDark = it },
@@ -237,6 +267,10 @@ fun PlatterRoot(
     var showWaveTuner by remember { mutableStateOf(false) }
     var showRecap by remember { mutableStateOf(false) }
     var showListeningRoom by remember { mutableStateOf(false) }
+    var showLyrics by remember { mutableStateOf(false) }
+    var isMiniQueueExpanded by remember { mutableStateOf(false) }
+    var fireworkBurstEpoch by remember { mutableIntStateOf(0) }
+    var fireworkBurstIsLike by remember { mutableStateOf(true) }
     var roomPrefillCode by remember { mutableStateOf<String?>(null) }
     var recapPeriod by remember { mutableStateOf(PlayStatsPeriod.MONTH) }
     var recapTracksMap by remember { mutableStateOf<Map<String, Track>>(emptyMap()) }
@@ -369,6 +403,31 @@ fun PlatterRoot(
     val offlineBytes by app.offlineManager.totalOfflineBytes.collectAsStateWithLifecycle(initialValue = 0L)
     val energyProvider = remember(app) { { app.scrubAudioBuffer.liveAudioEnergy } }
     val beatProvider = remember(app) { { app.scrubAudioBuffer.liveBeatPulse } }
+    val currentArtistAvatarUrl by produceState<String?>(
+        initialValue = null,
+        key1 = playerState.currentTrack?.artistRefs?.firstOrNull()?.id,
+        key2 = listeningStats,
+        key3 = crates,
+    ) {
+        val firstArtist = playerState.currentTrack?.artistRefs?.firstOrNull()
+        if (firstArtist == null) {
+            value = null
+            return@produceState
+        }
+        val cachedAvatar = app.repository.getKnownArtistAvatarUrl(firstArtist.id, 200)
+            ?: crates.firstOrNull { it.type == CrateType.ARTIST && it.ownerUid == firstArtist.id }?.coverUrl(200)
+            ?: formatYandexCoverUrl(
+                listeningStats.topArtists.firstOrNull { it.artistId == firstArtist.id }?.coverUri,
+                200,
+            )
+        value = cachedAvatar
+        if (cachedAvatar == null) {
+            val fetched = runCatching { app.repository.getArtistBriefInfo(firstArtist.id).coverUri }
+                .getOrNull()
+                ?.let { raw -> formatYandexCoverUrl(raw, 200) }
+            if (fetched != null) value = fetched
+        }
+    }
 
     LaunchedEffect(showRecap, recapPeriod, listeningStats) {
         if (showRecap) {
@@ -852,8 +911,21 @@ fun PlatterRoot(
     }
 
     val baseDeckColors = LocalPlatterDeckColors.current
-    val coverPrimaryTarget = playerState.coverPrimaryArgb?.let(::Color) ?: baseColorScheme.primary
-    val coverSecondaryTarget = playerState.coverSecondaryArgb?.let(::Color) ?: baseColorScheme.secondaryContainer
+    val coverPrimaryTarget = if (settings.coverAccentEnabled) {
+        playerState.coverPrimaryArgb?.let(::Color) ?: baseColorScheme.primary
+    } else {
+        baseColorScheme.primary
+    }
+    val coverSecondaryTarget = if (settings.coverAccentEnabled) {
+        playerState.coverSecondaryArgb?.let(::Color) ?: baseColorScheme.secondaryContainer
+    } else {
+        baseColorScheme.secondaryContainer
+    }
+    val coverAccentOverride = if (settings.coverAccentEnabled) {
+        playerState.coverPrimaryArgb?.let(::Color)
+    } else {
+        null
+    }
     val bgTopColorState = animateColorAsState(
         targetValue = coverPrimaryTarget,
         animationSpec = tween(700),
@@ -892,8 +964,12 @@ fun PlatterRoot(
             lowAlpha = targetLowAlpha,
         )
     }
-    val (colorScheme, effectiveIsDark) = remember(baseColorScheme, effectiveBackdropColor) {
-        adaptColorSchemeForBackdrop(baseColorScheme, effectiveBackdropColor)
+    val (colorScheme, effectiveIsDark) = remember(baseColorScheme, effectiveBackdropColor, coverAccentOverride) {
+        adaptColorSchemeForBackdrop(
+            base = baseColorScheme,
+            effectiveBackdrop = effectiveBackdropColor,
+            accentOverride = coverAccentOverride,
+        )
     }
     val deckColors = deckColorsFor(effectiveIsDark)
     LaunchedEffect(effectiveIsDark) {
@@ -910,12 +986,17 @@ fun PlatterRoot(
     val showingQueueSheet = openedCrate == null && showQueueSheet && playerState.activeCrate != null
     val showFloatingMiniPlayer = !showRecap &&
         !showSettings &&
-        !(showingQueueSheet && queueClosing) &&
+        !showingQueueSheet &&
         playerState.currentTrack != null &&
         (pagerState.currentPage == PlatterTab.COLLECTION.ordinal ||
             showSearch ||
             openedArtistId != null ||
             activeSheetCrate != null)
+    LaunchedEffect(showFloatingMiniPlayer, pagerState.currentPage, playerState.queue.size) {
+        if (!showFloatingMiniPlayer || pagerState.currentPage == PlatterTab.PLAYER.ordinal || playerState.queue.isEmpty()) {
+            isMiniQueueExpanded = false
+        }
+    }
 
     MaterialTheme(colorScheme = colorScheme) {
         CompositionLocalProvider(
@@ -1008,9 +1089,16 @@ fun PlatterRoot(
                                     onSwapEpochAnimated = { lastAnimatedSwapEpoch = it },
                                     onCyclePlayStatsPeriod = cycleStatsPeriod,
                                     onOpenTrackStats = { statsTrack = it },
+                                    showLyrics = showLyrics,
+                                    onToggleLyrics = { showLyrics = !showLyrics },
+                                    artistAvatarUrl = currentArtistAvatarUrl,
+                                    onCycleRepeat = { app.playbackController.cycleRepeatMode() },
+                                    onFireworkBurst = { isLike ->
+                                        fireworkBurstIsLike = isLike
+                                        fireworkBurstEpoch++
+                                    },
                                     roomState = roomState,
                                     onOpenRoom = { showListeningRoom = true },
-                                    onOpenWaveTuner = { showWaveTuner = true },
                                     onOpenSearch = { showSearch = true },
                                     audioEnergyProvider = energyProvider,
                                     beatPulseProvider = beatProvider,
@@ -1092,6 +1180,7 @@ fun PlatterRoot(
                                         scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
                                     }
                                 },
+                                onOpenWaveTuner = { showWaveTuner = true },
                                 onCreatePlaylist = { title ->
                                     scope.launch {
                                         runUiCatching { app.repository.createPlaylist(title) }
@@ -1208,6 +1297,21 @@ fun PlatterRoot(
                             )
                         },
                 )
+                if (hasTrackBackdrop) {
+                    BeatWaterRipplesBackground(
+                        isPlaying = playerState.isPlaying,
+                        beatProvider = beatProvider,
+                        energyProvider = energyProvider,
+                        rippleColor = coverPrimaryTarget,
+                        isDark = deckColors.isDark,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                FireworkBurstOverlay(
+                    burstEpoch = fireworkBurstEpoch,
+                    burstColor = if (fireworkBurstIsLike) LikedPink else Color(0xFFFF5252),
+                    modifier = Modifier.fillMaxSize(),
+                )
             }
 
             Box(
@@ -1221,10 +1325,17 @@ fun PlatterRoot(
                             selectedTabIndex = pagerState.currentPage,
                             isSearchActive = showSearch,
                             glassTint = coverPrimaryTarget,
+                            showLyrics = showLyrics,
+                            repeatMode = playerState.repeatMode,
+                            hasCurrentTrack = playerState.currentTrack != null,
+                            controlsLocked = playbackLocked,
                             onSelectTab = { index ->
                                 showSearch = false
                                 scope.launch { pagerState.animateScrollToPage(index) }
                             },
+                            onToggleLyrics = { showLyrics = !showLyrics },
+                            onOpenTrackMenu = { playerState.currentTrack?.let(::handleLongPressTrack) },
+                            onCycleRepeat = { app.playbackController.cycleRepeatMode() },
                         )
                         mainPagerArea(
                             Modifier
@@ -1362,6 +1473,8 @@ fun PlatterRoot(
                                 openRecap()
                             },
                             onSelectThemeMode = { app.preferences.setThemeMode(it) },
+                            onToggleCoverAccent = { app.preferences.setCoverAccentEnabled(it) },
+                            onToggleAutoThemeFromCover = { app.preferences.setAutoThemeFromCover(it) },
                             onSelectLanguage = { app.preferences.setAppLanguage(it) },
                             onToggleModerateGlass = { app.preferences.setModerateGlassEnabled(it) },
                             onSelectQuality = { app.preferences.setAudioQuality(it) },
@@ -1586,6 +1699,16 @@ fun PlatterRoot(
                 },
                 onToggleLikeTrack = { track -> app.playbackController.toggleLikeTrack(track) },
                 onToggleLikeAlbum = ::toggleLikeAlbum,
+                onEnqueueTrack = if (!showingQueueSheet && !editQueueLocked) {
+                    { tr ->
+                        app.playbackController.addToQueue(tr)
+                        scope.launch {
+                            snackbarHostState.showSnackbar("${strings.addToQueueAction}: ${tr.title}")
+                        }
+                    }
+                } else {
+                    null
+                },
                 onLongPressTrack = { index, track ->
                     activeMenuRemoveAction = when {
                         showingQueueSheet -> strings.removeFromQueueAction to {
@@ -1718,7 +1841,7 @@ fun PlatterRoot(
             )
         }
 
-        // Floating Bottom Navigation Island (Portrait) with full live-backdrop liquid glass
+        // Floating Bottom Navigation Island (Portrait) with Lyrics/Menu (left), compact tabs, Repeat (right)
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -1731,113 +1854,217 @@ fun PlatterRoot(
                 enter = fadeIn(tween(180)) + slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it },
                 exit = fadeOut(tween(150)) + slideOutVertically(tween(180)) { it },
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = Color.Transparent,
-                    shadowElevation = 0.dp,
+                val isCollectionTab = pagerState.currentPage == PlatterTab.COLLECTION.ordinal
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .widthIn(max = 380.dp)
-                        .padding(horizontal = 24.dp)
-                        .liquidGlass(
-                            cornerRadius = 32.dp,
-                            isDark = deckColors.isDark,
-                            tint = coverPrimaryTarget,
-                            strong = true,
-                            useContentBackdrop = true,
-                            blurRadius = 12.dp,
-                            refractionThickness = 18.dp,
-                            dispersion = 4.4f,
-                            shapeOverride = CircleShape,
-                        ),
+                        .widthIn(max = 420.dp)
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    BoxWithConstraints(modifier = Modifier.padding(3.dp)) {
-                        val tabCount = PlatterTab.entries.size
-                        val tabWidth = maxWidth / tabCount
-                        val livePage = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
-                            .coerceIn(0f, (tabCount - 1).toFloat())
-                        val animatedTabPos by animateFloatAsState(
-                            targetValue = livePage,
-                            animationSpec = if (pagerState.isScrollInProgress) {
-                                snap()
+                    Surface(
+                        onClick = {
+                            if (isCollectionTab) {
+                                playerState.currentTrack?.let(::handleLongPressTrack)
                             } else {
-                                spring(dampingRatio = 0.78f, stiffness = 420f)
-                            },
-                            label = "navIslandSlide",
-                        )
-                        val indicatorAlpha by animateFloatAsState(
-                            targetValue = if (showSearch) 0f else 1f,
-                            animationSpec = tween(200),
-                            label = "navIslandAlpha",
-                        )
-                        Box(modifier = Modifier.fillMaxWidth()) {
-                            Box(
-                                modifier = Modifier
-                                    .matchParentSize()
-                                    .graphicsLayer { alpha = indicatorAlpha },
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxHeight()
-                                        .width(tabWidth)
-                                        .graphicsLayer {
-                                            translationX = tabWidth.toPx() * animatedTabPos
-                                        }
-                                        .clip(CircleShape)
-                                        .background(colorScheme.primary.copy(alpha = 0.88f)),
+                                showLyrics = !showLyrics
+                            }
+                        },
+                        enabled = playerState.currentTrack != null,
+                        shape = CircleShape,
+                        color = Color.Transparent,
+                        shadowElevation = 0.dp,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .liquidGlass(
+                                cornerRadius = 22.dp,
+                                isDark = deckColors.isDark,
+                                tint = coverPrimaryTarget,
+                                strong = true,
+                                useContentBackdrop = true,
+                                blurRadius = 12.dp,
+                                refractionThickness = 16.dp,
+                                dispersion = 4.4f,
+                                shapeOverride = CircleShape,
+                            ),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Crossfade(targetState = isCollectionTab, label = "bottomLeftBtn") { onCollection ->
+                                Icon(
+                                    imageVector = if (onCollection) Icons.Rounded.MoreHoriz else Icons.Rounded.Lyrics,
+                                    contentDescription = if (onCollection) strings.trackActionsDesc else strings.lyricsDesc,
+                                    tint = when {
+                                        playerState.currentTrack == null -> colorScheme.onSurfaceVariant.copy(alpha = 0.42f)
+                                        !onCollection && showLyrics -> colorScheme.primary
+                                        else -> colorScheme.onSurface
+                                    },
+                                    modifier = Modifier.size(20.dp),
                                 )
                             }
-                            Row(modifier = Modifier.fillMaxWidth()) {
-                                PlatterTab.entries.forEachIndexed { index, tab ->
-                                    val selectedWeight = if (showSearch) {
-                                        0f
-                                    } else {
-                                        (1f - kotlin.math.abs(animatedTabPos - index)).coerceIn(0f, 1f)
-                                    }
-                                    val tabTitle = if (tab == PlatterTab.PLAYER) strings.tabPlayer else strings.tabCollection
-                                    val contentColor = lerp(colorScheme.onSurface, colorScheme.onPrimary, selectedWeight)
-                                    Row(
+                        }
+                    }
+
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Transparent,
+                        shadowElevation = 0.dp,
+                        modifier = Modifier
+                            .weight(1f)
+                            .liquidGlass(
+                                cornerRadius = 28.dp,
+                                isDark = deckColors.isDark,
+                                tint = coverPrimaryTarget,
+                                strong = true,
+                                useContentBackdrop = true,
+                                blurRadius = 12.dp,
+                                refractionThickness = 18.dp,
+                                dispersion = 4.4f,
+                                shapeOverride = CircleShape,
+                            ),
+                    ) {
+                        BoxWithConstraints(modifier = Modifier.padding(3.dp)) {
+                            val tabCount = PlatterTab.entries.size
+                            val tabWidth = maxWidth / tabCount
+                            val livePage = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                                .coerceIn(0f, (tabCount - 1).toFloat())
+                            val animatedTabPos by animateFloatAsState(
+                                targetValue = livePage,
+                                animationSpec = if (pagerState.isScrollInProgress) {
+                                    snap()
+                                } else {
+                                    spring(dampingRatio = 0.78f, stiffness = 420f)
+                                },
+                                label = "navIslandSlide",
+                            )
+                            val indicatorAlpha by animateFloatAsState(
+                                targetValue = if (showSearch) 0f else 1f,
+                                animationSpec = tween(200),
+                                label = "navIslandAlpha",
+                            )
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                Box(
+                                    modifier = Modifier
+                                        .matchParentSize()
+                                        .graphicsLayer { alpha = indicatorAlpha },
+                                ) {
+                                    Box(
                                         modifier = Modifier
-                                            .weight(1f)
-                                            .clip(CircleShape)
-                                            .clickable {
-                                                showSearch = false
-                                                scope.launch { pagerState.animateScrollToPage(index) }
-                                            }
-                                            .padding(vertical = 8.dp, horizontal = 8.dp)
+                                            .fillMaxHeight()
+                                            .width(tabWidth)
                                             .graphicsLayer {
-                                                val s = 0.96f + 0.05f * selectedWeight
-                                                scaleX = s
-                                                scaleY = s
-                                            },
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = tab.icon,
-                                            contentDescription = tabTitle,
-                                            tint = contentColor,
-                                            modifier = Modifier.size(17.dp),
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = tabTitle,
-                                            fontSize = 13.sp,
-                                            fontWeight = if (selectedWeight >= 0.5f) FontWeight.SemiBold else FontWeight.Medium,
-                                            color = contentColor,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
+                                                translationX = tabWidth.toPx() * animatedTabPos
+                                            }
+                                            .clip(CircleShape)
+                                            .background(colorScheme.primary.copy(alpha = 0.88f)),
+                                    )
+                                }
+                                Row(modifier = Modifier.fillMaxWidth()) {
+                                    PlatterTab.entries.forEachIndexed { index, tab ->
+                                        val selectedWeight = if (showSearch) {
+                                            0f
+                                        } else {
+                                            (1f - kotlin.math.abs(animatedTabPos - index)).coerceIn(0f, 1f)
+                                        }
+                                        val tabTitle = if (tab == PlatterTab.PLAYER) strings.tabPlayer else strings.tabCollection
+                                        val contentColor = lerp(colorScheme.onSurface, colorScheme.onPrimary, selectedWeight)
+                                        Row(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(CircleShape)
+                                                .clickable {
+                                                    showSearch = false
+                                                    scope.launch { pagerState.animateScrollToPage(index) }
+                                                }
+                                                .padding(vertical = 6.dp, horizontal = 6.dp)
+                                                .graphicsLayer {
+                                                    val s = 0.96f + 0.05f * selectedWeight
+                                                    scaleX = s
+                                                    scaleY = s
+                                                },
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = tab.icon,
+                                                contentDescription = tabTitle,
+                                                tint = contentColor,
+                                                modifier = Modifier.size(15.dp),
+                                            )
+                                            Spacer(modifier = Modifier.width(5.dp))
+                                            Text(
+                                                text = tabTitle,
+                                                fontSize = 12.sp,
+                                                fontWeight = if (selectedWeight >= 0.5f) FontWeight.SemiBold else FontWeight.Medium,
+                                                color = contentColor,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    val repeatIcon = if (playerState.repeatMode == RepeatMode.ONE) {
+                        Icons.Rounded.RepeatOne
+                    } else {
+                        Icons.Rounded.Repeat
+                    }
+                    Surface(
+                        onClick = { app.playbackController.cycleRepeatMode() },
+                        enabled = !playbackLocked,
+                        shape = CircleShape,
+                        color = Color.Transparent,
+                        shadowElevation = 0.dp,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .liquidGlass(
+                                cornerRadius = 22.dp,
+                                isDark = deckColors.isDark,
+                                tint = coverPrimaryTarget,
+                                strong = true,
+                                useContentBackdrop = true,
+                                blurRadius = 12.dp,
+                                refractionThickness = 16.dp,
+                                dispersion = 4.4f,
+                                shapeOverride = CircleShape,
+                            ),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = repeatIcon,
+                                contentDescription = strings.repeatOnDesc,
+                                tint = when {
+                                    playbackLocked -> colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                                    playerState.repeatMode != RepeatMode.OFF -> colorScheme.primary
+                                    else -> colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(20.dp),
+                            )
                         }
                     }
                 }
             }
         }
 
-        // Independent floating mini-player island hovering over Collection, Albums, Playlists, History, Artist, Search & Queue
+        if (isMiniQueueExpanded && showFloatingMiniPlayer) {
+            PlatformBackHandler(enabled = true) { isMiniQueueExpanded = false }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(19f)
+                    .background(Color.Black.copy(alpha = if (deckColors.isDark) 0.34f else 0.18f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { isMiniQueueExpanded = false },
+                    ),
+            )
+        }
+
+        // Independent expandable floating mini-player island hovering over Collection, Albums, Playlists, History, Artist & Search
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -1855,19 +2082,30 @@ fun PlatterRoot(
                     playerState = playerState,
                     positionMsFlow = app.playbackController.positionMsFlow,
                     isLiked = playerState.currentTrack?.let { likedTrackIds.contains(it.id) || it.isLiked } == true,
+                    isDisliked = playerState.currentTrack?.isDisliked == true,
                     hapticsEnabled = settings.hapticsEnabled,
                     controlsLocked = playbackLocked,
                     skipLocked = skipLocked,
+                    queueEditLocked = editQueueLocked,
+                    isExpanded = isMiniQueueExpanded,
                     glassTint = coverPrimaryTarget,
+                    onToggleExpandQueue = { isMiniQueueExpanded = !isMiniQueueExpanded },
+                    onSelectQueueIndex = { idx -> app.playbackController.selectQueueIndex(idx) },
+                    onRemoveQueueIndex = { idx -> app.playbackController.removeQueueIndex(idx) },
                     onOpenPlayer = {
+                        isMiniQueueExpanded = false
                         openedCrate = null
                         showQueueSheet = false
                         openedArtistId = null
                         showSearch = false
                         scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
                     },
-                    onOpenMenu = { playerState.currentTrack?.let(::handleLongPressTrack) },
                     onToggleLike = { app.playbackController.toggleLikeCurrent() },
+                    onToggleDislike = { app.playbackController.toggleDislikeCurrent() },
+                    onFireworkBurst = { isLike ->
+                        fireworkBurstIsLike = isLike
+                        fireworkBurstEpoch++
+                    },
                     onSeekToMs = { ms -> app.playbackController.seekToMs(ms) },
                     onPrev = { app.playbackController.skipPrevious() },
                     onTogglePlayPause = { app.playbackController.togglePlayPause() },
@@ -2159,12 +2397,18 @@ private fun LandscapeNavRail(
     selectedTabIndex: Int,
     isSearchActive: Boolean,
     glassTint: Color,
+    showLyrics: Boolean = false,
+    repeatMode: RepeatMode = RepeatMode.OFF,
+    hasCurrentTrack: Boolean = false,
+    controlsLocked: Boolean = false,
     onSelectTab: (Int) -> Unit,
+    onToggleLyrics: () -> Unit = {},
+    onOpenTrackMenu: () -> Unit = {},
+    onCycleRepeat: () -> Unit = {},
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
-    val railShape = RoundedCornerShape(22.dp)
     Box(
         modifier = Modifier
             .fillMaxHeight()
@@ -2173,7 +2417,7 @@ private fun LandscapeNavRail(
         contentAlignment = Alignment.Center,
     ) {
         Surface(
-            shape = CircleShape,
+            shape = RoundedCornerShape(32.dp),
             color = Color.Transparent,
             shadowElevation = 0.dp,
             modifier = Modifier
@@ -2200,63 +2444,133 @@ private fun LandscapeNavRail(
                 animationSpec = tween(200),
                 label = "railAlpha",
             )
-            val itemHeight = 60.dp
+            val itemHeight = 58.dp
             val itemSpacing = 6.dp
-            Box(modifier = Modifier.padding(vertical = 6.dp, horizontal = 5.dp)) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(itemHeight)
-                        .graphicsLayer {
-                            alpha = railIndicatorAlpha
-                            translationY = (itemHeight + itemSpacing).toPx() * animatedRailIdx
-                        }
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(colorScheme.primary.copy(alpha = 0.88f)),
-                )
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(itemSpacing),
-                ) {
-                    PlatterTab.entries.forEachIndexed { index, tab ->
-                        val selectedWeight = if (isSearchActive) {
-                            0f
-                        } else {
-                            (1f - kotlin.math.abs(animatedRailIdx - index)).coerceIn(0f, 1f)
-                        }
-                        val tabTitle = if (tab == PlatterTab.PLAYER) strings.tabPlayer else strings.tabCollection
-                        val contentColor = lerp(colorScheme.onSurfaceVariant, colorScheme.onPrimary, selectedWeight)
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(itemHeight)
-                                .clip(RoundedCornerShape(24.dp))
-                                .clickable { onSelectTab(index) }
-                                .padding(horizontal = 4.dp)
-                                .graphicsLayer {
-                                    val s = 0.96f + 0.05f * selectedWeight
-                                    scaleX = s
-                                    scaleY = s
-                                },
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
-                        ) {
-                            Icon(
-                                imageVector = tab.icon,
-                                contentDescription = tabTitle,
-                                tint = contentColor,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Text(
-                                text = tabTitle,
-                                fontSize = 10.sp,
-                                fontWeight = if (selectedWeight >= 0.5f) FontWeight.SemiBold else FontWeight.Medium,
-                                color = contentColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+            Column(
+                modifier = Modifier.padding(vertical = 6.dp, horizontal = 5.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(itemHeight)
+                            .graphicsLayer {
+                                alpha = railIndicatorAlpha
+                                translationY = (itemHeight + itemSpacing).toPx() * animatedRailIdx
+                            }
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(colorScheme.primary.copy(alpha = 0.88f)),
+                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(itemSpacing),
+                    ) {
+                        PlatterTab.entries.forEachIndexed { index, tab ->
+                            val selectedWeight = if (isSearchActive) {
+                                0f
+                            } else {
+                                (1f - kotlin.math.abs(animatedRailIdx - index)).coerceIn(0f, 1f)
+                            }
+                            val tabTitle = if (tab == PlatterTab.PLAYER) strings.tabPlayer else strings.tabCollection
+                            val contentColor = lerp(colorScheme.onSurfaceVariant, colorScheme.onPrimary, selectedWeight)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(itemHeight)
+                                    .clip(RoundedCornerShape(24.dp))
+                                    .clickable { onSelectTab(index) }
+                                    .padding(horizontal = 4.dp)
+                                    .graphicsLayer {
+                                        val s = 0.96f + 0.05f * selectedWeight
+                                        scaleX = s
+                                        scaleY = s
+                                    },
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                            ) {
+                                Icon(
+                                    imageVector = tab.icon,
+                                    contentDescription = tabTitle,
+                                    tint = contentColor,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Text(
+                                    text = tabTitle,
+                                    fontSize = 10.sp,
+                                    fontWeight = if (selectedWeight >= 0.5f) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = contentColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .width(32.dp)
+                        .height(1.dp)
+                        .background(colorScheme.outline.copy(alpha = 0.3f)),
+                )
+
+                val repeatIcon = if (repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = hasCurrentTrack, onClick = onToggleLyrics),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lyrics,
+                            contentDescription = strings.lyricsDesc,
+                            tint = when {
+                                !hasCurrentTrack -> colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                showLyrics -> colorScheme.primary
+                                else -> colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = hasCurrentTrack, onClick = onOpenTrackMenu),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreHoriz,
+                            contentDescription = strings.trackActionsDesc,
+                            tint = if (hasCurrentTrack) colorScheme.onSurfaceVariant else colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .clickable(enabled = !controlsLocked, onClick = onCycleRepeat),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = repeatIcon,
+                        contentDescription = strings.repeatOnDesc,
+                        tint = when {
+                            controlsLocked -> colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                            repeatMode != RepeatMode.OFF -> colorScheme.primary
+                            else -> colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(18.dp),
+                    )
                 }
             }
         }
@@ -2356,13 +2670,20 @@ private fun CollectionMiniPlayerBar(
     playerState: PlayerState,
     positionMsFlow: StateFlow<Long>,
     isLiked: Boolean,
+    isDisliked: Boolean,
     hapticsEnabled: Boolean,
     controlsLocked: Boolean = false,
     skipLocked: Boolean = controlsLocked,
+    queueEditLocked: Boolean = false,
+    isExpanded: Boolean = false,
     glassTint: Color,
+    onToggleExpandQueue: () -> Unit,
+    onSelectQueueIndex: (Int) -> Unit,
+    onRemoveQueueIndex: (Int) -> Unit,
     onOpenPlayer: () -> Unit,
-    onOpenMenu: () -> Unit,
     onToggleLike: () -> Unit,
+    onToggleDislike: () -> Unit,
+    onFireworkBurst: (isLike: Boolean) -> Unit,
     onSeekToMs: (Long) -> Unit,
     onPrev: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -2373,18 +2694,21 @@ private fun CollectionMiniPlayerBar(
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
     val swipeThresholdPx = with(LocalDensity.current) { 52.dp.toPx() }
-    var rawSwipePx by remember(track.id) { mutableFloatStateOf(0f) }
-    val animatedSwipePx by animateFloatAsState(
-        targetValue = rawSwipePx,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "miniIslandSwipe",
-    )
+    val swipeAnim = remember(track.id) { Animatable(0f) }
     val latestHasNext by rememberUpdatedState(!skipLocked && playerState.hasNextTrack)
     val latestSkipLocked by rememberUpdatedState(skipLocked)
     val latestOnNext by rememberUpdatedState(onNext)
     val latestOnPrev by rememberUpdatedState(onPrev)
-    val islandShape = CircleShape
+    val islandShape = RoundedCornerShape(30.dp)
+    val queueListState = rememberLazyListState()
+
+    LaunchedEffect(isExpanded) {
+        if (isExpanded && playerState.currentIndex in playerState.queue.indices) {
+            queueListState.animateScrollToItem((playerState.currentIndex - 1).coerceAtLeast(0))
+        }
+    }
 
     Surface(
         modifier = Modifier
@@ -2392,11 +2716,10 @@ private fun CollectionMiniPlayerBar(
             .widthIn(max = 560.dp)
             .padding(horizontal = 14.dp)
             .graphicsLayer {
-                val activePx = if (rawSwipePx != 0f) rawSwipePx else animatedSwipePx
-                translationX = (activePx * 0.42f).coerceIn(-64f, 64f)
+                translationX = (swipeAnim.value * 0.42f).coerceIn(-64f, 64f)
             }
             .liquidGlass(
-                cornerRadius = 32.dp,
+                cornerRadius = 30.dp,
                 isDark = deckColors.isDark,
                 tint = glassTint,
                 strong = true,
@@ -2405,171 +2728,352 @@ private fun CollectionMiniPlayerBar(
                 refractionThickness = 18.dp,
                 dispersion = 4.4f,
                 shapeOverride = islandShape,
-            )
-            .clickable { onOpenMenu() },
+            ),
         shape = islandShape,
         color = Color.Transparent,
         shadowElevation = 0.dp,
     ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .pointerInput(track.id, hapticsEnabled, skipLocked) {
-                        var didTickThreshold = false
-                        detectHorizontalDragGestures(
-                            onDragStart = { didTickThreshold = false },
-                            onDragCancel = { rawSwipePx = 0f },
-                            onDragEnd = {
-                                val dx = rawSwipePx
-                                rawSwipePx = 0f
-                                if (!latestSkipLocked) {
-                                    when {
-                                        dx <= -swipeThresholdPx && latestHasNext -> latestOnNext()
-                                        dx >= swipeThresholdPx -> latestOnPrev()
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(
+                    animationSpec = spring(
+                        dampingRatio = 0.84f,
+                        stiffness = Spring.StiffnessMediumLow,
+                    ),
+                ),
+        ) {
+            if (isExpanded && playerState.queue.isNotEmpty()) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 10.dp, top = 12.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = strings.queueHeaderCaps,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colorScheme.primary,
+                            )
+                            Text(
+                                text = "${playerState.queue.size}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = onToggleExpandQueue),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = strings.close,
+                                tint = colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(colorScheme.outline.copy(alpha = 0.22f)),
+                    )
+
+                    LazyColumn(
+                        state = queueListState,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 260.dp),
+                    ) {
+                        itemsIndexed(
+                            items = playerState.queue,
+                            key = { idx, item -> "${idx}_${item.id}" },
+                        ) { idx, qTrack ->
+                            val isCurrent = idx == playerState.currentIndex
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        if (isCurrent) {
+                                            colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.16f else 0.10f)
+                                        } else {
+                                            Color.Transparent
+                                        },
+                                    )
+                                    .clickable { onSelectQueueIndex(idx) }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier.width(18.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = (idx + 1).toString(),
+                                        fontSize = 10.sp,
+                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isCurrent) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.rotate(-90f),
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(colorScheme.surfaceVariant),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    val cover = qTrack.coverUrl(120)
+                                    if (cover != null) {
+                                        AsyncImage(
+                                            model = cover,
+                                            contentDescription = qTrack.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Album,
+                                            contentDescription = null,
+                                            tint = colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp),
+                                        )
                                     }
                                 }
-                            },
-                            onHorizontalDrag = { change, dragAmount ->
-                                if (latestSkipLocked) return@detectHorizontalDragGestures
-                                change.consume()
-                                val nextVal = rawSwipePx + dragAmount
-                                rawSwipePx = if (nextVal < 0f && !latestHasNext) {
-                                    nextVal * 0.25f
-                                } else {
-                                    nextVal.coerceIn(-swipeThresholdPx * 1.6f, swipeThresholdPx * 1.6f)
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(0.dp),
+                                ) {
+                                    Text(
+                                        text = qTrack.title,
+                                        fontSize = 12.5.sp,
+                                        lineHeight = 15.sp,
+                                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (isCurrent) colorScheme.primary else colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = qTrack.artists,
+                                        fontSize = 11.sp,
+                                        lineHeight = 13.sp,
+                                        color = colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                 }
-                                if (hapticsEnabled && !didTickThreshold && kotlin.math.abs(rawSwipePx) >= swipeThresholdPx) {
-                                    didTickThreshold = true
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                if (!queueEditLocked && playerState.queue.size > 1) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .clickable { onRemoveQueueIndex(idx) },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = strings.removeFromQueueAction,
+                                            tint = colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                    }
                                 }
-                            },
-                        )
+                            }
+                        }
                     }
-                    .padding(start = 10.dp, end = 8.dp, top = 11.dp, bottom = 11.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(CircleShape)
-                        .background(colorScheme.surfaceVariant)
-                        .clickable(onClick = onOpenPlayer),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    val coverUrl = track.coverUrl(200)
-                    if (coverUrl != null) {
-                        AsyncImage(
-                            model = coverUrl,
-                            contentDescription = track.title,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
-                        Icon(
-                            Icons.Rounded.Album,
-                            contentDescription = null,
-                            tint = colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(21.dp),
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.width(6.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = track.title,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colorScheme.onSurface,
-                        maxLines = 1,
-                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
-                    )
-                    Text(
-                        text = track.artists,
-                        fontSize = 11.5.sp,
-                        color = colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .clickable(
-                            enabled = !track.id.startsWith("local_"),
-                            onClick = onToggleLike,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                        contentDescription = if (isLiked) strings.unlikeDesc else strings.likeDesc,
-                        tint = if (isLiked) LikedPink else colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .clickable(enabled = !skipLocked, onClick = onPrev),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.Rounded.SkipPrevious,
-                        contentDescription = strings.prevTrackDesc,
-                        tint = if (skipLocked) colorScheme.onSurfaceVariant.copy(alpha = 0.35f) else colorScheme.onSurface,
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
-                Surface(
-                    onClick = onTogglePlayPause,
-                    enabled = !controlsLocked,
-                    shape = CircleShape,
-                    color = colorScheme.primary.copy(alpha = if (controlsLocked) 0.38f else 0.92f),
-                    modifier = Modifier.size(44.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (playerState.isPlaying) strings.pauseDesc else strings.playDesc,
-                            tint = colorScheme.onPrimary,
-                            modifier = Modifier.size(26.dp),
-                        )
-                    }
-                }
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .clickable(
-                            enabled = !skipLocked && playerState.hasNextTrack,
-                            onClick = onNext,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.Rounded.SkipNext,
-                        contentDescription = strings.nextTrackDesc,
-                        tint = if (!skipLocked && playerState.hasNextTrack) {
-                            colorScheme.onSurface
-                        } else {
-                            colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                        },
-                        modifier = Modifier.size(24.dp),
-                    )
                 }
             }
-            MiniPlayerProgressTrack(
-                positionMsFlow = positionMsFlow,
-                playerState = playerState,
-                enabled = !controlsLocked,
-                onSeekToMs = onSeekToMs,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(horizontal = 24.dp),
-            )
+
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .pointerInput(track.id, hapticsEnabled, skipLocked) {
+                            var didTickThreshold = false
+                            val velTracker = VelocityTracker()
+                            detectHorizontalDragGestures(
+                                onDragStart = {
+                                    didTickThreshold = false
+                                    velTracker.resetTracking()
+                                },
+                                onDragCancel = {
+                                    scope.launch {
+                                        swipeAnim.animateTo(0f, spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow))
+                                    }
+                                },
+                                onDragEnd = {
+                                    val dx = swipeAnim.value
+                                    val vx = velTracker.calculateVelocity().x
+                                    if (!latestSkipLocked) {
+                                        when {
+                                            (dx <= -swipeThresholdPx || (vx <= -720f && dx <= -16f)) && latestHasNext -> latestOnNext()
+                                            dx >= swipeThresholdPx || (vx >= 720f && dx >= 16f) -> latestOnPrev()
+                                        }
+                                    }
+                                    scope.launch {
+                                        swipeAnim.animateTo(
+                                            targetValue = 0f,
+                                            animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
+                                            initialVelocity = vx,
+                                        )
+                                    }
+                                },
+                                onHorizontalDrag = { change, dragAmount ->
+                                    if (latestSkipLocked) return@detectHorizontalDragGestures
+                                    change.consume()
+                                    velTracker.addPosition(change.uptimeMillis, change.position)
+                                    val nextVal = swipeAnim.value + dragAmount
+                                    val clamped = if (nextVal < 0f && !latestHasNext) {
+                                        nextVal * 0.25f
+                                    } else {
+                                        nextVal.coerceIn(-swipeThresholdPx * 1.6f, swipeThresholdPx * 1.6f)
+                                    }
+                                    scope.launch { swipeAnim.snapTo(clamped) }
+                                    if (hapticsEnabled && !didTickThreshold && kotlin.math.abs(clamped) >= swipeThresholdPx) {
+                                        didTickThreshold = true
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                },
+                            )
+                        }
+                        .padding(start = 10.dp, end = 8.dp, top = 11.dp, bottom = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(colorScheme.surfaceVariant)
+                            .clickable(onClick = onOpenPlayer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val coverUrl = track.coverUrl(200)
+                        if (coverUrl != null) {
+                            AsyncImage(
+                                model = coverUrl,
+                                contentDescription = track.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Icon(
+                                Icons.Rounded.Album,
+                                contentDescription = null,
+                                tint = colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(21.dp),
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onToggleExpandQueue)
+                            .padding(vertical = 2.dp, horizontal = 2.dp),
+                        verticalArrangement = Arrangement.spacedBy(0.dp),
+                    ) {
+                        Text(
+                            text = track.title,
+                            fontSize = 13.5.sp,
+                            lineHeight = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colorScheme.onSurface,
+                            maxLines = 1,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+                        )
+                        Text(
+                            text = track.artists,
+                            fontSize = 11.5.sp,
+                            lineHeight = 14.sp,
+                            color = colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+                        )
+                    }
+
+                    val canReact = !track.id.startsWith("local_")
+                    HoldReactionButton(
+                        isActive = isDisliked,
+                        enabled = canReact,
+                        hapticsEnabled = hapticsEnabled,
+                        activeColor = Color(0xFFFF5252),
+                        inactiveColor = colorScheme.onSurfaceVariant.copy(
+                            alpha = if (canReact) 0.85f else 0.32f,
+                        ),
+                        size = 38.dp,
+                        onTriggered = onToggleDislike,
+                        onBurst = { onFireworkBurst(false) },
+                    ) { tint ->
+                        CrossedHeartIcon(
+                            isDisliked = isDisliked,
+                            tint = tint,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+
+                    HoldReactionButton(
+                        isActive = isLiked,
+                        enabled = canReact,
+                        hapticsEnabled = hapticsEnabled,
+                        activeColor = LikedPink,
+                        inactiveColor = colorScheme.onSurfaceVariant.copy(
+                            alpha = if (canReact) 0.9f else 0.32f,
+                        ),
+                        size = 38.dp,
+                        onTriggered = onToggleLike,
+                        onBurst = { onFireworkBurst(true) },
+                    ) { tint ->
+                        Icon(
+                            imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            contentDescription = if (isLiked) strings.unlikeDesc else strings.likeDesc,
+                            tint = tint,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+
+                    Surface(
+                        onClick = onTogglePlayPause,
+                        enabled = !controlsLocked,
+                        shape = CircleShape,
+                        color = colorScheme.primary.copy(alpha = if (controlsLocked) 0.38f else 0.92f),
+                        modifier = Modifier.size(44.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = if (playerState.isPlaying) strings.pauseDesc else strings.playDesc,
+                                tint = colorScheme.onPrimary,
+                                modifier = Modifier.size(26.dp),
+                            )
+                        }
+                    }
+                }
+                MiniPlayerProgressTrack(
+                    positionMsFlow = positionMsFlow,
+                    playerState = playerState,
+                    enabled = !controlsLocked,
+                    onSeekToMs = onSeekToMs,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(horizontal = 24.dp),
+                )
+            }
         }
     }
 }

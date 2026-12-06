@@ -423,13 +423,17 @@ class AndroidVinylAudioOutput : VinylAudioOutput {
 class AndroidCoverAccentExtractor(context: Context) : CoverAccentExtractor {
     private val appContext = context.applicationContext
 
-    override suspend fun extractColors(coverUrl: String?): Pair<Int?, Int?> {
-        if (coverUrl.isNullOrBlank()) return null to null
+    override suspend fun extractColors(coverUrl: String?): Pair<Int?, Int?> =
+        extractPalette(coverUrl).let { it.primaryArgb to it.secondaryArgb }
+
+    override suspend fun extractPalette(coverUrl: String?): CoverThemePalette {
+        if (coverUrl.isNullOrBlank()) return CoverThemePalette(null, null, null)
         val req = ImageRequest.Builder(appContext)
             .data(coverUrl)
             .allowHardware(false)
             .build()
-        val result = SingletonImageLoader.get(appContext).execute(req) as? SuccessResult ?: return null to null
+        val result = SingletonImageLoader.get(appContext).execute(req) as? SuccessResult
+            ?: return CoverThemePalette(null, null, null)
         val bitmap = result.image.toBitmap()
         val palette = Palette.from(bitmap).generate()
         val rawPrimary = (
@@ -463,7 +467,36 @@ class AndroidCoverAccentExtractor(context: Context) : CoverAccentExtractor {
                 lightnessMax = 0.48f,
             )
         }
-        return primary to secondary
+        val isLight = estimateIsLightCover(bitmap)
+        return CoverThemePalette(primary, secondary, isLight)
+    }
+
+    private fun estimateIsLightCover(bitmap: Bitmap): Boolean? {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w <= 0 || h <= 0) return null
+        val stepX = (w / 24).coerceAtLeast(1)
+        val stepY = (h / 24).coerceAtLeast(1)
+        var lumaSum = 0.0
+        var count = 0
+        var y = 0
+        while (y < h) {
+            var x = 0
+            while (x < w) {
+                val px = bitmap.getPixel(x, y)
+                val a = (px ushr 24) and 0xFF
+                if (a >= 128) {
+                    val r = (px ushr 16) and 0xFF
+                    val g = (px ushr 8) and 0xFF
+                    val b = px and 0xFF
+                    lumaSum += (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+                    count++
+                }
+                x += stepX
+            }
+            y += stepY
+        }
+        return if (count > 0) (lumaSum / count) >= 0.56 else null
     }
 }
 

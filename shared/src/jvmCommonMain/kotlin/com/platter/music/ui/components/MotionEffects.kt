@@ -1,0 +1,456 @@
+package com.platter.music.ui.components
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.platter.music.platform.LocalPlatformUiActions
+import com.platter.music.platform.LocalPlatterAnimationsActive
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+internal const val HOLD_REACTION_DURATION_MS = 500L
+
+/**
+ * Press-and-hold (0.5 s) reaction button with escalating vibration, progress ring,
+ * spring pop, and firework burst trigger on completion.
+ */
+@Composable
+fun HoldReactionButton(
+    isActive: Boolean,
+    enabled: Boolean,
+    hapticsEnabled: Boolean,
+    activeColor: Color,
+    inactiveColor: Color,
+    size: Dp = 44.dp,
+    onTriggered: () -> Unit,
+    onBurst: () -> Unit = {},
+    modifier: Modifier = Modifier,
+    icon: @Composable (tint: Color) -> Unit,
+) {
+    val uiActions = LocalPlatformUiActions.current
+    val haptics = LocalHapticFeedback.current
+    val viewConfig = LocalViewConfiguration.current
+    val scope = rememberCoroutineScope()
+
+    val latestEnabled by rememberUpdatedState(enabled)
+    val latestHaptics by rememberUpdatedState(hapticsEnabled)
+    val latestOnTriggered by rememberUpdatedState(onTriggered)
+    val latestOnBurst by rememberUpdatedState(onBurst)
+
+    val holdProgress = remember { Animatable(0f) }
+    val popScale = remember { Animatable(1f) }
+    var isHolding by remember { mutableStateOf(false) }
+
+    val activeTint = if (isActive) activeColor else inactiveColor
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .pointerInput(enabled) {
+                val maxDriftPx = viewConfig.touchSlop * 2.2f
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (!latestEnabled) return@awaitEachGesture
+                    down.consume()
+                    isHolding = true
+                    var committed = false
+
+                    val holdJob = scope.launch {
+                        val stepMs = 38L
+                        val steps = (HOLD_REACTION_DURATION_MS / stepMs).toInt().coerceAtLeast(1)
+                        holdProgress.snapTo(0f)
+                        for (i in 1..steps) {
+                            delay(stepMs)
+                            val p = (i.toFloat() / steps.toFloat()).coerceIn(0f, 1f)
+                            holdProgress.snapTo(p)
+                            if (latestHaptics) {
+                                uiActions.vibrateHoldStep(p)
+                                if (i == 1 || i % 3 == 0) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            }
+                        }
+                        if (!committed) {
+                            committed = true
+                            holdProgress.snapTo(0f)
+                            isHolding = false
+                            if (latestHaptics) {
+                                uiActions.vibrateActionBurst()
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            }
+                            latestOnTriggered()
+                            latestOnBurst()
+                            launch {
+                                popScale.snapTo(1.36f)
+                                popScale.animateTo(
+                                    targetValue = 1f,
+                                    animationSpec = spring(
+                                        dampingRatio = 0.45f,
+                                        stiffness = Spring.StiffnessMedium,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                change.consume()
+                                break
+                            }
+                            val dist = hypot(change.position.x - down.position.x, change.position.y - down.position.y)
+                            if (dist > maxDriftPx) {
+                                break
+                            }
+                            change.consume()
+                        }
+                    } finally {
+                        holdJob.cancel()
+                        isHolding = false
+                        if (!committed && holdProgress.value > 0f) {
+                            scope.launch {
+                                holdProgress.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+                            }
+                        }
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val p = holdProgress.value.coerceIn(0f, 1f)
+            if (p > 0.005f) {
+                val strokePx = 2.6.dp.toPx()
+                val pad = strokePx / 2f + 1.dp.toPx()
+                drawCircle(
+                    color = activeColor.copy(alpha = 0.14f * p),
+                    radius = this.size.minDimension * 0.48f,
+                )
+                drawArc(
+                    color = activeColor.copy(alpha = 0.35f + 0.65f * p),
+                    startAngle = -90f,
+                    sweepAngle = 360f * p,
+                    useCenter = false,
+                    topLeft = Offset(pad, pad),
+                    size = Size(this.size.width - pad * 2f, this.size.height - pad * 2f),
+                    style = Stroke(width = strokePx, cap = StrokeCap.Round),
+                )
+            }
+        }
+        Box(
+            modifier = Modifier.graphicsLayer {
+                val s = (if (isHolding) 1f + 0.22f * holdProgress.value else 1f) * popScale.value
+                scaleX = s
+                scaleY = s
+            },
+            contentAlignment = Alignment.Center,
+        ) {
+            icon(activeTint)
+        }
+    }
+}
+
+private data class FireworkSpark(
+    val angleRad: Float,
+    val speedFrac: Float,
+    val sizeDp: Float,
+    val gravityFrac: Float,
+    val colorMix: Float,
+    val phaseLag: Float,
+)
+
+/**
+ * Pink firework explosion rendered in the ambient backdrop layer behind blurred glass cards.
+ */
+@Composable
+fun FireworkBurstOverlay(
+    burstEpoch: Int,
+    burstColor: Color = LikedPink,
+    modifier: Modifier = Modifier,
+) {
+    if (burstEpoch <= 0) return
+    val animationsActive = LocalPlatterAnimationsActive.current
+    val sparks = remember {
+        val list = ArrayList<FireworkSpark>(48)
+        for (i in 0 until 48) {
+            val angle = (i.toFloat() / 48f) * (2f * PI.toFloat()) + ((i % 5) - 2) * 0.045f
+            val ringLayer = when {
+                i % 3 == 0 -> 1.0f
+                i % 3 == 1 -> 0.72f
+                else -> 0.44f
+            }
+            list += FireworkSpark(
+                angleRad = angle,
+                speedFrac = ringLayer * (0.82f + ((i * 37) % 10) * 0.03f),
+                sizeDp = if (i % 4 == 0) 5.5f else 3.4f,
+                gravityFrac = 0.06f + ((i * 19) % 7) * 0.015f,
+                colorMix = ((i * 29) % 10) / 9f,
+                phaseLag = ((i * 13) % 6) * 0.025f,
+            )
+        }
+        list
+    }
+
+    var progress by remember { mutableStateOf(0f) }
+    var activeBurst by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(burstEpoch, animationsActive) {
+        if (burstEpoch <= 0 || !animationsActive) return@LaunchedEffect
+        activeBurst = burstEpoch
+        progress = 0f
+        val startNanos = withFrameNanos { it }
+        val durationNs = 1_150_000_000f
+        while (true) {
+            var done = false
+            withFrameNanos { now ->
+                val t = ((now - startNanos) / durationNs).coerceIn(0f, 1f)
+                progress = t
+                if (t >= 1f) done = true
+            }
+            if (done) break
+        }
+        progress = 1f
+    }
+
+    if (activeBurst != burstEpoch || progress >= 1f) return
+
+    Canvas(modifier = modifier.fillMaxSize()) {
+        val t = progress
+        if (t <= 0.001f || t >= 1f) return@Canvas
+        val center = Offset(size.width * 0.5f, size.height * 0.46f)
+        val maxR = maxOf(size.width, size.height) * 0.62f
+
+        // Shockwave bloom behind blur
+        val flashAlpha = (1f - (t / 0.55f).coerceIn(0f, 1f)).pow(1.6f)
+        if (flashAlpha > 0.01f) {
+            val bloomR = maxR * (0.14f + 0.68f * (1f - (1f - t).pow(3f)))
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.35f * flashAlpha),
+                        burstColor.copy(alpha = 0.68f * flashAlpha),
+                        burstColor.copy(alpha = 0.18f * flashAlpha),
+                        Color.Transparent,
+                    ),
+                    center = center,
+                    radius = bloomR,
+                ),
+                center = center,
+                radius = bloomR,
+            )
+        }
+
+        // Expanding shockwave ring
+        val waveT = (1f - (1f - t).pow(2.5f))
+        val waveAlpha = (1f - t).pow(1.4f) * 0.72f
+        if (waveAlpha > 0.02f) {
+            drawCircle(
+                color = lerp(burstColor, Color.White, 0.35f).copy(alpha = waveAlpha),
+                radius = maxR * (0.08f + 0.78f * waveT),
+                center = center,
+                style = Stroke(width = (12.dp * (1f - t * 0.6f)).toPx()),
+            )
+        }
+
+        val warmPink = Color(0xFFFF8EC2)
+        val hotMagenta = Color(0xFFFF1E78)
+        for (spark in sparks) {
+            val st = ((t - spark.phaseLag) / (1f - spark.phaseLag)).coerceIn(0f, 1f)
+            if (st <= 0f || st >= 1f) continue
+            val ease = 1f - (1f - st).pow(2.7f)
+            val prevEase = 1f - (1f - (st - 0.085f).coerceAtLeast(0f)).pow(2.7f)
+            val dist = maxR * spark.speedFrac * ease
+            val prevDist = maxR * spark.speedFrac * prevEase
+            val gravY = size.height * spark.gravityFrac * st * st
+            val prevGravY = size.height * spark.gravityFrac * (st - 0.085f).coerceAtLeast(0f).let { it * it }
+            val cosA = cos(spark.angleRad)
+            val sinA = sin(spark.angleRad)
+            val head = Offset(center.x + cosA * dist, center.y + sinA * dist + gravY)
+            val tail = Offset(center.x + cosA * prevDist, center.y + sinA * prevDist + prevGravY)
+            val sparkColor = when {
+                spark.colorMix < 0.34f -> lerp(burstColor, Color.White, 0.45f)
+                spark.colorMix < 0.68f -> warmPink
+                else -> hotMagenta
+            }
+            val alpha = (1f - st).pow(1.3f)
+            drawLine(
+                color = sparkColor.copy(alpha = alpha * 0.85f),
+                start = tail,
+                end = head,
+                strokeWidth = (spark.sizeDp * 0.85f).dp.toPx(),
+                cap = StrokeCap.Round,
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = alpha * 0.9f),
+                radius = (spark.sizeDp * 0.62f).dp.toPx(),
+                center = head,
+            )
+        }
+    }
+}
+
+private class WaterRippleRing(
+    var ageSec: Float = 0f,
+    val durationSec: Float,
+    val strength: Float,
+    val colorMix: Float,
+)
+
+/**
+ * Water-like concentric ripple waves radiating smoothly across the background in rhythm with the music.
+ */
+@Composable
+fun BeatWaterRipplesBackground(
+    isPlaying: Boolean,
+    beatProvider: () -> Float,
+    energyProvider: () -> Float,
+    rippleColor: Color,
+    isDark: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val animationsActive = LocalPlatterAnimationsActive.current
+    val latestIsPlaying by rememberUpdatedState(isPlaying)
+    val latestBeatProvider by rememberUpdatedState(beatProvider)
+    val latestEnergyProvider by rememberUpdatedState(energyProvider)
+
+    val rings = remember { mutableListOf<WaterRippleRing>() }
+    var hasActiveRings by remember { mutableStateOf(false) }
+    var frameTick by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(animationsActive, latestIsPlaying) {
+        if (!animationsActive) {
+            rings.clear()
+            hasActiveRings = false
+            return@LaunchedEffect
+        }
+        var lastNanos = 0L
+        var prevBeat = 0f
+        var sinceLastSpawnSec = 10f
+        while (true) {
+            if (!latestIsPlaying && rings.isEmpty()) {
+                hasActiveRings = false
+                break
+            }
+            withFrameNanos { now ->
+                val dt = if (lastNanos == 0L) 0f else ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                lastNanos = now
+                sinceLastSpawnSec += dt
+
+                if (latestIsPlaying) {
+                    val beat = latestBeatProvider().coerceIn(0f, 1f)
+                    val energy = latestEnergyProvider().coerceIn(0f, 1f)
+                    val isPeak = beat > 0.24f && (beat - prevBeat) > 0.055f && sinceLastSpawnSec >= 0.26f
+                    val isPulseFallback = sinceLastSpawnSec >= 1.95f && (energy > 0.04f || beat > 0.08f)
+                    if (isPeak || isPulseFallback) {
+                        val strength = (0.42f + 0.58f * maxOf(beat, energy)).coerceIn(0.35f, 1f)
+                        rings.add(
+                            WaterRippleRing(
+                                ageSec = 0f,
+                                durationSec = 2.6f + (1f - strength) * 0.7f,
+                                strength = strength,
+                                colorMix = (rings.size % 3) * 0.16f,
+                            ),
+                        )
+                        if (rings.size > 9) rings.removeAt(0)
+                        sinceLastSpawnSec = 0f
+                    }
+                    prevBeat = beat
+                }
+
+                val iter = rings.iterator()
+                while (iter.hasNext()) {
+                    val r = iter.next()
+                    r.ageSec += dt
+                    if (r.ageSec >= r.durationSec) {
+                        iter.remove()
+                    }
+                }
+                val nonEmpty = rings.isNotEmpty()
+                if (hasActiveRings != nonEmpty) {
+                    hasActiveRings = nonEmpty
+                }
+                if (nonEmpty || latestIsPlaying) {
+                    frameTick++
+                }
+            }
+        }
+    }
+
+    if (!hasActiveRings) return
+
+    Canvas(modifier = modifier.fillMaxSize()) {
+        // Read tick inside draw phase only
+        @Suppress("UNUSED_VARIABLE")
+        val tick = frameTick
+        val center = Offset(size.width * 0.5f, size.height * 0.42f)
+        val maxR = hypot(size.width, size.height) * 0.68f
+        val startR = minOf(size.width, size.height) * 0.18f
+
+        for (ring in rings) {
+            val t = (ring.ageSec / ring.durationSec).coerceIn(0f, 1f)
+            val ease = 1f - (1f - t).pow(2.2f)
+            val radius = startR + (maxR - startR) * ease
+            val fade = sin(t * PI.toFloat()).coerceIn(0f, 1f) * (1f - t * 0.35f) * ring.strength
+            if (fade <= 0.01f) continue
+
+            val baseCol = lerp(rippleColor, Color.White, if (isDark) ring.colorMix else ring.colorMix * 0.5f)
+            val outerWidth = (18.dp + 24.dp * ring.strength * (1f - ease * 0.4f)).toPx()
+            val crestAlpha = fade * (if (isDark) 0.24f else 0.18f)
+            val specularAlpha = fade * (if (isDark) 0.34f else 0.24f)
+
+            drawCircle(
+                color = baseCol.copy(alpha = crestAlpha),
+                radius = radius,
+                center = center,
+                style = Stroke(width = outerWidth),
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = specularAlpha),
+                radius = radius + outerWidth * 0.18f,
+                center = center,
+                style = Stroke(width = 1.6.dp.toPx()),
+            )
+        }
+    }
+}

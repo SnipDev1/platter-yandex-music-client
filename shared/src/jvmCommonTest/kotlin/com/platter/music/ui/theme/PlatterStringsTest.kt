@@ -6,6 +6,8 @@ import com.platter.music.domain.model.AppLanguage
 import com.platter.music.domain.model.RepeatMode
 import java.util.Locale
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlatterStringsTest {
@@ -45,5 +47,16 @@ class PlatterStringsTest {
         assertEquals("Shuffle: On", EnglishStrings.shuffleModeLabel(true))
         assertEquals("Повтор: Трек", RussianStrings.repeatModeLabel(RepeatMode.ONE))
         assertEquals("Повтор: Усе", UkrainianStrings.repeatModeLabel(RepeatMode.ALL))
+    }
+
+    @Test
+    fun queuePositionSublineOmitsSwipeDownHint() {
+        for (strings in listOf(EnglishStrings, RussianStrings, UkrainianStrings)) {
+            val line = strings.queuePositionSubline(3, 80)
+            assertTrue("Expected track counts in $line", line.contains("4") && line.contains("80"))
+            assertFalse("Unexpected swipe hint in $line", line.lowercase().contains("swipe down"))
+            assertFalse("Unexpected swipe hint in $line", line.lowercase().contains("потяните вниз"))
+            assertFalse("Unexpected swipe hint in $line", line.lowercase().contains("потягніть вниз"))
+        }
     }
 }

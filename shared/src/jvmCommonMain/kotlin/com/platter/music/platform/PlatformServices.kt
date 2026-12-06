@@ -37,8 +37,19 @@ interface LocalAudioProvider {
     fun scanDeviceAudio(): List<Track>
 }
 
+data class CoverThemePalette(
+    val primaryArgb: Int?,
+    val secondaryArgb: Int?,
+    val isLightCover: Boolean? = null,
+)
+
 interface CoverAccentExtractor {
     suspend fun extractColors(coverUrl: String?): Pair<Int?, Int?>
+
+    suspend fun extractPalette(coverUrl: String?): CoverThemePalette {
+        val (p, s) = extractColors(coverUrl)
+        return CoverThemePalette(p, s, null)
+    }
 }
 
 interface VinylAudioOutput {
@@ -137,6 +148,8 @@ interface PlatformUiActions {
     fun copyToClipboard(label: String, text: String)
     fun shareText(title: String, text: String): Boolean
     fun openExternalUrl(url: String)
+    fun vibrateHoldStep(intensity: Float) = Unit
+    fun vibrateActionBurst() = Unit
 
     suspend fun shareRecapPoster(
         recap: ListeningRecap,

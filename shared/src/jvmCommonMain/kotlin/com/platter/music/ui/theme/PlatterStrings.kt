@@ -78,6 +78,7 @@ interface PlatterStrings {
     val listLabel: String
     val myWaveTitle: String
     val myWavePersonalSubtitle: String
+    val myWaveTunerSubtitle: String
     val wavePlayingNowLabel: String
     val wavePausedLabel: String
     val likesTitle: String
@@ -110,6 +111,10 @@ interface PlatterStrings {
     val themeSystem: String
     val themeLight: String
     val themeDark: String
+    val coverAccentTitle: String
+    val coverAccentSubtitle: String
+    val autoThemeFromCoverTitle: String
+    val autoThemeFromCoverSubtitle: String
     val languageSection: String
     val langSystem: String
     val langEnglish: String
@@ -164,6 +169,7 @@ interface PlatterStrings {
     val repeatOnDesc: String
     val coverDesc: String
     val downloadedBadgeDesc: String
+    val notDownloadedDesc: String
     val localBadge: String
     val offlineBadgePrefix: String
     val lyricsUnavailable: String
@@ -817,9 +823,9 @@ interface PlatterStrings {
     }
 
     fun queuePositionSubline(currentIndex: Int, totalCount: Int): String = when (effectiveLanguage) {
-        AppLanguage.RUSSIAN -> "Трек ${(currentIndex + 1).coerceAtLeast(1)} из $totalCount · потяните вниз"
-        AppLanguage.UKRAINIAN -> "Трек ${(currentIndex + 1).coerceAtLeast(1)} з $totalCount · потягніть вниз"
-        else -> "Track ${(currentIndex + 1).coerceAtLeast(1)} of $totalCount · swipe down"
+        AppLanguage.RUSSIAN -> "Трек ${(currentIndex + 1).coerceAtLeast(1)} из $totalCount"
+        AppLanguage.UKRAINIAN -> "Трек ${(currentIndex + 1).coerceAtLeast(1)} з $totalCount"
+        else -> "Track ${(currentIndex + 1).coerceAtLeast(1)} of $totalCount"
     }
 
     val roomTitle: String get() = when (effectiveLanguage) {
@@ -1321,6 +1327,7 @@ object EnglishStrings : PlatterStrings {
     override val listLabel = "List"
     override val myWaveTitle = "My Vibe"
     override val myWavePersonalSubtitle = "Personal recommendations"
+    override val myWaveTunerSubtitle = "Mood, language, etc."
     override val wavePlayingNowLabel = "Playing now"
     override val wavePausedLabel = "Paused"
     override val likesTitle = "Likes"
@@ -1352,6 +1359,10 @@ object EnglishStrings : PlatterStrings {
     override val themeSystem = "System"
     override val themeLight = "Light"
     override val themeDark = "Dark"
+    override val coverAccentTitle = "Accent color from cover"
+    override val coverAccentSubtitle = "Extract primary colors from current track artwork instead of system monochrome"
+    override val autoThemeFromCoverTitle = "Auto light/dark theme"
+    override val autoThemeFromCoverSubtitle = "Switch light or dark appearance automatically based on track cover"
     override val languageSection = "Language"
     override val langSystem = "System"
     override val langEnglish = "English"
@@ -1405,6 +1416,7 @@ object EnglishStrings : PlatterStrings {
     override val repeatOnDesc = "Repeat enabled"
     override val coverDesc = "Track cover"
     override val downloadedBadgeDesc = "Downloaded"
+    override val notDownloadedDesc = "Not downloaded"
     override val localBadge = "Local"
     override val offlineBadgePrefix = "Offline · "
     override val lyricsUnavailable = "Lyrics unavailable"
@@ -1593,6 +1605,7 @@ object RussianStrings : PlatterStrings {
     override val listLabel = "Список"
     override val myWaveTitle = "Моя волна"
     override val myWavePersonalSubtitle = "Персональные рекомендации"
+    override val myWaveTunerSubtitle = "Настроение, язык и др."
     override val wavePlayingNowLabel = "Сейчас играет"
     override val wavePausedLabel = "На паузе"
     override val likesTitle = "Мне нравится"
@@ -1624,6 +1637,10 @@ object RussianStrings : PlatterStrings {
     override val themeSystem = "Системная"
     override val themeLight = "Светлая"
     override val themeDark = "Тёмная"
+    override val coverAccentTitle = "Акцентный цвет из обложки"
+    override val coverAccentSubtitle = "Брать акценты из обложки трека вместо нейтральной палитры"
+    override val autoThemeFromCoverTitle = "Автотема по обложке"
+    override val autoThemeFromCoverSubtitle = "Автоматически выбирать светлую или тёмную тему под обложку трека"
     override val languageSection = "Язык"
     override val langSystem = "Система"
     override val langEnglish = "English"
@@ -1677,6 +1694,7 @@ object RussianStrings : PlatterStrings {
     override val repeatOnDesc = "Повтор включён"
     override val coverDesc = "Обложка трека"
     override val downloadedBadgeDesc = "Скачан"
+    override val notDownloadedDesc = "Не скачан"
     override val localBadge = "Локальный"
     override val offlineBadgePrefix = "Офлайн · "
     override val lyricsUnavailable = "Текст песни недоступен"
@@ -1865,6 +1883,7 @@ object UkrainianStrings : PlatterStrings {
     override val listLabel = "Список"
     override val myWaveTitle = "Моя хвиля"
     override val myWavePersonalSubtitle = "Персональні рекомендації"
+    override val myWaveTunerSubtitle = "Настрій, мова та ін."
     override val wavePlayingNowLabel = "Зараз грає"
     override val wavePausedLabel = "На паузі"
     override val likesTitle = "Мені подобається"
@@ -1896,6 +1915,10 @@ object UkrainianStrings : PlatterStrings {
     override val themeSystem = "Системна"
     override val themeLight = "Світла"
     override val themeDark = "Темна"
+    override val coverAccentTitle = "Акцентний колір з обкладинки"
+    override val coverAccentSubtitle = "Брати акценти з обкладинки треку замість нейтральної палітри"
+    override val autoThemeFromCoverTitle = "Автотема за обкладинкою"
+    override val autoThemeFromCoverSubtitle = "Автоматично обирати світлу або темну тему під обкладинку треку"
     override val languageSection = "Мова"
     override val langSystem = "Система"
     override val langEnglish = "English"
@@ -1949,6 +1972,7 @@ object UkrainianStrings : PlatterStrings {
     override val repeatOnDesc = "Повтор увімкнено"
     override val coverDesc = "Обкладинка треку"
     override val downloadedBadgeDesc = "Завантажено"
+    override val notDownloadedDesc = "Не завантажено"
     override val localBadge = "Локальний"
     override val offlineBadgePrefix = "Офлайн · "
     override val lyricsUnavailable = "Текст пісні недоступний"

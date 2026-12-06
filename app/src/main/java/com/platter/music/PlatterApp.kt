@@ -1,6 +1,11 @@
 package com.platter.music
 
 import android.app.Application
+import android.content.Context
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
@@ -125,6 +130,47 @@ class PlatterApp : Application() {
             override fun openExternalUrl(url: String) {
                 AndroidMediaHelper.openExternalUrl(this@PlatterApp, url)
             }
+
+            override fun vibrateHoldStep(intensity: Float) {
+                runCatching {
+                    val vib = resolveVibrator() ?: return
+                    if (!vib.hasVibrator()) return
+                    val p = intensity.coerceIn(0f, 1f)
+                    val durationMs = (12L + p * 16L).toLong()
+                    val amplitude = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && vib.hasAmplitudeControl()) {
+                        (28 + p * 215f).toInt().coerceIn(1, 255)
+                    } else {
+                        VibrationEffect.DEFAULT_AMPLITUDE
+                    }
+                    vib.vibrate(VibrationEffect.createOneShot(durationMs, amplitude))
+                }
+            }
+
+            override fun vibrateActionBurst() {
+                runCatching {
+                    val vib = resolveVibrator() ?: return
+                    if (!vib.hasVibrator()) return
+                    if (vib.hasAmplitudeControl()) {
+                        vib.vibrate(
+                            VibrationEffect.createWaveform(
+                                longArrayOf(0L, 30L, 22L, 52L),
+                                intArrayOf(0, 185, 0, 255),
+                                -1,
+                            ),
+                        )
+                    } else {
+                        vib.vibrate(VibrationEffect.createOneShot(55L, VibrationEffect.DEFAULT_AMPLITUDE))
+                    }
+                }
+            }
+
+            private fun resolveVibrator(): Vibrator? =
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+                } else {
+                    @Suppress("DEPRECATION")
+                    getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                }
 
             override suspend fun shareRecapPoster(
                 recap: ListeningRecap,

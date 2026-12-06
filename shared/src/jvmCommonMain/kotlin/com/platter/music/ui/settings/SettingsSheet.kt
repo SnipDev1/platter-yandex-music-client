@@ -68,6 +68,8 @@ fun SettingsScreen(
     onCheckUpdates: () -> Unit,
     onOpenRecap: () -> Unit = {},
     onSelectThemeMode: (ThemeMode) -> Unit,
+    onToggleCoverAccent: (Boolean) -> Unit = {},
+    onToggleAutoThemeFromCover: (Boolean) -> Unit = {},
     onSelectLanguage: (AppLanguage) -> Unit = {},
     onToggleModerateGlass: (Boolean) -> Unit = {},
     onSelectQuality: (AudioQuality) -> Unit,
@@ -190,6 +192,18 @@ fun SettingsScreen(
                 }
             }
         }
+        SettingToggleRow(
+            title = strings.coverAccentTitle,
+            subtitle = strings.coverAccentSubtitle,
+            checked = settings.coverAccentEnabled,
+            onCheckedChange = onToggleCoverAccent,
+        )
+        SettingToggleRow(
+            title = strings.autoThemeFromCoverTitle,
+            subtitle = strings.autoThemeFromCoverSubtitle,
+            checked = settings.autoThemeFromCover,
+            onCheckedChange = onToggleAutoThemeFromCover,
+        )
 
         // Language selector
         Text(strings.languageSection, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
