@@ -1904,6 +1904,57 @@ class PlaybackController(
         mutateQueueWithTrack(track, insertNext = false)
     }
 
+    fun addAllToQueue(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        if (tracks.size == 1) {
+            mutateQueueWithTrack(tracks.first(), insertNext = false)
+            return
+        }
+        val filtered = if (_roomState.value.isActive) {
+            tracks.filter { RoomSyncRules.isSupportedTrack(it) }.also {
+                if (it.size < tracks.size) emitRoomNotice(RoomNoticeType.LOCAL_TRACK_BLOCKED)
+            }
+        } else {
+            tracks
+        }
+        if (filtered.isEmpty()) return
+        if (isRoomParticipant) {
+            if (!guardRoomPermission(RoomPermission.ENQUEUE)) return
+            filtered.forEach { tr ->
+                roomClient.sendGuestEnqueue(tr.toCloudPlaybackDto(), insertNext = false)
+            }
+            return
+        }
+        val s = _state.value
+        if (s.queue.isEmpty() || s.currentTrack == null) {
+            val first = filtered.first()
+            val crate = Crate(
+                id = "queue_adhoc",
+                type = CrateType.USER_PLAYLIST,
+                title = first.albumTitle?.takeIf { it.isNotBlank() } ?: first.title,
+                subtitle = first.artists,
+                coverUri = first.coverUri,
+                trackCount = filtered.size,
+            )
+            playCrate(crate, filtered, startIndex = 0)
+            return
+        }
+        val normalized = filtered.map(::applyAuthoritativeReactions)
+        val updatedQueue = s.queue + normalized
+        originalQueue = originalQueue.ifEmpty { s.queue } + normalized
+        _state.update { cur -> cur.copy(queue = updatedQueue) }
+        syncServiceTrackState()
+        maybePrefetchWave(s.currentIndex)
+        syncUpcomingExoPlayerItem()
+        persistPlaybackSnapshot(pushRemote = true)
+        broadcastHostRoomUpdate(includeQueue = true)
+        s.activeCrate?.let { crate ->
+            scope.launch {
+                cloudQueueId = repository.syncQueue(crate, updatedQueue, s.currentIndex)
+            }
+        }
+    }
+
     fun moveQueueTrack(fromIndex: Int, toIndex: Int) {
         if (!guardRoomPermission(RoomPermission.EDIT_QUEUE)) return
         val s = _state.value
@@ -2859,7 +2910,7 @@ class PlaybackController(
             val palette = withContext(Dispatchers.IO) {
                 runPlaybackCatching { coverAccentExtractor.extractPalette(coverUrl) }.getOrNull()
             }
-            if (_state.value.currentTrack?.coverUrl(600) == coverUrl) {
+            if (matchesTrackCoverUrl(_state.value.currentTrack, coverUrl)) {
                 _state.update {
                     it.copy(
                         coverPrimaryArgb = palette?.primaryArgb,
@@ -3645,6 +3696,9 @@ class PlaybackController(
         )
     }
 }
+
+internal fun matchesTrackCoverUrl(track: Track?, coverUrl: String?): Boolean =
+    track != null && coverUrl != null && (track.coverUrl(300) == coverUrl || track.coverUrl(600) == coverUrl)
 
 /**
  * Pure RGB->HSL->RGB saturation/lightness booster for album cover backdrops.

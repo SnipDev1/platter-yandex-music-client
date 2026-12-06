@@ -1,6 +1,8 @@
 package com.platter.music.playback
 
+import com.platter.music.domain.model.Track
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -28,5 +30,22 @@ class CoverAccentTest {
         val b = boosted and 0xFF
         assertEquals(r, g)
         assertEquals(g, b)
+    }
+
+    @Test
+    fun `matchesTrackCoverUrl accepts both 300 and 600 cover variants and rejects mismatches`() {
+        val track = Track(
+            id = "t1",
+            title = "Song",
+            artists = "Artist",
+            coverUri = "avatars.yandex.net/get-music-content/123/456/%%",
+        )
+        val other = track.copy(id = "t2", coverUri = "avatars.yandex.net/get-music-content/999/888/%%")
+
+        assertTrue(matchesTrackCoverUrl(track, track.coverUrl(300)))
+        assertTrue(matchesTrackCoverUrl(track, track.coverUrl(600)))
+        assertFalse(matchesTrackCoverUrl(track, other.coverUrl(300)))
+        assertFalse(matchesTrackCoverUrl(track, null))
+        assertFalse(matchesTrackCoverUrl(null, track.coverUrl(300)))
     }
 }

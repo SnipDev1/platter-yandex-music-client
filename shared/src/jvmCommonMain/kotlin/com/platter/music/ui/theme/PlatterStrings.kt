@@ -189,6 +189,9 @@ interface PlatterStrings {
     val addToPlaylistAction: String
     val playNextAction: String
     val addToQueueAction: String
+    fun selectedCountLabel(count: Int): String
+    val dropToQueueHint: String
+    fun addedTracksToQueueMsg(count: Int): String
     val showLyricsAction: String
     val trackDetailsAction: String
     val dislikeAction: String
@@ -1435,6 +1438,9 @@ object EnglishStrings : PlatterStrings {
     override val addToPlaylistAction = "Add to playlist"
     override val playNextAction = "Play next"
     override val addToQueueAction = "Add to queue"
+    override fun selectedCountLabel(count: Int) = "Selected: $count"
+    override val dropToQueueHint = "Drop to add to queue"
+    override fun addedTracksToQueueMsg(count: Int) = "Added to queue: $count"
     override val showLyricsAction = "Show lyrics"
     override val trackDetailsAction = "Track details"
     override val dislikeAction = "Dislike"
@@ -1713,6 +1719,9 @@ object RussianStrings : PlatterStrings {
     override val addToPlaylistAction = "Добавить в плейлист"
     override val playNextAction = "Включить следующим"
     override val addToQueueAction = "Добавить в очередь"
+    override fun selectedCountLabel(count: Int) = "Выбрано: $count"
+    override val dropToQueueHint = "Отпустите, чтобы добавить в очередь"
+    override fun addedTracksToQueueMsg(count: Int) = "Добавлено в очередь: $count"
     override val showLyricsAction = "Показать текст"
     override val trackDetailsAction = "О треке и статистика"
     override val dislikeAction = "Не нравится"
@@ -1991,6 +2000,9 @@ object UkrainianStrings : PlatterStrings {
     override val addToPlaylistAction = "Додати в плейліст"
     override val playNextAction = "Увімкнути наступним"
     override val addToQueueAction = "Додати в чергу"
+    override fun selectedCountLabel(count: Int) = "Вибрано: $count"
+    override val dropToQueueHint = "Відпустіть, щоб додати в чергу"
+    override fun addedTracksToQueueMsg(count: Int) = "Додано в чергу: $count"
     override val showLyricsAction = "Показати текст"
     override val trackDetailsAction = "Про трек і статистика"
     override val dislikeAction = "Не подобається"

@@ -133,6 +133,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -282,10 +283,13 @@ fun PlatterRoot(
     var fireworkBurstEpoch by remember { mutableIntStateOf(0) }
     var fireworkBurstIsLike by remember { mutableStateOf(true) }
     var queueOpenFraction by remember { mutableFloatStateOf(0f) }
-    var draggedEnqueueTrack by remember { mutableStateOf<Track?>(null) }
+    var draggedEnqueueTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
     var draggedEnqueueRootPos by remember { mutableStateOf(Offset.Zero) }
     var miniPlayerBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
+    var rootBoundsWidthPx by remember { mutableFloatStateOf(0f) }
     var rootBoundsHeightPx by remember { mutableFloatStateOf(0f) }
+    var mainPagerSizePx by remember { mutableStateOf(IntSize.Zero) }
+    var playerDiscPage0Center by remember { mutableStateOf<Offset?>(null) }
     var roomPrefillCode by remember { mutableStateOf<String?>(null) }
     var recapPeriod by remember { mutableStateOf(PlayStatsPeriod.MONTH) }
     var recapTracksMap by remember { mutableStateOf<Map<String, Track>>(emptyMap()) }
@@ -1030,25 +1034,6 @@ fun PlatterRoot(
     LaunchedEffect(showingQueueSheet) {
         if (!showingQueueSheet) queueOpenFraction = 0f
     }
-    val latestRippleOriginY by rememberUpdatedState(
-        run {
-            val pageFrac = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f)
-            val islandFrac = miniPlayerBoundsInRoot?.let { b ->
-                val h = rootBoundsHeightPx
-                if (h > 1f) (b.center.y / h).coerceIn(0.25f, 0.92f) else 0.85f
-            } ?: 0.85f
-            val weight = when {
-                showFloatingMiniPlayer &&
-                    (pagerState.currentPage == PlatterTab.COLLECTION.ordinal ||
-                        openedCrate != null ||
-                        showSearch ||
-                        openedArtistId != null) -> 1f
-                pageFrac > 0.01f -> pageFrac
-                else -> 0f
-            }
-            0.42f + (islandFrac - 0.42f) * weight
-        },
-    )
 
     MaterialTheme(colorScheme = colorScheme) {
         CompositionLocalProvider(
@@ -1062,12 +1047,14 @@ fun PlatterRoot(
                 modifier = Modifier
                     .fillMaxSize()
                     .onGloballyPositioned { coords ->
+                        rootBoundsWidthPx = coords.size.width.toFloat()
                         rootBoundsHeightPx = coords.size.height.toFloat()
                     },
             ) {
                 val isLandscape = maxWidth > maxHeight && maxWidth >= 520.dp
                 LaunchedEffect(isLandscape) {
                     pagerState.scrollToPage(pagerState.currentPage)
+                    playerDiscPage0Center = null
                 }
                 val bottomNavBaseEligible = !isLandscape &&
                     openedArtistId == null &&
@@ -1080,14 +1067,34 @@ fun PlatterRoot(
                 } else {
                     0f
                 }
-                val dropHoverRadiusPx = with(LocalDensity.current) { 42.dp.toPx() }
-                val miniPlayerDropHovered = draggedEnqueueTrack != null &&
+                val dropHoverRadiusPx = with(LocalDensity.current) { 56.dp.toPx() }
+                val miniPlayerDropHovered = draggedEnqueueTracks.isNotEmpty() &&
                     showFloatingMiniPlayer &&
                     miniPlayerBoundsInRoot?.inflate(dropHoverRadiusPx)?.contains(draggedEnqueueRootPos) == true
-                val navBarClearance = if (isBottomNavVisible) 64.dp else 0.dp
+                // Keep player clearance constant when Queue opens/closes so the disc and controls do not shift vertically.
+                val navBarClearance = if (bottomNavBaseEligible) 64.dp else 0.dp
                 val miniPlayerClearance = if (showFloatingMiniPlayer) 86.dp else 0.dp
                 val scrollBottomClearance = navBarClearance + miniPlayerClearance
                 val targetFloatingBottom = if (isBottomNavVisible) 66.dp else 10.dp
+                val latestRippleOriginPx by rememberUpdatedState(
+                    run {
+                        val pageOffset = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f)
+                        val pagerW = mainPagerSizePx.width.takeIf { it > 0 }?.toFloat() ?: rootBoundsWidthPx.coerceAtLeast(1f)
+                        val pagerH = mainPagerSizePx.height.takeIf { it > 0 }?.toFloat() ?: rootBoundsHeightPx.coerceAtLeast(1f)
+                        val railOffsetFallback = if (isLandscape) (rootBoundsWidthPx - pagerW).coerceAtLeast(0f) else 0f
+                        val fallbackBase = if (isLandscape) {
+                            Offset(railOffsetFallback + pagerW * 0.30f, pagerH * 0.46f)
+                        } else {
+                            Offset(rootBoundsWidthPx * 0.5f, rootBoundsHeightPx * 0.42f)
+                        }
+                        val baseCenter = playerDiscPage0Center ?: fallbackBase
+                        if (isLandscape) {
+                            Offset(baseCenter.x, baseCenter.y - pageOffset * pagerH)
+                        } else {
+                            Offset(baseCenter.x - pageOffset * pagerW, baseCenter.y)
+                        }
+                    },
+                )
                 val floatingBottomOffsetAnim = remember { Animatable(targetFloatingBottom, Dp.VectorConverter) }
                 var wasFloatingVisibleForOffset by remember { mutableStateOf(showFloatingMiniPlayer) }
                 var lockedFloatingBottom by remember { mutableStateOf(targetFloatingBottom) }
@@ -1131,7 +1138,9 @@ fun PlatterRoot(
 
         val parentAnimationsActive = LocalPlatterAnimationsActive.current
         val mainPagerArea: @Composable (Modifier) -> Unit = { areaModifier ->
-            Box(modifier = areaModifier) {
+            Box(
+                modifier = areaModifier.onGloballyPositioned { mainPagerSizePx = it.size },
+            ) {
                 val pagerContent: @Composable PagerScope.(Int) -> Unit = { page ->
                     val isPageVisible = pagerState.currentPage == page &&
                         !showSearch &&
@@ -1202,6 +1211,16 @@ fun PlatterRoot(
                                     onToggleMute = app.playbackController::toggleMute,
                                     onTakeOverRemotePlayback = app.playbackController::takeOverRemotePlayback,
                                     bottomNavClearance = navBarClearance,
+                                    onDeckCenterChanged = { rawCenter ->
+                                        val pageOffset = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f)
+                                        val pagerW = mainPagerSizePx.width.takeIf { it > 0 }?.toFloat() ?: rootBoundsWidthPx.coerceAtLeast(1f)
+                                        val pagerH = mainPagerSizePx.height.takeIf { it > 0 }?.toFloat() ?: rootBoundsHeightPx.coerceAtLeast(1f)
+                                        playerDiscPage0Center = if (isLandscape) {
+                                            Offset(rawCenter.x, rawCenter.y + pageOffset * pagerH)
+                                        } else {
+                                            Offset(rawCenter.x + pageOffset * pagerW, rawCenter.y)
+                                        }
+                                    },
                                 )
                             }
 
@@ -1367,22 +1386,22 @@ fun PlatterRoot(
                             )
                         },
                 )
-                if (hasTrackBackdrop) {
-                    BeatWaterRipplesBackground(
-                        isPlaying = playerState.isPlaying,
-                        beatProvider = beatProvider,
-                        energyProvider = energyProvider,
-                        originYFractionProvider = { latestRippleOriginY },
-                        rippleColor = colorScheme.primary,
-                        isDark = deckColors.isDark,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
                 FireworkBurstOverlay(
                     burstEpoch = fireworkBurstEpoch,
                     burstColor = if (fireworkBurstIsLike) LikedPink else Color(0xFFFF5252),
                     modifier = Modifier.fillMaxSize(),
                 )
+                if (hasTrackBackdrop) {
+                    BeatWaterRipplesBackground(
+                        isPlaying = playerState.isPlaying,
+                        beatProvider = beatProvider,
+                        energyProvider = energyProvider,
+                        originPxProvider = { latestRippleOriginPx },
+                        rippleColor = colorScheme.primary,
+                        isDark = deckColors.isDark,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
 
             Box(
@@ -1770,11 +1789,18 @@ fun PlatterRoot(
                 },
                 onToggleLikeTrack = { track -> app.playbackController.toggleLikeTrack(track) },
                 onToggleLikeAlbum = ::toggleLikeAlbum,
-                onEnqueueTrack = if (!showingQueueSheet && !editQueueLocked) {
-                    { tr ->
-                        app.playbackController.addToQueue(tr)
-                        scope.launch {
-                            snackbarHostState.showSnackbar("${strings.addToQueueAction}: ${tr.title}")
+                onEnqueueTracks = if (!showingQueueSheet && !editQueueLocked) {
+                    { tracksToAdd ->
+                        if (tracksToAdd.isNotEmpty()) {
+                            app.playbackController.addAllToQueue(tracksToAdd)
+                            scope.launch {
+                                val msg = if (tracksToAdd.size == 1) {
+                                    "${strings.addToQueueAction}: ${tracksToAdd.first().title}"
+                                } else {
+                                    strings.addedTracksToQueueMsg(tracksToAdd.size)
+                                }
+                                snackbarHostState.showSnackbar(msg)
+                            }
                         }
                     }
                 } else {
@@ -1901,35 +1927,40 @@ fun PlatterRoot(
                 },
                 playbackLocked = changeSourceLocked,
                 queueEditLocked = showingQueueSheet && editQueueLocked,
-                onDragTrackToQueueStart = if (!showingQueueSheet && !editQueueLocked) {
-                    { tr, pos ->
-                        draggedEnqueueTrack = tr
+                onDragTracksToQueueStart = if (!showingQueueSheet && !editQueueLocked) {
+                    { tracksToDrag, pos ->
+                        draggedEnqueueTracks = tracksToDrag
                         draggedEnqueueRootPos = pos
                     }
                 } else {
                     null
                 },
-                onDragTrackToQueueMove = if (!showingQueueSheet && !editQueueLocked) {
+                onDragTracksToQueueMove = if (!showingQueueSheet && !editQueueLocked) {
                     { pos -> draggedEnqueueRootPos = pos }
                 } else {
                     null
                 },
-                onDragTrackToQueueEnd = if (!showingQueueSheet && !editQueueLocked) {
-                    { tr, pos ->
+                onDragTracksToQueueEnd = if (!showingQueueSheet && !editQueueLocked) {
+                    { tracksToDrop, pos ->
                         val droppedOnMiniPlayer = showFloatingMiniPlayer &&
                             miniPlayerBoundsInRoot?.inflate(dropHoverRadiusPx)?.contains(pos) == true
-                        draggedEnqueueTrack = null
-                        if (droppedOnMiniPlayer) {
-                            app.playbackController.addToQueue(tr)
+                        draggedEnqueueTracks = emptyList()
+                        if (droppedOnMiniPlayer && tracksToDrop.isNotEmpty()) {
+                            app.playbackController.addAllToQueue(tracksToDrop)
                             scope.launch {
-                                snackbarHostState.showSnackbar("${strings.addToQueueAction}: ${tr.title}")
+                                val msg = if (tracksToDrop.size == 1) {
+                                    "${strings.addToQueueAction}: ${tracksToDrop.first().title}"
+                                } else {
+                                    strings.addedTracksToQueueMsg(tracksToDrop.size)
+                                }
+                                snackbarHostState.showSnackbar(msg)
                             }
                         }
                     }
                 } else {
                     null
                 },
-                onDragTrackToQueueCancel = { draggedEnqueueTrack = null },
+                onDragTracksToQueueCancel = { draggedEnqueueTracks = emptyList() },
                 onOpenProgressChanged = { frac ->
                     queueOpenFraction = if (showingQueueSheet) frac else 0f
                 },
@@ -2203,7 +2234,9 @@ fun PlatterRoot(
                     skipLocked = skipLocked,
                     queueEditLocked = editQueueLocked,
                     isExpanded = isMiniQueueExpanded,
+                    isDragActive = draggedEnqueueTracks.isNotEmpty(),
                     isDropTarget = miniPlayerDropHovered,
+                    draggedCount = draggedEnqueueTracks.size,
                     glassTint = navGlassTint,
                     onToggleExpandQueue = { isMiniQueueExpanded = !isMiniQueueExpanded },
                     onSelectQueueIndex = { idx -> app.playbackController.selectQueueIndex(idx) },
@@ -2239,7 +2272,8 @@ fun PlatterRoot(
                 .zIndex(40f),
         )
 
-        draggedEnqueueTrack?.let { dragged ->
+        draggedEnqueueTracks.takeIf { it.isNotEmpty() }?.let { dragged ->
+            val firstTrack = dragged.first()
             Surface(
                 modifier = Modifier
                     .zIndex(50f)
@@ -2249,9 +2283,9 @@ fun PlatterRoot(
                         translationY = draggedEnqueueRootPos.y - 54.dp.toPx()
                     },
                 shape = CircleShape,
-                color = if (deckColors.isDark) Color(0xFF141923).copy(alpha = 0.92f) else Color.White.copy(alpha = 0.94f),
+                color = if (deckColors.isDark) Color(0xFF141923).copy(alpha = 0.94f) else Color.White.copy(alpha = 0.96f),
                 border = BorderStroke(
-                    1.4.dp,
+                    1.5.dp,
                     if (miniPlayerDropHovered) colorScheme.primary else Color.White.copy(alpha = 0.45f),
                 ),
                 shadowElevation = 14.dp,
@@ -2261,34 +2295,60 @@ fun PlatterRoot(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    val cUrl = dragged.coverUrl(120)
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .background(colorScheme.surfaceVariant),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (cUrl != null) {
-                            AsyncImage(
-                                model = cUrl,
-                                contentDescription = dragged.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
+                    if (dragged.size > 1) {
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(colorScheme.primary),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "+${dragged.size}",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colorScheme.onPrimary,
                             )
-                        } else {
-                            Icon(Icons.Rounded.Album, contentDescription = null, modifier = Modifier.size(16.dp))
                         }
+                        Text(
+                            text = strings.selectedCountLabel(dragged.size),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 170.dp),
+                        )
+                    } else {
+                        val cUrl = firstTrack.coverUrl(120)
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(colorScheme.surfaceVariant),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (cUrl != null) {
+                                AsyncImage(
+                                    model = cUrl,
+                                    contentDescription = firstTrack.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            } else {
+                                Icon(Icons.Rounded.Album, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                        Text(
+                            text = firstTrack.title,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 170.dp),
+                        )
                     }
-                    Text(
-                        text = dragged.title,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 170.dp),
-                    )
                 }
             }
         }
@@ -2847,7 +2907,9 @@ private fun CollectionMiniPlayerBar(
     skipLocked: Boolean = controlsLocked,
     queueEditLocked: Boolean = false,
     isExpanded: Boolean = false,
+    isDragActive: Boolean = false,
     isDropTarget: Boolean = false,
+    draggedCount: Int = 0,
     glassTint: Color,
     onToggleExpandQueue: () -> Unit,
     onSelectQueueIndex: (Int) -> Unit,
@@ -2913,7 +2975,11 @@ private fun CollectionMiniPlayerBar(
                 shapeOverride = islandShape,
             ),
         shape = islandShape,
-        border = if (isDropTarget) BorderStroke(2.dp, colorScheme.primary) else null,
+        border = when {
+            isDropTarget -> BorderStroke(2.dp, colorScheme.primary)
+            isDragActive -> BorderStroke(1.2.dp, colorScheme.primary.copy(alpha = 0.55f))
+            else -> null
+        },
         color = Color.Transparent,
         shadowElevation = 0.dp,
     ) {
@@ -2927,6 +2993,28 @@ private fun CollectionMiniPlayerBar(
                     ),
                 ),
         ) {
+            if (isDropTarget) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colorScheme.primary.copy(alpha = 0.16f))
+                        .padding(horizontal = 16.dp, vertical = 5.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (draggedCount > 1) {
+                            "${strings.dropToQueueHint} (+$draggedCount)"
+                        } else {
+                            strings.dropToQueueHint
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
             if (isExpanded && playerState.queue.isNotEmpty()) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
@@ -3239,13 +3327,14 @@ private fun CollectionMiniPlayerBar(
                         isActive = isDisliked,
                         enabled = canReact,
                         hapticsEnabled = hapticsEnabled,
+                        celebrateOnComplete = false,
                         activeColor = Color(0xFFFF5252),
                         inactiveColor = colorScheme.onSurfaceVariant.copy(
                             alpha = if (canReact) 0.85f else 0.32f,
                         ),
                         size = 38.dp,
                         onTriggered = onToggleDislike,
-                        onBurst = { onFireworkBurst(false) },
+                        onBurst = {},
                     ) { tint ->
                         CrossedHeartIcon(
                             isDisliked = isDisliked,
@@ -3258,6 +3347,7 @@ private fun CollectionMiniPlayerBar(
                         isActive = isLiked,
                         enabled = canReact,
                         hapticsEnabled = hapticsEnabled,
+                        celebrateOnComplete = !isLiked,
                         activeColor = LikedPink,
                         inactiveColor = colorScheme.onSurfaceVariant.copy(
                             alpha = if (canReact) 0.9f else 0.32f,

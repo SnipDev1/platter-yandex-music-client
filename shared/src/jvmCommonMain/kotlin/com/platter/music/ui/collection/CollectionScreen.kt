@@ -267,13 +267,14 @@ fun CollectionScreen(
                 GlassCircleButton(
                     onClick = onOpenSettings,
                     size = 42.dp,
+                    tint = colorScheme.primary,
                     useContentBackdrop = false,
                     modifier = Modifier.align(Alignment.CenterStart),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Settings,
                         contentDescription = strings.settingsTitle,
-                        tint = colorScheme.onBackground,
+                        tint = androidx.compose.ui.graphics.lerp(colorScheme.onBackground, colorScheme.primary, 0.25f),
                         modifier = Modifier.size(20.dp),
                     )
                 }
@@ -292,13 +293,14 @@ fun CollectionScreen(
                 GlassCircleButton(
                     onClick = onOpenSearch,
                     size = 42.dp,
+                    tint = colorScheme.primary,
                     useContentBackdrop = false,
                     modifier = Modifier.align(Alignment.CenterEnd),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Search,
                         contentDescription = strings.searchDesc,
-                        tint = colorScheme.onBackground,
+                        tint = androidx.compose.ui.graphics.lerp(colorScheme.onBackground, colorScheme.primary, 0.25f),
                         modifier = Modifier.size(20.dp),
                     )
                 }
@@ -1180,6 +1182,7 @@ private fun QuickCollectionTile(
             .liquidGlass(
                 cornerRadius = 24.dp,
                 isDark = deckColors.isDark,
+                tint = colorScheme.primary.copy(alpha = 0.42f),
                 useContentBackdrop = false,
                 refractionThickness = 16.dp,
                 dispersion = 4.2f,

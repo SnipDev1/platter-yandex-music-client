@@ -441,6 +441,9 @@ class AndroidCoverAccentExtractor(context: Context) : CoverAccentExtractor {
                 ?: palette.lightVibrantSwatch?.rgb
                 ?: palette.darkVibrantSwatch?.rgb
                 ?: palette.dominantSwatch?.rgb
+                ?: palette.mutedSwatch?.rgb
+                ?: palette.lightMutedSwatch?.rgb
+                ?: palette.darkMutedSwatch?.rgb
             )?.takeIf { it != 0 }
         val primary = rawPrimary?.let {
             boostCoverColorRgb(

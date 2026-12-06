@@ -92,6 +92,8 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -206,6 +208,7 @@ fun PlayerScreen(
     onVolumeChange: (Float) -> Unit = {},
     onToggleMute: () -> Unit = {},
     onTakeOverRemotePlayback: () -> Unit = {},
+    onDeckCenterChanged: ((Offset) -> Unit)? = null,
     bottomNavClearance: Dp = 0.dp,
     modifier: Modifier = Modifier,
 ) {
@@ -400,6 +403,7 @@ fun PlayerScreen(
                     onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                     onOpenTrackStats = onOpenTrackStats,
                     onCenterCoverClick = { track?.let(onOpenTrackMenu) },
+                    onDeckCenterChanged = onDeckCenterChanged,
                     modifier = Modifier
                         .weight(leftWeight)
                         .fillMaxHeight(),
@@ -601,6 +605,7 @@ fun PlayerScreen(
                     onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                     onOpenTrackStats = onOpenTrackStats,
                     onCenterCoverClick = { track?.let(onOpenTrackMenu) },
+                    onDeckCenterChanged = onDeckCenterChanged,
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
@@ -713,6 +718,7 @@ private fun PlayerDeckStage(
     onCyclePlayStatsPeriod: () -> Unit,
     onOpenTrackStats: (Track) -> Unit,
     onCenterCoverClick: () -> Unit,
+    onDeckCenterChanged: ((Offset) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -722,7 +728,11 @@ private fun PlayerDeckStage(
     ) {
         val deckSize = minOf(maxWidth, maxHeight)
         Box(
-            modifier = Modifier.size(deckSize),
+            modifier = Modifier
+                .size(deckSize)
+                .onGloballyPositioned { coords ->
+                    onDeckCenterChanged?.invoke(coords.boundsInRoot().center)
+                },
             contentAlignment = Alignment.Center,
         ) {
             TurntableDeck(
@@ -1080,8 +1090,9 @@ private fun PlayerTransportRow(
             activeColor = colorScheme.error,
             inactiveColor = colorScheme.onSurfaceVariant,
             size = sideBtnSize,
+            celebrateOnComplete = false,
             onTriggered = onToggleDislike,
-            onBurst = { onFireworkBurst(false) },
+            onBurst = {},
         ) { tint ->
             CrossedHeartIcon(
                 isDisliked = isDisliked,
@@ -1169,6 +1180,7 @@ private fun PlayerTransportRow(
             activeColor = LikedPink,
             inactiveColor = colorScheme.onBackground,
             size = sideBtnSize,
+            celebrateOnComplete = !isTrackLiked,
             onTriggered = onToggleLike,
             onBurst = { onFireworkBurst(true) },
         ) { tint ->
