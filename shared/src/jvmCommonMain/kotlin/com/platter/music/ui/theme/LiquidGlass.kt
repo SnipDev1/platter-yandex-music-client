@@ -130,14 +130,14 @@ fun Modifier.liquidGlass(
         val alphaDark = when {
             moderateGlass && strong -> 0.72f
             moderateGlass -> 0.56f
-            strong -> 0.52f
-            else -> 0.30f
+            strong -> 0.56f
+            else -> 0.36f
         }
         val alphaLight = when {
             moderateGlass && strong -> 0.80f
             moderateGlass -> 0.64f
-            strong -> 0.60f
-            else -> 0.38f
+            strong -> 0.64f
+            else -> 0.44f
         }
         val baseTint = if (isDark) {
             Color(0xFF0E1118).copy(alpha = alphaDark)
@@ -145,7 +145,7 @@ fun Modifier.liquidGlass(
             Color.White.copy(alpha = alphaLight)
         }
         if (tint.alpha > 0.01f) {
-            tint.copy(alpha = (tint.alpha * if (isDark) 0.24f else 0.16f).coerceIn(0f, 0.26f))
+            tint.copy(alpha = (tint.alpha * if (isDark) 0.34f else 0.24f).coerceIn(0f, 0.38f))
                 .compositeOver(baseTint)
         } else {
             baseTint
@@ -238,6 +238,27 @@ fun GlassCircleButton(
     )
 }
 
+fun glassSheetScrimColor(isDark: Boolean): Color =
+    Color.Black.copy(alpha = if (isDark) 0.46f else 0.30f)
+
+fun modalGlassContainerColor(
+    isDark: Boolean,
+    moderateGlass: Boolean,
+    tint: Color = Color.Transparent,
+): Color {
+    val base = if (isDark) {
+        Color(0xFF10131C).copy(alpha = if (moderateGlass) 0.88f else 0.78f)
+    } else {
+        Color.White.copy(alpha = if (moderateGlass) 0.92f else 0.84f)
+    }
+    return if (tint.alpha > 0.01f) {
+        tint.copy(alpha = (tint.alpha * if (isDark) 0.22f else 0.14f).coerceIn(0f, 0.24f))
+            .compositeOver(base)
+    } else {
+        base
+    }
+}
+
 /**
  * Fallback/standalone frosted specular surface safe for Dialog windows (ModalBottomSheet)
  * where Activity GraphicsLayers cannot be sampled across windows, and for API 26–32 devices.
@@ -250,27 +271,27 @@ fun Modifier.liquidGlassSurface(
 ): Modifier = composed {
     val moderateGlass = LocalModerateGlass.current
     val base = if (isDark) {
-        Color(0xFF11141C).copy(
+        Color(0xFF0E1118).copy(
             alpha = when {
-                moderateGlass && strong -> 0.84f
-                moderateGlass -> 0.66f
-                strong -> 0.66f
-                else -> 0.42f
+                moderateGlass && strong -> 0.74f
+                moderateGlass -> 0.58f
+                strong -> 0.58f
+                else -> 0.38f
             },
         )
     } else {
         Color.White.copy(
             alpha = when {
-                moderateGlass && strong -> 0.90f
-                moderateGlass -> 0.72f
-                strong -> 0.74f
-                else -> 0.52f
+                moderateGlass && strong -> 0.82f
+                moderateGlass -> 0.66f
+                strong -> 0.66f
+                else -> 0.46f
             },
         )
     }
     val topSheen = Color.White.copy(alpha = if (isDark) 0.06f else 0.20f)
     val bottomGlint = if (tint.alpha > 0.01f) {
-        tint.copy(alpha = if (isDark) 0.18f else 0.14f)
+        tint.copy(alpha = if (isDark) 0.26f else 0.20f)
     } else {
         Color.White.copy(alpha = if (isDark) 0.04f else 0.14f)
     }

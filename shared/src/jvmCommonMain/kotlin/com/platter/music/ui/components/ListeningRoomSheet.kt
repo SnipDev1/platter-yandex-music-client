@@ -90,8 +90,11 @@ import com.platter.music.playback.RoomPermissions
 import com.platter.music.playback.RoomPlaybackStatus
 import com.platter.music.playback.RoomSyncRules
 import com.platter.music.platform.LocalPlatformUiActions
+import com.platter.music.ui.theme.LocalModerateGlass
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
+import com.platter.music.ui.theme.glassSheetScrimColor
+import com.platter.music.ui.theme.modalGlassContainerColor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -183,11 +186,8 @@ fun ListeningRoomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = if (deckColors.isDark) {
-            Color(0xFF141822).copy(alpha = 0.94f)
-        } else {
-            Color.White.copy(alpha = 0.95f)
-        },
+        containerColor = modalGlassContainerColor(deckColors.isDark, LocalModerateGlass.current),
+        scrimColor = glassSheetScrimColor(deckColors.isDark),
         contentColor = colorScheme.onSurface,
     ) {
         Column(

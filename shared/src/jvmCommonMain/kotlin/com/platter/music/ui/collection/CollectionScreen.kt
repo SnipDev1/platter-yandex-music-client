@@ -91,6 +91,7 @@ import coil3.compose.AsyncImage
 import com.platter.music.domain.ListeningStatsSnapshot
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
+import com.platter.music.domain.model.WaveTuning
 import com.platter.music.ui.components.AllTopArtistsSheet
 import com.platter.music.ui.components.DownloadedTrayIconVector
 import com.platter.music.ui.components.FireStyle
@@ -100,10 +101,14 @@ import com.platter.music.ui.components.TopArtistsSection
 import com.platter.music.ui.components.likedPulseBorderAndTint
 import com.platter.music.ui.components.rememberLikedPulseAlphaState
 import com.platter.music.ui.theme.GlassCircleButton
+import com.platter.music.ui.theme.LocalModerateGlass
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
+import com.platter.music.ui.theme.PlatterStrings
+import com.platter.music.ui.theme.glassSheetScrimColor
 import com.platter.music.ui.theme.liquidGlass
 import com.platter.music.ui.theme.liquidGlassSurface
+import com.platter.music.ui.theme.modalGlassContainerColor
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -118,6 +123,8 @@ fun CollectionScreen(
     isWaveActive: Boolean = false,
     isWavePlaying: Boolean = false,
     activeWaveTitle: String? = null,
+    waveTuning: WaveTuning = WaveTuning(),
+    audioEnergyProvider: () -> Float = { 0f },
     onRefreshSync: () -> Unit,
     onOpenCrate: (Crate) -> Unit,
     onPlayCrate: (Crate) -> Unit = {},
@@ -311,6 +318,7 @@ fun CollectionScreen(
                             isWaveActive = isWaveActive,
                             isWavePlaying = isWavePlaying,
                             activeWaveTitle = activeWaveTitle,
+                            waveTuning = waveTuning,
                             onOpenTuner = onOpenWaveTuner,
                             onClick = onPlayMyWave,
                         )
@@ -324,6 +332,7 @@ fun CollectionScreen(
                     isWaveActive = isWaveActive,
                     isWavePlaying = isWavePlaying,
                     activeWaveTitle = activeWaveTitle,
+                    waveTuning = waveTuning,
                     onOpenTuner = onOpenWaveTuner,
                     onClick = onPlayMyWave,
                 )
@@ -456,6 +465,7 @@ fun CollectionScreen(
                             crate = crate,
                             isLiked = crate.isLiked || likedAlbumIds.contains(crate.id),
                             isPopular = crate.isPopular,
+                            audioEnergyProvider = audioEnergyProvider,
                             onClick = { onOpenCrate(crate) },
                             modifier = Modifier.width(156.dp),
                         )
@@ -547,11 +557,8 @@ fun CollectionScreen(
         ModalBottomSheet(
             onDismissRequest = { playlistActionTarget = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = if (deckColors.isDark) {
-                Color(0xFF141822).copy(alpha = 0.92f)
-            } else {
-                Color.White.copy(alpha = 0.94f)
-            },
+            containerColor = modalGlassContainerColor(deckColors.isDark, LocalModerateGlass.current),
+            scrimColor = glassSheetScrimColor(deckColors.isDark),
             contentColor = colorScheme.onSurface,
         ) {
             Column(
@@ -816,6 +823,7 @@ fun CollectionScreen(
         AllAlbumsSheet(
             albums = albums,
             likedAlbumIds = likedAlbumIds,
+            audioEnergyProvider = audioEnergyProvider,
             onSelectAlbum = { album ->
                 showAllAlbumsSheet = false
                 onOpenCrate(album)
@@ -830,10 +838,12 @@ fun CollectionScreen(
 internal fun AllAlbumsSheet(
     albums: List<Crate>,
     likedAlbumIds: Set<String>,
+    audioEnergyProvider: () -> Float = { 0f },
     onSelectAlbum: (Crate) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var query by remember { mutableStateOf("") }
@@ -848,7 +858,9 @@ internal fun AllAlbumsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = colorScheme.surface,
+        containerColor = modalGlassContainerColor(deckColors.isDark, LocalModerateGlass.current),
+        scrimColor = glassSheetScrimColor(deckColors.isDark),
+        contentColor = colorScheme.onSurface,
     ) {
         Column(
             modifier = Modifier
@@ -960,9 +972,10 @@ internal fun AllAlbumsSheet(
                                         RealisticFireOverlay(
                                             modifier = Modifier.fillMaxSize(),
                                             style = FireStyle.POPULAR_RED,
+                                            energyProvider = audioEnergyProvider,
                                             subtle = true,
                                             edgeToEdge = true,
-                                            animate = false,
+                                            animate = true,
                                         )
                                     }
                                 }
@@ -1000,24 +1013,57 @@ internal fun AllAlbumsSheet(
     }
 }
 
+internal fun formatWaveTuningSummary(
+    tuning: WaveTuning,
+    strings: PlatterStrings,
+): String {
+    val moodPart = when (tuning.moodEnergy) {
+        "active" -> strings.moodActive
+        "fun" -> strings.moodFun
+        "calm" -> strings.moodCalm
+        "sad" -> strings.moodSad
+        else -> strings.waveTunerMood
+    }
+    val diversityPart = when (tuning.diversity) {
+        "favorite" -> strings.divFavorite
+        "popular" -> strings.divPopular
+        "discover" -> strings.divDiscover
+        else -> strings.waveTunerDiversity
+    }
+    val langPart = when (tuning.language) {
+        "russian" -> strings.vocalRussian
+        "not-russian" -> strings.vocalForeign
+        "without-words" -> strings.vocalInstrumental
+        else -> strings.waveTunerVocalLang
+    }
+    return "$moodPart · $diversityPart · $langPart"
+}
+
 @Composable
 private fun HeroWaveCard(
     isWaveActive: Boolean = false,
     isWavePlaying: Boolean = false,
     activeWaveTitle: String? = null,
+    waveTuning: WaveTuning = WaveTuning(),
     onOpenTuner: () -> Unit = {},
     onClick: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
+    val tuningSummary = remember(waveTuning, strings) { formatWaveTuningSummary(waveTuning, strings) }
     val subtitleText = when {
         isWaveActive -> {
             val status = if (isWavePlaying) strings.wavePlayingNowLabel else strings.wavePausedLabel
             val customTitle = activeWaveTitle?.takeIf { it.isNotBlank() && it != strings.myWaveTitle }
-            if (customTitle != null) "$status · $customTitle" else status
+            val hasCustomTuning = waveTuning.moodEnergy != null || waveTuning.diversity != null || waveTuning.language != null
+            when {
+                customTitle != null -> "$status · $customTitle"
+                hasCustomTuning -> "$status · $tuningSummary"
+                else -> status
+            }
         }
-        else -> strings.myWaveTunerSubtitle
+        else -> tuningSummary
     }
     Surface(
         modifier = Modifier
@@ -1067,14 +1113,19 @@ private fun HeroWaveCard(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            Icons.Rounded.Settings,
-                            contentDescription = strings.myWaveTunerSubtitle,
+                            Icons.Rounded.GraphicEq,
+                            contentDescription = tuningSummary,
                             tint = colorScheme.onPrimary,
-                            modifier = Modifier.size(26.dp),
+                            modifier = Modifier.size(27.dp),
                         )
                     }
                     Spacer(modifier = Modifier.width(14.dp))
-                    Column {
+                    Column(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onOpenTuner)
+                            .padding(end = 6.dp, top = 2.dp, bottom = 2.dp),
+                    ) {
                         Text(
                             text = strings.myWaveTitle,
                             fontSize = 19.sp,
@@ -1184,6 +1235,7 @@ fun CollectionCard(
     onLongClick: (() -> Unit)? = null,
     isLiked: Boolean = crate.isLiked,
     isPopular: Boolean = crate.isPopular,
+    audioEnergyProvider: () -> Float = { 0f },
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
@@ -1273,10 +1325,11 @@ fun CollectionCard(
                         .height(68.dp)
                         .graphicsLayer { clip = false },
                     style = FireStyle.POPULAR_RED,
+                    energyProvider = audioEnergyProvider,
                     subtle = true,
                     featherBottom = true,
                     edgeToEdge = true,
-                    animate = false,
+                    animate = true,
                 )
             }
         }

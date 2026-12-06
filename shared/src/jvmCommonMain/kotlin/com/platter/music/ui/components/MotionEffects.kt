@@ -37,6 +37,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.platform.LocalPlatterAnimationsActive
+import com.platter.music.platform.platformAmbientBlur
+import com.platter.music.platform.supportsAmbientImageBlur
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -335,16 +337,18 @@ private class WaterRippleRing(
     val durationSec: Float,
     val strength: Float,
     val colorMix: Float,
+    val originYFrac: Float,
 )
 
 /**
- * Water-like concentric ripple waves radiating smoothly across the background in rhythm with the music.
+ * Soft blurred water-like concentric ripples radiating smoothly across the background in rhythm with the music.
  */
 @Composable
 fun BeatWaterRipplesBackground(
     isPlaying: Boolean,
     beatProvider: () -> Float,
     energyProvider: () -> Float,
+    originYFractionProvider: () -> Float = { 0.42f },
     rippleColor: Color,
     isDark: Boolean,
     modifier: Modifier = Modifier,
@@ -353,6 +357,7 @@ fun BeatWaterRipplesBackground(
     val latestIsPlaying by rememberUpdatedState(isPlaying)
     val latestBeatProvider by rememberUpdatedState(beatProvider)
     val latestEnergyProvider by rememberUpdatedState(energyProvider)
+    val latestOriginYProvider by rememberUpdatedState(originYFractionProvider)
 
     val rings = remember { mutableListOf<WaterRippleRing>() }
     var hasActiveRings by remember { mutableStateOf(false) }
@@ -380,19 +385,20 @@ fun BeatWaterRipplesBackground(
                 if (latestIsPlaying) {
                     val beat = latestBeatProvider().coerceIn(0f, 1f)
                     val energy = latestEnergyProvider().coerceIn(0f, 1f)
-                    val isPeak = beat > 0.24f && (beat - prevBeat) > 0.055f && sinceLastSpawnSec >= 0.26f
-                    val isPulseFallback = sinceLastSpawnSec >= 1.95f && (energy > 0.04f || beat > 0.08f)
+                    val isPeak = beat > 0.24f && (beat - prevBeat) > 0.055f && sinceLastSpawnSec >= 0.30f
+                    val isPulseFallback = sinceLastSpawnSec >= 1.85f && (energy > 0.04f || beat > 0.08f)
                     if (isPeak || isPulseFallback) {
-                        val strength = (0.42f + 0.58f * maxOf(beat, energy)).coerceIn(0.35f, 1f)
+                        val strength = (0.40f + 0.58f * maxOf(beat, energy)).coerceIn(0.35f, 1f)
                         rings.add(
                             WaterRippleRing(
                                 ageSec = 0f,
-                                durationSec = 2.6f + (1f - strength) * 0.7f,
+                                durationSec = 2.9f + (1f - strength) * 0.7f,
                                 strength = strength,
-                                colorMix = (rings.size % 3) * 0.16f,
+                                colorMix = (rings.size % 3) * 0.14f,
+                                originYFrac = latestOriginYProvider().coerceIn(0.18f, 0.94f),
                             ),
                         )
-                        if (rings.size > 9) rings.removeAt(0)
+                        if (rings.size > 7) rings.removeAt(0)
                         sinceLastSpawnSec = 0f
                     }
                     prevBeat = beat
@@ -419,37 +425,51 @@ fun BeatWaterRipplesBackground(
 
     if (!hasActiveRings) return
 
-    Canvas(modifier = modifier.fillMaxSize()) {
+    Canvas(
+        modifier = modifier
+            .fillMaxSize()
+            .then(if (supportsAmbientImageBlur()) Modifier.platformAmbientBlur(6.dp) else Modifier),
+    ) {
         // Read tick inside draw phase only
         @Suppress("UNUSED_VARIABLE")
         val tick = frameTick
-        val center = Offset(size.width * 0.5f, size.height * 0.42f)
-        val maxR = hypot(size.width, size.height) * 0.68f
-        val startR = minOf(size.width, size.height) * 0.18f
+        val maxR = hypot(size.width, size.height) * 0.72f
+        val startR = minOf(size.width, size.height) * 0.14f
 
         for (ring in rings) {
             val t = (ring.ageSec / ring.durationSec).coerceIn(0f, 1f)
-            val ease = 1f - (1f - t).pow(2.2f)
+            val ease = 1f - (1f - t).pow(2.15f)
             val radius = startR + (maxR - startR) * ease
-            val fade = sin(t * PI.toFloat()).coerceIn(0f, 1f) * (1f - t * 0.35f) * ring.strength
+            val band = maxR * (0.085f + 0.065f * ease)
+            val outerR = (radius + band).coerceAtLeast(1f)
+            val fade = sin(t * PI.toFloat()).coerceIn(0f, 1f) * (1f - t * 0.32f) * ring.strength
             if (fade <= 0.01f) continue
 
-            val baseCol = lerp(rippleColor, Color.White, if (isDark) ring.colorMix else ring.colorMix * 0.5f)
-            val outerWidth = (18.dp + 24.dp * ring.strength * (1f - ease * 0.4f)).toPx()
-            val crestAlpha = fade * (if (isDark) 0.24f else 0.18f)
-            val specularAlpha = fade * (if (isDark) 0.34f else 0.24f)
+            val center = Offset(size.width * 0.5f, size.height * ring.originYFrac)
+            val baseCol = lerp(rippleColor, Color.White, if (isDark) ring.colorMix else ring.colorMix * 0.45f)
+
+            val sInner = ((radius - band) / outerR).coerceIn(0f, 0.90f)
+            val sTrough = ((radius - band * 0.36f) / outerR).coerceIn(sInner + 0.01f, 0.94f)
+            val sCrest = (radius / outerR).coerceIn(sTrough + 0.01f, 0.97f)
+            val sGlint = ((radius + band * 0.24f) / outerR).coerceIn(sCrest + 0.01f, 0.99f)
+
+            val crestAlpha = fade * (if (isDark) 0.22f else 0.17f)
+            val glintAlpha = fade * (if (isDark) 0.15f else 0.22f)
+            val troughAlpha = fade * (if (isDark) 0.12f else 0.05f)
 
             drawCircle(
-                color = baseCol.copy(alpha = crestAlpha),
-                radius = radius,
+                brush = Brush.radialGradient(
+                    0.00f to Color.Transparent,
+                    sInner to Color.Transparent,
+                    sTrough to Color.Black.copy(alpha = troughAlpha),
+                    sCrest to baseCol.copy(alpha = crestAlpha),
+                    sGlint to Color.White.copy(alpha = glintAlpha),
+                    1.00f to Color.Transparent,
+                    center = center,
+                    radius = outerR,
+                ),
+                radius = outerR,
                 center = center,
-                style = Stroke(width = outerWidth),
-            )
-            drawCircle(
-                color = Color.White.copy(alpha = specularAlpha),
-                radius = radius + outerWidth * 0.18f,
-                center = center,
-                style = Stroke(width = 1.6.dp.toPx()),
             )
         }
     }

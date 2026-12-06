@@ -915,8 +915,8 @@ fun VinylTrackCover(
     val discDiameter = size * 0.93f
     val discLeftOffset = size * 0.525f
     val centerLabelDiameter = discDiameter * 0.36f
-    val countText = remember(playCount, showCornerRibbon) {
-        if (playCount > 0 && !showCornerRibbon) formatCompactPlayCount(playCount) else null
+    val countText = remember(playCount) {
+        if (playCount > 0) formatCompactPlayCount(playCount) else null
     }
     val textMeasurer = rememberTextMeasurer(cacheSize = 8)
 
@@ -987,7 +987,7 @@ fun VinylTrackCover(
                 )
 
                 if (countText != null) {
-                    val fontPx = (r * 0.27f).coerceIn(7.dp.toPx(), 10.5.dp.toPx())
+                    val fontPx = (r * 0.30f).coerceIn(7.5.dp.toPx(), 11.dp.toPx())
                     val textX = c.x + r * 0.72f
                     val textY = c.y
                     val layout = textMeasurer.measure(
@@ -1086,18 +1086,6 @@ fun VinylTrackCover(
                         .fillMaxSize()
                         .background(Color.White.copy(alpha = 0.10f)),
                 )
-
-                if (showCornerRibbon) {
-                    PlayCountCornerRibbon(
-                        count = playCount,
-                        period = playStatsPeriod,
-                        onClick = { onCyclePlayStatsPeriod?.invoke() },
-                        onLongClick = { onLongPressPlayStats?.invoke() },
-                        modifier = Modifier.align(Alignment.TopEnd),
-                        size = if (size >= 54.dp) 42.dp else 33.dp,
-                        compact = true,
-                    )
-                }
             }
         }
 

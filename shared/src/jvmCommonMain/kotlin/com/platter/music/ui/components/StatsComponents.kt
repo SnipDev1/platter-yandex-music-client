@@ -82,10 +82,13 @@ import com.platter.music.domain.MonthlyBucket
 import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.domain.TrackListeningStats
 import com.platter.music.domain.model.Track
+import com.platter.music.ui.theme.LocalModerateGlass
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
+import com.platter.music.ui.theme.glassSheetScrimColor
 import com.platter.music.ui.theme.liquidGlass
 import com.platter.music.ui.theme.liquidGlassSurface
+import com.platter.music.ui.theme.modalGlassContainerColor
 import java.util.Locale
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -523,11 +526,8 @@ fun TrackStatsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = if (deckColors.isDark) {
-            Color(0xFF141822).copy(alpha = 0.90f)
-        } else {
-            Color.White.copy(alpha = 0.92f)
-        },
+        containerColor = modalGlassContainerColor(deckColors.isDark, LocalModerateGlass.current),
+        scrimColor = glassSheetScrimColor(deckColors.isDark),
         contentColor = colorScheme.onSurface,
     ) {
         Column(

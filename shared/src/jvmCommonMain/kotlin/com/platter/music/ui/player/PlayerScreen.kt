@@ -442,7 +442,7 @@ fun PlayerScreen(
                             onOpenSearch = onOpenSearch,
                             onSelectUpcomingIndex = onSelectQueueIndex,
                             onExpand = expandQueueOrWave,
-                            coverTint = playerState.coverPrimaryArgb?.let(::Color) ?: Color.Transparent,
+                            coverTint = colorScheme.primary,
                             compact = compactLandscape,
                             headerHorizontalPadding = 0.dp,
                             edgeToEdgeStrip = false,
@@ -552,7 +552,7 @@ fun PlayerScreen(
                     onOpenSearch = onOpenSearch,
                     onSelectUpcomingIndex = onSelectQueueIndex,
                     onExpand = expandQueueOrWave,
-                    coverTint = playerState.coverPrimaryArgb?.let(::Color) ?: Color.Transparent,
+                    coverTint = colorScheme.primary,
                     compact = false,
                     headerHorizontalPadding = 16.dp,
                     edgeToEdgeStrip = true,
@@ -1100,7 +1100,7 @@ private fun PlayerTransportRow(
             Icon(
                 Icons.Rounded.SkipPrevious,
                 contentDescription = strings.prevTrackDesc,
-                tint = colorScheme.onBackground,
+                tint = androidx.compose.ui.graphics.lerp(colorScheme.onBackground, colorScheme.primary, 0.34f),
                 modifier = Modifier.size(skipIconSize),
             )
         }
@@ -1154,7 +1154,7 @@ private fun PlayerTransportRow(
                 Icons.Rounded.SkipNext,
                 contentDescription = strings.nextTrackDesc,
                 tint = if (!skipLocked && playerState.hasNextTrack) {
-                    colorScheme.onBackground
+                    androidx.compose.ui.graphics.lerp(colorScheme.onBackground, colorScheme.primary, 0.34f)
                 } else {
                     colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
                 },
@@ -1295,7 +1295,11 @@ private fun TopQueueBar(
                     Icon(
                         Icons.Rounded.Groups,
                         contentDescription = strings.roomTitle,
-                        tint = if (roomState.isActive) colorScheme.primary else colorScheme.onBackground,
+                        tint = if (roomState.isActive) {
+                            colorScheme.primary
+                        } else {
+                            androidx.compose.ui.graphics.lerp(colorScheme.onBackground, colorScheme.primary, 0.28f)
+                        },
                         modifier = Modifier.size(if (compact) 19.dp else 21.dp),
                     )
                     if (roomState.isActive && roomState.onlineCount > 1) {
@@ -1380,7 +1384,7 @@ private fun TopQueueBar(
                 Icon(
                     Icons.Rounded.Search,
                     contentDescription = strings.searchDesc,
-                    tint = colorScheme.onBackground,
+                    tint = androidx.compose.ui.graphics.lerp(colorScheme.onBackground, colorScheme.primary, 0.28f),
                     modifier = Modifier.size(if (compact) 19.dp else 21.dp),
                 )
             }

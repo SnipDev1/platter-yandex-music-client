@@ -70,8 +70,6 @@ import coil3.compose.AsyncImage
 import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.ui.components.FireStyle
-import com.platter.music.ui.components.PlayCountCornerRibbon
-import com.platter.music.ui.components.RibbonCorner
 import com.platter.music.ui.components.VinylRimFireRing
 import com.platter.music.ui.components.smoothExp
 import com.platter.music.ui.theme.LocalPlatterDeckColors

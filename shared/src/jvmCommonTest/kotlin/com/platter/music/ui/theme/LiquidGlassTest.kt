@@ -63,9 +63,28 @@ class LiquidGlassTest {
     fun `adaptColorSchemeForBackdrop applies cover accent override when contrasting`() {
         val base = darkColorScheme(primary = Color(0xFFF4F5F7))
         val coverAccent = Color(0xFFFF4D8D)
-        val adapted = adaptColorSchemeForBackdrop(base, Color(0xFF14161A), accentOverride = coverAccent).first
+        val secondaryAccent = Color(0xFF3DA5FF)
+        val adapted = adaptColorSchemeForBackdrop(
+            base = base,
+            effectiveBackdrop = Color(0xFF14161A),
+            accentOverride = coverAccent,
+            secondaryOverride = secondaryAccent,
+        ).first
         assertEquals(coverAccent, adapted.primary)
+        assertTrue(computeContrastRatio(adapted.secondary, Color(0xFF14161A)) >= 3.2f)
+        assertTrue(adapted.primaryContainer != base.primaryContainer)
         val mono = adaptColorSchemeForBackdrop(base, Color(0xFF14161A), accentOverride = null).first
         assertEquals(base.primary, mono.primary)
+    }
+
+    @Test
+    fun `ensureReadableAccent preserves vivid chroma when lifting contrast`() {
+        val coverTint = Color(0xFF8C1D40)
+        val backdrop = Color(0xFF28101A)
+        val readable = ensureReadableAccent(coverTint, backdrop, preferLightForeground = true, minContrast = 3.8f)
+        val chroma = maxOf(readable.red, readable.green, readable.blue) -
+            minOf(readable.red, readable.green, readable.blue)
+        assertTrue("Expected contrast >= 3.8", computeContrastRatio(readable, backdrop) >= 3.8f)
+        assertTrue("Expected vivid chroma > 0.25, got $chroma", chroma > 0.25f)
     }
 }

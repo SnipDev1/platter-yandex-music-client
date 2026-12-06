@@ -307,7 +307,7 @@ fun SearchScreen(
                                             isPersonalTop = personalTopTrackIds.contains(track.id),
                                             playCount = listeningStats.countFor(track.id, playStatsPeriod, track.playCount),
                                             playStatsPeriod = playStatsPeriod,
-                                            showCornerRibbon = true,
+                                            showCornerRibbon = false,
                                             onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                                             onLongPressPlayStats = { onOpenTrackStats(track) },
                                             audioEnergyProvider = audioEnergyProvider,

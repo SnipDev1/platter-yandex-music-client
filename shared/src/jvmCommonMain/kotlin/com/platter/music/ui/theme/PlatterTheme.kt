@@ -167,20 +167,77 @@ fun computeEffectiveBackdropColor(
 
 fun isBackdropDark(effectiveBackdrop: Color): Boolean = effectiveBackdrop.luminance() < 0.42f
 
-/** Lifts or darkens an accent color along luminance until it meets [minContrast] on [background]. */
+/** Lifts or darkens an accent color in HSL space (preserving hue and chroma) until it meets [minContrast] on [background]. */
 fun ensureReadableAccent(
     accent: Color,
     background: Color,
     preferLightForeground: Boolean,
     minContrast: Float = 3.8f,
 ): Color {
-    if (computeContrastRatio(accent, background) >= minContrast) return accent
-    val target = if (preferLightForeground) Color(0xFFF6F7FA) else Color(0xFF14161A)
+    val r = accent.red.coerceIn(0f, 1f)
+    val g = accent.green.coerceIn(0f, 1f)
+    val b = accent.blue.coerceIn(0f, 1f)
+    val maxC = maxOf(r, g, b)
+    val minC = minOf(r, g, b)
+    val delta = maxC - minC
+    val l0 = (maxC + minC) * 0.5f
+
+    if (delta >= 0.05f) {
+        val sat0 = if (l0 > 0.5f) delta / (2f - maxC - minC) else delta / (maxC + minC)
+        if (computeContrastRatio(accent, background) >= minContrast && (sat0 >= 0.68f || sat0 < 0.08f)) {
+            return accent
+        }
+        val hue = when (maxC) {
+            r -> ((g - b) / delta + (if (g < b) 6f else 0f)) / 6f
+            g -> ((b - r) / delta + 2f) / 6f
+            else -> ((r - g) / delta + 4f) / 6f
+        }
+        val richSat = if (sat0 >= 0.08f) maxOf(sat0, 0.72f).coerceAtMost(1f) else sat0
+        val saturatedStart = hslToComposeColor(hue, richSat, l0)
+        if (computeContrastRatio(saturatedStart, background) >= minContrast) {
+            return saturatedStart
+        }
+        val targetL = if (preferLightForeground) 0.86f else 0.22f
+        for (step in 1..20) {
+            val candL = l0 + (targetL - l0) * (step / 20f)
+            val candidate = hslToComposeColor(hue, richSat, candL)
+            if (computeContrastRatio(candidate, background) >= minContrast) {
+                return candidate
+            }
+        }
+    } else if (computeContrastRatio(accent, background) >= minContrast) {
+        return accent
+    }
+
+    val fallbackTarget = if (preferLightForeground) Color(0xFFF6F7FA) else Color(0xFF14161A)
     for (step in 1..16) {
-        val candidate = lerp(accent, target, step / 16f)
+        val candidate = lerp(accent, fallbackTarget, step / 16f)
         if (computeContrastRatio(candidate, background) >= minContrast) return candidate
     }
-    return target
+    return fallbackTarget
+}
+
+private fun hslToComposeColor(h: Float, s: Float, l: Float): Color {
+    if (s <= 0.001f) return Color(l, l, l, 1f)
+    fun hueToRgb(p: Float, q: Float, tRaw: Float): Float {
+        var t = tRaw
+        if (t < 0f) t += 1f
+        if (t > 1f) t -= 1f
+        return when {
+            t < 1f / 6f -> p + (q - p) * 6f * t
+            t < 0.5f -> q
+            t < 2f / 3f -> p + (q - p) * (2f / 3f - t) * 6f
+            else -> p
+        }
+    }
+    val q = if (l < 0.5f) l * (1f + s) else l + s - l * s
+    val p = 2f * l - q
+    return Color(
+        red = hueToRgb(p, q, h + 1f / 3f).coerceIn(0f, 1f),
+        green = hueToRgb(p, q, h).coerceIn(0f, 1f),
+        blue = hueToRgb(p, q, h - 1f / 3f).coerceIn(0f, 1f),
+        alpha = 1f,
+    )
 }
 
 fun resolveEffectiveDarkTheme(
@@ -200,23 +257,61 @@ fun adaptColorSchemeForBackdrop(
     base: ColorScheme,
     effectiveBackdrop: Color,
     accentOverride: Color? = null,
+    secondaryOverride: Color? = null,
 ): Pair<ColorScheme, Boolean> {
     val darkBackdrop = isBackdropDark(effectiveBackdrop)
     val onBg = if (darkBackdrop) Color(0xFFF5F6FA) else Color(0xFF111318)
     val onSurfVar = if (darkBackdrop) Color(0xFFC2C9D6) else Color(0xFF424A59)
-    val outline = if (darkBackdrop) Color(0xFF4B5263) else Color(0xFF8C94A6)
+    val baseOutline = if (darkBackdrop) Color(0xFF4B5263) else Color(0xFF8C94A6)
     val readablePrimary = ensureReadableAccent(
         accent = accentOverride ?: base.primary,
         background = effectiveBackdrop,
         preferLightForeground = darkBackdrop,
+        minContrast = 3.8f,
     )
-    val onPrimary = if (readablePrimary.luminance() < 0.44f) Color.White else Color(0xFF111318)
+    val readableSecondary = ensureReadableAccent(
+        accent = secondaryOverride ?: accentOverride ?: base.secondary,
+        background = effectiveBackdrop,
+        preferLightForeground = darkBackdrop,
+        minContrast = 3.2f,
+    )
+    val onPrimary = if (computeContrastRatio(Color.White, readablePrimary) >= computeContrastRatio(Color(0xFF0E1015), readablePrimary)) {
+        Color.White
+    } else {
+        Color(0xFF0E1015)
+    }
+    val hasCoverAccent = accentOverride != null
+    val primaryContainer = if (hasCoverAccent) {
+        lerp(effectiveBackdrop, readablePrimary, if (darkBackdrop) 0.34f else 0.24f)
+    } else {
+        base.primaryContainer
+    }
+    val secondaryContainer = if (hasCoverAccent || secondaryOverride != null) {
+        lerp(effectiveBackdrop, readableSecondary, if (darkBackdrop) 0.28f else 0.20f)
+    } else {
+        base.secondaryContainer
+    }
+    val surfaceVariant = if (hasCoverAccent) {
+        lerp(base.surfaceVariant, readablePrimary, if (darkBackdrop) 0.14f else 0.10f)
+    } else {
+        base.surfaceVariant
+    }
+    val outline = if (hasCoverAccent) {
+        lerp(baseOutline, readablePrimary, if (darkBackdrop) 0.30f else 0.24f)
+    } else {
+        baseOutline
+    }
     return base.copy(
         onBackground = onBg,
         onSurface = onBg,
         onSurfaceVariant = onSurfVar,
         primary = readablePrimary,
         onPrimary = onPrimary,
+        primaryContainer = primaryContainer,
+        onPrimaryContainer = onBg,
+        secondary = readableSecondary,
+        secondaryContainer = secondaryContainer,
+        surfaceVariant = surfaceVariant,
         outline = outline,
     ) to darkBackdrop
 }

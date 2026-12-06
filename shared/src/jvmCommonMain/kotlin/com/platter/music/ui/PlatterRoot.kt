@@ -1,5 +1,6 @@
 package com.platter.music.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
@@ -14,8 +15,12 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -105,6 +110,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -116,6 +122,8 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -124,9 +132,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import kotlin.math.roundToInt
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.platter.music.PlatterContainer
@@ -271,6 +281,11 @@ fun PlatterRoot(
     var isMiniQueueExpanded by remember { mutableStateOf(false) }
     var fireworkBurstEpoch by remember { mutableIntStateOf(0) }
     var fireworkBurstIsLike by remember { mutableStateOf(true) }
+    var queueOpenFraction by remember { mutableFloatStateOf(0f) }
+    var draggedEnqueueTrack by remember { mutableStateOf<Track?>(null) }
+    var draggedEnqueueRootPos by remember { mutableStateOf(Offset.Zero) }
+    var miniPlayerBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
+    var rootBoundsHeightPx by remember { mutableFloatStateOf(0f) }
     var roomPrefillCode by remember { mutableStateOf<String?>(null) }
     var recapPeriod by remember { mutableStateOf(PlayStatsPeriod.MONTH) }
     var recapTracksMap by remember { mutableStateOf<Map<String, Track>>(emptyMap()) }
@@ -926,6 +941,11 @@ fun PlatterRoot(
     } else {
         null
     }
+    val coverSecondaryOverride = if (settings.coverAccentEnabled) {
+        playerState.coverSecondaryArgb?.let(::Color)
+    } else {
+        null
+    }
     val bgTopColorState = animateColorAsState(
         targetValue = coverPrimaryTarget,
         animationSpec = tween(700),
@@ -964,13 +984,22 @@ fun PlatterRoot(
             lowAlpha = targetLowAlpha,
         )
     }
-    val (colorScheme, effectiveIsDark) = remember(baseColorScheme, effectiveBackdropColor, coverAccentOverride) {
+    val (colorScheme, effectiveIsDark) = remember(
+        baseColorScheme,
+        effectiveBackdropColor,
+        coverAccentOverride,
+        coverSecondaryOverride,
+    ) {
         adaptColorSchemeForBackdrop(
             base = baseColorScheme,
             effectiveBackdrop = effectiveBackdropColor,
             accentOverride = coverAccentOverride,
+            secondaryOverride = coverSecondaryOverride,
         )
     }
+    val navGlassTint = colorScheme.primary.copy(
+        alpha = if (settings.coverAccentEnabled && playerState.coverPrimaryArgb != null) 0.90f else 0.35f,
+    )
     val deckColors = deckColorsFor(effectiveIsDark)
     LaunchedEffect(effectiveIsDark) {
         onEffectiveDarkChanged(effectiveIsDark)
@@ -998,6 +1027,29 @@ fun PlatterRoot(
         }
     }
 
+    LaunchedEffect(showingQueueSheet) {
+        if (!showingQueueSheet) queueOpenFraction = 0f
+    }
+    val latestRippleOriginY by rememberUpdatedState(
+        run {
+            val pageFrac = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f)
+            val islandFrac = miniPlayerBoundsInRoot?.let { b ->
+                val h = rootBoundsHeightPx
+                if (h > 1f) (b.center.y / h).coerceIn(0.25f, 0.92f) else 0.85f
+            } ?: 0.85f
+            val weight = when {
+                showFloatingMiniPlayer &&
+                    (pagerState.currentPage == PlatterTab.COLLECTION.ordinal ||
+                        openedCrate != null ||
+                        showSearch ||
+                        openedArtistId != null) -> 1f
+                pageFrac > 0.01f -> pageFrac
+                else -> 0f
+            }
+            0.42f + (islandFrac - 0.42f) * weight
+        },
+    )
+
     MaterialTheme(colorScheme = colorScheme) {
         CompositionLocalProvider(
             LocalContentColor provides colorScheme.onBackground,
@@ -1006,16 +1058,32 @@ fun PlatterRoot(
             LocalGlassContentBackdrop provides contentBackdrop,
             LocalModerateGlass provides settings.moderateGlassEnabled,
         ) {
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onGloballyPositioned { coords ->
+                        rootBoundsHeightPx = coords.size.height.toFloat()
+                    },
+            ) {
                 val isLandscape = maxWidth > maxHeight && maxWidth >= 520.dp
                 LaunchedEffect(isLandscape) {
                     pagerState.scrollToPage(pagerState.currentPage)
                 }
-                val isBottomNavVisible = !isLandscape &&
+                val bottomNavBaseEligible = !isLandscape &&
                     openedArtistId == null &&
-                    activeSheetCrate == null &&
+                    openedCrate == null &&
                     !showSettings &&
                     !showRecap
+                val isBottomNavVisible = bottomNavBaseEligible && !showingQueueSheet
+                val bottomNavReveal = if (bottomNavBaseEligible) {
+                    if (showingQueueSheet) (1f - queueOpenFraction).coerceIn(0f, 1f) else 1f
+                } else {
+                    0f
+                }
+                val dropHoverRadiusPx = with(LocalDensity.current) { 42.dp.toPx() }
+                val miniPlayerDropHovered = draggedEnqueueTrack != null &&
+                    showFloatingMiniPlayer &&
+                    miniPlayerBoundsInRoot?.inflate(dropHoverRadiusPx)?.contains(draggedEnqueueRootPos) == true
                 val navBarClearance = if (isBottomNavVisible) 64.dp else 0.dp
                 val miniPlayerClearance = if (showFloatingMiniPlayer) 86.dp else 0.dp
                 val scrollBottomClearance = navBarClearance + miniPlayerClearance
@@ -1149,6 +1217,8 @@ fun PlatterRoot(
                                 isWaveActive = playerState.isWaveMode,
                                 isWavePlaying = playerState.isWaveMode && playerState.isPlaying,
                                 activeWaveTitle = playerState.activeCrate?.title,
+                                waveTuning = playerState.waveTuning,
+                                audioEnergyProvider = energyProvider,
                                 onRefreshSync = {
                                     scope.launch {
                                         isSyncing = true
@@ -1302,7 +1372,8 @@ fun PlatterRoot(
                         isPlaying = playerState.isPlaying,
                         beatProvider = beatProvider,
                         energyProvider = energyProvider,
-                        rippleColor = coverPrimaryTarget,
+                        originYFractionProvider = { latestRippleOriginY },
+                        rippleColor = colorScheme.primary,
                         isDark = deckColors.isDark,
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -1324,7 +1395,7 @@ fun PlatterRoot(
                         LandscapeNavRail(
                             selectedTabIndex = pagerState.currentPage,
                             isSearchActive = showSearch,
-                            glassTint = coverPrimaryTarget,
+                            glassTint = navGlassTint,
                             showLyrics = showLyrics,
                             repeatMode = playerState.repeatMode,
                             hasCurrentTrack = playerState.currentTrack != null,
@@ -1830,31 +1901,69 @@ fun PlatterRoot(
                 },
                 playbackLocked = changeSourceLocked,
                 queueEditLocked = showingQueueSheet && editQueueLocked,
+                onDragTrackToQueueStart = if (!showingQueueSheet && !editQueueLocked) {
+                    { tr, pos ->
+                        draggedEnqueueTrack = tr
+                        draggedEnqueueRootPos = pos
+                    }
+                } else {
+                    null
+                },
+                onDragTrackToQueueMove = if (!showingQueueSheet && !editQueueLocked) {
+                    { pos -> draggedEnqueueRootPos = pos }
+                } else {
+                    null
+                },
+                onDragTrackToQueueEnd = if (!showingQueueSheet && !editQueueLocked) {
+                    { tr, pos ->
+                        val droppedOnMiniPlayer = showFloatingMiniPlayer &&
+                            miniPlayerBoundsInRoot?.inflate(dropHoverRadiusPx)?.contains(pos) == true
+                        draggedEnqueueTrack = null
+                        if (droppedOnMiniPlayer) {
+                            app.playbackController.addToQueue(tr)
+                            scope.launch {
+                                snackbarHostState.showSnackbar("${strings.addToQueueAction}: ${tr.title}")
+                            }
+                        }
+                    }
+                } else {
+                    null
+                },
+                onDragTrackToQueueCancel = { draggedEnqueueTrack = null },
+                onOpenProgressChanged = { frac ->
+                    queueOpenFraction = if (showingQueueSheet) frac else 0f
+                },
                 onWillDismiss = {
                     if (showingQueueSheet) {
                         queueClosing = true
                     }
                 },
                 onDismiss = {
-                    if (showingQueueSheet) showQueueSheet = false else openedCrate = null
+                    if (showingQueueSheet) {
+                        queueOpenFraction = 0f
+                        showQueueSheet = false
+                    } else {
+                        openedCrate = null
+                    }
                 },
             )
         }
 
-        // Floating Bottom Navigation Island (Portrait) with Lyrics/Menu (left), compact tabs, Repeat (right)
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(bottom = 8.dp)
-                .zIndex(18f),
-        ) {
-            AnimatedVisibility(
-                visible = isBottomNavVisible,
-                enter = fadeIn(tween(180)) + slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it },
-                exit = fadeOut(tween(150)) + slideOutVertically(tween(180)) { it },
+        // Floating Bottom Navigation Island (Portrait) reveals smoothly as Queue closes
+        if (bottomNavReveal > 0.01f) {
+            val navInteractive = bottomNavReveal > 0.35f
+            val isCollectionTab = pagerState.currentPage == PlatterTab.COLLECTION.ordinal
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 8.dp)
+                    .zIndex(18f)
+                    .graphicsLayer {
+                        alpha = bottomNavReveal
+                        translationY = (1f - bottomNavReveal) * 72.dp.toPx()
+                    },
             ) {
-                val isCollectionTab = pagerState.currentPage == PlatterTab.COLLECTION.ordinal
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1865,13 +1974,14 @@ fun PlatterRoot(
                 ) {
                     Surface(
                         onClick = {
+                            if (!navInteractive) return@Surface
                             if (isCollectionTab) {
                                 playerState.currentTrack?.let(::handleLongPressTrack)
                             } else {
                                 showLyrics = !showLyrics
                             }
                         },
-                        enabled = playerState.currentTrack != null,
+                        enabled = navInteractive && playerState.currentTrack != null,
                         shape = CircleShape,
                         color = Color.Transparent,
                         shadowElevation = 0.dp,
@@ -1880,10 +1990,10 @@ fun PlatterRoot(
                             .liquidGlass(
                                 cornerRadius = 22.dp,
                                 isDark = deckColors.isDark,
-                                tint = coverPrimaryTarget,
+                                tint = navGlassTint,
                                 strong = true,
                                 useContentBackdrop = true,
-                                blurRadius = 12.dp,
+                                blurRadius = 14.dp,
                                 refractionThickness = 16.dp,
                                 dispersion = 4.4f,
                                 shapeOverride = CircleShape,
@@ -1897,7 +2007,7 @@ fun PlatterRoot(
                                     tint = when {
                                         playerState.currentTrack == null -> colorScheme.onSurfaceVariant.copy(alpha = 0.42f)
                                         !onCollection && showLyrics -> colorScheme.primary
-                                        else -> colorScheme.onSurface
+                                        else -> lerp(colorScheme.onSurface, colorScheme.primary, 0.25f)
                                     },
                                     modifier = Modifier.size(20.dp),
                                 )
@@ -1914,10 +2024,10 @@ fun PlatterRoot(
                             .liquidGlass(
                                 cornerRadius = 28.dp,
                                 isDark = deckColors.isDark,
-                                tint = coverPrimaryTarget,
+                                tint = navGlassTint,
                                 strong = true,
                                 useContentBackdrop = true,
-                                blurRadius = 12.dp,
+                                blurRadius = 14.dp,
                                 refractionThickness = 18.dp,
                                 dispersion = 4.4f,
                                 shapeOverride = CircleShape,
@@ -1956,7 +2066,7 @@ fun PlatterRoot(
                                                 translationX = tabWidth.toPx() * animatedTabPos
                                             }
                                             .clip(CircleShape)
-                                            .background(colorScheme.primary.copy(alpha = 0.88f)),
+                                            .background(colorScheme.primary.copy(alpha = 0.90f)),
                                     )
                                 }
                                 Row(modifier = Modifier.fillMaxWidth()) {
@@ -1972,7 +2082,7 @@ fun PlatterRoot(
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .clip(CircleShape)
-                                                .clickable {
+                                                .clickable(enabled = navInteractive) {
                                                     showSearch = false
                                                     scope.launch { pagerState.animateScrollToPage(index) }
                                                 }
@@ -2013,8 +2123,10 @@ fun PlatterRoot(
                         Icons.Rounded.Repeat
                     }
                     Surface(
-                        onClick = { app.playbackController.cycleRepeatMode() },
-                        enabled = !playbackLocked,
+                        onClick = {
+                            if (navInteractive) app.playbackController.cycleRepeatMode()
+                        },
+                        enabled = navInteractive && !playbackLocked,
                         shape = CircleShape,
                         color = Color.Transparent,
                         shadowElevation = 0.dp,
@@ -2023,10 +2135,10 @@ fun PlatterRoot(
                             .liquidGlass(
                                 cornerRadius = 22.dp,
                                 isDark = deckColors.isDark,
-                                tint = coverPrimaryTarget,
+                                tint = navGlassTint,
                                 strong = true,
                                 useContentBackdrop = true,
-                                blurRadius = 12.dp,
+                                blurRadius = 14.dp,
                                 refractionThickness = 16.dp,
                                 dispersion = 4.4f,
                                 shapeOverride = CircleShape,
@@ -2039,7 +2151,7 @@ fun PlatterRoot(
                                 tint = when {
                                     playbackLocked -> colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
                                     playerState.repeatMode != RepeatMode.OFF -> colorScheme.primary
-                                    else -> colorScheme.onSurfaceVariant
+                                    else -> lerp(colorScheme.onSurfaceVariant, colorScheme.primary, 0.22f)
                                 },
                                 modifier = Modifier.size(20.dp),
                             )
@@ -2070,6 +2182,9 @@ fun PlatterRoot(
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
                 .padding(bottom = floatingBottomOffset)
+                .onGloballyPositioned { coords ->
+                    miniPlayerBoundsInRoot = if (showFloatingMiniPlayer) coords.boundsInRoot() else null
+                }
                 .zIndex(20f)
                 .clipToBounds(),
         ) {
@@ -2088,7 +2203,8 @@ fun PlatterRoot(
                     skipLocked = skipLocked,
                     queueEditLocked = editQueueLocked,
                     isExpanded = isMiniQueueExpanded,
-                    glassTint = coverPrimaryTarget,
+                    isDropTarget = miniPlayerDropHovered,
+                    glassTint = navGlassTint,
                     onToggleExpandQueue = { isMiniQueueExpanded = !isMiniQueueExpanded },
                     onSelectQueueIndex = { idx -> app.playbackController.selectQueueIndex(idx) },
                     onRemoveQueueIndex = { idx -> app.playbackController.removeQueueIndex(idx) },
@@ -2122,6 +2238,60 @@ fun PlatterRoot(
                 .padding(bottom = if (showFloatingMiniPlayer) floatingBottomOffset + 72.dp else 16.dp)
                 .zIndex(40f),
         )
+
+        draggedEnqueueTrack?.let { dragged ->
+            Surface(
+                modifier = Modifier
+                    .zIndex(50f)
+                    .padding(top = 0.dp)
+                    .graphicsLayer {
+                        translationX = draggedEnqueueRootPos.x - 105.dp.toPx()
+                        translationY = draggedEnqueueRootPos.y - 54.dp.toPx()
+                    },
+                shape = CircleShape,
+                color = if (deckColors.isDark) Color(0xFF141923).copy(alpha = 0.92f) else Color.White.copy(alpha = 0.94f),
+                border = BorderStroke(
+                    1.4.dp,
+                    if (miniPlayerDropHovered) colorScheme.primary else Color.White.copy(alpha = 0.45f),
+                ),
+                shadowElevation = 14.dp,
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val cUrl = dragged.coverUrl(120)
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(colorScheme.surfaceVariant),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (cUrl != null) {
+                            AsyncImage(
+                                model = cUrl,
+                                contentDescription = dragged.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Icon(Icons.Rounded.Album, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                    Text(
+                        text = dragged.title,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 170.dp),
+                    )
+                }
+            }
+        }
 
         if (showWaveTuner) {
             WaveTunerSheet(
@@ -2159,136 +2329,137 @@ fun PlatterRoot(
                 },
             )
         }
-            }
 
-    activeMenuTrack?.let { menuTrack ->
-        val artistAvatar by produceState<String?>(
-            initialValue = null,
-            key1 = menuTrack.artistRefs.firstOrNull()?.id,
-            key2 = listeningStats,
-            key3 = crates,
-        ) {
-            val firstArtist = menuTrack.artistRefs.firstOrNull()
-            if (firstArtist == null) {
-                value = null
-                return@produceState
+        activeMenuTrack?.let { menuTrack ->
+            val artistAvatar by produceState<String?>(
+                initialValue = null,
+                key1 = menuTrack.artistRefs.firstOrNull()?.id,
+                key2 = listeningStats,
+                key3 = crates,
+            ) {
+                val firstArtist = menuTrack.artistRefs.firstOrNull()
+                if (firstArtist == null) {
+                    value = null
+                    return@produceState
+                }
+                val cachedAvatar = app.repository.getKnownArtistAvatarUrl(firstArtist.id, 200)
+                    ?: crates.firstOrNull { it.type == CrateType.ARTIST && it.ownerUid == firstArtist.id }?.coverUrl(200)
+                    ?: formatYandexCoverUrl(
+                        listeningStats.topArtists.firstOrNull { it.artistId == firstArtist.id }?.coverUri,
+                        200,
+                    )
+                value = cachedAvatar
+                if (cachedAvatar == null) {
+                    val fetched = runCatching { app.repository.getArtistBriefInfo(firstArtist.id).coverUri }
+                        .getOrNull()
+                        ?.let { raw -> formatYandexCoverUrl(raw, 200) }
+                    if (fetched != null) value = fetched
+                }
             }
-            val cachedAvatar = app.repository.getKnownArtistAvatarUrl(firstArtist.id, 200)
-                ?: crates.firstOrNull { it.type == CrateType.ARTIST && it.ownerUid == firstArtist.id }?.coverUrl(200)
-                ?: formatYandexCoverUrl(
-                    listeningStats.topArtists.firstOrNull { it.artistId == firstArtist.id }?.coverUri,
-                    200,
-                )
-            value = cachedAvatar
-            if (cachedAvatar == null) {
-                val fetched = runCatching { app.repository.getArtistBriefInfo(firstArtist.id).coverUri }
-                    .getOrNull()
-                    ?.let { raw -> formatYandexCoverUrl(raw, 200) }
-                if (fetched != null) value = fetched
-            }
-        }
-        val showModePills = playerState.currentTrack?.id == menuTrack.id
-        TrackMenuSheet(
-            track = menuTrack,
-            isLiked = likedTrackIds.contains(menuTrack.id) || menuTrack.isLiked,
-            isDisliked = menuTrack.isDisliked,
-            isOffline = offlineIds.contains(menuTrack.id),
-            isCurrentTrack = playerState.currentTrack?.id == menuTrack.id,
-            primaryArtistAvatarUrl = artistAvatar,
-            isShuffleEnabled = if (showModePills) playerState.isShuffleEnabled else null,
-            repeatMode = if (showModePills) playerState.repeatMode else null,
-            onToggleShuffle = if (showModePills) {
-                { app.playbackController.toggleShuffle() }
-            } else {
-                null
-            },
-            onCycleRepeat = if (showModePills) {
-                { app.playbackController.cycleRepeatMode() }
-            } else {
-                null
-            },
-            canEditQueue = roomState.canEditQueue,
-            onOpenPlayer = {
-                openedCrate = null
-                showQueueSheet = false
-                openedArtistId = null
-                showSearch = false
-                if (!changeSourceLocked && playerState.currentTrack?.id != menuTrack.id) {
-                    app.playbackController.playSingleTrack(menuTrack)
-                }
-                scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
-            },
-            onOpenAlbum = {
-                showQueueSheet = false
-                openedArtistId = null
-                showSearch = false
-                openAlbumForTrack(menuTrack)
-            },
-            onOpenArtist = { aid, name ->
-                openedCrate = null
-                showQueueSheet = false
-                showSearch = false
-                openArtist(aid, name)
-            },
-            onStartWave = {
-                openedCrate = null
-                showQueueSheet = false
-                openedArtistId = null
-                showSearch = false
-                app.playbackController.playWave(
-                    seeds = listOf("track:${menuTrack.id}"),
-                    title = "${strings.vibeWavePrefix}${menuTrack.title}",
-                )
-                scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
-            },
-            onToggleLike = { app.playbackController.toggleLikeTrack(menuTrack) },
-            onDownload = {
-                app.offlineManager.enqueueTrack(menuTrack)
-                scope.launch { snackbarHostState.showSnackbar(strings.downloadingNamedMsg(menuTrack.title)) }
-            },
-            onAddToPlaylist = { addToPlaylistTrack = menuTrack },
-            onPlayNext = {
-                app.playbackController.playNext(menuTrack)
-                if (!roomState.isActive || roomState.isHost) {
-                    scope.launch { snackbarHostState.showSnackbar(strings.playingNextMsg) }
-                }
-            },
-            onAddToQueue = {
-                app.playbackController.addToQueue(menuTrack)
-                if (!roomState.isActive || roomState.isHost) {
-                    scope.launch { snackbarHostState.showSnackbar(strings.addedToQueueMsg) }
-                }
-            },
-            canEnqueueInRoom = !roomState.isActive || (
-                roomState.canEnqueueTracks && RoomSyncRules.isSupportedTrack(menuTrack)
-            ),
-            playbackLocked = changeSourceLocked,
-            onOpenDetails = { statsTrack = menuTrack },
-            onToggleDislike = {
-                if (playerState.currentTrack?.id == menuTrack.id) {
-                    app.playbackController.toggleDislikeCurrent()
+            val showModePills = playerState.currentTrack?.id == menuTrack.id
+            TrackMenuSheet(
+                track = menuTrack,
+                isLiked = likedTrackIds.contains(menuTrack.id) || menuTrack.isLiked,
+                isDisliked = menuTrack.isDisliked,
+                isOffline = offlineIds.contains(menuTrack.id),
+                isCurrentTrack = playerState.currentTrack?.id == menuTrack.id,
+                primaryArtistAvatarUrl = artistAvatar,
+                isShuffleEnabled = if (showModePills) playerState.isShuffleEnabled else null,
+                repeatMode = if (showModePills) playerState.repeatMode else null,
+                onToggleShuffle = if (showModePills) {
+                    { app.playbackController.toggleShuffle() }
                 } else {
-                    scope.launch {
-                        runUiCatching { app.repository.toggleDislike(menuTrack) }
-                            .onSuccess { updated ->
-                                openedCrateTracks = openedCrateTracks.map { if (it.id == updated.id) updated else it }
-                                artistTracks = artistTracks.map { if (it.id == updated.id) updated else it }
-                                searchResults = searchResults?.let { res ->
-                                    res.copy(tracks = res.tracks.map { if (it.id == updated.id) updated else it })
-                                }
-                            }
+                    null
+                },
+                onCycleRepeat = if (showModePills) {
+                    { app.playbackController.cycleRepeatMode() }
+                } else {
+                    null
+                },
+                canEditQueue = roomState.canEditQueue,
+                onOpenPlayer = {
+                    openedCrate = null
+                    showQueueSheet = false
+                    openedArtistId = null
+                    showSearch = false
+                    if (!changeSourceLocked && playerState.currentTrack?.id != menuTrack.id) {
+                        app.playbackController.playSingleTrack(menuTrack)
                     }
-                }
-            },
-            onFetchLyrics = { id -> app.repository.fetchLyrics(id) },
-            removeActionLabel = activeMenuRemoveAction?.first,
-            onRemoveAction = activeMenuRemoveAction?.second,
-            onDismiss = {
-                activeMenuTrack = null
-                activeMenuRemoveAction = null
-            },
-        )
-    }
+                    scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
+                },
+                onOpenAlbum = {
+                    showQueueSheet = false
+                    openedArtistId = null
+                    showSearch = false
+                    openAlbumForTrack(menuTrack)
+                },
+                onOpenArtist = { aid, name ->
+                    openedCrate = null
+                    showQueueSheet = false
+                    showSearch = false
+                    openArtist(aid, name)
+                },
+                onStartWave = {
+                    openedCrate = null
+                    showQueueSheet = false
+                    openedArtistId = null
+                    showSearch = false
+                    app.playbackController.playWave(
+                        seeds = listOf("track:${menuTrack.id}"),
+                        title = "${strings.vibeWavePrefix}${menuTrack.title}",
+                    )
+                    scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
+                },
+                onToggleLike = { app.playbackController.toggleLikeTrack(menuTrack) },
+                onDownload = {
+                    app.offlineManager.enqueueTrack(menuTrack)
+                    scope.launch { snackbarHostState.showSnackbar(strings.downloadingNamedMsg(menuTrack.title)) }
+                },
+                onAddToPlaylist = { addToPlaylistTrack = menuTrack },
+                onPlayNext = {
+                    app.playbackController.playNext(menuTrack)
+                    if (!roomState.isActive || roomState.isHost) {
+                        scope.launch { snackbarHostState.showSnackbar(strings.playingNextMsg) }
+                    }
+                },
+                onAddToQueue = {
+                    app.playbackController.addToQueue(menuTrack)
+                    if (!roomState.isActive || roomState.isHost) {
+                        scope.launch { snackbarHostState.showSnackbar(strings.addedToQueueMsg) }
+                    }
+                },
+                canEnqueueInRoom = !roomState.isActive || (
+                    roomState.canEnqueueTracks && RoomSyncRules.isSupportedTrack(menuTrack)
+                ),
+                playbackLocked = changeSourceLocked,
+                onOpenDetails = { statsTrack = menuTrack },
+                onToggleDislike = {
+                    if (playerState.currentTrack?.id == menuTrack.id) {
+                        app.playbackController.toggleDislikeCurrent()
+                    } else {
+                        scope.launch {
+                            runUiCatching { app.repository.toggleDislike(menuTrack) }
+                                .onSuccess { updated ->
+                                    openedCrateTracks = openedCrateTracks.map { if (it.id == updated.id) updated else it }
+                                    artistTracks = artistTracks.map { if (it.id == updated.id) updated else it }
+                                    searchResults = searchResults?.let { res ->
+                                        res.copy(tracks = res.tracks.map { if (it.id == updated.id) updated else it })
+                                    }
+                                }
+                        }
+                    }
+                },
+                onFetchLyrics = { id -> app.repository.fetchLyrics(id) },
+                removeActionLabel = activeMenuRemoveAction?.first,
+                onRemoveAction = activeMenuRemoveAction?.second,
+                onDismiss = {
+                    activeMenuTrack = null
+                    activeMenuRemoveAction = null
+                },
+                modifier = Modifier.zIndex(32f),
+            )
+        }
+            }
 
     addToPlaylistTrack?.let { targetTrack ->
         AddToPlaylistDialog(
@@ -2676,6 +2847,7 @@ private fun CollectionMiniPlayerBar(
     skipLocked: Boolean = controlsLocked,
     queueEditLocked: Boolean = false,
     isExpanded: Boolean = false,
+    isDropTarget: Boolean = false,
     glassTint: Color,
     onToggleExpandQueue: () -> Unit,
     onSelectQueueIndex: (Int) -> Unit,
@@ -2696,13 +2868,21 @@ private fun CollectionMiniPlayerBar(
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val swipeThresholdPx = with(LocalDensity.current) { 52.dp.toPx() }
-    val swipeAnim = remember(track.id) { Animatable(0f) }
+    val swipeAnim = remember { Animatable(0f) }
+    var activeDragPx by remember { mutableFloatStateOf(0f) }
+    var isDraggingSwipe by remember { mutableStateOf(false) }
+    var lastSwipeDir by remember { mutableIntStateOf(1) }
     val latestHasNext by rememberUpdatedState(!skipLocked && playerState.hasNextTrack)
     val latestSkipLocked by rememberUpdatedState(skipLocked)
     val latestOnNext by rememberUpdatedState(onNext)
     val latestOnPrev by rememberUpdatedState(onPrev)
     val islandShape = RoundedCornerShape(30.dp)
     val queueListState = rememberLazyListState()
+    val dropScale by animateFloatAsState(
+        targetValue = if (isDropTarget) 1.035f else 1f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+        label = "miniDropScale",
+    )
 
     LaunchedEffect(isExpanded) {
         if (isExpanded && playerState.currentIndex in playerState.queue.indices) {
@@ -2716,7 +2896,10 @@ private fun CollectionMiniPlayerBar(
             .widthIn(max = 560.dp)
             .padding(horizontal = 14.dp)
             .graphicsLayer {
-                translationX = (swipeAnim.value * 0.42f).coerceIn(-64f, 64f)
+                val activePx = if (isDraggingSwipe) activeDragPx else swipeAnim.value
+                translationX = (activePx * 0.44f).coerceIn(-68f, 68f)
+                scaleX = dropScale
+                scaleY = dropScale
             }
             .liquidGlass(
                 cornerRadius = 30.dp,
@@ -2730,6 +2913,7 @@ private fun CollectionMiniPlayerBar(
                 shapeOverride = islandShape,
             ),
         shape = islandShape,
+        border = if (isDropTarget) BorderStroke(2.dp, colorScheme.primary) else null,
         color = Color.Transparent,
         shadowElevation = 0.dp,
     ) {
@@ -2902,33 +3086,51 @@ private fun CollectionMiniPlayerBar(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .pointerInput(track.id, hapticsEnabled, skipLocked) {
+                        .pointerInput(hapticsEnabled, skipLocked) {
                             var didTickThreshold = false
                             val velTracker = VelocityTracker()
                             detectHorizontalDragGestures(
                                 onDragStart = {
                                     didTickThreshold = false
                                     velTracker.resetTracking()
+                                    activeDragPx = swipeAnim.value
+                                    isDraggingSwipe = true
                                 },
                                 onDragCancel = {
+                                    val dx = activeDragPx
+                                    isDraggingSwipe = false
+                                    activeDragPx = 0f
                                     scope.launch {
-                                        swipeAnim.animateTo(0f, spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow))
+                                        swipeAnim.snapTo(dx)
+                                        swipeAnim.animateTo(
+                                            targetValue = 0f,
+                                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 300f),
+                                        )
                                     }
                                 },
                                 onDragEnd = {
-                                    val dx = swipeAnim.value
+                                    val dx = activeDragPx
                                     val vx = velTracker.calculateVelocity().x
+                                    isDraggingSwipe = false
+                                    activeDragPx = 0f
                                     if (!latestSkipLocked) {
                                         when {
-                                            (dx <= -swipeThresholdPx || (vx <= -720f && dx <= -16f)) && latestHasNext -> latestOnNext()
-                                            dx >= swipeThresholdPx || (vx >= 720f && dx >= 16f) -> latestOnPrev()
+                                            (dx <= -swipeThresholdPx || (vx <= -720f && dx <= -16f)) && latestHasNext -> {
+                                                lastSwipeDir = 1
+                                                latestOnNext()
+                                            }
+                                            dx >= swipeThresholdPx || (vx >= 720f && dx >= 16f) -> {
+                                                lastSwipeDir = -1
+                                                latestOnPrev()
+                                            }
                                         }
                                     }
                                     scope.launch {
+                                        swipeAnim.snapTo(dx)
                                         swipeAnim.animateTo(
                                             targetValue = 0f,
-                                            animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
-                                            initialVelocity = vx,
+                                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 300f),
+                                            initialVelocity = vx * 0.45f,
                                         )
                                     }
                                 },
@@ -2936,13 +3138,13 @@ private fun CollectionMiniPlayerBar(
                                     if (latestSkipLocked) return@detectHorizontalDragGestures
                                     change.consume()
                                     velTracker.addPosition(change.uptimeMillis, change.position)
-                                    val nextVal = swipeAnim.value + dragAmount
+                                    val nextVal = activeDragPx + dragAmount
                                     val clamped = if (nextVal < 0f && !latestHasNext) {
                                         nextVal * 0.25f
                                     } else {
                                         nextVal.coerceIn(-swipeThresholdPx * 1.6f, swipeThresholdPx * 1.6f)
                                     }
-                                    scope.launch { swipeAnim.snapTo(clamped) }
+                                    activeDragPx = clamped
                                     if (hapticsEnabled && !didTickThreshold && kotlin.math.abs(clamped) >= swipeThresholdPx) {
                                         didTickThreshold = true
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -2954,57 +3156,82 @@ private fun CollectionMiniPlayerBar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(CircleShape)
-                            .background(colorScheme.surfaceVariant)
-                            .clickable(onClick = onOpenPlayer),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        val coverUrl = track.coverUrl(200)
-                        if (coverUrl != null) {
-                            AsyncImage(
-                                model = coverUrl,
-                                contentDescription = track.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        } else {
-                            Icon(
-                                Icons.Rounded.Album,
-                                contentDescription = null,
-                                tint = colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(21.dp),
-                            )
+                    AnimatedContent(
+                        targetState = track,
+                        contentKey = { it.id },
+                        transitionSpec = {
+                            val dir = lastSwipeDir
+                            (slideInHorizontally(
+                                animationSpec = tween(220, easing = FastOutSlowInEasing),
+                                initialOffsetX = { w -> dir * (w / 5).coerceAtLeast(18) },
+                            ) + fadeIn(tween(190)))
+                                .togetherWith(
+                                    slideOutHorizontally(
+                                        animationSpec = tween(190, easing = FastOutSlowInEasing),
+                                        targetOffsetX = { w -> -dir * (w / 5).coerceAtLeast(18) },
+                                    ) + fadeOut(tween(150)),
+                                )
+                        },
+                        modifier = Modifier.weight(1f),
+                        label = "miniIslandTrackContent",
+                    ) { shownTrack ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(CircleShape)
+                                    .background(colorScheme.surfaceVariant)
+                                    .clickable(onClick = onOpenPlayer),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                val coverUrl = shownTrack.coverUrl(200)
+                                if (coverUrl != null) {
+                                    AsyncImage(
+                                        model = coverUrl,
+                                        contentDescription = shownTrack.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                } else {
+                                    Icon(
+                                        Icons.Rounded.Album,
+                                        contentDescription = null,
+                                        tint = colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(21.dp),
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable(onClick = onToggleExpandQueue)
+                                    .padding(vertical = 2.dp, horizontal = 2.dp),
+                                verticalArrangement = Arrangement.spacedBy(0.dp),
+                            ) {
+                                Text(
+                                    text = shownTrack.title,
+                                    fontSize = 13.5.sp,
+                                    lineHeight = 16.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colorScheme.onSurface,
+                                    maxLines = 1,
+                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+                                )
+                                Text(
+                                    text = shownTrack.artists,
+                                    fontSize = 11.5.sp,
+                                    lineHeight = 14.sp,
+                                    color = colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+                                )
+                            }
                         }
-                    }
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable(onClick = onToggleExpandQueue)
-                            .padding(vertical = 2.dp, horizontal = 2.dp),
-                        verticalArrangement = Arrangement.spacedBy(0.dp),
-                    ) {
-                        Text(
-                            text = track.title,
-                            fontSize = 13.5.sp,
-                            lineHeight = 16.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colorScheme.onSurface,
-                            maxLines = 1,
-                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
-                        )
-                        Text(
-                            text = track.artists,
-                            fontSize = 11.5.sp,
-                            lineHeight = 14.sp,
-                            color = colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
-                        )
                     }
 
                     val canReact = !track.id.startsWith("local_")

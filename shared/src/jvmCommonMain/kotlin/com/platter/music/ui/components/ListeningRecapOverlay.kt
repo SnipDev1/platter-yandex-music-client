@@ -937,7 +937,7 @@ private fun RecapTopTracksSlide(
                     isPersonalTop = top.isPersonalTop || personalTopTrackIds.contains(top.trackId),
                     playCount = top.plays,
                     playStatsPeriod = recap.period,
-                    showCornerRibbon = true,
+                    showCornerRibbon = false,
                     audioEnergyProvider = audioEnergyProvider,
                 )
                 Spacer(modifier = Modifier.height(10.dp))

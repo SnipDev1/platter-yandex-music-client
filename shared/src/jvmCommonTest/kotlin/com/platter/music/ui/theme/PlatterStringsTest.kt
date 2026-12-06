@@ -4,6 +4,8 @@ import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.domain.TimeOfDayVibe
 import com.platter.music.domain.model.AppLanguage
 import com.platter.music.domain.model.RepeatMode
+import com.platter.music.domain.model.WaveTuning
+import com.platter.music.ui.collection.formatWaveTuningSummary
 import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -58,5 +60,20 @@ class PlatterStringsTest {
             assertFalse("Unexpected swipe hint in $line", line.lowercase().contains("потяните вниз"))
             assertFalse("Unexpected swipe hint in $line", line.lowercase().contains("потягніть вниз"))
         }
+    }
+
+    @Test
+    fun formatWaveTuningSummaryShowsCategoriesAndSelectedFilters() {
+        assertEquals(
+            "${EnglishStrings.waveTunerMood} · ${EnglishStrings.waveTunerDiversity} · ${EnglishStrings.waveTunerVocalLang}",
+            formatWaveTuningSummary(WaveTuning(), EnglishStrings),
+        )
+        assertEquals(
+            "${EnglishStrings.moodActive} · ${EnglishStrings.divDiscover} · ${EnglishStrings.vocalRussian}",
+            formatWaveTuningSummary(
+                WaveTuning(moodEnergy = "active", diversity = "discover", language = "russian"),
+                EnglishStrings,
+            ),
+        )
     }
 }

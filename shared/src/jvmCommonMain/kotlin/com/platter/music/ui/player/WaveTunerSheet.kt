@@ -2,6 +2,9 @@ package com.platter.music.ui.player
 
 import com.platter.music.platform.PlatformBackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -10,6 +13,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,9 +36,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.RestartAlt
-import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -52,6 +54,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -61,6 +66,7 @@ import com.platter.music.domain.model.WaveTuning
 import com.platter.music.ui.theme.GlassCircleButton
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
+import com.platter.music.ui.theme.glassSheetScrimColor
 import com.platter.music.ui.theme.liquidGlass
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -83,6 +89,7 @@ fun WaveTunerSheet(
     var language by remember { mutableStateOf(currentTuning.language) }
     var entered by remember { mutableStateOf(false) }
     var isDismissing by remember { mutableStateOf(false) }
+    val dragOffsetY = remember { Animatable(0f) }
 
     val triggerDismiss: () -> Unit = {
         if (!isDismissing) {
@@ -112,7 +119,7 @@ fun WaveTunerSheet(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.44f))
+                    .background(glassSheetScrimColor(deckColors.isDark))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -133,13 +140,41 @@ fun WaveTunerSheet(
                     .navigationBarsPadding()
                     .displayCutoutPadding()
                     .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .graphicsLayer { translationY = dragOffsetY.value.coerceAtLeast(0f) }
+                    .pointerInput(Unit) {
+                        val velTracker = VelocityTracker()
+                        detectVerticalDragGestures(
+                            onDragStart = { velTracker.resetTracking() },
+                            onDragEnd = {
+                                val vy = velTracker.calculateVelocity().y
+                                if (dragOffsetY.value > 110f || (vy > 700f && dragOffsetY.value > 20f)) {
+                                    triggerDismiss()
+                                } else {
+                                    scope.launch {
+                                        dragOffsetY.animateTo(
+                                            targetValue = 0f,
+                                            animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow),
+                                            initialVelocity = vy,
+                                        )
+                                    }
+                                }
+                            },
+                            onDragCancel = {
+                                scope.launch { dragOffsetY.animateTo(0f, spring(dampingRatio = 0.84f)) }
+                            },
+                        ) { change, dragAmount ->
+                            velTracker.addPosition(change.uptimeMillis, change.position)
+                            val clamped = (dragOffsetY.value + dragAmount).coerceAtLeast(0f)
+                            scope.launch { dragOffsetY.snapTo(clamped) }
+                        }
+                    }
                     .liquidGlass(
                         cornerRadius = 28.dp,
                         isDark = deckColors.isDark,
                         tint = colorScheme.primary,
                         strong = true,
                         useContentBackdrop = true,
-                        blurRadius = 12.dp,
+                        blurRadius = 16.dp,
                         refractionThickness = 18.dp,
                         dispersion = 4.4f,
                     )
@@ -157,61 +192,35 @@ fun WaveTunerSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    // Header with glowing orb + centered label + Close orb
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.CenterStart)
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(colorScheme.primary.copy(alpha = 0.18f)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Waves,
-                                contentDescription = null,
-                                tint = colorScheme.primary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
+                    Box(
+                        modifier = Modifier
+                            .width(36.dp)
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(colorScheme.outline.copy(alpha = 0.7f)),
+                    )
 
-                        Column(
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .padding(horizontal = 48.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Text(
-                                text = strings.crateTypeLabel(CrateType.MY_WAVE),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colorScheme.primary,
-                                textAlign = TextAlign.Center,
-                            )
-                            Text(
-                                text = strings.waveTunerRecSettings,
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colorScheme.onBackground,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
-
-                        GlassCircleButton(
-                            onClick = triggerDismiss,
-                            size = 36.dp,
-                            useSurfaceFallback = true,
-                            modifier = Modifier.align(Alignment.CenterEnd),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = strings.close,
-                                tint = colorScheme.onBackground,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = strings.crateTypeLabel(CrateType.MY_WAVE),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colorScheme.primary,
+                            textAlign = TextAlign.Center,
+                        )
+                        Text(
+                            text = strings.waveTunerRecSettings,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colorScheme.onBackground,
+                            textAlign = TextAlign.Center,
+                        )
                     }
 
                     TunerGroupCard(title = strings.waveTunerMood) {

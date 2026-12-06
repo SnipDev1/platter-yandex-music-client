@@ -3,15 +3,11 @@ package com.platter.music.ui.player
 import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.platform.PlatformBackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -20,6 +16,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.scrollBy
@@ -76,6 +74,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -92,6 +91,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -99,6 +99,8 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.zIndex
@@ -120,15 +122,13 @@ import com.platter.music.ui.components.FloatingHeartsOverlay
 import com.platter.music.ui.components.LikeHeartButton
 import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.VinylTrackCover
-import com.platter.music.ui.components.likedPulseBorderAndTint
-import com.platter.music.ui.components.rememberLikedPulseAlphaState
 import com.platter.music.ui.theme.GlassCircleButton
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.formatDurationMs
+import com.platter.music.ui.theme.glassSheetScrimColor
 import com.platter.music.ui.theme.liquidGlass
 import kotlin.math.roundToInt
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -170,6 +170,11 @@ fun RecordCrateSheet(
     onDeletePlaylist: ((Crate) -> Unit)? = null,
     playbackLocked: Boolean = false,
     queueEditLocked: Boolean = playbackLocked,
+    onDragTrackToQueueStart: ((Track, Offset) -> Unit)? = null,
+    onDragTrackToQueueMove: ((Offset) -> Unit)? = null,
+    onDragTrackToQueueEnd: ((Track, Offset) -> Unit)? = null,
+    onDragTrackToQueueCancel: (() -> Unit)? = null,
+    onOpenProgressChanged: ((Float) -> Unit)? = null,
     onWillDismiss: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
@@ -183,15 +188,15 @@ fun RecordCrateSheet(
     var renameDraft by remember(crate.id, crate.title) { mutableStateOf(crate.title) }
     var confirmDeletePlaylist by remember { mutableStateOf(false) }
     val dragOffsetY = remember { Animatable(0f) }
-    var entered by remember { mutableStateOf(false) }
+    val sheetProgress = remember { Animatable(0f) }
     var isDismissing by remember { mutableStateOf(false) }
     val triggerDismiss: () -> Unit = {
         if (!isDismissing) {
             isDismissing = true
-            entered = false
             onWillDismiss()
             scope.launch {
-                delay(175L)
+                sheetProgress.animateTo(0f, tween(210, easing = FastOutSlowInEasing))
+                onOpenProgressChanged?.invoke(0f)
                 onDismiss()
             }
         }
@@ -204,7 +209,12 @@ fun RecordCrateSheet(
             triggerDismiss()
         }
     })
-    LaunchedEffect(Unit) { entered = true }
+    LaunchedEffect(Unit) {
+        sheetProgress.animateTo(1f, spring(dampingRatio = 0.88f, stiffness = 360f))
+    }
+    DisposableEffect(Unit) {
+        onDispose { onOpenProgressChanged?.invoke(0f) }
+    }
 
     val sheetDragModifier = Modifier.pointerInput(fromTop) {
         val velTracker = VelocityTracker()
@@ -268,11 +278,18 @@ fun RecordCrateSheet(
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isLandscape = maxWidth > maxHeight && maxWidth >= 520.dp
         val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val density = LocalDensity.current
         val sheetFraction = when {
             isLandscape -> 0.86f
             fromTop && maxHeight > 0.dp -> ((maxHeight - navBottom - 18.dp) / maxHeight).coerceIn(0.88f, 0.96f)
             fromTop -> 0.93f
             else -> 0.91f
+        }
+        val sheetHeightPx = with(density) { (maxHeight * sheetFraction).toPx().coerceAtLeast(1f) }
+        val dragCloseFrac = (kotlin.math.abs(dragOffsetY.value) / sheetHeightPx).coerceIn(0f, 1f)
+        val effectiveOpen = (sheetProgress.value * (1f - dragCloseFrac)).coerceIn(0f, 1f)
+        LaunchedEffect(effectiveOpen) {
+            onOpenProgressChanged?.invoke(effectiveOpen)
         }
         val listBottomPadding = if (fromTop && !isLandscape) 4.dp else navBottom + bottomContentPadding
         val sheetShape = when {
@@ -286,32 +303,19 @@ fun RecordCrateSheet(
             else -> Alignment.BottomCenter
         }
 
-        AnimatedVisibility(
-            visible = entered,
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(150)),
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = if (fromTop) 0.44f else 0.56f))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = triggerDismiss,
-                    ),
-            )
-        }
+        val baseScrim = glassSheetScrimColor(deckColors.isDark)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(baseScrim.copy(alpha = baseScrim.alpha * effectiveOpen))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = triggerDismiss,
+                ),
+        )
 
-        AnimatedVisibility(
-            visible = entered,
-            enter = slideInVertically(
-                animationSpec = spring(dampingRatio = 0.86f, stiffness = 360f),
-            ) { if (fromTop) -it else it / 2 } + fadeIn(tween(180)),
-            exit = slideOutVertically(tween(170)) { if (fromTop) -it else it / 2 } + fadeOut(tween(150)),
-            modifier = Modifier.align(sheetAlignment),
-        ) {
+        Box(modifier = Modifier.align(sheetAlignment)) {
             val baseSizeModifier = if (isLandscape) {
                 Modifier
                     .fillMaxWidth(0.76f)
@@ -327,20 +331,23 @@ fun RecordCrateSheet(
             Surface(
                 modifier = baseSizeModifier
                     .graphicsLayer {
-                        val y = dragOffsetY.value
+                        val openFactor = sheetProgress.value.coerceIn(0f, 1f)
+                        val baseSlide = if (fromTop) -(1f - openFactor) * sheetHeightPx else (1f - openFactor) * sheetHeightPx
+                        val y = baseSlide + dragOffsetY.value
                         translationY = if (fromTop) y.coerceAtMost(0f) else y.coerceAtLeast(0f)
+                        alpha = openFactor.coerceIn(0f, 1f)
                     }
                     .liquidGlass(
                         cornerRadius = 24.dp,
                         isDark = deckColors.isDark,
-                        tint = if (deckColors.isDark) Color(0xFF06080D) else Color(0xFF1A202C),
-                        strong = false,
+                        tint = colorScheme.primary.copy(alpha = 0.45f),
+                        strong = true,
                         useContentBackdrop = true,
                         blurRadius = 16.dp,
                         refractionThickness = 18.dp,
                         dispersion = 4.4f,
-                        glareFactor = 0.14f,
-                        fresnelFactor = 0.05f,
+                        glareFactor = 0.16f,
+                        fresnelFactor = 0.06f,
                         shapeOverride = sheetShape,
                     )
                     .clickable(
@@ -356,13 +363,6 @@ fun RecordCrateSheet(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(
-                            if (deckColors.isDark) {
-                                Color(0xFF06080D).copy(alpha = 0.30f)
-                            } else {
-                                Color(0xFF141824).copy(alpha = 0.08f)
-                            },
-                        )
                         .then(
                             when {
                                 fromTop && !isLandscape -> Modifier.statusBarsPadding()
@@ -732,6 +732,10 @@ fun RecordCrateSheet(
                                     },
                                     onToggleLike = onToggleLikeTrack,
                                     onEnqueueTrack = if (!fromTop) onEnqueueTrack else null,
+                                    onDragTrackToQueueStart = if (!fromTop) onDragTrackToQueueStart else null,
+                                    onDragTrackToQueueMove = if (!fromTop) onDragTrackToQueueMove else null,
+                                    onDragTrackToQueueEnd = if (!fromTop) onDragTrackToQueueEnd else null,
+                                    onDragTrackToQueueCancel = if (!fromTop) onDragTrackToQueueCancel else null,
                                     onLongPress = { idx, track ->
                                         onLongPressTrack(resolveOriginalIndex(idx, track), track)
                                     },
@@ -856,6 +860,10 @@ private fun TrackCardsList(
     onSelect: (Int) -> Unit,
     onToggleLike: (Track) -> Unit,
     onEnqueueTrack: ((Track) -> Unit)? = null,
+    onDragTrackToQueueStart: ((Track, Offset) -> Unit)? = null,
+    onDragTrackToQueueMove: ((Offset) -> Unit)? = null,
+    onDragTrackToQueueEnd: ((Track, Offset) -> Unit)? = null,
+    onDragTrackToQueueCancel: (() -> Unit)? = null,
     onLongPress: (Int, Track) -> Unit,
     onRemove: ((Int, Track) -> Unit)? = null,
     onMove: ((Int, Int) -> Unit)? = null,
@@ -1137,6 +1145,10 @@ private fun TrackCardsList(
                             onLongPress = { onLongPress(idx, track) },
                             onToggleLike = { onToggleLike(track) },
                             onEnqueueTrack = onEnqueueTrack?.let { cb -> { cb(track) } },
+                            onDragToQueueStart = onDragTrackToQueueStart?.let { cb -> { pos -> cb(track, pos) } },
+                            onDragToQueueMove = onDragTrackToQueueMove,
+                            onDragToQueueEnd = onDragTrackToQueueEnd?.let { cb -> { pos -> cb(track, pos) } },
+                            onDragToQueueCancel = onDragTrackToQueueCancel,
                         )
                     }
                 }
@@ -1208,17 +1220,19 @@ private fun QueueTrackRowCard(
     onLongPress: () -> Unit,
     onToggleLike: () -> Unit,
     onEnqueueTrack: (() -> Unit)? = null,
+    onDragToQueueStart: ((Offset) -> Unit)? = null,
+    onDragToQueueMove: ((Offset) -> Unit)? = null,
+    onDragToQueueEnd: ((Offset) -> Unit)? = null,
+    onDragToQueueCancel: (() -> Unit)? = null,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     val haptics = LocalHapticFeedback.current
-    val pulseAlphaState = rememberLikedPulseAlphaState(enabled = isLiked && !isDragging)
 
-    val cardTintBorder = Color.White.copy(alpha = if (deckColors.isDark) 0.12f else 0.34f)
+    val cardTintBorder = Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.38f)
     val borderStroke = when {
         isDragging -> BorderStroke(1.8.dp, colorScheme.primary)
-        isLiked -> null
         isCurrent -> BorderStroke(1.5.dp, colorScheme.primary)
         else -> BorderStroke(1.dp, cardTintBorder)
     }
@@ -1236,13 +1250,6 @@ private fun QueueTrackRowCard(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .likedPulseBorderAndTint(
-                enabled = isLiked && !isDragging,
-                alphaState = pulseAlphaState,
-                cornerRadius = cardCorner,
-                borderWidth = if (isCurrent) 2.dp else 1.5.dp,
-                tintAlphaFactor = 0.06f,
-            )
             .clickable(enabled = !dragInteractionActive, onClick = onSelect),
         shape = RoundedCornerShape(cardCorner),
         color = cardColor,
@@ -1385,6 +1392,8 @@ private fun QueueTrackRowCard(
                         .padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    var coverCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+                    var lastCoverRoot by remember { mutableStateOf(Offset.Zero) }
                     VinylTrackCover(
                         coverUrl = track.coverUrl(300),
                         size = 76.dp,
@@ -1393,17 +1402,49 @@ private fun QueueTrackRowCard(
                         isPersonalTop = isPersonalTop,
                         playCount = listeningStats.countFor(track.id, playStatsPeriod, track.playCount),
                         playStatsPeriod = playStatsPeriod,
-                        showCornerRibbon = true,
+                        showCornerRibbon = false,
                         onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                         onLongPressPlayStats = { onOpenTrackStats(track) },
                         audioEnergyProvider = audioEnergyProvider,
                         animateEffects = false,
-                        modifier = Modifier.clickable(enabled = !dragInteractionActive) {
-                            if (hapticsEnabled) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            }
-                            onLongPress()
-                        },
+                        modifier = Modifier
+                            .onGloballyPositioned { coverCoords = it }
+                            .then(
+                                if (onDragToQueueStart != null) {
+                                    Modifier.pointerInput(track.id) {
+                                        detectDragGesturesAfterLongPress(
+                                            onDragStart = { pos ->
+                                                if (hapticsEnabled) {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                }
+                                                val rootPos = coverCoords?.localToRoot(pos) ?: pos
+                                                lastCoverRoot = rootPos
+                                                onDragToQueueStart(rootPos)
+                                            },
+                                            onDrag = { change, _ ->
+                                                change.consume()
+                                                val rootPos = coverCoords?.localToRoot(change.position) ?: lastCoverRoot
+                                                lastCoverRoot = rootPos
+                                                onDragToQueueMove?.invoke(rootPos)
+                                            },
+                                            onDragEnd = {
+                                                onDragToQueueEnd?.invoke(lastCoverRoot)
+                                            },
+                                            onDragCancel = {
+                                                onDragToQueueCancel?.invoke()
+                                            },
+                                        )
+                                    }
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .clickable(enabled = !dragInteractionActive) {
+                                if (hapticsEnabled) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                onLongPress()
+                            },
                     )
 
                     Spacer(modifier = Modifier.width(14.dp))
@@ -1443,9 +1484,45 @@ private fun QueueTrackRowCard(
                     }
 
                     if (onEnqueueTrack != null) {
-                        IconButton(
-                            onClick = onEnqueueTrack,
-                            modifier = Modifier.size(34.dp),
+                        var btnCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+                        var lastBtnRoot by remember { mutableStateOf(Offset.Zero) }
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .onGloballyPositioned { btnCoords = it }
+                                .then(
+                                    if (onDragToQueueStart != null) {
+                                        Modifier.pointerInput(track.id) {
+                                            detectDragGestures(
+                                                onDragStart = { pos ->
+                                                    if (hapticsEnabled) {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    }
+                                                    val rootPos = btnCoords?.localToRoot(pos) ?: pos
+                                                    lastBtnRoot = rootPos
+                                                    onDragToQueueStart(rootPos)
+                                                },
+                                                onDrag = { change, _ ->
+                                                    change.consume()
+                                                    val rootPos = btnCoords?.localToRoot(change.position) ?: lastBtnRoot
+                                                    lastBtnRoot = rootPos
+                                                    onDragToQueueMove?.invoke(rootPos)
+                                                },
+                                                onDragEnd = {
+                                                    onDragToQueueEnd?.invoke(lastBtnRoot)
+                                                },
+                                                onDragCancel = {
+                                                    onDragToQueueCancel?.invoke()
+                                                },
+                                            )
+                                        }
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .clickable(onClick = onEnqueueTrack),
+                            contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,

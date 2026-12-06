@@ -445,10 +445,10 @@ class AndroidCoverAccentExtractor(context: Context) : CoverAccentExtractor {
         val primary = rawPrimary?.let {
             boostCoverColorRgb(
                 argb = it,
-                saturationBoost = 1.38f,
-                minSaturation = 0.60f,
-                lightnessMin = 0.38f,
-                lightnessMax = 0.60f,
+                saturationBoost = 1.50f,
+                minSaturation = 0.72f,
+                lightnessMin = 0.42f,
+                lightnessMax = 0.64f,
             )
         }
         val rawSecondary = (
@@ -461,10 +461,10 @@ class AndroidCoverAccentExtractor(context: Context) : CoverAccentExtractor {
         val secondary = rawSecondary?.let {
             boostCoverColorRgb(
                 argb = it,
-                saturationBoost = 1.32f,
-                minSaturation = 0.50f,
-                lightnessMin = 0.28f,
-                lightnessMax = 0.48f,
+                saturationBoost = 1.40f,
+                minSaturation = 0.60f,
+                lightnessMin = 0.32f,
+                lightnessMax = 0.54f,
             )
         }
         val isLight = estimateIsLightCover(bitmap)
