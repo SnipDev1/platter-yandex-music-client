@@ -51,8 +51,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.withTimeoutOrNull
 
+@Immutable
 data class PlayerState(
     val activeCrate: Crate? = null,
     val queue: List<Track> = emptyList(),
@@ -713,7 +715,9 @@ class PlaybackController(
                 repository.hasSyncedLikesFlow,
             ) { liked, disliked, syncedLikes ->
                 Triple(liked, disliked, syncedLikes)
-            }.collect { (likedIds, dislikedIds, syncedLikes) ->
+            }
+                .distinctUntilChanged()
+                .collect { (likedIds, dislikedIds, syncedLikes) ->
                 if (syncedLikes || likedIds.isNotEmpty()) {
                     hasLoadedAuthoritativeLikes = true
                 }
@@ -852,7 +856,7 @@ class PlaybackController(
                                 }
                             }
                         }
-                        if (active) delay(50L)
+                        if (active) delay(if (_positionMs.subscriptionCount.value > 0) 100L else 1000L)
                     } while (isActive && active)
                 }
         }
@@ -1614,6 +1618,8 @@ class PlaybackController(
         )
     }
 
+    private var lastScrubPositionMs = 0L
+
     fun beginPlatterScrub() {
         if (!guardRoomPermission(RoomPermission.PLAYBACK)) return
         if (!backend.isConnected) return
@@ -1623,6 +1629,7 @@ class PlaybackController(
         grainBurstJob?.cancel()
         wasPlayingBeforeScrub = backend.isPlaying
         volumeBeforeScrub = backend.volume
+        lastScrubPositionMs = curPos
         lastOutOfBufferSeekAtMs = 0L
         lastScrubVelocityDegPerSec = 0f
         if (wasPlayingBeforeScrub) {
@@ -1646,7 +1653,8 @@ class PlaybackController(
         val s = _state.value
         val dur = s.durationMs.takeIf { it > 0L } ?: s.currentTrack?.durationMs ?: 0L
         val clamped = positionMs.coerceIn(0L, dur.coerceAtLeast(0L))
-        _state.update { it.copy(scrubPositionMs = clamped) }
+        lastScrubPositionMs = clamped
+        _positionMs.value = clamped
         if (prefs.settings.value.needleSoundEnabled) {
             vinylSound.updateScrubState(clamped, lastScrubVelocityDegPerSec)
             maybePreviewOutOfBufferGrain(clamped, lastScrubVelocityDegPerSec)
@@ -1656,7 +1664,7 @@ class PlaybackController(
     fun updateScrubVelocity(degPerSec: Float) {
         lastScrubVelocityDegPerSec = degPerSec
         if (prefs.settings.value.needleSoundEnabled) {
-            vinylSound.updateScrubState(_state.value.scrubPositionMs, degPerSec)
+            vinylSound.updateScrubState(lastScrubPositionMs, degPerSec)
         }
     }
 

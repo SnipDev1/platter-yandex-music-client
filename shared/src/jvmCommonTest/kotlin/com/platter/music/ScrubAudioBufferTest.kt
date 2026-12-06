@@ -54,4 +54,36 @@ class ScrubAudioBufferTest {
         assertEquals(0.0f, buffer.liveAudioEnergy, 0.001f)
         assertEquals(0.0f, buffer.liveBeatPulse, 0.001f)
     }
+
+    @Test
+    fun `lazy ring handles reads safely before append and keeps newest samples on oversized writes`() {
+        val buffer = ScrubAudioBuffer(capacitySamples = 100)
+        buffer.reset(trackId = "t3", sampleRate = 10_000)
+
+        assertNull(buffer.sampleAtTimelineMs(0.0))
+        val outSamples = ShortArray(2)
+        val outPresent = BooleanArray(2) { true }
+        buffer.sampleBatchAtTimelineMs(doubleArrayOf(0.0, 1.0), outSamples, outPresent, 2)
+        assertFalse(outPresent[0])
+        assertFalse(outPresent[1])
+
+        // Append more samples than capacity in one call -> should keep the newest 100 samples (50..149)
+        val big = ShortArray(150) { (it * 100).toShort() }
+        buffer.appendPcm16(big, 150, endTimelineMs = 15L)
+
+        // Oldest covered window starts at 15ms - 9.9ms = 5.1ms -> 4.0ms must be out of range
+        assertNull(buffer.sampleAtTimelineMs(4.0))
+        val newest = buffer.sampleAtTimelineMs(14.9)!!
+        assertTrue("Expected near 14800, got $newest", newest in 14_700..14_950)
+
+        // Two-slice circular wrap append (40 samples) -> covers 11..19ms (samples 90..149 then 40 new samples)
+        val extra = ShortArray(40) { (15_000 + it * 100).toShort() }
+        buffer.appendPcm16(extra, 40, endTimelineMs = 19L)
+
+        assertNull(buffer.sampleAtTimelineMs(8.0))
+        buffer.sampleBatchAtTimelineMs(doubleArrayOf(12.0, 18.8), outSamples, outPresent, 2)
+        assertTrue(outPresent[0])
+        assertTrue(outPresent[1])
+        assertTrue(outSamples[1] > outSamples[0])
+    }
 }

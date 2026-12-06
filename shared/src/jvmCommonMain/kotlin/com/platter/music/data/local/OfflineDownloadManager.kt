@@ -33,8 +33,8 @@ class OfflineDownloadManager(
     private val dao: PlatterDao,
     private val prefs: AppPreferences,
 ) {
-    private val offlineDir = File(paths.filesDir, "offline_audio").apply { mkdirs() }
-    private val offlineBasePath = offlineDir.canonicalFile.toPath()
+    private val offlineDir by lazy { File(paths.filesDir, "offline_audio").apply { mkdirs() } }
+    private val offlineBasePath by lazy { offlineDir.canonicalFile.toPath() }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeTrackIds = ConcurrentHashMap.newKeySet<String>()
 

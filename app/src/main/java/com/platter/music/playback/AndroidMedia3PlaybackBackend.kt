@@ -3,6 +3,8 @@ package com.platter.music.playback
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -56,11 +58,11 @@ class AndroidMedia3PlaybackBackend(
         app.onServiceAutoTransition = { mediaId ->
             listeners.forEach { it.onAutoTransition(mediaId) }
         }
-        connectService()
+        Handler(Looper.getMainLooper()).post { connectService() }
     }
 
     private fun connectService() {
-        if (isConnectingService) return
+        if (isConnectingService || mediaController?.isConnected == true) return
         isConnectingService = true
         val token = SessionToken(context, ComponentName(context, PlatterPlaybackService::class.java))
         val future = MediaController.Builder(context, token)

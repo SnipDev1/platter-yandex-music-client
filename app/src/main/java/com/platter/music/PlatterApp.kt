@@ -10,6 +10,8 @@ import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.allowRgb565
 import com.platter.music.data.local.AppPreferences
 import com.platter.music.data.local.PlatterDatabase
 import com.platter.music.data.local.createAndroidPlatterDatabase
@@ -60,22 +62,6 @@ class PlatterApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        SingletonImageLoader.setSafe { context ->
-            ImageLoader.Builder(context)
-                .memoryCache {
-                    MemoryCache.Builder()
-                        .maxSizePercent(context, 0.25)
-                        .build()
-                }
-                .diskCache {
-                    DiskCache.Builder()
-                        .directory(cacheDir.resolve("image_cache").toOkioPath())
-                        .maxSizeBytes(128L * 1024L * 1024L)
-                        .build()
-                }
-                .build()
-        }
-
         val paths = AndroidPlatformPaths(this)
         val tokenStore = AndroidSecureTokenStore(this)
         val keyValueStore = AndroidKeyValueStore(this)
@@ -242,5 +228,25 @@ class PlatterApp : Application() {
             coverAccentExtractor = coverExtractor,
             uiActions = uiActions,
         )
+
+        SingletonImageLoader.setSafe { context ->
+            ImageLoader.Builder(context)
+                .allowRgb565(true)
+                .components {
+                    add(OkHttpNetworkFetcherFactory(callFactory = { container.api.httpClient }))
+                }
+                .memoryCache {
+                    MemoryCache.Builder()
+                        .maxSizePercent(context, 0.25)
+                        .build()
+                }
+                .diskCache {
+                    DiskCache.Builder()
+                        .directory(cacheDir.resolve("image_cache").toOkioPath())
+                        .maxSizeBytes(128L * 1024L * 1024L)
+                        .build()
+                }
+                .build()
+        }
     }
 }

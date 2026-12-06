@@ -1,5 +1,6 @@
 package com.platter.music.playback
 
+import androidx.compose.runtime.Immutable
 import com.platter.music.domain.model.Track
 import kotlin.math.abs
 
@@ -15,6 +16,7 @@ enum class RoomPermission {
     CHANGE_SOURCE,
 }
 
+@Immutable
 data class RoomPermissions(
     val enqueue: Boolean = false,
     val playback: Boolean = false,
@@ -98,6 +100,7 @@ data class RoomNoticeEvent(
     val detail: String? = null,
 )
 
+@Immutable
 data class RoomParticipantUi(
     val deviceId: String,
     val uid: Long,
@@ -108,6 +111,7 @@ data class RoomParticipantUi(
     val permissions: RoomPermissions = RoomPermissions(),
 )
 
+@Immutable
 data class ListeningRoomState(
     val isActive: Boolean = false,
     val code: String = "",

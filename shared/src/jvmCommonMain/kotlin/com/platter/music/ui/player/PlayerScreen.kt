@@ -134,6 +134,8 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 internal enum class VerticalSwipeAction {
     IGNORE_HORIZONTAL,
@@ -218,7 +220,6 @@ fun PlayerScreen(
     val haptics = LocalHapticFeedback.current
     var showArtistPickerFor by remember { mutableStateOf<List<ArtistRef>?>(null) }
 
-    val blurDp by animateDpAsState(targetValue = if (showLyrics) 10.dp else 0.dp, label = "deckBlur")
     val playbackLocked = !roomState.canControlPlayback
     val skipLocked = !roomState.canSkipTracks
     val sourceLocked = !roomState.canChangeSource
@@ -274,11 +275,13 @@ fun PlayerScreen(
             onStartWave(listOf("user:onyourwave"), strings.myWaveTitle, playerState.waveTuning)
         }
     }
+    val latestExpandQueueOrWave by rememberUpdatedState(expandQueueOrWave)
+    val latestHapticsEnabled by rememberUpdatedState(hapticsEnabled)
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .pointerInput(showLyrics, activeCrate, playerState.waveTuning, hapticsEnabled) {
+            .pointerInput(showLyrics) {
                 if (showLyrics) return@pointerInput
                 val triggerPx = 52.dp.toPx()
                 val slop = viewConfiguration.touchSlop
@@ -302,10 +305,10 @@ fun PlayerScreen(
                                     minFlingDistancePx = slop * 1.8f,
                                 )
                             ) {
-                                if (hapticsEnabled) {
+                                if (latestHapticsEnabled) {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 }
-                                expandQueueOrWave()
+                                latestExpandQueueOrWave()
                             }
                             break
                         }
@@ -324,20 +327,20 @@ fun PlayerScreen(
                                 }
                                 VerticalSwipeAction.TRIGGER_OPEN -> {
                                     change.consume()
-                                    if (hapticsEnabled) {
+                                    if (latestHapticsEnabled) {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     }
-                                    expandQueueOrWave()
+                                    latestExpandQueueOrWave()
                                     break
                                 }
                             }
                         } else {
                             change.consume()
                             if (dy >= triggerPx) {
-                                if (hapticsEnabled) {
+                                if (latestHapticsEnabled) {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 }
-                                expandQueueOrWave()
+                                latestExpandQueueOrWave()
                                 break
                             }
                         }
@@ -388,7 +391,6 @@ fun PlayerScreen(
                     lastAnimatedSwapEpoch = lastAnimatedSwapEpoch,
                     onSwapEpochAnimated = onSwapEpochAnimated,
                     hapticsEnabled = hapticsEnabled,
-                    blurDp = blurDp,
                     showLyrics = showLyrics,
                     controlsLocked = playbackLocked,
                     skipLocked = skipLocked,
@@ -590,7 +592,6 @@ fun PlayerScreen(
                     lastAnimatedSwapEpoch = lastAnimatedSwapEpoch,
                     onSwapEpochAnimated = onSwapEpochAnimated,
                     hapticsEnabled = hapticsEnabled,
-                    blurDp = blurDp,
                     showLyrics = showLyrics,
                     controlsLocked = playbackLocked,
                     skipLocked = skipLocked,
@@ -703,7 +704,6 @@ private fun PlayerDeckStage(
     lastAnimatedSwapEpoch: Int,
     onSwapEpochAnimated: (Int) -> Unit,
     hapticsEnabled: Boolean,
-    blurDp: androidx.compose.ui.unit.Dp,
     showLyrics: Boolean,
     controlsLocked: Boolean,
     skipLocked: Boolean,
@@ -722,6 +722,7 @@ private fun PlayerDeckStage(
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val blurDp by animateDpAsState(targetValue = if (showLyrics) 10.dp else 0.dp, label = "deckBlur")
     BoxWithConstraints(
         modifier = modifier,
         contentAlignment = Alignment.Center,
@@ -754,13 +755,11 @@ private fun PlayerDeckStage(
                 beatPulseProvider = beatPulseProvider,
                 progressProvider = {
                     val dur = playerState.durationMs
-                    val pos = if (playerState.isScrubbing) playerState.scrubPositionMs else positionMsFlow.value
+                    val pos = positionMsFlow.value
                     if (dur > 0L) (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
                 },
                 durationMs = playerState.durationMs,
-                positionMsProvider = {
-                    if (playerState.isScrubbing) playerState.scrubPositionMs else positionMsFlow.value
-                },
+                positionMsProvider = { positionMsFlow.value },
                 recordSwapEpoch = playerState.recordSwapEpoch,
                 lastAnimatedSwapEpoch = lastAnimatedSwapEpoch,
                 onSwapEpochAnimated = onSwapEpochAnimated,
@@ -794,11 +793,10 @@ private fun PlayerDeckStage(
                 enter = fadeIn(),
                 exit = fadeOut(),
             ) {
-                val livePositionMs by positionMsFlow.collectAsStateWithLifecycle()
                 LyricsOverlay(
                     lyricsResult = playerState.lyricsResult,
                     isLoading = playerState.isLyricsLoading,
-                    positionMs = if (playerState.isScrubbing) playerState.scrubPositionMs else livePositionMs,
+                    positionMsFlow = positionMsFlow,
                     onSeekToMs = onSeekToMs,
                 )
             }
@@ -864,7 +862,7 @@ private fun PlayerTrackMetaAboveSeekbar(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable(enabled = !track?.albumId.isNullOrBlank()) { onOpenAlbum() }
-                        .basicMarquee(iterations = Int.MAX_VALUE),
+                        .basicMarquee(iterations = if (LocalPlatterAnimationsActive.current) Int.MAX_VALUE else 0),
                 )
             }
 
@@ -885,7 +883,7 @@ private fun PlayerTrackMetaAboveSeekbar(
                     textAlign = TextAlign.End,
                     modifier = Modifier
                         .widthIn(max = if (compact) 108.dp else 136.dp)
-                        .basicMarquee(iterations = Int.MAX_VALUE),
+                        .basicMarquee(iterations = if (LocalPlatterAnimationsActive.current) Int.MAX_VALUE else 0),
                 )
                 Box(
                     modifier = Modifier
@@ -998,7 +996,7 @@ private fun PlayerSeekSection(
         contentAlignment = Alignment.Center,
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val resolvedPosMs = if (playerState.isScrubbing) playerState.scrubPositionMs else livePositionState.value
+            val resolvedPosMs = livePositionState.value
             val fraction = when {
                 isDragging -> dragFraction
                 durationMs > 0L -> (resolvedPosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
@@ -1037,13 +1035,13 @@ private fun PlayerSeekSection(
 @Composable
 private fun PlayerCurrentTimeLabel(
     positionMsFlow: StateFlow<Long>,
-    isScrubbing: Boolean,
-    scrubPositionMs: Long,
 ) {
-    val livePositionMs by positionMsFlow.collectAsStateWithLifecycle()
-    val posMs = if (isScrubbing) scrubPositionMs else livePositionMs
+    val secFlow = remember(positionMsFlow) {
+        positionMsFlow.map { it / 1000L }.distinctUntilChanged()
+    }
+    val posSec by secFlow.collectAsStateWithLifecycle(initialValue = positionMsFlow.value / 1000L)
     Text(
-        text = formatDurationMs(posMs),
+        text = formatDurationMs(posSec * 1000L),
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         maxLines = 1,
@@ -1149,8 +1147,6 @@ private fun PlayerTransportRow(
             }
             PlayerCurrentTimeLabel(
                 positionMsFlow = positionMsFlow,
-                isScrubbing = playerState.isScrubbing,
-                scrubPositionMs = playerState.scrubPositionMs,
             )
         }
 
@@ -1413,6 +1409,7 @@ private fun TopQueueBar(
                 items(
                     items = upcoming,
                     key = { (idx, track) -> "${idx}_${track.id}" },
+                    contentType = { "upcomingThumb" },
                 ) { (idx, nextTrack) ->
                     Column(
                         modifier = Modifier
@@ -1448,12 +1445,14 @@ private fun TopQueueBar(
                                 fontWeight = FontWeight.Medium,
                                 color = colorScheme.onSurface,
                                 maxLines = 1,
-                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+                                modifier = Modifier.basicMarquee(
+                                    iterations = if (LocalPlatterAnimationsActive.current) Int.MAX_VALUE else 0,
+                                ),
                             )
                         }
                         Spacer(modifier = Modifier.height(if (compact) 3.dp else 4.dp))
                         VinylTrackCover(
-                            coverUrl = nextTrack.coverUrl(300),
+                            coverUrl = nextTrack.coverUrl(200),
                             size = if (compact) 46.dp else 62.dp,
                             isPopular = nextTrack.isPopular,
                             isPersonalTop = personalTopTrackIds.contains(nextTrack.id),

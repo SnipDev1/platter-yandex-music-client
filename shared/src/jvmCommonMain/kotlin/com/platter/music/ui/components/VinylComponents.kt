@@ -8,6 +8,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -33,10 +34,12 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -65,8 +68,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
+import coil3.compose.rememberAsyncImagePainter
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.platter.music.domain.PlayStatsPeriod
@@ -124,6 +127,23 @@ fun resolveFireStyle(
 
 private val ZeroPulseAlphaState: State<Float> = mutableFloatStateOf(0f)
 
+val LocalLikedPulseAlpha = staticCompositionLocalOf<State<Float>> { ZeroPulseAlphaState }
+
+@Composable
+fun rememberSharedLikedPulseAlphaState(): State<Float> {
+    if (!LocalPlatterAnimationsActive.current) return ZeroPulseAlphaState
+    val transition = rememberInfiniteTransition(label = "likedPulseShared")
+    return transition.animateFloat(
+        initialValue = 0.22f,
+        targetValue = 0.72f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2400, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "likedPulseAlpha",
+    )
+}
+
 internal fun smoothExp(current: Float, target: Float, ratePerSec: Float, dtSec: Float): Float {
     val factor = 1f - exp((-ratePerSec * dtSec.coerceIn(0f, 0.05f)).toDouble()).toFloat()
     return current + (target - current) * factor
@@ -136,16 +156,7 @@ internal fun smoothExp(current: Float, target: Float, ratePerSec: Float, dtSec: 
 @Composable
 fun rememberLikedPulseAlphaState(enabled: Boolean): State<Float> {
     if (!enabled || !LocalPlatterAnimationsActive.current) return ZeroPulseAlphaState
-    val transition = rememberInfiniteTransition(label = "likedPulse")
-    return transition.animateFloat(
-        initialValue = 0.22f,
-        targetValue = 0.72f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2400, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "likedPulseAlpha",
-    )
+    return LocalLikedPulseAlpha.current
 }
 
 /**
@@ -555,10 +566,16 @@ half4 main(float2 fragCoord) {
         // High-detail domain-warped flame filaments along the bottom circular arc (<= 33% area, no hard rect clip)
         float radiusPx = iResolution.x / 2.48;
         float2 p = (fragCoord - iResolution * 0.5) / max(radiusPx, 1.0);
+        if (p.y < 0.19 || abs(p.x) > 0.98) {
+            return half4(0.0);
+        }
         float r = length(p);
         float clampedX = clamp(p.x, -0.999, 0.999);
         float bottomRimY = sqrt(max(0.0, 1.0 - clampedX * clampedX));
         float riseAboveRim = bottomRimY - p.y;
+        if (r > 1.16 || riseAboveRim < -0.12) {
+            return half4(0.0);
+        }
 
         float2 q = float2(p.x * 6.4, -p.y * 4.4 - iTime * 2.15);
         float n1 = fbm(q);
@@ -581,12 +598,12 @@ half4 main(float2 fragCoord) {
         float rawFlame = shapeMask * turbulence * energyBoost * mix(0.86, 1.0, inten);
         float intensity = clamp(smoothstep(0.24, 0.92, rawFlame), 0.0, 1.0);
 
-        float3 lowCol = mix(float3(0.94, 0.12, 0.02), float3(0.08, 0.32, 0.98),
-            iPalette > 1.5 ? smoothstep(0.26, 0.74, 0.5 + 0.5 * sin(p.x * 4.5 - iTime * 1.4 + n1 * 2.6)) : clamp(iPalette, 0.0, 1.0));
-        float3 midCol = mix(float3(1.00, 0.44, 0.06), float3(0.20, 0.70, 1.00),
-            iPalette > 1.5 ? smoothstep(0.26, 0.74, 0.5 + 0.5 * sin(p.x * 4.5 - iTime * 1.4 + n1 * 2.6)) : clamp(iPalette, 0.0, 1.0));
-        float3 highCol = mix(float3(1.00, 0.92, 0.48), float3(0.84, 0.98, 1.00),
-            iPalette > 1.5 ? smoothstep(0.26, 0.74, 0.5 + 0.5 * sin(p.x * 4.5 - iTime * 1.4 + n1 * 2.6)) : clamp(iPalette, 0.0, 1.0));
+        float dualMix = iPalette > 1.5
+            ? smoothstep(0.26, 0.74, 0.5 + 0.5 * sin(p.x * 4.5 - iTime * 1.4 + n1 * 2.6))
+            : clamp(iPalette, 0.0, 1.0);
+        float3 lowCol = mix(float3(0.94, 0.12, 0.02), float3(0.08, 0.32, 0.98), dualMix);
+        float3 midCol = mix(float3(1.00, 0.44, 0.06), float3(0.20, 0.70, 1.00), dualMix);
+        float3 highCol = mix(float3(1.00, 0.92, 0.48), float3(0.84, 0.98, 1.00), dualMix);
         float coreMask = smoothstep(0.54, 0.96, intensity) * smoothstep(0.22, 0.0, abs(riseAboveRim));
         float3 col = mix(lowCol, midCol, smoothstep(0.08, 0.48, intensity));
         col = mix(col, highCol, clamp(smoothstep(0.48, 0.92, intensity) + coreMask * 0.45, 0.0, 1.0));
@@ -597,12 +614,15 @@ half4 main(float2 fragCoord) {
     float inten = clamp(iIntensity, 0.0, 1.0);
     float energyBoost = 0.90 + 0.58 * clamp(iEnergy, 0.0, 1.0);
     float riseBase = (pow(fromBottom, 1.45) + edgeMask * pow(fromBottom, 1.15) * 0.34) * smoothstep(0.0, 0.12, uv.y);
+    float centerSoft = 1.0 - smoothstep(0.18, 0.84, 1.0 - uv.y) * (1.0 - edgeMask * 0.56);
+    if (riseBase * energyBoost * 2.5 <= 0.18 || centerSoft <= 0.001) {
+        return half4(0.0);
+    }
 
     float2 q = float2(uv.x * 5.0, (1.0 - uv.y) * 4.4 - iTime * 1.55);
     float n1 = fbm(q);
     float n2 = fbm(q * 1.85 + float2(n1 * 1.1, -iTime * 1.1));
     float flame = riseBase * (0.68 + 1.08 * n1 * (0.72 + 0.48 * n2)) * energyBoost * mix(0.84, 1.0, inten);
-    float centerSoft = 1.0 - smoothstep(0.18, 0.84, 1.0 - uv.y) * (1.0 - edgeMask * 0.56);
     float intensity = clamp((flame - 0.18) * 1.74 * centerSoft * hFeather, 0.0, 1.0);
 
     // Palette 0 = Vivid Crimson/Orange/Gold; Palette 1 = Vivid Cobalt/Cyan/Ice; Palette 2 = Swirling Mix
@@ -853,7 +873,11 @@ fun CrossedHeartIcon(
 ) {
     val strings = LocalPlatterStrings.current
     Box(
-        modifier = modifier.graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen),
+        modifier = if (isDisliked) {
+            modifier.graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+        } else {
+            modifier
+        },
         contentAlignment = Alignment.Center,
     ) {
         Icon(
@@ -930,6 +954,8 @@ fun VinylTrackCover(
         }
     }
 
+    val sharedPainter = imageModel?.let { rememberAsyncImagePainter(model = it) }
+
     Box(
         modifier = modifier
             .width(totalWidth)
@@ -940,32 +966,13 @@ fun VinylTrackCover(
         Box(
             modifier = Modifier
                 .offset(x = discLeftOffset)
-                .size(discDiameter),
-            contentAlignment = Alignment.Center,
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val c = Offset(this.size.width / 2f, this.size.height / 2f)
-                val r = this.size.minDimension / 2f
-
-                drawCircle(
-                    color = deckColors.vinylBody,
-                    radius = r,
-                    center = c,
-                )
-
-                val grooveCount = 10
-                for (i in 0..grooveCount) {
-                    val frac = 0.42f + (i.toFloat() / grooveCount) * 0.53f
-                    drawCircle(
-                        color = if (i % 3 == 0) deckColors.vinylGrooveLight else deckColors.vinylGrooveDark,
-                        radius = r * frac,
-                        center = c,
-                        style = Stroke(width = 0.65.dp.toPx()),
-                    )
-                }
-
-                drawCircle(
-                    brush = Brush.sweepGradient(
+                .size(discDiameter)
+                .drawWithCache {
+                    val c = Offset(this.size.width / 2f, this.size.height / 2f)
+                    val r = this.size.minDimension / 2f
+                    val grooveStroke = Stroke(width = 0.65.dp.toPx())
+                    val outerStroke = Stroke(width = 0.8.dp.toPx())
+                    val sheenBrush = Brush.sweepGradient(
                         0.00f to Color.Transparent,
                         0.06f to Color.White.copy(alpha = 0.14f),
                         0.16f to Color.Transparent,
@@ -974,50 +981,70 @@ fun VinylTrackCover(
                         0.66f to Color.Transparent,
                         1.00f to Color.Transparent,
                         center = c,
-                    ),
-                    radius = r * 0.97f,
-                    center = c,
-                )
-
-                drawCircle(
-                    color = deckColors.vinylOuterRim,
-                    radius = r,
-                    center = c,
-                    style = Stroke(width = 0.8.dp.toPx()),
-                )
-
-                if (countText != null) {
-                    val fontPx = (r * 0.30f).coerceIn(7.5.dp.toPx(), 11.dp.toPx())
+                    )
                     val textX = c.x + r * 0.72f
                     val textY = c.y
-                    val layout = textMeasurer.measure(
-                        text = countText,
-                        style = TextStyle(
-                            color = Color.White.copy(alpha = 0.90f),
-                            fontSize = fontPx.toSp(),
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
-                            shadow = Shadow(
-                                color = Color.Black,
-                                offset = Offset.Zero,
-                                blurRadius = 4f,
+                    val textLayout = countText?.let { ct ->
+                        val fontPx = (r * 0.30f).coerceIn(7.5.dp.toPx(), 11.dp.toPx())
+                        textMeasurer.measure(
+                            text = ct,
+                            style = TextStyle(
+                                color = Color.White.copy(alpha = 0.90f),
+                                fontSize = fontPx.toSp(),
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                                shadow = Shadow(
+                                    color = Color.Black,
+                                    offset = Offset.Zero,
+                                    blurRadius = 4f,
+                                ),
                             ),
-                        ),
-                        softWrap = false,
-                        maxLines = 1,
-                    )
-                    rotate(degrees = -90f, pivot = Offset(textX, textY)) {
-                        drawText(
-                            textLayoutResult = layout,
-                            topLeft = Offset(
-                                x = textX - layout.size.width / 2f,
-                                y = textY - layout.size.height / 2f,
-                            ),
+                            softWrap = false,
+                            maxLines = 1,
                         )
                     }
-                }
-            }
-
+                    onDrawBehind {
+                        drawCircle(
+                            color = deckColors.vinylBody,
+                            radius = r,
+                            center = c,
+                        )
+                        val grooveCount = 10
+                        for (i in 0..grooveCount) {
+                            val frac = 0.42f + (i.toFloat() / grooveCount) * 0.53f
+                            drawCircle(
+                                color = if (i % 3 == 0) deckColors.vinylGrooveLight else deckColors.vinylGrooveDark,
+                                radius = r * frac,
+                                center = c,
+                                style = grooveStroke,
+                            )
+                        }
+                        drawCircle(
+                            brush = sheenBrush,
+                            radius = r * 0.97f,
+                            center = c,
+                        )
+                        drawCircle(
+                            color = deckColors.vinylOuterRim,
+                            radius = r,
+                            center = c,
+                            style = outerStroke,
+                        )
+                        if (textLayout != null) {
+                            rotate(degrees = -90f, pivot = Offset(textX, textY)) {
+                                drawText(
+                                    textLayoutResult = textLayout,
+                                    topLeft = Offset(
+                                        x = textX - textLayout.size.width / 2f,
+                                        y = textY - textLayout.size.height / 2f,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
             // Center label artwork on the disc
             Box(
                 modifier = Modifier
@@ -1026,9 +1053,9 @@ fun VinylTrackCover(
                     .background(if (isActive) colorScheme.primary.copy(alpha = 0.35f) else colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center,
             ) {
-                if (imageModel != null) {
-                    AsyncImage(
-                        model = imageModel,
+                if (sharedPainter != null) {
+                    Image(
+                        painter = sharedPainter,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
@@ -1056,9 +1083,9 @@ fun VinylTrackCover(
             ),
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
-                if (imageModel != null) {
-                    AsyncImage(
-                        model = imageModel,
+                if (sharedPainter != null) {
+                    Image(
+                        painter = sharedPainter,
                         contentDescription = strings.coverDesc,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),

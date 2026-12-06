@@ -49,6 +49,7 @@ class PlatterPlaybackService : MediaSessionService() {
     private var scrubProcessor: ScrubAudioBufferProcessor? = null
     private var forwardingPlayer: PlatterForwardingPlayer? = null
     private var streamClient: OkHttpClient? = null
+    private var lastSyncedButtonsKey: Triple<Boolean, Boolean, Int>? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -76,7 +77,7 @@ class PlatterPlaybackService : MediaSessionService() {
         val cache = SimpleCache(cacheDir, evictor, StandaloneDatabaseProvider(this))
         simpleCache = cache
 
-        val client = OkHttpClient.Builder()
+        val client = app.container.api.httpClient.newBuilder()
             .retryOnConnectionFailure(true)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
@@ -199,12 +200,16 @@ class PlatterPlaybackService : MediaSessionService() {
         app.onServiceSyncTrackState = { isLiked, isDisliked, hasNext, hasPrev ->
             playerWrapper.queueHasNext = hasNext
             playerWrapper.queueHasPrev = hasPrev
-            val buttons = buildCustomButtons(isLiked, isDisliked)
-            // Media3 1.5+ builds notification & system media widget buttons from mediaButtonPreferences.
-            session.setMediaButtonPreferences(buttons)
-            session.setCustomLayout(buttons)
-            session.mediaNotificationControllerInfo?.let { notifCtrl ->
-                session.setMediaButtonPreferences(notifCtrl, buttons)
+            val buttonsKey = Triple(isLiked, isDisliked, app.preferences.settings.value.appLanguage.ordinal)
+            if (lastSyncedButtonsKey != buttonsKey) {
+                lastSyncedButtonsKey = buttonsKey
+                val buttons = buildCustomButtons(isLiked, isDisliked)
+                // Media3 1.5+ builds notification & system media widget buttons from mediaButtonPreferences.
+                session.setMediaButtonPreferences(buttons)
+                session.setCustomLayout(buttons)
+                session.mediaNotificationControllerInfo?.let { notifCtrl ->
+                    session.setMediaButtonPreferences(notifCtrl, buttons)
+                }
             }
         }
         app.onServiceTimelineReset = { posMs ->
@@ -271,11 +276,8 @@ class PlatterPlaybackService : MediaSessionService() {
         scrubProcessor = null
         runCatching { simpleCache?.release() }
         simpleCache = null
-        streamClient?.let { client ->
-            runCatching { client.dispatcher.executorService.shutdown() }
-            runCatching { client.connectionPool.evictAll() }
-        }
         streamClient = null
+        lastSyncedButtonsKey = null
         super.onDestroy()
     }
 

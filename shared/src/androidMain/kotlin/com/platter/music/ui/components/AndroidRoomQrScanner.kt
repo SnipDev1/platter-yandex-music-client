@@ -152,12 +152,13 @@ actual fun RoomQrScanDialog(
                         val preview = Preview.Builder().build().apply {
                             surfaceProvider = previewView.surfaceProvider
                         }
+                        val analysisScratch = QrFrameScratch()
                         val analysis = ImageAnalysis.Builder()
                             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                             .build()
                             .apply {
                                 setAnalyzer(analysisExecutor) { proxy ->
-                                    analyzeCameraFrame(proxy)?.let { text ->
+                                    analyzeCameraFrame(proxy, analysisScratch)?.let { text ->
                                         val valid = RoomSyncRules.parseRoomCodeInput(text)
                                         if (valid != null && handledRef.compareAndSet(false, true)) {
                                             ContextCompat.getMainExecutor(context).execute {
@@ -322,7 +323,12 @@ actual fun RoomQrScanDialog(
     }
 }
 
-private fun analyzeCameraFrame(proxy: ImageProxy): String? {
+private class QrFrameScratch {
+    var yBytes = ByteArray(0)
+    var rowBuf = ByteArray(0)
+}
+
+private fun analyzeCameraFrame(proxy: ImageProxy, scratch: QrFrameScratch): String? {
     try {
         val w = proxy.width
         val h = proxy.height
@@ -330,11 +336,20 @@ private fun analyzeCameraFrame(proxy: ImageProxy): String? {
         val rowStride = plane.rowStride
         val pixelStride = plane.pixelStride
         val buf = plane.buffer
-        val yBytes = ByteArray(w * h)
-        if (pixelStride == 1 && rowStride == w && buf.remaining() >= w * h) {
-            buf.get(yBytes, 0, w * h)
+        val needed = w * h
+        val yBytes = if (scratch.yBytes.size >= needed) {
+            scratch.yBytes
         } else {
-            val rowBuf = ByteArray(rowStride)
+            ByteArray(needed).also { scratch.yBytes = it }
+        }
+        if (pixelStride == 1 && rowStride == w && buf.remaining() >= needed) {
+            buf.get(yBytes, 0, needed)
+        } else {
+            val rowBuf = if (scratch.rowBuf.size >= rowStride) {
+                scratch.rowBuf
+            } else {
+                ByteArray(rowStride).also { scratch.rowBuf = it }
+            }
             for (y in 0 until h) {
                 val len = minOf(buf.remaining(), rowStride)
                 if (len <= 0) break

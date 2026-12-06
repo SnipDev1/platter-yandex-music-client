@@ -22,8 +22,8 @@ class VinylSoundEngine(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val sampleRate = 44_100
-    private val dropSamples: ShortArray = buildNeedleDropPcm()
-    private val liftSamples: ShortArray = buildNeedleLiftPcm()
+    private val dropSamples: ShortArray by lazy { buildNeedleDropPcm() }
+    private val liftSamples: ShortArray by lazy { buildNeedleLiftPcm() }
     private val crackleLoopSamples: ShortArray by lazy { buildCrackleLoopPcm() }
 
     @Volatile

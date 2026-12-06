@@ -44,7 +44,7 @@ kotlin {
                 api("io.coil-kt.coil3:coil-compose:3.0.4")
 
                 api("androidx.room:room-runtime:2.7.2")
-                api("androidx.sqlite:sqlite-bundled:2.5.1")
+                api("androidx.sqlite:sqlite:2.5.1")
             }
         }
 
@@ -96,6 +96,7 @@ kotlin {
             dependencies {
                 api(compose.desktop.common)
                 api("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.9.0")
+                api("androidx.sqlite:sqlite-bundled:2.5.1")
 
                 // Native audio decoding for FLAC / fMP4 / AAC / MP3 / OGG / WAV
                 implementation("org.bytedeco:ffmpeg:7.1-1.5.11")

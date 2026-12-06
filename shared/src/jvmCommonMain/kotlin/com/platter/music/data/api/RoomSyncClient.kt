@@ -309,6 +309,7 @@ class RoomSyncClient(
         .build()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val sendScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     val clockTracker = ClockSyncTracker()
 
     private var connectionJob: Job? = null
@@ -414,8 +415,11 @@ class RoomSyncClient(
         eventListener?.invoke(RoomClientEvent.ConnectionChanged(RoomConnectionState.DISCONNECTED))
     }
 
-    fun sendHostState(request: HostStateWireRequest): Boolean =
-        sendJson(json.encodeToString(request))
+    fun sendHostState(request: HostStateWireRequest): Boolean {
+        if (activeSocket == null) return false
+        sendScope.launch { sendJson(json.encodeToString(request)) }
+        return true
+    }
 
     fun sendClientReady(syncSeq: Long): Boolean =
         sendJson(json.encodeToString(SimpleTypeWireRequest(type = "client_ready", syncSeq = syncSeq)))

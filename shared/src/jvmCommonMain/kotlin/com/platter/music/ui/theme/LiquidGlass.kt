@@ -69,21 +69,33 @@ fun rememberLiquidGlassBackdrop(): LiquidGlassBackdrop {
  * Records this composable subtree into [backdrop] so downstream Liquid Glass surfaces
  * can sample, blur, refract, and apply RGB dispersion over the live rendered pixels.
  */
-fun Modifier.liquidGlassBackdropSource(backdrop: LiquidGlassBackdrop): Modifier = this
-    .onGloballyPositioned { coords ->
-        backdrop.rootPosition = coords.positionInRoot()
-    }
-    .drawWithContent {
-        if (size.width >= 1f && size.height >= 1f) {
-            backdrop.layer.record {
-                this@drawWithContent.drawContent()
+fun Modifier.liquidGlassBackdropSource(
+    backdrop: LiquidGlassBackdrop,
+    enabled: Boolean = true,
+): Modifier = if (!enabled) {
+    this
+} else {
+    this
+        .onGloballyPositioned { coords ->
+            val pos = coords.positionInRoot()
+            if (backdrop.rootPosition != pos) {
+                backdrop.rootPosition = pos
             }
-            backdrop.isReady = true
-            drawLayer(backdrop.layer)
-        } else {
-            drawContent()
         }
-    }
+        .drawWithContent {
+            if (size.width >= 1f && size.height >= 1f) {
+                backdrop.layer.record {
+                    this@drawWithContent.drawContent()
+                }
+                if (!backdrop.isReady) {
+                    backdrop.isReady = true
+                }
+                drawLayer(backdrop.layer)
+            } else {
+                drawContent()
+            }
+        }
+}
 
 /**
  * Pure Snell's Law rim refraction curve ported from iyinchao/liquid-glass-studio
@@ -152,9 +164,12 @@ fun Modifier.liquidGlass(
         }
     }
 
+    val bgBackdropRef = LocalGlassBgBackdrop.current
+    val isAlreadyBlurredBgBackdrop = backdrop === bgBackdropRef && !useContentBackdrop && explicitBackdrop == null
     val baseBlurDp = if (explicitBackdrop != null && blurRadius == 0.dp) 14.dp else blurRadius
     val effectiveBlurDp = when {
         moderateGlass && baseBlurDp > 0.dp -> (baseBlurDp + 6.dp).coerceAtLeast(20.dp)
+        moderateGlass && isAlreadyBlurredBgBackdrop -> 0.dp
         moderateGlass -> 16.dp
         baseBlurDp == 0.dp && (explicitBackdrop != null || useContentBackdrop) -> 8.dp
         else -> baseBlurDp
@@ -295,18 +310,22 @@ fun Modifier.liquidGlassSurface(
     } else {
         Color.White.copy(alpha = if (isDark) 0.04f else 0.14f)
     }
-    val borderBrush = Brush.linearGradient(
-        0.00f to Color.White.copy(alpha = if (isDark) 0.18f else 0.50f),
-        0.48f to Color.White.copy(alpha = if (isDark) 0.06f else 0.18f),
-        1.00f to Color.White.copy(alpha = if (isDark) 0.12f else 0.34f),
-    )
+    val (bgBrush, borderBrush) = remember(isDark, tint, strong, moderateGlass) {
+        val bg = Brush.verticalGradient(
+            0.00f to topSheen.compositeOver(base),
+            0.42f to base,
+            1.00f to bottomGlint.compositeOver(base),
+        )
+        val border = Brush.linearGradient(
+            0.00f to Color.White.copy(alpha = if (isDark) 0.18f else 0.50f),
+            0.48f to Color.White.copy(alpha = if (isDark) 0.06f else 0.18f),
+            1.00f to Color.White.copy(alpha = if (isDark) 0.12f else 0.34f),
+        )
+        bg to border
+    }
     clip(shape)
         .background(
-            brush = Brush.verticalGradient(
-                0.00f to topSheen.compositeOver(base),
-                0.42f to base,
-                1.00f to bottomGlint.compositeOver(base),
-            ),
+            brush = bgBrush,
             shape = shape,
         )
         .border(width = 0.8.dp, brush = borderBrush, shape = shape)
@@ -346,12 +365,12 @@ float safeAsin(float x) {
 }
 
 float2 calcNormal(float2 p, float2 halfSize, float r) {
-    float eps = 1.0;
-    float dx = sdRoundedBox(p + float2(eps, 0.0), halfSize, r) - sdRoundedBox(p - float2(eps, 0.0), halfSize, r);
-    float dy = sdRoundedBox(p + float2(0.0, eps), halfSize, r) - sdRoundedBox(p - float2(0.0, eps), halfSize, r);
-    float2 g = float2(dx, dy);
-    float len = length(g);
-    return len > 0.00001 ? g / len : float2(0.0, 1.0);
+    float2 q = abs(p) - halfSize + float2(r);
+    float2 g = (q.x > 0.0 || q.y > 0.0)
+        ? normalize(max(q, float2(0.0)))
+        : (q.x > q.y ? float2(1.0, 0.0) : float2(0.0, 1.0));
+    float2 s = float2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
+    return g * s;
 }
 
 float vec2ToAngle(float2 v) {
@@ -364,8 +383,11 @@ float vec2ToAngle(float2 v) {
 float3 sampleDispersed(float2 pos, float2 offsetPx, float disp) {
     float2 maxC = max(u_resolution - float2(0.5), float2(0.5));
     float2 minC = float2(0.5);
+    if (disp <= 0.001) {
+        return u_bg.eval(clamp(pos + offsetPx, minC, maxC)).rgb;
+    }
     float2 pR = clamp(pos + offsetPx * (1.0 - (N_R - 1.0) * disp), minC, maxC);
-    float2 pG = clamp(pos + offsetPx * (1.0 - (N_G - 1.0) * disp), minC, maxC);
+    float2 pG = clamp(pos + offsetPx, minC, maxC);
     float2 pB = clamp(pos + offsetPx * (1.0 - (N_B - 1.0) * disp), minC, maxC);
     return float3(u_bg.eval(pR).r, u_bg.eval(pG).g, u_bg.eval(pB).b);
 }
@@ -384,10 +406,18 @@ half4 main(float2 fragCoord) {
     float nmerged = max(-dist, 0.0);
     float thickness = max(u_refThickness, 1.0);
 
+    // Interior fast-path: skip Snell, SDF normals, Fresnel & bezel glare when deep inside panel
+    if (nmerged >= thickness && nmerged >= 4.0) {
+        float2 safePos = clamp(fragCoord, float2(0.5), max(u_resolution - float2(0.5), float2(0.5)));
+        float3 interiorRgb = mix(u_bg.eval(safePos).rgb, u_tint.rgb, clamp(u_tint.a, 0.0, 0.90));
+        return half4(clamp(interiorRgb, float3(0.0), float3(1.0)) * cov, cov);
+    }
+
     // Snell's Law curved edge refraction
     float xRatio = clamp(1.0 - nmerged / thickness, 0.0, 1.0);
-    float thetaI = safeAsin(xRatio * xRatio);
-    float thetaT = safeAsin(sin(thetaI) / max(u_refFactor, 1.01));
+    float sinI = xRatio * xRatio;
+    float thetaI = safeAsin(sinI);
+    float thetaT = safeAsin(sinI / max(u_refFactor, 1.01));
     float edgeFactor = nmerged >= thickness ? 0.0 : -tan(thetaT - thetaI);
 
     float2 normal = calcNormal(p, halfSize, r);
@@ -405,18 +435,22 @@ half4 main(float2 fragCoord) {
 
     // Whisper-subtle Fresnel edge sheen (no blinding white blowout)
     float edgeProx = clamp(1.0 - nmerged / max(thickness * 0.65, 1.0), 0.0, 1.0);
-    float fresnel = pow(max(edgeProx, 0.0), 5.0) * u_fresnelFactor;
+    float e2 = edgeProx * edgeProx;
+    float fresnel = e2 * e2 * edgeProx * u_fresnelFactor;
     glassRgb = mix(glassRgb, float3(1.0), clamp(fresnel * (u_isDark > 0.5 ? 0.55 : 1.0), 0.0, u_isDark > 0.5 ? 0.08 : 0.18));
 
     // Tight directional rim glare restricted to outer 4px bezel
-    float glareGeo = smoothstep(4.0, 0.0, nmerged);
-    float glareAngle = (vec2ToAngle(normal) - PI * 0.25 + u_glareAngle) * 2.0;
-    float farside = ((glareAngle > PI * 1.5 && glareAngle < PI * 3.5) || glareAngle < -PI * 0.5) ? 0.65 : 1.0;
-    float glareLobe = clamp((0.5 + sin(glareAngle) * 0.5) * 0.95 * farside * u_glareFactor, 0.0, 1.0);
-    glareLobe = pow(max(glareLobe, 0.0), 1.3);
-    float glareWeight = clamp(glareLobe * glareGeo * (u_isDark > 0.5 ? 0.18 : 0.32), 0.0, 0.32);
-    float3 glareBright = clamp(glassRgb + float3(0.32), float3(0.0), float3(1.0));
-    glassRgb = mix(glassRgb, mix(glareBright, float3(1.0), 0.52), glareWeight);
+    float glareLobe = 0.0;
+    if (nmerged < 4.0) {
+        float glareGeo = smoothstep(4.0, 0.0, nmerged);
+        float glareAngle = (vec2ToAngle(normal) - PI * 0.25 + u_glareAngle) * 2.0;
+        float farside = ((glareAngle > PI * 1.5 && glareAngle < PI * 3.5) || glareAngle < -PI * 0.5) ? 0.65 : 1.0;
+        glareLobe = clamp((0.5 + sin(glareAngle) * 0.5) * 0.95 * farside * u_glareFactor, 0.0, 1.0);
+        glareLobe = pow(max(glareLobe, 0.0), 1.3);
+        float glareWeight = clamp(glareLobe * glareGeo * (u_isDark > 0.5 ? 0.18 : 0.32), 0.0, 0.32);
+        float3 glareBright = clamp(glassRgb + float3(0.32), float3(0.0), float3(1.0));
+        glassRgb = mix(glassRgb, mix(glareBright, float3(1.0), 0.52), glareWeight);
+    }
 
     // Delicate 1.2px specular hairline + subtle dark-edge depth rim
     float rimLine = smoothstep(1.3, 0.0, nmerged);

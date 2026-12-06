@@ -9,6 +9,7 @@ fun createAndroidPlatterDatabase(context: Context): PlatterDatabase {
     return Room.databaseBuilder<PlatterDatabase>(
         context = appContext,
         name = dbFile.absolutePath,
+        factory = { PlatterDatabaseConstructor.initialize() },
     )
         .addMigrations(*PlatterDatabase.allMigrations())
         .build()

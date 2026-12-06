@@ -10,7 +10,10 @@ import kotlin.math.roundToInt
 class ScrubAudioBuffer(
     private val capacitySamples: Int = DEFAULT_CAPACITY_SAMPLES,
 ) {
-    private val ring = ShortArray(capacitySamples)
+    private var ring: ShortArray? = null
+
+    private fun ensureRing(): ShortArray =
+        ring ?: ShortArray(capacitySamples).also { ring = it }
 
     @Volatile
     var sampleRate: Int = 44_100
@@ -52,11 +55,25 @@ class ScrubAudioBuffer(
     fun appendPcm16(samples: ShortArray, count: Int, endTimelineMs: Long) {
         if (count <= 0) return
         val n = count.coerceAtMost(samples.size)
-        for (i in 0 until n) {
-            ring[writeCursor] = samples[i]
-            writeCursor = (writeCursor + 1) % capacitySamples
+        if (n <= 0 || capacitySamples <= 0) return
+        val buf = ensureRing()
+        if (n >= capacitySamples) {
+            val srcStart = n - capacitySamples
+            System.arraycopy(samples, srcStart, buf, 0, capacitySamples)
+            writeCursor = 0
+            validCount = capacitySamples
+        } else {
+            val firstChunk = minOf(n, capacitySamples - writeCursor)
+            System.arraycopy(samples, 0, buf, writeCursor, firstChunk)
+            val remaining = n - firstChunk
+            if (remaining > 0) {
+                System.arraycopy(samples, firstChunk, buf, 0, remaining)
+                writeCursor = remaining
+            } else {
+                writeCursor = (writeCursor + firstChunk).let { if (it >= capacitySamples) 0 else it }
+            }
+            validCount = (validCount + n).coerceAtMost(capacitySamples)
         }
-        validCount = (validCount + n).coerceAtMost(capacitySamples)
         if (endTimelineMs >= 0L) {
             latestEndMs = endTimelineMs
         }
@@ -76,6 +93,7 @@ class ScrubAudioBuffer(
      */
     @Synchronized
     fun sampleAtTimelineMs(positionMs: Double): Short? {
+        val buf = ring ?: return null
         if (validCount < 2) return null
         val samplesBackFloat = (latestEndMs.toDouble() - positionMs) * sampleRate.toDouble() / 1000.0
         if (samplesBackFloat < 0.0 || samplesBackFloat >= (validCount - 1).toDouble()) {
@@ -88,8 +106,8 @@ class ScrubAudioBuffer(
         val posNewer = ((writeCursor - 1 - idxNewerOffset) % capacitySamples + capacitySamples) % capacitySamples
         val posOlder = ((writeCursor - 2 - idxNewerOffset) % capacitySamples + capacitySamples) % capacitySamples
 
-        val sNewer = ring[posNewer].toDouble()
-        val sOlder = ring[posOlder].toDouble()
+        val sNewer = buf[posNewer].toDouble()
+        val sOlder = buf[posOlder].toDouble()
         val interp = sNewer * (1.0 - fracFromNewer) + sOlder * fracFromNewer
         return interp.roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
     }
@@ -105,7 +123,8 @@ class ScrubAudioBuffer(
         count: Int,
     ) {
         val n = count.coerceAtMost(minOf(positionsMs.size, outSamples.size, outPresent.size))
-        if (validCount < 2) {
+        val buf = ring
+        if (buf == null || validCount < 2) {
             for (i in 0 until n) outPresent[i] = false
             return
         }
@@ -121,8 +140,8 @@ class ScrubAudioBuffer(
             val fracFromNewer = samplesBackFloat - idxNewerOffset
             val posNewer = ((writeCursor - 1 - idxNewerOffset) % capacitySamples + capacitySamples) % capacitySamples
             val posOlder = ((writeCursor - 2 - idxNewerOffset) % capacitySamples + capacitySamples) % capacitySamples
-            val sNewer = ring[posNewer].toDouble()
-            val sOlder = ring[posOlder].toDouble()
+            val sNewer = buf[posNewer].toDouble()
+            val sOlder = buf[posOlder].toDouble()
             val interp = sNewer * (1.0 - fracFromNewer) + sOlder * fracFromNewer
             outSamples[i] = interp.roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
             outPresent[i] = true

@@ -29,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,10 +38,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.platter.music.data.api.LrcParser
+import com.platter.music.domain.model.LrcLine
 import com.platter.music.domain.model.LyricsResult
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.formatDurationMs
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 /**
  * Translucent lyrics overlay matching the exact turntable plinth bounds over the blurred deck.
@@ -49,7 +55,8 @@ import com.platter.music.ui.theme.formatDurationMs
 fun LyricsOverlay(
     lyricsResult: LyricsResult,
     isLoading: Boolean,
-    positionMs: Long,
+    positionMs: Long = -1L,
+    positionMsFlow: StateFlow<Long>? = null,
     onSeekToMs: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -76,7 +83,19 @@ fun LyricsOverlay(
                     }
                 }
                 lyricsResult is LyricsResult.Synced -> {
-                    val activeIdx = LrcParser.findActiveLineIndex(lyricsResult.lines, positionMs)
+                    val activeIdx = if (positionMsFlow != null) {
+                        val activeIdxFlow = remember(lyricsResult.lines, positionMsFlow) {
+                            positionMsFlow
+                                .map { LrcParser.findActiveLineIndex(lyricsResult.lines, it) }
+                                .distinctUntilChanged()
+                        }
+                        val flowIdx by activeIdxFlow.collectAsStateWithLifecycle(
+                            initialValue = LrcParser.findActiveLineIndex(lyricsResult.lines, positionMsFlow.value),
+                        )
+                        flowIdx
+                    } else {
+                        LrcParser.findActiveLineIndex(lyricsResult.lines, positionMs)
+                    }
                     val listState = rememberLazyListState()
 
                     LaunchedEffect(activeIdx) {
@@ -93,37 +112,16 @@ fun LyricsOverlay(
                         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 20.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        itemsIndexed(lyricsResult.lines) { idx, line ->
-                            val isActive = idx == activeIdx
-                            val textColor by animateColorAsState(
-                                targetValue = if (isActive) colorScheme.onSurface else colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                                label = "lyricLineColor",
+                        itemsIndexed(
+                            items = lyricsResult.lines,
+                            key = { idx, line -> "${idx}_${line.timeMs}" },
+                            contentType = { _, _ -> "lyricLine" },
+                        ) { idx, line ->
+                            LyricLineRow(
+                                line = line,
+                                isActive = idx == activeIdx,
+                                onSeekToMs = onSeekToMs,
                             )
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(
-                                        if (isActive) colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent,
-                                    )
-                                    .clickable { onSeekToMs(line.timeMs) }
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Text(
-                                    text = formatDurationMs(line.timeMs),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (isActive) colorScheme.primary else colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                                )
-                                Text(
-                                    text = line.text,
-                                    fontSize = if (isActive) 18.sp else 15.sp,
-                                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
-                                    lineHeight = 24.sp,
-                                    color = textColor,
-                                )
-                            }
                         }
                     }
                 }
@@ -169,5 +167,44 @@ fun LyricsOverlay(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun LyricLineRow(
+    line: LrcLine,
+    isActive: Boolean,
+    onSeekToMs: (Long) -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val textColor by animateColorAsState(
+        targetValue = if (isActive) colorScheme.onSurface else colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+        label = "lyricLineColor",
+    )
+    val timeLabel = remember(line.timeMs) { formatDurationMs(line.timeMs) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(
+                if (isActive) colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent,
+            )
+            .clickable { onSeekToMs(line.timeMs) }
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = timeLabel,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (isActive) colorScheme.primary else colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+        )
+        Text(
+            text = line.text,
+            fontSize = if (isActive) 18.sp else 15.sp,
+            fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+            lineHeight = 24.sp,
+            color = textColor,
+        )
     }
 }

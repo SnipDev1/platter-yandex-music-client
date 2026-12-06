@@ -36,6 +36,7 @@ object RoomQrCodec {
         DecodeHintType.TRY_HARDER to true,
         DecodeHintType.CHARACTER_SET to "UTF-8",
     )
+    private val decodeReader = ThreadLocal.withInitial { QRCodeReader() }
 
     fun encode(content: String): QrMatrix? {
         if (content.isBlank()) return null
@@ -77,21 +78,32 @@ object RoomQrCodec {
     }
 
     private fun decodeSource(source: LuminanceSource): String? {
-        val reader = QRCodeReader()
-        val attempts = sequence {
-            yield(BinaryBitmap(HybridBinarizer(source)))
-            yield(BinaryBitmap(GlobalHistogramBinarizer(source)))
+        val reader = decodeReader.get() ?: QRCodeReader()
+        try {
+            reader.reset()
+            runCatching { reader.decode(BinaryBitmap(HybridBinarizer(source)), decodeHints).text }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?.let { return it.trim() }
+
+            reader.reset()
+            runCatching { reader.decode(BinaryBitmap(GlobalHistogramBinarizer(source)), decodeHints).text }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?.let { return it.trim() }
+
             val inv = runCatching { source.invert() }.getOrNull()
             if (inv != null) {
-                yield(BinaryBitmap(HybridBinarizer(inv)))
+                reader.reset()
+                runCatching { reader.decode(BinaryBitmap(HybridBinarizer(inv)), decodeHints).text }
+                    .getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { return it.trim() }
             }
-        }
-        for (bitmap in attempts) {
-            val decoded = runCatching { reader.decode(bitmap, decodeHints).text }.getOrNull()
-            if (!decoded.isNullOrBlank()) return decoded.trim()
+            return null
+        } finally {
             reader.reset()
         }
-        return null
     }
 }
 

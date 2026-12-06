@@ -32,9 +32,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -109,9 +111,18 @@ private class CachedAndroidGlassEffect(
     var thicknessPx: Float = -1f,
     var blurPx: Float = -1f,
     var isDark: Boolean = true,
+    var refractionFactor: Float = -1f,
     var dispersion: Float = -1f,
+    var glareFactor: Float = -1f,
+    var fresnelFactor: Float = -1f,
+    var glareAngleRad: Float = 0f,
+    var darkEdgeFactor: Float = -1f,
+    var cachedBlurPx: Float = -1f,
+    var cachedBlurEffect: RenderEffect? = null,
     var effect: androidx.compose.ui.graphics.RenderEffect? = null,
 )
+
+private class AndroidGlassPosRef(var value: Offset = Offset.Zero)
 
 @Composable
 actual fun rememberPlatformLiquidGlassModifier(
@@ -137,16 +148,24 @@ actual fun rememberPlatformLiquidGlassModifier(
         val panelLayer = rememberGraphicsLayer()
         val runtimeShader = remember { RuntimeShader(LIQUID_GLASS_AGSL_SHADER) }
         val cachedEffect = remember { CachedAndroidGlassEffect() }
-        var panelPos by remember { mutableStateOf(Offset.Zero) }
+        val panelPosRef = remember { AndroidGlassPosRef() }
 
         val cornerPx = with(density) { cornerRadius.toPx() }
         val blurPx = with(density) { blurRadius.toPx() }
         val thicknessPx = with(density) { refractionThickness.toPx() }
         val tintArgb = effectiveTint.toArgb()
 
+        DisposableEffect(panelLayer) {
+            onDispose {
+                panelLayer.renderEffect = null
+                cachedEffect.effect = null
+                cachedEffect.cachedBlurEffect = null
+            }
+        }
+
         this
             .onGloballyPositioned { coords ->
-                panelPos = coords.positionInRoot()
+                panelPosRef.value = coords.positionInRoot()
             }
             .clip(shape)
             .drawWithContent {
@@ -158,6 +177,7 @@ actual fun rememberPlatformLiquidGlassModifier(
                     w > 1 && h > 1
 
                 if (sourceReady) {
+                    val panelPos = panelPosRef.value
                     val dx = panelPos.x - backdrop.rootPosition.x
                     val dy = panelPos.y - backdrop.rootPosition.y
 
@@ -175,7 +195,12 @@ actual fun rememberPlatformLiquidGlassModifier(
                         cachedEffect.thicknessPx != thicknessPx ||
                         cachedEffect.blurPx != blurPx ||
                         cachedEffect.isDark != isDark ||
-                        cachedEffect.dispersion != dispersion
+                        cachedEffect.refractionFactor != refractionFactor ||
+                        cachedEffect.dispersion != dispersion ||
+                        cachedEffect.glareFactor != glareFactor ||
+                        cachedEffect.fresnelFactor != fresnelFactor ||
+                        cachedEffect.glareAngleRad != glareAngleRad ||
+                        cachedEffect.darkEdgeFactor != darkEdgeFactor
                     if (paramsChanged) {
                         runtimeShader.setFloatUniform("u_resolution", size.width, size.height)
                         runtimeShader.setFloatUniform("u_cornerRadius", cornerPx)
@@ -196,11 +221,23 @@ actual fun rememberPlatformLiquidGlassModifier(
                         runtimeShader.setFloatUniform("u_isDark", if (isDark) 1f else 0f)
 
                         val shaderEffect = RenderEffect.createRuntimeShaderEffect(runtimeShader, "u_bg")
-                        val composedEffect = if (blurPx > 0.5f) {
-                            RenderEffect.createChainEffect(
-                                shaderEffect,
-                                RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP),
-                            )
+                        val blurEffect = if (blurPx > 0.5f) {
+                            val existing = cachedEffect.cachedBlurEffect
+                            if (existing != null && cachedEffect.cachedBlurPx == blurPx) {
+                                existing
+                            } else {
+                                RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP).also {
+                                    cachedEffect.cachedBlurPx = blurPx
+                                    cachedEffect.cachedBlurEffect = it
+                                }
+                            }
+                        } else {
+                            cachedEffect.cachedBlurPx = 0f
+                            cachedEffect.cachedBlurEffect = null
+                            null
+                        }
+                        val composedEffect = if (blurEffect != null) {
+                            RenderEffect.createChainEffect(shaderEffect, blurEffect)
                         } else {
                             shaderEffect
                         }
@@ -212,7 +249,12 @@ actual fun rememberPlatformLiquidGlassModifier(
                         cachedEffect.thicknessPx = thicknessPx
                         cachedEffect.blurPx = blurPx
                         cachedEffect.isDark = isDark
+                        cachedEffect.refractionFactor = refractionFactor
                         cachedEffect.dispersion = dispersion
+                        cachedEffect.glareFactor = glareFactor
+                        cachedEffect.fresnelFactor = fresnelFactor
+                        cachedEffect.glareAngleRad = glareAngleRad
+                        cachedEffect.darkEdgeFactor = darkEdgeFactor
                         cachedEffect.effect = nextComposeEffect
                         panelLayer.renderEffect = nextComposeEffect
                     }
@@ -348,6 +390,19 @@ actual fun PlatformVinylRimFireRing(
     }
 }
 
+private class AndroidRimFireAnimState {
+    var timeSec = 0f
+    var smoothedEnergy = 0f
+    var smoothedSpinVel = 0f
+    var spinDriftRad = 0f
+    var lastResW = -1f
+    var lastResH = -1f
+    var lastCenterX = Float.NaN
+    var lastCenterY = Float.NaN
+    var lastRadius = -1f
+    var lastPalette = -1f
+}
+
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 @Composable
 private fun AgslVinylRimFireRing(
@@ -359,10 +414,8 @@ private fun AgslVinylRimFireRing(
     modifier: Modifier,
 ) {
     val animationsActive = LocalPlatterAnimationsActive.current
-    var timeSec by remember { mutableFloatStateOf(0f) }
-    var smoothedEnergy by remember { mutableFloatStateOf(0f) }
-    var smoothedSpinVel by remember { mutableFloatStateOf(0f) }
-    var spinDriftRad by remember { mutableFloatStateOf(0f) }
+    val anim = remember { AndroidRimFireAnimState() }
+    var frameTick by remember { mutableIntStateOf(0) }
     val latestAngleProvider by rememberUpdatedState(platterAngleProvider)
     val latestEnergyProvider by rememberUpdatedState(energyProvider)
 
@@ -375,16 +428,17 @@ private fun AgslVinylRimFireRing(
             withFrameNanos { nanos ->
                 val dt = if (lastNanos == 0L) 0.016f else ((nanos - lastNanos) / 1_000_000_000.0f).coerceIn(0.001f, 0.05f)
                 lastNanos = nanos
-                timeSec += dt
+                anim.timeSec += dt
 
                 val curAngle = latestAngleProvider()
                 val deltaDeg = ((curAngle - lastAngle + 540f) % 360f) - 180f
                 lastAngle = curAngle
                 val deltaRad = Math.toRadians(deltaDeg.toDouble()).toFloat()
-                spinDriftRad = ((spinDriftRad + deltaRad * 0.16f) % twoPi + twoPi) % twoPi
+                anim.spinDriftRad = ((anim.spinDriftRad + deltaRad * 0.16f) % twoPi + twoPi) % twoPi
                 val instRadSec = deltaRad / dt
-                smoothedSpinVel = smoothExp(smoothedSpinVel, instRadSec.coerceIn(-10f, 10f), ratePerSec = 14f, dtSec = dt)
-                smoothedEnergy = smoothExp(smoothedEnergy, latestEnergyProvider().coerceIn(0f, 1f), ratePerSec = 9.0f, dtSec = dt)
+                anim.smoothedSpinVel = smoothExp(anim.smoothedSpinVel, instRadSec.coerceIn(-10f, 10f), ratePerSec = 14f, dtSec = dt)
+                anim.smoothedEnergy = smoothExp(anim.smoothedEnergy, latestEnergyProvider().coerceIn(0f, 1f), ratePerSec = 9.0f, dtSec = dt)
+                frameTick++
             }
         }
     }
@@ -396,25 +450,45 @@ private fun AgslVinylRimFireRing(
     }
 
     val shader = remember { RuntimeShader(DISC_RIM_FIRE_AGSL_SHADER) }
-    val nativePaint = remember { Paint() }
+    val nativePaint = remember { Paint().apply { this.style = Paint.Style.STROKE } }
     Canvas(modifier = modifier) {
+        @Suppress("UNUSED_VARIABLE")
+        val tick = frameTick
         if (size.width <= 1f || size.height <= 1f || platterRadius <= 1f) return@Canvas
         val bleed = platterRadius * 0.25f
         val totalW = size.width + bleed * 2f
         val totalH = size.height + bleed * 2f
-        shader.setFloatUniform("iResolution", totalW, totalH)
-        shader.setFloatUniform("iCenter", platterCenter.x + bleed, platterCenter.y + bleed)
-        shader.setFloatUniform("iRadius", platterRadius)
-        shader.setFloatUniform("iTime", timeSec)
-        shader.setFloatUniform("iSpinRad", spinDriftRad)
-        shader.setFloatUniform("iSpinVel", smoothedSpinVel)
-        shader.setFloatUniform("iEnergy", smoothedEnergy)
-        shader.setFloatUniform("iPalette", paletteVal)
+        val cx = platterCenter.x + bleed
+        val cy = platterCenter.y + bleed
+        if (anim.lastResW != totalW || anim.lastResH != totalH) {
+            shader.setFloatUniform("iResolution", totalW, totalH)
+            anim.lastResW = totalW
+            anim.lastResH = totalH
+        }
+        if (anim.lastCenterX != cx || anim.lastCenterY != cy) {
+            shader.setFloatUniform("iCenter", cx, cy)
+            anim.lastCenterX = cx
+            anim.lastCenterY = cy
+        }
+        if (anim.lastRadius != platterRadius) {
+            shader.setFloatUniform("iRadius", platterRadius)
+            anim.lastRadius = platterRadius
+        }
+        if (anim.lastPalette != paletteVal) {
+            shader.setFloatUniform("iPalette", paletteVal)
+            anim.lastPalette = paletteVal
+        }
+        shader.setFloatUniform("iTime", anim.timeSec)
+        shader.setFloatUniform("iSpinRad", anim.spinDriftRad)
+        shader.setFloatUniform("iSpinVel", anim.smoothedSpinVel)
+        shader.setFloatUniform("iEnergy", anim.smoothedEnergy)
         nativePaint.shader = null
         nativePaint.shader = shader
+        nativePaint.strokeWidth = platterRadius * 0.30f
         translate(left = -bleed, top = -bleed) {
             drawIntoCanvas { canvas ->
-                canvas.nativeCanvas.drawRect(0f, 0f, totalW, totalH, nativePaint)
+                // Draw as an annular ring over the rim band so GPU skips disc interior & square corners (~80% fewer fragments).
+                canvas.nativeCanvas.drawCircle(cx, cy, platterRadius * 1.08f, nativePaint)
             }
         }
     }

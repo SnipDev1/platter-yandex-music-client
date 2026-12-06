@@ -50,30 +50,69 @@ class ScrubAudioBufferProcessor(
         return inputAudioFormat
     }
 
+    override fun onFlush() {
+        bassLp = 0f
+        smoothedEnergy = 0f
+        beatLevel = 0f
+    }
+
     override fun queueInput(inputBuffer: ByteBuffer) {
         val remaining = inputBuffer.remaining()
         if (remaining <= 0) return
 
-        val bytesPerFrame = activeChannels * 2
+        val channels = activeChannels
+        val bytesPerFrame = channels * 2
         val frameCount = remaining / bytesPerFrame
         if (frameCount > 0) {
             if (monoScratch.size < frameCount) {
                 monoScratch = ShortArray(frameCount)
             }
-            val ro = inputBuffer.asReadOnlyBuffer().order(ByteOrder.LITTLE_ENDIAN)
+            val src = if (inputBuffer.order() == ByteOrder.LITTLE_ENDIAN) {
+                inputBuffer
+            } else {
+                inputBuffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+            }
+            var pos = inputBuffer.position()
             var sumSq = 0.0
             var bassSumSq = 0.0
-            for (f in 0 until frameCount) {
-                var sum = 0
-                for (ch in 0 until activeChannels) {
-                    sum += ro.short.toInt()
+            when (channels) {
+                2 -> {
+                    for (f in 0 until frameCount) {
+                        val mono = (src.getShort(pos).toInt() + src.getShort(pos + 2).toInt()) shr 1
+                        pos += 4
+                        monoScratch[f] = mono.toShort()
+                        val norm = mono * INV_32768
+                        sumSq += norm * norm
+                        bassLp += 0.06f * (norm - bassLp)
+                        bassSumSq += bassLp * bassLp
+                    }
                 }
-                val mono = (sum / activeChannels)
-                monoScratch[f] = mono.toShort()
-                val norm = mono / 32768f
-                sumSq += norm * norm
-                bassLp += 0.06f * (norm - bassLp)
-                bassSumSq += bassLp * bassLp
+                1 -> {
+                    for (f in 0 until frameCount) {
+                        val mono = src.getShort(pos).toInt()
+                        pos += 2
+                        monoScratch[f] = mono.toShort()
+                        val norm = mono * INV_32768
+                        sumSq += norm * norm
+                        bassLp += 0.06f * (norm - bassLp)
+                        bassSumSq += bassLp * bassLp
+                    }
+                }
+                else -> {
+                    for (f in 0 until frameCount) {
+                        var sum = 0
+                        for (ch in 0 until channels) {
+                            sum += src.getShort(pos).toInt()
+                            pos += 2
+                        }
+                        val mono = sum / channels
+                        monoScratch[f] = mono.toShort()
+                        val norm = mono * INV_32768
+                        sumSq += norm * norm
+                        bassLp += 0.06f * (norm - bassLp)
+                        bassSumSq += bassLp * bassLp
+                    }
+                }
             }
             val sr = activeSampleRate.get().coerceAtLeast(8_000)
             val endSamples = timelineSamples.addAndGet(frameCount.toLong())
@@ -97,5 +136,9 @@ class ScrubAudioBufferProcessor(
         val out = replaceOutputBuffer(remaining)
         out.put(inputBuffer)
         out.flip()
+    }
+
+    private companion object {
+        const val INV_32768 = 1f / 32768f
     }
 }

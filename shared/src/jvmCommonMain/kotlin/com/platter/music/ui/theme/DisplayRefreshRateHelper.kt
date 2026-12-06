@@ -17,8 +17,13 @@ internal fun selectHighestRefreshRateMode(
 ): DisplayModeSpec? {
     if (modes.isEmpty()) return null
     val active = modes.firstOrNull { it.modeId == currentModeId } ?: modes.first()
-    return modes
-        .asSequence()
-        .filter { it.width == active.width && it.height == active.height }
-        .maxByOrNull { it.refreshRateHz }
+    var best: DisplayModeSpec? = null
+    for (mode in modes) {
+        if (mode.width == active.width && mode.height == active.height) {
+            if (best == null || mode.refreshRateHz > best.refreshRateHz) {
+                best = mode
+            }
+        }
+    }
+    return best
 }

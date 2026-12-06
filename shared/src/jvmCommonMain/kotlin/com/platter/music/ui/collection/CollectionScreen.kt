@@ -67,6 +67,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -80,6 +81,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -109,6 +111,48 @@ import com.platter.music.ui.theme.glassSheetScrimColor
 import com.platter.music.ui.theme.liquidGlass
 import com.platter.music.ui.theme.liquidGlassSurface
 import com.platter.music.ui.theme.modalGlassContainerColor
+
+@Immutable
+private data class CollectionBuckets(
+    val likesCrate: Crate?,
+    val historyCrate: Crate?,
+    val offlineCrate: Crate?,
+    val smartPlaylists: List<Crate>,
+    val userPlaylists: List<Crate>,
+    val albums: List<Crate>,
+    val artists: List<Crate>,
+)
+
+private fun partitionCollectionCrates(crates: List<Crate>): CollectionBuckets {
+    var likesCrate: Crate? = null
+    var historyCrate: Crate? = null
+    var offlineCrate: Crate? = null
+    val smartPlaylists = ArrayList<Crate>()
+    val userPlaylists = ArrayList<Crate>()
+    val albums = ArrayList<Crate>()
+    val artists = ArrayList<Crate>()
+    for (c in crates) {
+        when (c.type) {
+            CrateType.LIKES -> if (likesCrate == null) likesCrate = c
+            CrateType.HISTORY -> if (historyCrate == null) historyCrate = c
+            CrateType.OFFLINE -> if (offlineCrate == null) offlineCrate = c
+            CrateType.SMART_PLAYLIST -> smartPlaylists += c
+            CrateType.USER_PLAYLIST -> userPlaylists += c
+            CrateType.ALBUM -> albums += c
+            CrateType.ARTIST -> artists += c
+            else -> Unit
+        }
+    }
+    return CollectionBuckets(
+        likesCrate = likesCrate,
+        historyCrate = historyCrate,
+        offlineCrate = offlineCrate,
+        smartPlaylists = smartPlaylists,
+        userPlaylists = userPlaylists,
+        albums = albums,
+        artists = artists,
+    )
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -158,14 +202,14 @@ fun CollectionScreen(
     var renamePlaylistDraft by remember { mutableStateOf("") }
     var playlistDeleteTarget by remember { mutableStateOf<Crate?>(null) }
 
-    val myWaveCrate = crates.firstOrNull { it.type == CrateType.MY_WAVE }
-    val likesCrate = crates.firstOrNull { it.type == CrateType.LIKES }
-    val historyCrate = crates.firstOrNull { it.type == CrateType.HISTORY }
-    val offlineCrate = crates.firstOrNull { it.type == CrateType.OFFLINE }
-    val smartPlaylists = crates.filter { it.type == CrateType.SMART_PLAYLIST }
-    val userPlaylists = crates.filter { it.type == CrateType.USER_PLAYLIST }
-    val albums = crates.filter { it.type == CrateType.ALBUM }
-    val artists = crates.filter { it.type == CrateType.ARTIST }
+    val buckets = remember(crates) { partitionCollectionCrates(crates) }
+    val likesCrate = buckets.likesCrate
+    val historyCrate = buckets.historyCrate
+    val offlineCrate = buckets.offlineCrate
+    val smartPlaylists = buckets.smartPlaylists
+    val userPlaylists = buckets.userPlaylists
+    val albums = buckets.albums
+    val artists = buckets.artists
 
     BoxWithConstraints(
         modifier = modifier.fillMaxSize(),
@@ -249,6 +293,12 @@ fun CollectionScreen(
 
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val smartRows = remember(smartPlaylists, playlistCols, isWide) {
+        if (isWide) emptyList() else smartPlaylists.chunked(playlistCols)
+    }
+    val playlistRows = remember(userPlaylists, playlistCols) {
+        userPlaylists.chunked(playlistCols)
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -262,7 +312,7 @@ fun CollectionScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        item {
+        item(contentType = "collectionHeader") {
             Box(modifier = Modifier.fillMaxWidth()) {
                 GlassCircleButton(
                     onClick = onOpenSettings,
@@ -309,7 +359,7 @@ fun CollectionScreen(
 
         // Hero: My Vibe + Quick Shelf (side-by-side in wide/landscape, stacked in portrait)
         if (isWide) {
-            item {
+            item(contentType = "heroAndQuickWide") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -329,7 +379,7 @@ fun CollectionScreen(
                 }
             }
         } else {
-            item {
+            item(contentType = "heroWaveCard") {
                 HeroWaveCard(
                     isWaveActive = isWaveActive,
                     isWavePlaying = isWavePlaying,
@@ -339,19 +389,19 @@ fun CollectionScreen(
                     onClick = onPlayMyWave,
                 )
             }
-            item {
+            item(contentType = "quickShelf") {
                 quickShelfBlock(Modifier.fillMaxWidth())
             }
         }
 
-        // Smart Playlists (2-column grid on portrait phones so horizontal swipe returns cleanly to Player)
+        // Smart Playlists (2-column lazy grid on portrait phones so horizontal swipe returns cleanly to Player)
         if (smartPlaylists.isNotEmpty()) {
-            item {
+            item(contentType = "sectionHeader") {
                 SectionTitle(strings.forYouSection)
-                Spacer(modifier = Modifier.height(10.dp))
                 if (isWide) {
+                    Spacer(modifier = Modifier.height(10.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(smartPlaylists, key = { it.id }) { crate ->
+                        items(smartPlaylists, key = { it.id }, contentType = { "collectionCard" }) { crate ->
                             CollectionCard(
                                 crate = crate,
                                 onClick = { onOpenCrate(crate) },
@@ -359,9 +409,16 @@ fun CollectionScreen(
                             )
                         }
                     }
-                } else {
-                    CrateGrid(
-                        crates = smartPlaylists,
+                }
+            }
+            if (!isWide) {
+                items(
+                    items = smartRows,
+                    key = { row -> "smart_row_${row.first().id}" },
+                    contentType = { "crateGridRow" },
+                ) { rowItems ->
+                    CrateGridRow(
+                        rowItems = rowItems,
                         columns = playlistCols,
                         onOpenCrate = onOpenCrate,
                     )
@@ -370,7 +427,7 @@ fun CollectionScreen(
         }
 
         // User Playlists + Create
-        item {
+        item(contentType = "sectionHeaderAction") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -408,10 +465,14 @@ fun CollectionScreen(
             }
         }
 
-        if (userPlaylists.isNotEmpty()) {
-            item {
-                CrateGrid(
-                    crates = userPlaylists,
+        if (playlistRows.isNotEmpty()) {
+            items(
+                items = playlistRows,
+                key = { row -> "pl_row_${row.first().id}" },
+                contentType = { "crateGridRow" },
+            ) { rowItems ->
+                CrateGridRow(
+                    rowItems = rowItems,
                     columns = playlistCols,
                     onOpenCrate = onOpenCrate,
                     onLongClickCrate = { crate ->
@@ -424,7 +485,7 @@ fun CollectionScreen(
 
         // Saved Albums
         if (albums.isNotEmpty()) {
-            item {
+            item(contentType = "albumsRowSection") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -462,7 +523,7 @@ fun CollectionScreen(
                 }
                 Spacer(modifier = Modifier.height(10.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(albums, key = { it.id }) { crate ->
+                    items(albums, key = { it.id }, contentType = { "albumCard" }) { crate ->
                         CollectionCard(
                             crate = crate,
                             isLiked = crate.isLiked || likedAlbumIds.contains(crate.id),
@@ -478,7 +539,7 @@ fun CollectionScreen(
 
         // Top Artists analytics card
         if (listeningStats.topArtists.isNotEmpty()) {
-            item {
+            item(contentType = "topArtistsSection") {
                 TopArtistsSection(
                     snapshot = listeningStats,
                     onOpenArtist = onOpenArtist,
@@ -490,18 +551,18 @@ fun CollectionScreen(
 
         // Favorite Artists
         if (artists.isNotEmpty()) {
-            item {
+            item(contentType = "artistsRowSection") {
                 SectionTitle("${strings.artistsSection} (${artists.size})")
                 Spacer(modifier = Modifier.height(10.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(artists, key = { it.id }) { crate ->
+                    items(artists, key = { it.id }, contentType = { "artistTile" }) { crate ->
                         ArtistTile(crate = crate, onClick = { onOpenCrate(crate) })
                     }
                 }
             }
         }
 
-        item { Spacer(modifier = Modifier.height(24.dp)) }
+        item(contentType = "bottomSpacer") { Spacer(modifier = Modifier.height(24.dp)) }
     }
     }
 
@@ -589,7 +650,7 @@ fun CollectionScreen(
                             .background(colorScheme.surfaceVariant),
                         contentAlignment = Alignment.Center,
                     ) {
-                        val coverUrl = target.coverUrl(300)
+                        val coverUrl = target.coverUrl(200)
                         if (coverUrl != null) {
                             AsyncImage(
                                 model = coverUrl,
@@ -924,7 +985,7 @@ internal fun AllAlbumsSheet(
                     contentPadding = PaddingValues(bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(filteredAlbums, key = { it.id }) { album ->
+                    items(filteredAlbums, key = { it.id }, contentType = { "albumListRow" }) { album ->
                         val isLiked = album.isLiked || likedAlbumIds.contains(album.id)
                         val likedPulseState = rememberLikedPulseAlphaState(isLiked)
                         Surface(
@@ -1258,8 +1319,7 @@ fun CollectionCard(
             onLongClick = onLongClick,
         ),
     ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth().graphicsLayer { clip = false }) {
-            val coverWidth = maxWidth
+        Box(modifier = Modifier.fillMaxWidth().graphicsLayer { clip = false }) {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1323,7 +1383,24 @@ fun CollectionCard(
                 RealisticFireOverlay(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .requiredWidth(coverWidth + 6.dp)
+                        .layout { measurable, constraints ->
+                            val extra = 6.dp.roundToPx()
+                            val boundedMax = if (constraints.hasBoundedWidth) {
+                                constraints.maxWidth + extra
+                            } else {
+                                constraints.maxWidth
+                            }
+                            val placeable = measurable.measure(
+                                constraints.copy(
+                                    minWidth = (constraints.minWidth + extra).coerceAtLeast(0),
+                                    maxWidth = boundedMax,
+                                ),
+                            )
+                            layout((placeable.width - extra).coerceAtLeast(0), placeable.height) {
+                                placeable.place(-extra / 2, 0)
+                            }
+                        }
+                        .fillMaxWidth()
                         .offset(y = 1.dp)
                         .height(68.dp)
                         .graphicsLayer { clip = false },
@@ -1415,30 +1492,26 @@ private fun ArtistTile(
 }
 
 @Composable
-private fun CrateGrid(
-    crates: List<Crate>,
+private fun CrateGridRow(
+    rowItems: List<Crate>,
     columns: Int,
     onOpenCrate: (Crate) -> Unit,
     onLongClickCrate: ((Crate) -> Unit)? = null,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        crates.chunked(columns).forEach { rowItems ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                rowItems.forEach { crate ->
-                    CollectionCard(
-                        crate = crate,
-                        onClick = { onOpenCrate(crate) },
-                        onLongClick = onLongClickCrate?.let { callback -> { callback(crate) } },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                repeat((columns - rowItems.size).coerceAtLeast(0)) {
-                    Spacer(modifier = Modifier.weight(1f))
-                }
-            }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        rowItems.forEach { crate ->
+            CollectionCard(
+                crate = crate,
+                onClick = { onOpenCrate(crate) },
+                onLongClick = onLongClickCrate?.let { callback -> { callback(crate) } },
+                modifier = Modifier.weight(1f),
+            )
+        }
+        repeat((columns - rowItems.size).coerceAtLeast(0)) {
+            Spacer(modifier = Modifier.weight(1f))
         }
     }
 }

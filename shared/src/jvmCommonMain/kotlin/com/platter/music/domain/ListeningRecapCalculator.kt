@@ -169,6 +169,7 @@ object ListeningRecapCalculator {
         val slotCounts = IntArray(4) // 0=morning, 1=day, 2=evening, 3=night
         val eventTrackListenedMs = HashMap<String, Long>()
         val eventTrackCount = HashMap<String, Int>()
+        val monthArtistsJsonCache = HashMap<String, List<ArtistRef>>()
 
         for (ev in playEvents) {
             val zdt = Instant.ofEpochMilli(ev.playedAtMs).atZone(zoneId)
@@ -195,10 +196,12 @@ object ListeningRecapCalculator {
                 eventTrackCount[ev.trackId] = (eventTrackCount[ev.trackId] ?: 0) + 1
             }
 
-            if (period == PlayStatsPeriod.MONTH) {
-                val parsed = runCatching {
-                    lenientJson.decodeFromString<List<ArtistRef>>(ev.artistsJson)
-                }.getOrDefault(emptyList())
+            if (period == PlayStatsPeriod.MONTH && ev.artistsJson.length > 2) {
+                val parsed = monthArtistsJsonCache.getOrPut(ev.artistsJson) {
+                    runCatching {
+                        lenientJson.decodeFromString<List<ArtistRef>>(ev.artistsJson)
+                    }.getOrDefault(emptyList())
+                }
                 parsed.forEachIndexed { idx, ref ->
                     periodArtistIds.add(ref.id)
                     monthArtistNames.putIfAbsent(ref.id, ref.name)

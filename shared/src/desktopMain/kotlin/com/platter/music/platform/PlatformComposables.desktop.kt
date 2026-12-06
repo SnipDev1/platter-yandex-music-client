@@ -195,6 +195,8 @@ private class CachedDesktopGlassEffect(
     var effect: androidx.compose.ui.graphics.RenderEffect? = null,
 )
 
+private class DesktopGlassPosRef(var value: Offset = Offset.Zero)
+
 @Composable
 actual fun rememberPlatformLiquidGlassModifier(
     backdrop: LiquidGlassBackdrop?,
@@ -219,7 +221,7 @@ actual fun rememberPlatformLiquidGlassModifier(
         val density = LocalDensity.current
         val panelLayer = rememberGraphicsLayer()
         val cachedEffect = remember { CachedDesktopGlassEffect() }
-        var panelPos by remember { mutableStateOf(Offset.Zero) }
+        val panelPosRef = remember { DesktopGlassPosRef() }
 
         val cornerPx = with(density) { cornerRadius.toPx() }
         val blurPx = with(density) { blurRadius.toPx() }
@@ -235,7 +237,7 @@ actual fun rememberPlatformLiquidGlassModifier(
 
         this
             .onGloballyPositioned { coords ->
-                panelPos = coords.positionInRoot()
+                panelPosRef.value = coords.positionInRoot()
             }
             .clip(shape)
             .drawWithContent {
@@ -247,6 +249,7 @@ actual fun rememberPlatformLiquidGlassModifier(
                     w > 1 && h > 1
 
                 if (sourceReady) {
+                    val panelPos = panelPosRef.value
                     val dx = panelPos.x - backdrop.rootPosition.x
                     val dy = panelPos.y - backdrop.rootPosition.y
 

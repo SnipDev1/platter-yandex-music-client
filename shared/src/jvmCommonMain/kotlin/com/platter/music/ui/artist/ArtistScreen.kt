@@ -125,9 +125,8 @@ fun ArtistScreen(
     val haptics = LocalHapticFeedback.current
     var showAllAlbumsSheet by remember { mutableStateOf(false) }
     val displayTitle = pageData?.name ?: artistName
-    val avatarUrl = pageData?.coverUri?.let { raw ->
-        val sized = raw.replace("%%", "400x400")
-        if (sized.startsWith("http")) sized else "https://$sized"
+    val avatarUrl = remember(pageData?.coverUri) {
+        com.platter.music.domain.model.formatYandexCoverUrl(pageData?.coverUri, 300)
     }
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -172,7 +171,7 @@ fun ArtistScreen(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
             // Artist Hero
-            item {
+            item(contentType = "artistHero") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -282,7 +281,7 @@ fun ArtistScreen(
                     }
                     Spacer(modifier = Modifier.height(10.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(albums, key = { it.id }) { album ->
+                        items(albums, key = { it.id }, contentType = { "artistAlbumCard" }) { album ->
                             CollectionCard(
                                 crate = album,
                                 isLiked = album.isLiked || likedAlbumIds.contains(album.id),
@@ -297,7 +296,7 @@ fun ArtistScreen(
 
             // Tracks
             if (tracks.isNotEmpty()) {
-                item {
+                item(contentType = "tracksHeader") {
                     Text(
                         text = "${strings.tracksTitle} (${tracks.size})",
                         fontSize = 16.sp,
@@ -306,7 +305,7 @@ fun ArtistScreen(
                     )
                 }
 
-                itemsIndexed(tracks, key = { idx, t -> "${t.id}_$idx" }) { idx, track ->
+                itemsIndexed(tracks, key = { idx, t -> "${t.id}_$idx" }, contentType = { _, _ -> "artistTrackRow" }) { idx, track ->
                     val isCurrent = track.id == activeTrackId
                     val isLiked = likedTrackIds.contains(track.id)
                     val pulseAlphaState = rememberLikedPulseAlphaState(enabled = isLiked)
@@ -400,7 +399,7 @@ fun ArtistScreen(
                 }
 
                 if (hasMoreTracks) {
-                    item {
+                    item(contentType = "loadMoreTracks") {
                         OutlinedButton(
                             onClick = onLoadMoreTracks,
                             enabled = !isLoadingMore,
@@ -424,7 +423,7 @@ fun ArtistScreen(
             // Similar Artists
             val similar = pageData?.similarArtists.orEmpty()
             if (similar.isNotEmpty()) {
-                item {
+                item(contentType = "similarArtistsSection") {
                     Text(
                         text = strings.similarArtistsTitle,
                         fontSize = 16.sp,
@@ -433,7 +432,7 @@ fun ArtistScreen(
                     )
                     Spacer(modifier = Modifier.height(10.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(similar, key = { it.id }) { art ->
+                        items(similar, key = { it.id }, contentType = { "similarArtistTile" }) { art ->
                             Surface(
                                 modifier = Modifier
                                     .width(116.dp)
@@ -483,7 +482,7 @@ fun ArtistScreen(
                 }
             }
 
-            item { Spacer(modifier = Modifier.height(24.dp)) }
+            item(contentType = "bottomSpacer") { Spacer(modifier = Modifier.height(24.dp)) }
         }
             }
         }

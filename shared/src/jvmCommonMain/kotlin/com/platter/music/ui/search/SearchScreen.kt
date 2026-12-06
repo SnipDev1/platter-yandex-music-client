@@ -195,7 +195,7 @@ fun SearchScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         if (results.artists.isNotEmpty()) {
-                        item {
+                        item(contentType = "artistsSection") {
                             Text(
                                 text = strings.artistsCaps,
                                 style = MaterialTheme.typography.labelSmall,
@@ -203,7 +203,7 @@ fun SearchScreen(
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                items(results.artists, key = { it.id }) { artist ->
+                                items(results.artists, key = { it.id }, contentType = { "searchArtist" }) { artist ->
                                     Column(
                                         modifier = Modifier
                                             .width(86.dp)
@@ -255,14 +255,14 @@ fun SearchScreen(
                     }
 
                     if (results.tracks.isNotEmpty()) {
-                        item {
+                        item(contentType = "sectionLabel") {
                             Text(
                                 text = strings.tracksCaps,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = colorScheme.primary,
                             )
                         }
-                        items(results.tracks, key = { it.id }) { track ->
+                        items(results.tracks, key = { it.id }, contentType = { "searchTrackRow" }) { track ->
                             val isLiked = likedTrackIds.contains(track.id)
                             val pulseAlphaState = rememberLikedPulseAlphaState(enabled = isLiked)
                             Surface(
@@ -372,7 +372,7 @@ fun SearchScreen(
                     }
 
                     if (results.albums.isNotEmpty()) {
-                        item {
+                        item(contentType = "albumsSection") {
                             Text(
                                 text = strings.albumsCaps,
                                 style = MaterialTheme.typography.labelSmall,
@@ -380,7 +380,7 @@ fun SearchScreen(
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                items(results.albums, key = { it.id }) { album ->
+                                items(results.albums, key = { it.id }, contentType = { "searchAlbum" }) { album ->
                                     CollectionCard(
                                         crate = album,
                                         isLiked = album.isLiked || likedAlbumIds.contains(album.id),
@@ -397,7 +397,7 @@ fun SearchScreen(
                     }
 
                     if (results.playlists.isNotEmpty()) {
-                        item {
+                        item(contentType = "playlistsSection") {
                             Text(
                                 text = strings.playlistsCaps,
                                 style = MaterialTheme.typography.labelSmall,
@@ -405,7 +405,7 @@ fun SearchScreen(
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                items(results.playlists, key = { it.id }) { pl ->
+                                items(results.playlists, key = { it.id }, contentType = { "searchPlaylist" }) { pl ->
                                     CollectionCard(
                                         crate = pl,
                                         isLiked = false,
@@ -422,7 +422,7 @@ fun SearchScreen(
                     }
 
                     if (results.tracks.isEmpty() && results.albums.isEmpty() && results.playlists.isEmpty() && results.artists.isEmpty()) {
-                        item {
+                        item(contentType = "emptyState") {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -436,7 +436,7 @@ fun SearchScreen(
                             }
                         }
                     }
-                        item { Spacer(modifier = Modifier.height(18.dp)) }
+                        item(contentType = "bottomSpacer") { Spacer(modifier = Modifier.height(18.dp)) }
                     }
                 }
             }
@@ -502,15 +502,17 @@ fun SearchScreen(
             }
 
             Spacer(modifier = Modifier.height(10.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val filters = listOf(
+            val filters = remember(strings) {
+                listOf(
                     "all" to strings.filterAll,
                     "track" to strings.filterTracks,
                     "artist" to strings.filterArtists,
                     "album" to strings.filterAlbums,
                     "playlist" to strings.filterPlaylists,
                 )
-                items(filters) { (key, label) ->
+            }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(filters, key = { it.first }, contentType = { "filterChip" }) { (key, label) ->
                     val selected = selectedType == key
                     Surface(
                         onClick = { selectedType = key },

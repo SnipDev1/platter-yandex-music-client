@@ -31,6 +31,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.palette.graphics.Palette
 import coil3.SingletonImageLoader
+import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
@@ -122,6 +123,9 @@ class AndroidSecureTokenStore(context: Context) : SecureTokenStore {
         val encoded = prefs.getString(KEY_TOKEN_ENC, null) ?: return null
         return decryptString(encoded)?.also { cachedToken = it }
     }
+
+    override fun hasStoredToken(): Boolean =
+        cachedToken != null || !prefs.getString(KEY_TOKEN_ENC, null).isNullOrBlank()
 
     override fun clearToken() {
         cachedToken = null
@@ -430,6 +434,8 @@ class AndroidCoverAccentExtractor(context: Context) : CoverAccentExtractor {
         if (coverUrl.isNullOrBlank()) return CoverThemePalette(null, null, null)
         val req = ImageRequest.Builder(appContext)
             .data(coverUrl)
+            .size(128)
+            .memoryCachePolicy(CachePolicy.DISABLED)
             .allowHardware(false)
             .build()
         val result = SingletonImageLoader.get(appContext).execute(req) as? SuccessResult
@@ -478,15 +484,18 @@ class AndroidCoverAccentExtractor(context: Context) : CoverAccentExtractor {
         val w = bitmap.width
         val h = bitmap.height
         if (w <= 0 || h <= 0) return null
+        val pixels = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
         val stepX = (w / 24).coerceAtLeast(1)
         val stepY = (h / 24).coerceAtLeast(1)
         var lumaSum = 0.0
         var count = 0
         var y = 0
         while (y < h) {
+            val rowOff = y * w
             var x = 0
             while (x < w) {
-                val px = bitmap.getPixel(x, y)
+                val px = pixels[rowOff + x]
                 val a = (px ushr 24) and 0xFF
                 if (a >= 128) {
                     val r = (px ushr 16) and 0xFF
@@ -610,6 +619,7 @@ object AndroidMediaHelper {
                     runCatching {
                         val req = ImageRequest.Builder(context)
                             .data(coverUrl)
+                            .size(256)
                             .allowHardware(false)
                             .build()
                         val res = SingletonImageLoader.get(context).execute(req) as? SuccessResult

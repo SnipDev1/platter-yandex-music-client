@@ -1,5 +1,6 @@
 package com.platter.music.data.api
 
+import androidx.compose.runtime.Immutable
 import com.platter.music.domain.DatedPlayRecord
 import com.platter.music.domain.model.AccountInfo
 import com.platter.music.domain.model.ArtistRef
@@ -56,6 +57,7 @@ data class RotorBatch(
     val unknownSession: Boolean = false,
 )
 
+@Immutable
 data class GlobalSearchResults(
     val tracks: List<Track>,
     val albums: List<Crate>,
@@ -63,6 +65,7 @@ data class GlobalSearchResults(
     val playlists: List<Crate>,
 )
 
+@Immutable
 data class ArtistPageData(
     val artistId: Long,
     val name: String,

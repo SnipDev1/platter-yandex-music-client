@@ -51,13 +51,19 @@ fun Activity.registerHighRefreshDisplayListener(): () -> Unit {
     val handler = Handler(Looper.getMainLooper())
     val listener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) {
-            applyPreferredHighRefreshRate()
+            val activeId = activeDisplay()?.displayId
+            if (activeId == null || displayId == activeId) {
+                applyPreferredHighRefreshRate()
+            }
         }
 
         override fun onDisplayRemoved(displayId: Int) = Unit
 
         override fun onDisplayChanged(displayId: Int) {
-            applyPreferredHighRefreshRate()
+            val activeId = activeDisplay()?.displayId
+            if (activeId == null || displayId == activeId) {
+                applyPreferredHighRefreshRate()
+            }
         }
     }
     dm.registerDisplayListener(listener, handler)

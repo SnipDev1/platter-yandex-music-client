@@ -77,21 +77,23 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -118,6 +120,7 @@ import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.Track
+import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.ui.components.DownloadedTrayIconVector
 import com.platter.music.ui.components.FloatingHeartsOverlay
 import com.platter.music.ui.components.LikeHeartButton
@@ -130,7 +133,11 @@ import com.platter.music.ui.theme.formatDurationMs
 import com.platter.music.ui.theme.glassSheetScrimColor
 import com.platter.music.ui.theme.liquidGlass
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+
+private class CrateCoordsRef(var value: LayoutCoordinates? = null)
 
 /**
  * In-window bottom sheet for playlists, albums, history, likes, and the active queue,
@@ -298,10 +305,15 @@ fun RecordCrateSheet(
             else -> 0.91f
         }
         val sheetHeightPx = with(density) { (maxHeight * sheetFraction).toPx().coerceAtLeast(1f) }
-        val dragCloseFrac = (kotlin.math.abs(dragOffsetY.value) / sheetHeightPx).coerceIn(0f, 1f)
-        val effectiveOpen = (sheetProgress.value * (1f - dragCloseFrac)).coerceIn(0f, 1f)
-        LaunchedEffect(effectiveOpen) {
-            onOpenProgressChanged?.invoke(effectiveOpen)
+        val latestOnOpenProgressChanged by rememberUpdatedState(onOpenProgressChanged)
+        val effectiveOpenProvider = {
+            val dragCloseFrac = (kotlin.math.abs(dragOffsetY.value) / sheetHeightPx).coerceIn(0f, 1f)
+            (sheetProgress.value * (1f - dragCloseFrac)).coerceIn(0f, 1f)
+        }
+        LaunchedEffect(sheetHeightPx) {
+            snapshotFlow { effectiveOpenProvider() }.collect {
+                latestOnOpenProgressChanged?.invoke(it)
+            }
         }
         val listBottomPadding = if (fromTop && !isLandscape) 4.dp else navBottom + bottomContentPadding
         val sheetShape = when {
@@ -319,7 +331,9 @@ fun RecordCrateSheet(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(baseScrim.copy(alpha = baseScrim.alpha * effectiveOpen))
+                .drawBehind {
+                    drawRect(baseScrim.copy(alpha = baseScrim.alpha * effectiveOpenProvider()))
+                }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -698,7 +712,7 @@ fun RecordCrateSheet(
                         )
 
                         if (selectedTracks.isNotEmpty()) {
-                            var barCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+                            val barCoordsRef = remember { CrateCoordsRef() }
                             val latestSel by rememberUpdatedState(selectedTracks)
                             Surface(
                                 shape = CircleShape,
@@ -711,7 +725,7 @@ fun RecordCrateSheet(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .onGloballyPositioned { barCoords = it }
+                                        .onGloballyPositioned { barCoordsRef.value = it }
                                         .then(
                                             if (onDragTracksToQueueStart != null) {
                                                 Modifier.pointerInput(Unit) {
@@ -719,7 +733,7 @@ fun RecordCrateSheet(
                                                     awaitEachGesture {
                                                         val down = awaitFirstDown(requireUnconsumed = false)
                                                         var started = false
-                                                        var lastRoot = barCoords?.localToRoot(down.position) ?: down.position
+                                                        var lastRoot = barCoordsRef.value?.localToRoot(down.position) ?: down.position
                                                         while (true) {
                                                             val event = awaitPointerEvent()
                                                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
@@ -740,12 +754,12 @@ fun RecordCrateSheet(
                                                                 if (hapticsEnabled) {
                                                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                                 }
-                                                                lastRoot = barCoords?.localToRoot(change.position) ?: change.position
+                                                                lastRoot = barCoordsRef.value?.localToRoot(change.position) ?: change.position
                                                                 onDragTracksToQueueStart.invoke(latestSel, lastRoot)
                                                             }
                                                             if (started) {
                                                                 change.consume()
-                                                                lastRoot = barCoords?.localToRoot(change.position) ?: lastRoot
+                                                                lastRoot = barCoordsRef.value?.localToRoot(change.position) ?: lastRoot
                                                                 onDragTracksToQueueMove?.invoke(lastRoot)
                                                             }
                                                         }
@@ -1035,7 +1049,7 @@ private fun TrackCardsList(
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
-    val initialIndex = remember(scrollToActiveOnOpen, activeTrackId, tracks.size) {
+    val initialIndex = remember {
         if (scrollToActiveOnOpen && activeTrackId != null) {
             val found = tracks.indexOfFirst { it.id == activeTrackId }
             if (found > 0) found - 1 else 0
@@ -1044,10 +1058,10 @@ private fun TrackCardsList(
         }
     }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
+    val swipeScope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
-    var lastHapticIdx by remember { mutableIntStateOf(-1) }
-    var lastHapticAtMs by remember { mutableLongStateOf(0L) }
+    val isListScrolling by remember { derivedStateOf { listState.isScrollInProgress } }
     var previewEntries by remember { mutableStateOf(buildQueueDragEntries(tracks)) }
     var draggedKey by remember { mutableStateOf<String?>(null) }
     var dragStartIndex by remember { mutableIntStateOf(-1) }
@@ -1060,6 +1074,16 @@ private fun TrackCardsList(
     val latestTracks by rememberUpdatedState(tracks)
     val latestOnMove by rememberUpdatedState(onMove)
     val latestHapticsEnabled by rememberUpdatedState(hapticsEnabled)
+    val latestDraggedKey by rememberUpdatedState(draggedKey)
+    val latestSelectedTrackIds by rememberUpdatedState(selectedTrackIds)
+    val latestSelectedTracks by rememberUpdatedState(selectedTracks)
+    val resolvePayload: (Track) -> List<Track> = { track ->
+        if (latestSelectedTrackIds.contains(track.id) && latestSelectedTracks.isNotEmpty()) {
+            latestSelectedTracks
+        } else {
+            listOf(track)
+        }
+    }
 
     LaunchedEffect(tracks) {
         if (draggedKey == null) {
@@ -1178,18 +1202,24 @@ private fun TrackCardsList(
         }
     }
 
-    LaunchedEffect(listState.firstVisibleItemIndex) {
-        if (draggedKey != null) return@LaunchedEffect
-        val now = System.nanoTime() / 1_000_000L
-        if (lastHapticIdx != -1 &&
-            lastHapticIdx != listState.firstVisibleItemIndex &&
-            hapticsEnabled &&
-            now - lastHapticAtMs >= 55L
-        ) {
-            lastHapticAtMs = now
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        }
-        lastHapticIdx = listState.firstVisibleItemIndex
+    LaunchedEffect(listState) {
+        var lastIdx = -1
+        var lastAt = 0L
+        snapshotFlow { listState.firstVisibleItemIndex }
+            .distinctUntilChanged()
+            .collect { firstIdx ->
+                if (latestDraggedKey != null) return@collect
+                val now = System.nanoTime() / 1_000_000L
+                if (lastIdx != -1 &&
+                    lastIdx != firstIdx &&
+                    latestHapticsEnabled &&
+                    now - lastAt >= 55L
+                ) {
+                    lastAt = now
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
+                lastIdx = firstIdx
+            }
     }
 
     Box(
@@ -1256,7 +1286,11 @@ private fun TrackCardsList(
             ),
             verticalArrangement = Arrangement.spacedBy(if (isQueueMode) 6.dp else 8.dp),
         ) {
-            itemsIndexed(previewEntries, key = { _, entry -> entry.key }) { idx, entry ->
+            itemsIndexed(
+                items = previewEntries,
+                key = { _, entry -> entry.key },
+                contentType = { _, _ -> "trackRow" },
+            ) { idx, entry ->
                 val track = entry.track
                 val itemKey = entry.key
                 val isDragging = draggedKey == itemKey
@@ -1285,10 +1319,10 @@ private fun TrackCardsList(
                         excludedEndWidth = if (onMove != null) (if (isQueueMode) 48.dp else 56.dp) else 0.dp,
                         hapticsEnabled = hapticsEnabled,
                         deleteContentDesc = strings.removeTrackDesc,
+                        scope = swipeScope,
                         onRemove = { onRemove?.invoke(idx, track) },
                     ) {
                         val isSelected = selectedTrackIds.contains(track.id)
-                        val rowPayload = if (isSelected && selectedTracks.isNotEmpty()) selectedTracks else listOf(track)
                         QueueTrackRowCard(
                             idx = idx,
                             track = track,
@@ -1306,16 +1340,17 @@ private fun TrackCardsList(
                             beatPulseProvider = beatPulseProvider,
                             showReorderHandle = onMove != null,
                             dragInteractionActive = draggedKey != null,
+                            marqueeActive = LocalPlatterAnimationsActive.current && draggedKey == null && !isListScrolling,
                             onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                             onOpenTrackStats = onOpenTrackStats,
                             onSelect = { onSelect(idx) },
                             onToggleSelect = onToggleSelect?.let { cb -> { cb(track) } },
                             onLongPress = { onLongPress(idx, track) },
                             onToggleLike = { onToggleLike(track) },
-                            onEnqueueTracks = onEnqueueTracks?.let { cb -> { cb(rowPayload) } },
-                            onDragToQueueStart = onDragTracksToQueueStart?.let { cb -> { pos -> cb(rowPayload, pos) } },
+                            onEnqueueTracks = onEnqueueTracks?.let { cb -> { cb(resolvePayload(track)) } },
+                            onDragToQueueStart = onDragTracksToQueueStart?.let { cb -> { pos -> cb(resolvePayload(track), pos) } },
                             onDragToQueueMove = onDragTracksToQueueMove,
-                            onDragToQueueEnd = onDragTracksToQueueEnd?.let { cb -> { pos -> cb(rowPayload, pos) } },
+                            onDragToQueueEnd = onDragTracksToQueueEnd?.let { cb -> { pos -> cb(resolvePayload(track), pos) } },
                             onDragToQueueCancel = onDragTracksToQueueCancel,
                         )
                     }
@@ -1383,6 +1418,7 @@ private fun QueueTrackRowCard(
     beatPulseProvider: () -> Float,
     showReorderHandle: Boolean,
     dragInteractionActive: Boolean,
+    marqueeActive: Boolean = false,
     onCyclePlayStatsPeriod: () -> Unit,
     onOpenTrackStats: (Track) -> Unit,
     onSelect: () -> Unit,
@@ -1479,7 +1515,7 @@ private fun QueueTrackRowCard(
                     Spacer(modifier = Modifier.width(4.dp))
 
                     VinylTrackCover(
-                        coverUrl = track.coverUrl(300),
+                        coverUrl = track.coverUrl(200),
                         size = 54.dp,
                         isActive = isCurrent,
                         isPopular = track.isPopular,
@@ -1540,7 +1576,7 @@ private fun QueueTrackRowCard(
                                 maxLines = 1,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .basicMarquee(iterations = Int.MAX_VALUE),
+                                    .basicMarquee(iterations = if (marqueeActive) Int.MAX_VALUE else 0),
                             )
                             if (showReorderHandle) {
                                 Box(
@@ -1565,7 +1601,7 @@ private fun QueueTrackRowCard(
                             maxLines = 1,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .basicMarquee(iterations = Int.MAX_VALUE),
+                                .basicMarquee(iterations = if (marqueeActive) Int.MAX_VALUE else 0),
                         )
                     }
                 }
@@ -1578,10 +1614,9 @@ private fun QueueTrackRowCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(contentAlignment = Alignment.TopEnd) {
-                        var coverCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-                        var lastCoverRoot by remember { mutableStateOf(Offset.Zero) }
+                        val coverCoordsRef = remember { CrateCoordsRef() }
                         VinylTrackCover(
-                            coverUrl = track.coverUrl(300),
+                            coverUrl = track.coverUrl(200),
                             size = 76.dp,
                             isActive = isCurrent,
                             isPopular = track.isPopular,
@@ -1594,22 +1629,23 @@ private fun QueueTrackRowCard(
                             audioEnergyProvider = audioEnergyProvider,
                             animateEffects = false,
                             modifier = Modifier
-                                .onGloballyPositioned { coverCoords = it }
+                                .onGloballyPositioned { coverCoordsRef.value = it }
                                 .then(
                                     if (onDragToQueueStart != null) {
                                         Modifier.pointerInput(track.id, isSelected) {
+                                            var lastCoverRoot = Offset.Zero
                                             detectDragGesturesAfterLongPress(
                                                 onDragStart = { pos ->
                                                     if (hapticsEnabled) {
                                                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                                     }
-                                                    val rootPos = coverCoords?.localToRoot(pos) ?: pos
+                                                    val rootPos = coverCoordsRef.value?.localToRoot(pos) ?: pos
                                                     lastCoverRoot = rootPos
                                                     onDragToQueueStart(rootPos)
                                                 },
                                                 onDrag = { change, _ ->
                                                     change.consume()
-                                                    val rootPos = coverCoords?.localToRoot(change.position) ?: lastCoverRoot
+                                                    val rootPos = coverCoordsRef.value?.localToRoot(change.position) ?: lastCoverRoot
                                                     lastCoverRoot = rootPos
                                                     onDragToQueueMove?.invoke(rootPos)
                                                 },
@@ -1692,8 +1728,7 @@ private fun QueueTrackRowCard(
                     }
 
                     if (onEnqueueTracks != null) {
-                        var btnCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-                        var lastBtnRoot by remember { mutableStateOf(Offset.Zero) }
+                        val btnCoordsRef = remember { CrateCoordsRef() }
                         val latestOnEnqueue by rememberUpdatedState(onEnqueueTracks)
                         val latestOnDragStart by rememberUpdatedState(onDragToQueueStart)
                         val latestOnDragMove by rememberUpdatedState(onDragToQueueMove)
@@ -1703,12 +1738,13 @@ private fun QueueTrackRowCard(
                             modifier = Modifier
                                 .size(40.dp)
                                 .clip(CircleShape)
-                                .onGloballyPositioned { btnCoords = it }
+                                .onGloballyPositioned { btnCoordsRef.value = it }
                                 .pointerInput(track.id) {
                                     awaitEachGesture {
                                         val down = awaitFirstDown(requireUnconsumed = false)
                                         var dragStarted = false
                                         var completed = false
+                                        var lastBtnRoot = Offset.Zero
                                         val touchSlopPx = viewConfiguration.touchSlop * 0.75f
                                         while (true) {
                                             val event = awaitPointerEvent(PointerEventPass.Main)
@@ -1733,13 +1769,13 @@ private fun QueueTrackRowCard(
                                                     if (hapticsEnabled) {
                                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                     }
-                                                    val rootPos = btnCoords?.localToRoot(change.position) ?: change.position
+                                                    val rootPos = btnCoordsRef.value?.localToRoot(change.position) ?: change.position
                                                     lastBtnRoot = rootPos
                                                     latestOnDragStart?.invoke(rootPos)
                                                 }
                                             } else if (dragStarted) {
                                                 change.consume()
-                                                val rootPos = btnCoords?.localToRoot(change.position) ?: lastBtnRoot
+                                                val rootPos = btnCoordsRef.value?.localToRoot(change.position) ?: lastBtnRoot
                                                 lastBtnRoot = rootPos
                                                 latestOnDragMove?.invoke(rootPos)
                                             }
@@ -1876,6 +1912,7 @@ private fun SwipeToDeleteTrackWrapper(
     excludedEndWidth: Dp = 0.dp,
     hapticsEnabled: Boolean,
     deleteContentDesc: String,
+    scope: CoroutineScope,
     onRemove: () -> Unit,
     content: @Composable () -> Unit,
 ) {
@@ -1885,7 +1922,6 @@ private fun SwipeToDeleteTrackWrapper(
     }
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
-    val scope = rememberCoroutineScope()
     val triggerThresholdPx = with(density) { 104.dp.toPx() }
     val maxSwipePx = with(density) { 260.dp.toPx() }
     val excludedEndPx = with(density) { excludedEndWidth.toPx() }
@@ -1894,27 +1930,33 @@ private fun SwipeToDeleteTrackWrapper(
     var allowSwipe by remember(itemKey) { mutableStateOf(false) }
     val latestOnRemove by rememberUpdatedState(onRemove)
     val latestSwipeBlocked by rememberUpdatedState(swipeBlocked)
+    val showDeleteBackdrop by remember(itemKey) { derivedStateOf { offsetX.value < -6f } }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp)),
     ) {
-        if (offsetX.value < -6f) {
-            val revealAlpha = ((-offsetX.value - 6f) / 68f).coerceIn(0f, 1f)
+        if (showDeleteBackdrop) {
             Box(
                 modifier = Modifier
                     .matchParentSize()
-                    .background(Color(0xFFE53935).copy(alpha = revealAlpha * 0.86f)),
+                    .drawBehind {
+                        val revealAlpha = ((-offsetX.value - 6f) / 68f).coerceIn(0f, 1f)
+                        drawRect(Color(0xFFE53935).copy(alpha = revealAlpha * 0.86f))
+                    },
                 contentAlignment = Alignment.CenterEnd,
             ) {
                 Icon(
                     imageVector = Icons.Rounded.DeleteOutline,
                     contentDescription = deleteContentDesc,
-                    tint = Color.White.copy(alpha = revealAlpha),
+                    tint = Color.White,
                     modifier = Modifier
                         .padding(end = 22.dp)
-                        .size(22.dp),
+                        .size(22.dp)
+                        .graphicsLayer {
+                            alpha = ((-offsetX.value - 6f) / 68f).coerceIn(0f, 1f)
+                        },
                 )
             }
         }

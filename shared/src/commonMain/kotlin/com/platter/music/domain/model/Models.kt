@@ -1,5 +1,6 @@
 package com.platter.music.domain.model
 
+import androidx.compose.runtime.Immutable
 import kotlinx.serialization.Serializable
 
 private val YANDEX_COVER_SIZES = intArrayOf(50, 100, 150, 200, 300, 400, 600, 800, 1000)
@@ -19,6 +20,7 @@ fun formatYandexCoverUrl(rawUri: String?, size: Int = 600): String? {
     }
 }
 
+@Immutable
 @Serializable
 data class ArtistRef(
     val id: Long,
@@ -28,6 +30,7 @@ data class ArtistRef(
 /**
  * Core audio track model mapped to a single playable vinyl record.
  */
+@Immutable
 @Serializable
 data class Track(
     val id: String,
@@ -68,6 +71,7 @@ enum class CrateType {
 /**
  * A record crate representing a playlist, album, artist catalog, offline box, or radio wave.
  */
+@Immutable
 @Serializable
 data class Crate(
     val id: String,
@@ -86,6 +90,7 @@ data class Crate(
     fun coverUrl(size: Int = 600): String? = formatYandexCoverUrl(coverUri, size)
 }
 
+@Immutable
 @Serializable
 data class WaveTuning(
     val moodEnergy: String? = null,
@@ -150,14 +155,18 @@ data class AccountInfo(
     val hasPlus: Boolean = false,
 )
 
+@Immutable
 @Serializable
 data class LrcLine(
     val timeMs: Long,
     val text: String,
 )
 
+@Immutable
 sealed interface LyricsResult {
+    @Immutable
     data class Synced(val lines: List<LrcLine>) : LyricsResult
+    @Immutable
     data class Plain(val text: String) : LyricsResult
     data object Unavailable : LyricsResult
 }

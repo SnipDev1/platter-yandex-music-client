@@ -1,5 +1,6 @@
 package com.platter.music.domain
 
+import androidx.compose.runtime.Immutable
 import com.platter.music.data.local.PlayEventEntity
 import com.platter.music.domain.model.ArtistRef
 import java.time.Instant
@@ -32,12 +33,14 @@ data class DatedPlayRecord(
     val playedAtMs: Long,
 )
 
+@Immutable
 data class MonthlyBucket(
     val monthIndex: Int,
     val monthName: String,
     val count: Double,
 )
 
+@Immutable
 data class TrackListeningStats(
     val trackId: String,
     val monthCount: Int,
@@ -52,6 +55,7 @@ data class TrackListeningStats(
     }
 }
 
+@Immutable
 data class ArtistListeningStats(
     val artistId: Long,
     val name: String,
@@ -60,6 +64,7 @@ data class ArtistListeningStats(
     val monthlyBuckets: List<MonthlyBucket>,
 )
 
+@Immutable
 data class ListeningStatsSnapshot(
     val periodRangeLabel: String,
     val trackStats: Map<String, TrackListeningStats>,
@@ -174,17 +179,29 @@ object ListeningStatsCalculator {
         fun toDate(ms: Long): LocalDate = Instant.ofEpochMilli(ms).atZone(zoneId).toLocalDate()
 
         val localByDay = HashMap<TrackDayKey, DayAggregate>()
+        val jsonCache = HashMap<String, List<ArtistRef>>()
         for (ev in localEvents) {
             val date = toDate(ev.playedAtMs)
-            val parsedRefs = runCatching {
-                lenientJson.decodeFromString<List<ArtistRef>>(ev.artistsJson)
-            }.getOrDefault(emptyList())
-            val refs = parsedRefs.ifEmpty { trackArtistLookup[ev.trackId].orEmpty() }
             val key = TrackDayKey(ev.trackId, date)
             val prev = localByDay[key]
+            val existingArtists = prev?.artists
+            val artists = if (!existingArtists.isNullOrEmpty()) {
+                existingArtists
+            } else {
+                val parsedRefs = if (ev.artistsJson.length <= 2) {
+                    emptyList()
+                } else {
+                    jsonCache.getOrPut(ev.artistsJson) {
+                        runCatching {
+                            lenientJson.decodeFromString<List<ArtistRef>>(ev.artistsJson)
+                        }.getOrDefault(emptyList())
+                    }
+                }
+                parsedRefs.ifEmpty { trackArtistLookup[ev.trackId].orEmpty() }
+            }
             localByDay[key] = DayAggregate(
                 count = (prev?.count ?: 0) + 1,
-                artists = prev?.artists?.takeIf { it.isNotEmpty() } ?: refs,
+                artists = artists,
             )
         }
 

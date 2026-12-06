@@ -1,5 +1,6 @@
 package com.platter.music.data.local
 
+import androidx.compose.runtime.Immutable
 import com.platter.music.domain.model.AccountInfo
 import com.platter.music.domain.model.AppLanguage
 import com.platter.music.domain.model.AudioQuality
@@ -8,6 +9,7 @@ import com.platter.music.domain.model.RepeatMode
 import com.platter.music.domain.model.ThemeMode
 import com.platter.music.domain.model.Track
 import com.platter.music.platform.KeyValueStore
+import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -29,6 +31,7 @@ data class PlaybackResumeSnapshot(
     val queue: List<Track>,
 )
 
+@Immutable
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val coverAccentEnabled: Boolean = true,
@@ -43,8 +46,15 @@ data class AppSettings(
     val accountInfo: AccountInfo? = null,
 )
 
-class AppPreferences(private val store: KeyValueStore) {
+class AppPreferences(
+    private val store: KeyValueStore,
+    private val blobDir: File? = null,
+) {
     private val json = Json { ignoreUnknownKeys = true }
+    private val blobLock = Any()
+
+    @Volatile
+    private var cachedDeviceId: String? = null
 
     private val _settings = MutableStateFlow(readSettings())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
@@ -139,18 +149,18 @@ class AppPreferences(private val store: KeyValueStore) {
     fun saveCachedCloudStatsJson(uid: Long, payloadJson: String) {
         if (uid <= 0L) return
         store.putLong(KEY_CLOUD_STATS_UID, uid)
-        store.putString(KEY_CLOUD_STATS_JSON, payloadJson)
+        writeBlob(FILE_CLOUD_STATS, KEY_CLOUD_STATS_JSON, payloadJson)
     }
 
     fun getCachedCloudStatsJson(expectedUid: Long): String? {
         if (expectedUid <= 0L) return null
         if (store.getLong(KEY_CLOUD_STATS_UID, 0L) != expectedUid) return null
-        return store.getString(KEY_CLOUD_STATS_JSON, null)
+        return readBlob(FILE_CLOUD_STATS, KEY_CLOUD_STATS_JSON)
     }
 
     fun clearCachedCloudStats() {
         store.remove(KEY_CLOUD_STATS_UID)
-        store.remove(KEY_CLOUD_STATS_JSON)
+        deleteBlob(FILE_CLOUD_STATS, KEY_CLOUD_STATS_JSON)
     }
 
     fun saveCachedArtistAvatars(uid: Long, avatars: Map<Long, String>) {
@@ -161,13 +171,13 @@ class AppPreferences(private val store: KeyValueStore) {
         }
         val strMap = existing.entries.toList().takeLast(500).associate { it.key.toString() to it.value }
         store.putLong(KEY_ARTIST_AVATARS_UID, uid)
-        store.putString(KEY_ARTIST_AVATARS_JSON, json.encodeToString(strMap))
+        writeBlob(FILE_ARTIST_AVATARS, KEY_ARTIST_AVATARS_JSON, json.encodeToString(strMap))
     }
 
     fun getCachedArtistAvatars(expectedUid: Long): Map<Long, String> {
         if (expectedUid <= 0L) return emptyMap()
         if (store.getLong(KEY_ARTIST_AVATARS_UID, 0L) != expectedUid) return emptyMap()
-        val raw = store.getString(KEY_ARTIST_AVATARS_JSON, null) ?: return emptyMap()
+        val raw = readBlob(FILE_ARTIST_AVATARS, KEY_ARTIST_AVATARS_JSON) ?: return emptyMap()
         val strMap = runCatching { json.decodeFromString<Map<String, String>>(raw) }.getOrDefault(emptyMap())
         return strMap.entries.mapNotNull { (k, v) ->
             val id = k.toLongOrNull() ?: return@mapNotNull null
@@ -177,14 +187,19 @@ class AppPreferences(private val store: KeyValueStore) {
 
     fun clearCachedArtistAvatars() {
         store.remove(KEY_ARTIST_AVATARS_UID)
-        store.remove(KEY_ARTIST_AVATARS_JSON)
+        deleteBlob(FILE_ARTIST_AVATARS, KEY_ARTIST_AVATARS_JSON)
     }
 
     fun getOrCreateDeviceId(): String {
+        cachedDeviceId?.let { return it }
         val existing = store.getString(KEY_DEVICE_ID, null)?.takeIf { it.isNotBlank() }
-        if (existing != null) return existing
+        if (existing != null) {
+            cachedDeviceId = existing
+            return existing
+        }
         val generated = "platter-${UUID.randomUUID()}"
         store.putString(KEY_DEVICE_ID, generated)
+        cachedDeviceId = generated
         return generated
     }
 
@@ -206,11 +221,11 @@ class AppPreferences(private val store: KeyValueStore) {
     fun savePlaybackResumeSnapshot(snapshot: PlaybackResumeSnapshot) {
         if (snapshot.uid <= 0L || snapshot.queue.isEmpty()) return
         store.putLong(KEY_RESUME_UID, snapshot.uid)
-        store.putString(KEY_RESUME_JSON, json.encodeToString(snapshot))
+        writeBlob(FILE_RESUME_SNAPSHOT, KEY_RESUME_JSON, json.encodeToString(snapshot))
     }
 
     fun getPlaybackResumeSnapshot(expectedUid: Long? = null): PlaybackResumeSnapshot? {
-        val raw = store.getString(KEY_RESUME_JSON, null) ?: return null
+        val raw = readBlob(FILE_RESUME_SNAPSHOT, KEY_RESUME_JSON) ?: return null
         val snap = runCatching { json.decodeFromString<PlaybackResumeSnapshot>(raw) }.getOrNull() ?: return null
         if (expectedUid != null && expectedUid > 0L && snap.uid != expectedUid) return null
         if (snap.queue.isEmpty() || snap.currentIndex !in snap.queue.indices) return null
@@ -219,7 +234,55 @@ class AppPreferences(private val store: KeyValueStore) {
 
     fun clearPlaybackResumeSnapshot() {
         store.remove(KEY_RESUME_UID)
-        store.remove(KEY_RESUME_JSON)
+        deleteBlob(FILE_RESUME_SNAPSHOT, KEY_RESUME_JSON)
+    }
+
+    private fun writeBlob(fileName: String, legacyKey: String, payload: String) {
+        val dir = blobDir
+        if (dir == null) {
+            store.putString(legacyKey, payload)
+            return
+        }
+        synchronized(blobLock) {
+            runCatching {
+                dir.mkdirs()
+                val target = File(dir, fileName)
+                val tmp = File(dir, "$fileName.tmp")
+                tmp.writeText(payload)
+                if (!tmp.renameTo(target)) {
+                    target.writeText(payload)
+                    tmp.delete()
+                }
+                store.remove(legacyKey)
+            }.onFailure {
+                store.putString(legacyKey, payload)
+            }
+        }
+    }
+
+    private fun readBlob(fileName: String, legacyKey: String): String? {
+        val dir = blobDir ?: return store.getString(legacyKey, null)
+        synchronized(blobLock) {
+            val target = File(dir, fileName)
+            if (target.isFile) {
+                return runCatching { target.readText() }.getOrNull()
+            }
+            val legacy = store.getString(legacyKey, null) ?: return null
+            // One-time migration off SharedPreferences XML onto dedicated file storage.
+            writeBlob(fileName, legacyKey, legacy)
+            return legacy
+        }
+    }
+
+    private fun deleteBlob(fileName: String, legacyKey: String) {
+        store.remove(legacyKey)
+        val dir = blobDir ?: return
+        synchronized(blobLock) {
+            runCatching {
+                File(dir, fileName).delete()
+                File(dir, "$fileName.tmp").delete()
+            }
+        }
     }
 
     fun getCustomPlaylistCovers(): Map<String, String> {
@@ -320,5 +383,8 @@ class AppPreferences(private val store: KeyValueStore) {
         const val KEY_DESKTOP_MINIMIZE_TO_TRAY = "desktop_minimize_to_tray"
         const val KEY_AUTO_SYNC_ACROSS_DEVICES = "auto_sync_across_devices"
         const val KEY_DESKTOP_VOLUME_PERMIL = "desktop_volume_permil"
+        const val FILE_CLOUD_STATS = "cloud_stats_cache.json"
+        const val FILE_ARTIST_AVATARS = "artist_avatars_cache.json"
+        const val FILE_RESUME_SNAPSHOT = "playback_resume_cache.json"
     }
 }

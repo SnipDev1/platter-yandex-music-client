@@ -101,6 +101,7 @@ class CloudPlaybackSyncClient(
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val publishScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private var loopJob: Job? = null
 
     @Volatile
@@ -152,22 +153,27 @@ class CloudPlaybackSyncClient(
         paused: Boolean,
         repeatMode: RepeatMode,
     ): Boolean {
-        val ws = activeSocket ?: return false
-        if (queue.isEmpty() || currentIndex !in queue.indices) return false
-        val (windowQueue, mappedIdx) = RoomSyncRules.windowRoomQueue(queue, currentIndex)
-        if (windowQueue.isEmpty()) return false
-        val payload = CloudSyncPublishWire(
-            deviceName = deviceNameProvider().ifBlank { "Platter" }.take(64),
-            deviceType = deviceTypeProvider().ifBlank { "ANDROID" }.take(24),
-            paused = paused,
-            progressMs = positionMs.coerceAtLeast(0L),
-            durationMs = durationMs.coerceAtLeast(0L),
-            currentIndex = mappedIdx.coerceIn(0, windowQueue.lastIndex),
-            repeatMode = repeatMode.name,
-            crate = crate.copy(trackCount = queue.size).toCloudPlaybackDto(),
-            queue = windowQueue.map { it.toCloudPlaybackDto() },
-        )
-        return runCatching { ws.send(json.encodeToString(payload)) }.getOrDefault(false)
+        if (activeSocket == null || queue.isEmpty() || currentIndex !in queue.indices) return false
+        val deviceName = deviceNameProvider().ifBlank { "Platter" }.take(64)
+        val deviceType = deviceTypeProvider().ifBlank { "ANDROID" }.take(24)
+        publishScope.launch {
+            val ws = activeSocket ?: return@launch
+            val (windowQueue, mappedIdx) = RoomSyncRules.windowRoomQueue(queue, currentIndex)
+            if (windowQueue.isEmpty()) return@launch
+            val payload = CloudSyncPublishWire(
+                deviceName = deviceName,
+                deviceType = deviceType,
+                paused = paused,
+                progressMs = positionMs.coerceAtLeast(0L),
+                durationMs = durationMs.coerceAtLeast(0L),
+                currentIndex = mappedIdx.coerceIn(0, windowQueue.lastIndex),
+                repeatMode = repeatMode.name,
+                crate = crate.copy(trackCount = queue.size).toCloudPlaybackDto(),
+                queue = windowQueue.map { it.toCloudPlaybackDto() },
+            )
+            runCatching { ws.send(json.encodeToString(payload)) }
+        }
+        return true
     }
 
     private suspend fun runLoop() {

@@ -26,6 +26,7 @@ interface KeyValueStore {
 interface SecureTokenStore {
     fun saveToken(token: String)
     fun getToken(): String?
+    fun hasStoredToken(): Boolean = !getToken().isNullOrBlank()
     fun clearToken()
     fun saveStatsSession(uid: Long, jwt: String)
     fun getStatsJwt(expectedUid: Long): String?

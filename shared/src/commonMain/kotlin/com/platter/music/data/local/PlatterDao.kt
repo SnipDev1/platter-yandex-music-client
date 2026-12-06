@@ -114,11 +114,19 @@ interface PlatterDao {
     @Transaction
     suspend fun replaceCrateTracks(crateId: String, tracks: List<TrackEntity>) {
         upsertTracksPreservingFlags(tracks)
+        replaceCrateRefsOnly(crateId, tracks.map { it.id })
+    }
+
+    @Transaction
+    suspend fun replaceCrateRefsOnly(crateId: String, trackIds: List<String>) {
         clearCrateRefs(crateId)
-        val refs = tracks.mapIndexed { idx, track ->
-            CrateTrackCrossRef(crateId = crateId, trackId = track.id, position = idx)
+        if (trackIds.isNotEmpty()) {
+            insertCrateRefs(
+                trackIds.mapIndexed { idx, trackId ->
+                    CrateTrackCrossRef(crateId = crateId, trackId = trackId, position = idx)
+                },
+            )
         }
-        if (refs.isNotEmpty()) insertCrateRefs(refs)
     }
 
     @Query("UPDATE tracks SET isLiked = :liked WHERE id = :trackId")

@@ -91,6 +91,7 @@ class YnisonSyncClient(
         .build()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val publishScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private var syncJob: Job? = null
 
     @Volatile
@@ -153,22 +154,28 @@ class YnisonSyncClient(
         isCurrentlyActive: Boolean = !paused,
     ) {
         val devId = currentDeviceId() ?: return
-        val socket = activeStateSocket ?: return
-        val jsonPayload = buildFullStatePayloadJson(
-            deviceId = devId,
-            crate = crate,
-            queue = queue,
-            currentIndex = currentIndex,
-            positionMs = positionMs,
-            durationMs = durationMs,
-            paused = paused,
-            repeatMode = repeatMode,
-            versionNumber = System.currentTimeMillis() * 1000L + (versionSeq.incrementAndGet() % 1000L),
-            isCurrentlyActive = isCurrentlyActive,
-            deviceTitle = currentDeviceTitle(),
-            deviceType = currentDeviceType(),
-        )
-        socket.send(jsonPayload)
+        if (activeStateSocket == null) return
+        val versionNumber = System.currentTimeMillis() * 1000L + (versionSeq.incrementAndGet() % 1000L)
+        val deviceTitle = currentDeviceTitle()
+        val deviceType = currentDeviceType()
+        publishScope.launch {
+            val socket = activeStateSocket ?: return@launch
+            val jsonPayload = buildFullStatePayloadJson(
+                deviceId = devId,
+                crate = crate,
+                queue = queue,
+                currentIndex = currentIndex,
+                positionMs = positionMs,
+                durationMs = durationMs,
+                paused = paused,
+                repeatMode = repeatMode,
+                versionNumber = versionNumber,
+                isCurrentlyActive = isCurrentlyActive,
+                deviceTitle = deviceTitle,
+                deviceType = deviceType,
+            )
+            runCatching { socket.send(jsonPayload) }
+        }
     }
 
     fun publishPlayingStatus(
@@ -177,27 +184,31 @@ class YnisonSyncClient(
         paused: Boolean,
     ) {
         val devId = currentDeviceId() ?: return
-        val socket = activeStateSocket ?: return
+        if (activeStateSocket == null) return
         val nowMs = System.currentTimeMillis()
-        val req = YnisonPutStateRequest(
-            updatePlayingStatus = YnisonUpdatePlayingStatus(
-                playingStatus = YnisonPlayingStatus(
-                    progressMs = positionMs.coerceAtLeast(0L),
-                    durationMs = durationMs.coerceAtLeast(0L),
-                    paused = paused,
-                    playbackSpeed = 1.0,
-                    version = YnisonUpdateVersion(
-                        deviceId = devId,
-                        version = nowMs * 1000L + (versionSeq.incrementAndGet() % 1000L),
-                        timestampMs = nowMs,
+        val versionNumber = nowMs * 1000L + (versionSeq.incrementAndGet() % 1000L)
+        publishScope.launch {
+            val socket = activeStateSocket ?: return@launch
+            val req = YnisonPutStateRequest(
+                updatePlayingStatus = YnisonUpdatePlayingStatus(
+                    playingStatus = YnisonPlayingStatus(
+                        progressMs = positionMs.coerceAtLeast(0L),
+                        durationMs = durationMs.coerceAtLeast(0L),
+                        paused = paused,
+                        playbackSpeed = 1.0,
+                        version = YnisonUpdateVersion(
+                            deviceId = devId,
+                            version = versionNumber,
+                            timestampMs = nowMs,
+                        ),
                     ),
                 ),
-            ),
-            playerActionTimestampMs = nowMs,
-            rid = UUID.randomUUID().toString(),
-            activityInterceptionType = if (!paused) "INTERCEPT_EAGER" else "DO_NOT_INTERCEPT_BY_DEFAULT",
-        )
-        socket.send(wireJson.encodeToString(req))
+                playerActionTimestampMs = nowMs,
+                rid = UUID.randomUUID().toString(),
+                activityInterceptionType = if (!paused) "INTERCEPT_EAGER" else "DO_NOT_INTERCEPT_BY_DEFAULT",
+            )
+            runCatching { socket.send(wireJson.encodeToString(req)) }
+        }
     }
 
     private suspend fun runSyncLoop() {

@@ -32,7 +32,7 @@ class PlatterContainer(
     coverAccentExtractor: CoverAccentExtractor,
     val uiActions: PlatformUiActions,
     val scrubAudioBuffer: ScrubAudioBuffer = ScrubAudioBuffer(),
-    val preferences: AppPreferences = AppPreferences(keyValueStore),
+    val preferences: AppPreferences = AppPreferences(keyValueStore, blobDir = paths.filesDir),
 ) {
     val api = YandexMusicApi(tokenProvider = { tokenStore.getToken() })
     val statsApi = PlatterStatsApi(httpClient = api.httpClient)
