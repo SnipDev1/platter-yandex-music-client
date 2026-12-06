@@ -119,7 +119,6 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -1326,6 +1325,7 @@ fun PlatterRoot(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .graphicsLayer {}
                     .liquidGlassBackdropSource(bgBackdrop)
                     .background(colorScheme.background),
             ) {
@@ -1341,7 +1341,6 @@ fun PlatterRoot(
                                     scaleX = 1.18f
                                     scaleY = 1.18f
                                     alpha = (if (deckColors.isDark) 0.44f else 0.30f) * bgIntensityState.value
-                                    compositingStrategy = CompositingStrategy.Offscreen
                                 }
                                 .platformAmbientBlur(34.dp),
                         )

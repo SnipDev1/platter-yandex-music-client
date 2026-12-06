@@ -117,12 +117,8 @@ private class CachedAndroidGlassEffect(
     var fresnelFactor: Float = -1f,
     var glareAngleRad: Float = 0f,
     var darkEdgeFactor: Float = -1f,
-    var cachedBlurPx: Float = -1f,
-    var cachedBlurEffect: RenderEffect? = null,
     var effect: androidx.compose.ui.graphics.RenderEffect? = null,
 )
-
-private class AndroidGlassPosRef(var value: Offset = Offset.Zero)
 
 @Composable
 actual fun rememberPlatformLiquidGlassModifier(
@@ -143,129 +139,121 @@ actual fun rememberPlatformLiquidGlassModifier(
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || backdrop == null) {
         return null
     }
-    return Modifier.composed {
-        val density = LocalDensity.current
-        val panelLayer = rememberGraphicsLayer()
-        val runtimeShader = remember { RuntimeShader(LIQUID_GLASS_AGSL_SHADER) }
-        val cachedEffect = remember { CachedAndroidGlassEffect() }
-        val panelPosRef = remember { AndroidGlassPosRef() }
+    val density = LocalDensity.current
+    val panelLayer = rememberGraphicsLayer()
+    val runtimeShader = remember { RuntimeShader(LIQUID_GLASS_AGSL_SHADER) }
+    val cachedEffect = remember { CachedAndroidGlassEffect() }
+    var panelPos by remember { mutableStateOf(Offset.Zero) }
 
-        val cornerPx = with(density) { cornerRadius.toPx() }
-        val blurPx = with(density) { blurRadius.toPx() }
-        val thicknessPx = with(density) { refractionThickness.toPx() }
-        val tintArgb = effectiveTint.toArgb()
+    val cornerPx = with(density) { cornerRadius.toPx() }
+    val blurPx = with(density) { blurRadius.toPx() }
+    val thicknessPx = with(density) { refractionThickness.toPx() }
+    val tintArgb = effectiveTint.toArgb()
 
-        DisposableEffect(panelLayer) {
-            onDispose {
-                panelLayer.renderEffect = null
-                cachedEffect.effect = null
-                cachedEffect.cachedBlurEffect = null
+    DisposableEffect(panelLayer) {
+        onDispose {
+            panelLayer.renderEffect = null
+            cachedEffect.effect = null
+        }
+    }
+
+    return Modifier
+        .onGloballyPositioned { coords ->
+            val pos = coords.positionInRoot()
+            if (kotlin.math.abs(pos.x - panelPos.x) > 0.5f || kotlin.math.abs(pos.y - panelPos.y) > 0.5f) {
+                panelPos = pos
             }
         }
+        .clip(shape)
+        .drawWithContent {
+            @Suppress("UNUSED_VARIABLE")
+            val backdropVersion = backdrop.frameVersion
+            val w = size.width.toInt()
+            val h = size.height.toInt()
+            val sourceReady = backdrop.isReady &&
+                backdrop.layer.size.width > 0 &&
+                backdrop.layer.size.height > 0 &&
+                w > 1 && h > 1
 
-        this
-            .onGloballyPositioned { coords ->
-                panelPosRef.value = coords.positionInRoot()
-            }
-            .clip(shape)
-            .drawWithContent {
-                val w = size.width.toInt()
-                val h = size.height.toInt()
-                val sourceReady = backdrop.isReady &&
-                    backdrop.layer.size.width > 0 &&
-                    backdrop.layer.size.height > 0 &&
-                    w > 1 && h > 1
+            if (sourceReady) {
+                val dx = panelPos.x - backdrop.rootPosition.x
+                val dy = panelPos.y - backdrop.rootPosition.y
 
-                if (sourceReady) {
-                    val panelPos = panelPosRef.value
-                    val dx = panelPos.x - backdrop.rootPosition.x
-                    val dy = panelPos.y - backdrop.rootPosition.y
-
-                    panelLayer.record(size = IntSize(w, h)) {
-                        translate(left = -dx, top = -dy) {
-                            drawLayer(backdrop.layer)
-                        }
+                panelLayer.record(size = IntSize(w, h)) {
+                    translate(left = -dx, top = -dy) {
+                        drawLayer(backdrop.layer)
                     }
-
-                    val paramsChanged = cachedEffect.effect == null ||
-                        cachedEffect.w != w ||
-                        cachedEffect.h != h ||
-                        cachedEffect.cornerPx != cornerPx ||
-                        cachedEffect.tintArgb != tintArgb ||
-                        cachedEffect.thicknessPx != thicknessPx ||
-                        cachedEffect.blurPx != blurPx ||
-                        cachedEffect.isDark != isDark ||
-                        cachedEffect.refractionFactor != refractionFactor ||
-                        cachedEffect.dispersion != dispersion ||
-                        cachedEffect.glareFactor != glareFactor ||
-                        cachedEffect.fresnelFactor != fresnelFactor ||
-                        cachedEffect.glareAngleRad != glareAngleRad ||
-                        cachedEffect.darkEdgeFactor != darkEdgeFactor
-                    if (paramsChanged) {
-                        runtimeShader.setFloatUniform("u_resolution", size.width, size.height)
-                        runtimeShader.setFloatUniform("u_cornerRadius", cornerPx)
-                        runtimeShader.setFloatUniform(
-                            "u_tint",
-                            effectiveTint.red,
-                            effectiveTint.green,
-                            effectiveTint.blue,
-                            effectiveTint.alpha,
-                        )
-                        runtimeShader.setFloatUniform("u_refThickness", thicknessPx)
-                        runtimeShader.setFloatUniform("u_refFactor", refractionFactor)
-                        runtimeShader.setFloatUniform("u_refDispersion", dispersion)
-                        runtimeShader.setFloatUniform("u_fresnelFactor", fresnelFactor)
-                        runtimeShader.setFloatUniform("u_glareFactor", glareFactor)
-                        runtimeShader.setFloatUniform("u_glareAngle", glareAngleRad)
-                        runtimeShader.setFloatUniform("u_darkEdgeFactor", darkEdgeFactor)
-                        runtimeShader.setFloatUniform("u_isDark", if (isDark) 1f else 0f)
-
-                        val shaderEffect = RenderEffect.createRuntimeShaderEffect(runtimeShader, "u_bg")
-                        val blurEffect = if (blurPx > 0.5f) {
-                            val existing = cachedEffect.cachedBlurEffect
-                            if (existing != null && cachedEffect.cachedBlurPx == blurPx) {
-                                existing
-                            } else {
-                                RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP).also {
-                                    cachedEffect.cachedBlurPx = blurPx
-                                    cachedEffect.cachedBlurEffect = it
-                                }
-                            }
-                        } else {
-                            cachedEffect.cachedBlurPx = 0f
-                            cachedEffect.cachedBlurEffect = null
-                            null
-                        }
-                        val composedEffect = if (blurEffect != null) {
-                            RenderEffect.createChainEffect(shaderEffect, blurEffect)
-                        } else {
-                            shaderEffect
-                        }
-                        val nextComposeEffect = composedEffect.asComposeRenderEffect()
-                        cachedEffect.w = w
-                        cachedEffect.h = h
-                        cachedEffect.cornerPx = cornerPx
-                        cachedEffect.tintArgb = tintArgb
-                        cachedEffect.thicknessPx = thicknessPx
-                        cachedEffect.blurPx = blurPx
-                        cachedEffect.isDark = isDark
-                        cachedEffect.refractionFactor = refractionFactor
-                        cachedEffect.dispersion = dispersion
-                        cachedEffect.glareFactor = glareFactor
-                        cachedEffect.fresnelFactor = fresnelFactor
-                        cachedEffect.glareAngleRad = glareAngleRad
-                        cachedEffect.darkEdgeFactor = darkEdgeFactor
-                        cachedEffect.effect = nextComposeEffect
-                        panelLayer.renderEffect = nextComposeEffect
-                    }
-                    drawLayer(panelLayer)
-                } else {
-                    drawRect(color = effectiveTint)
                 }
 
-                drawContent()
+                val paramsChanged = cachedEffect.effect == null ||
+                    cachedEffect.w != w ||
+                    cachedEffect.h != h ||
+                    cachedEffect.cornerPx != cornerPx ||
+                    cachedEffect.tintArgb != tintArgb ||
+                    cachedEffect.thicknessPx != thicknessPx ||
+                    cachedEffect.blurPx != blurPx ||
+                    cachedEffect.isDark != isDark ||
+                    cachedEffect.refractionFactor != refractionFactor ||
+                    cachedEffect.dispersion != dispersion ||
+                    cachedEffect.glareFactor != glareFactor ||
+                    cachedEffect.fresnelFactor != fresnelFactor ||
+                    cachedEffect.glareAngleRad != glareAngleRad ||
+                    cachedEffect.darkEdgeFactor != darkEdgeFactor
+                if (paramsChanged) {
+                    runtimeShader.setFloatUniform("u_resolution", size.width, size.height)
+                    runtimeShader.setFloatUniform("u_cornerRadius", cornerPx)
+                    runtimeShader.setFloatUniform(
+                        "u_tint",
+                        effectiveTint.red,
+                        effectiveTint.green,
+                        effectiveTint.blue,
+                        effectiveTint.alpha,
+                    )
+                    runtimeShader.setFloatUniform("u_refThickness", thicknessPx)
+                    runtimeShader.setFloatUniform("u_refFactor", refractionFactor)
+                    runtimeShader.setFloatUniform("u_refDispersion", dispersion)
+                    runtimeShader.setFloatUniform("u_fresnelFactor", fresnelFactor)
+                    runtimeShader.setFloatUniform("u_glareFactor", glareFactor)
+                    runtimeShader.setFloatUniform("u_glareAngle", glareAngleRad)
+                    runtimeShader.setFloatUniform("u_darkEdgeFactor", darkEdgeFactor)
+                    runtimeShader.setFloatUniform("u_isDark", if (isDark) 1f else 0f)
+
+                    val shaderEffect = RenderEffect.createRuntimeShaderEffect(runtimeShader, "u_bg")
+                    val composedEffect = if (blurPx > 0.5f) {
+                        RenderEffect.createChainEffect(
+                            shaderEffect,
+                            RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP),
+                        )
+                    } else {
+                        shaderEffect
+                    }
+                    val nextComposeEffect = composedEffect.asComposeRenderEffect()
+                    cachedEffect.w = w
+                    cachedEffect.h = h
+                    cachedEffect.cornerPx = cornerPx
+                    cachedEffect.tintArgb = tintArgb
+                    cachedEffect.thicknessPx = thicknessPx
+                    cachedEffect.blurPx = blurPx
+                    cachedEffect.isDark = isDark
+                    cachedEffect.refractionFactor = refractionFactor
+                    cachedEffect.dispersion = dispersion
+                    cachedEffect.glareFactor = glareFactor
+                    cachedEffect.fresnelFactor = fresnelFactor
+                    cachedEffect.glareAngleRad = glareAngleRad
+                    cachedEffect.darkEdgeFactor = darkEdgeFactor
+                    cachedEffect.effect = nextComposeEffect
+                    panelLayer.renderEffect = nextComposeEffect
+                }
+                if (panelLayer.renderEffect !== cachedEffect.effect) {
+                    panelLayer.renderEffect = cachedEffect.effect
+                }
+                drawLayer(panelLayer)
+            } else {
+                drawRect(color = effectiveTint)
             }
-    }
+
+            drawContent()
+        }
 }
 
 @Composable

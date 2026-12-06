@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -48,6 +49,8 @@ class LiquidGlassBackdrop(
 ) {
     var rootPosition by mutableStateOf(Offset.Zero)
     var isReady by mutableStateOf(false)
+    var frameVersion by mutableIntStateOf(0)
+        internal set
 }
 
 /** Captures the ambient full-screen cover backdrop (safe for cards inside Player & Collection). */
@@ -72,30 +75,33 @@ fun rememberLiquidGlassBackdrop(): LiquidGlassBackdrop {
 fun Modifier.liquidGlassBackdropSource(
     backdrop: LiquidGlassBackdrop,
     enabled: Boolean = true,
-): Modifier = if (!enabled) {
-    this
-} else {
-    this
-        .onGloballyPositioned { coords ->
-            val pos = coords.positionInRoot()
-            if (backdrop.rootPosition != pos) {
-                backdrop.rootPosition = pos
-            }
+): Modifier = this
+    .onGloballyPositioned { coords ->
+        if (!enabled) return@onGloballyPositioned
+        val pos = coords.positionInRoot()
+        if (backdrop.rootPosition != pos) {
+            backdrop.rootPosition = pos
         }
-        .drawWithContent {
-            if (size.width >= 1f && size.height >= 1f) {
-                backdrop.layer.record {
-                    this@drawWithContent.drawContent()
-                }
-                if (!backdrop.isReady) {
-                    backdrop.isReady = true
-                }
-                drawLayer(backdrop.layer)
-            } else {
-                drawContent()
+    }
+    .drawWithContent {
+        if (!enabled) {
+            if (backdrop.isReady) {
+                backdrop.isReady = false
             }
+            drawContent()
+        } else if (size.width >= 1f && size.height >= 1f) {
+            backdrop.layer.record {
+                this@drawWithContent.drawContent()
+            }
+            if (!backdrop.isReady) {
+                backdrop.isReady = true
+            }
+            backdrop.frameVersion++
+            drawLayer(backdrop.layer)
+        } else {
+            drawContent()
         }
-}
+    }
 
 /**
  * Pure Snell's Law rim refraction curve ported from iyinchao/liquid-glass-studio
