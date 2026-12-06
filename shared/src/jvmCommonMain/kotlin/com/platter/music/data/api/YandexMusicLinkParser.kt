@@ -105,8 +105,8 @@ object YandexMusicLinkParser {
                 val albumStr = segments.getOrNull(1)?.trim() ?: return null
                 val third = segments.getOrNull(2)?.lowercase()
                 if ((third == "track" || third == "tracks") && segments.size >= 4) {
-                    val trackId = segments[3].substringBefore(":").takeIf { it.isNotBlank() } ?: return null
-                    val albumId = albumStr.takeIf { it.isNotBlank() }
+                    val trackId = segments[3].substringBefore(":").takeIf { isSafeId(it) } ?: return null
+                    val albumId = albumStr.takeIf { isSafeId(it) }
                     return YandexMusicDeepLink.TrackLink(trackId = trackId, albumId = albumId)
                 }
                 val albumId = albumStr.toLongOrNull() ?: return null
@@ -116,9 +116,9 @@ object YandexMusicLinkParser {
             "track", "tracks" -> {
                 val rawTrack = segments.getOrNull(1)?.trim() ?: return null
                 val parts = rawTrack.split(":")
-                val trackId = parts.firstOrNull()?.takeIf { it.isNotBlank() } ?: return null
-                val albumFromColon = parts.getOrNull(1)?.takeIf { it.isNotBlank() }
-                val albumFromQuery = (queryParams["albumId"] ?: queryParams["album_id"])?.takeIf { it.isNotBlank() }
+                val trackId = parts.firstOrNull()?.takeIf { isSafeId(it) } ?: return null
+                val albumFromColon = parts.getOrNull(1)?.takeIf { isSafeId(it) }
+                val albumFromQuery = (queryParams["albumId"] ?: queryParams["album_id"])?.takeIf { isSafeId(it) }
                 return YandexMusicDeepLink.TrackLink(
                     trackId = trackId,
                     albumId = albumFromColon ?: albumFromQuery,
@@ -131,24 +131,25 @@ object YandexMusicLinkParser {
             }
 
             "users" -> {
-                val owner = segments.getOrNull(1)?.let(::urlDecode)?.takeIf { it.isNotBlank() } ?: return null
+                val owner = segments.getOrNull(1)?.let(::urlDecode)?.takeIf { isSafePathSegment(it) } ?: return null
                 val plSegment = segments.getOrNull(2)?.lowercase()
                 if ((plSegment == "playlists" || plSegment == "playlist") && segments.size >= 4) {
                     val kind = segments[3].toIntOrNull()
                     if (kind != null) {
                         return YandexMusicDeepLink.PlaylistLink(ownerLoginOrUid = owner, kind = kind)
                     }
-                    return YandexMusicDeepLink.PlaylistLink(playlistUuid = segments[3])
+                    val uuid = segments[3].takeIf { isSafePathSegment(it) } ?: return null
+                    return YandexMusicDeepLink.PlaylistLink(playlistUuid = uuid)
                 }
                 return null
             }
 
             "playlists", "playlist" -> {
-                val idPart = segments.getOrNull(1)?.let(::urlDecode)?.takeIf { it.isNotBlank() } ?: return null
+                val idPart = segments.getOrNull(1)?.let(::urlDecode)?.takeIf { isSafePathSegment(it) } ?: return null
                 val colonParts = idPart.split(":")
                 if (colonParts.size == 2) {
                     val kind = colonParts[1].toIntOrNull()
-                    if (kind != null && colonParts[0].isNotBlank()) {
+                    if (kind != null && isSafePathSegment(colonParts[0])) {
                         return YandexMusicDeepLink.PlaylistLink(ownerLoginOrUid = colonParts[0], kind = kind)
                     }
                 }
@@ -177,6 +178,14 @@ object YandexMusicLinkParser {
         }
         return out
     }
+
+    private fun isSafeId(raw: String): Boolean = raw.isNotEmpty() && raw.all { it.isDigit() }
+
+    private fun isSafePathSegment(raw: String): Boolean =
+        raw.isNotEmpty() &&
+            raw.length <= 128 &&
+            !raw.contains("..") &&
+            raw.none { it == '/' || it == '\\' || it == '?' || it == '#' || it.isWhitespace() }
 
     private fun urlDecode(raw: String): String =
         runCatching { URLDecoder.decode(raw, StandardCharsets.UTF_8.name()) }.getOrDefault(raw)

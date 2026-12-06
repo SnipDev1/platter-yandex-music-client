@@ -119,3 +119,30 @@ def test_sync_ack_response_uses_expected_field_names() -> None:
     src = inspect.getsource(app_main.sync_snapshot)
     assert "history_upserted=" in src
     assert "baselines_upserted=" in src
+
+
+def test_stats_summary_ignores_next_month_clock_skew_without_index_error() -> None:
+    from app.models import ArtistAvatarIn
+
+    now = datetime(2026, 11, 30, 23, 58, tzinfo=timezone.utc)
+    solo = (StoredArtistRef(id=1, name="Artist"),)
+    events = [
+        # +4 min clock skew pushes event to Dec 1 while server "now" is still Nov 30 (visible_months = 11)
+        StoredPlayEvent("t1", _ms(2026, 12, 1, 0), "platter", solo, "cov1"),
+        StoredPlayEvent("t1", _ms(2026, 11, 30, 20), "platter", solo, "cov1"),
+    ]
+    summary = compute_stats_summary(
+        uid=1,
+        events=events,
+        baselines={},
+        artist_avatars={},
+        artist_names_lookup={},
+        hidden_map={},
+        tz_name="UTC",
+        now_dt=now,
+    )
+    assert summary.track_stats["t1"].year_count == 1
+    assert len(summary.track_stats["t1"].monthly_buckets) == 11
+
+    av = ArtistAvatarIn(artist_id=42, name="A" * 250, cover_uri="avatars.yandex.net/get-music-content/1/2/%%")
+    assert len(av.name) == 160

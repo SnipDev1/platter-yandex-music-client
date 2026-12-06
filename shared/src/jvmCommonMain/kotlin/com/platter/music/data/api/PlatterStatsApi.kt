@@ -92,8 +92,8 @@ data class CloudSyncSnapshotRequest(
 
 @Serializable
 data class CloudSyncAckDto(
-    @SerialName("history_upserts") val historyUpserts: Int = 0,
-    @SerialName("baselines_upserts") val baselinesUpserts: Int = 0,
+    @SerialName("history_upserted") val historyUpserts: Int = 0,
+    @SerialName("baselines_upserted") val baselinesUpserts: Int = 0,
 )
 
 @Serializable

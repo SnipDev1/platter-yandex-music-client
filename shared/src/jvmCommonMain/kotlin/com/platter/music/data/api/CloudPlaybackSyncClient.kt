@@ -8,6 +8,7 @@ import com.platter.music.platform.AppConfig
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -114,6 +115,9 @@ class CloudPlaybackSyncClient(
     @Volatile
     private var onRemoteStateCallback: ((CloudRemotePlaybackState) -> Unit)? = null
 
+    val isConnected: Boolean
+        get() = activeSocket != null
+
     fun currentDeviceId(): String = deviceIdProvider()
 
     fun start(
@@ -201,8 +205,10 @@ class CloudPlaybackSyncClient(
             .header("Authorization", "Bearer $jwt")
             .build()
 
-        var pingJob: Job? = null
-        var receivedAny = false
+        val pingJob = AtomicReference<Job?>(null)
+        var openedAtNano = 0L
+        fun hasStableSession(): Boolean =
+            openedAtNano > 0L && (System.nanoTime() - openedAtNano) >= 20_000_000_000L
         val ws = wsHttpClient.newWebSocket(
             req,
             object : WebSocketListener() {
@@ -212,20 +218,22 @@ class CloudPlaybackSyncClient(
                         done.complete(Outcome())
                         return
                     }
+                    openedAtNano = System.nanoTime()
                     activeSocket = webSocket
-                    pingJob = scope.launch {
-                        while (isActive && activeSocket === webSocket) {
-                            delay(25_000L)
-                            if (activeSocket === webSocket) {
-                                runCatching { webSocket.send("""{"type":"ping"}""") }
+                    pingJob.getAndSet(
+                        scope.launch {
+                            while (isActive && activeSocket === webSocket) {
+                                delay(25_000L)
+                                if (activeSocket === webSocket) {
+                                    runCatching { webSocket.send("""{"type":"ping"}""") }
+                                }
                             }
-                        }
-                    }
+                        },
+                    )?.cancel()
                     onConnectedCallback?.invoke()
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
-                    receivedAny = true
                     parseIncomingFrame(text)?.let { state ->
                         if (state.deviceId != deviceIdProvider()) {
                             onRemoteStateCallback?.invoke(state)
@@ -238,18 +246,18 @@ class CloudPlaybackSyncClient(
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                    done.complete(Outcome(refreshJwt = code == 4401, resetBackoff = receivedAny))
+                    done.complete(Outcome(refreshJwt = code == 4401, resetBackoff = hasStableSession()))
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    done.complete(Outcome(refreshJwt = response?.code == 401, resetBackoff = receivedAny))
+                    done.complete(Outcome(refreshJwt = response?.code == 401, resetBackoff = hasStableSession()))
                 }
             },
         )
         return try {
             done.await()
         } finally {
-            pingJob?.cancel()
+            pingJob.getAndSet(null)?.cancel()
             if (activeSocket === ws) activeSocket = null
             ws.cancel()
         }

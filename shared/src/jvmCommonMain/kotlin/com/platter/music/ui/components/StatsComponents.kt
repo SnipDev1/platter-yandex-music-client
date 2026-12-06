@@ -53,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -209,201 +210,208 @@ fun PlayCountCornerRibbon(
                 }
             },
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = this.size.width
-            val outerEdge = w * 0.26f
-            val innerEdge = w * 0.75f
-            val fold = w * 0.055f
+        Spacer(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val w = this.size.width
+                    val outerEdge = w * 0.26f
+                    val innerEdge = w * 0.75f
+                    val fold = w * 0.055f
 
-            fun mx(xFromRightCornerSpace: Float): Float =
-                if (corner == RibbonCorner.TOP_END) xFromRightCornerSpace else w - xFromRightCornerSpace
+                    fun mx(xFromRightCornerSpace: Float): Float =
+                        if (corner == RibbonCorner.TOP_END) xFromRightCornerSpace else w - xFromRightCornerSpace
 
-            // Subtle folded underside flaps behind the ribbon corners
-            val leftFold = Path().apply {
-                moveTo(mx(w - innerEdge - fold), 0f)
-                lineTo(mx(w - innerEdge), 0f)
-                lineTo(mx(w - innerEdge), fold)
-                close()
-            }
-            val rightFold = Path().apply {
-                moveTo(mx(w), innerEdge - fold)
-                lineTo(mx(w), innerEdge)
-                lineTo(mx(w - fold), innerEdge - fold)
-                close()
-            }
-            val flapCol = Color.Black.copy(alpha = 0.45f)
-            drawPath(leftFold, color = flapCol)
-            drawPath(rightFold, color = flapCol)
+                    val leftFold = Path().apply {
+                        moveTo(mx(w - innerEdge - fold), 0f)
+                        lineTo(mx(w - innerEdge), 0f)
+                        lineTo(mx(w - innerEdge), fold)
+                        close()
+                    }
+                    val rightFold = Path().apply {
+                        moveTo(mx(w), innerEdge - fold)
+                        lineTo(mx(w), innerEdge)
+                        lineTo(mx(w - fold), innerEdge - fold)
+                        close()
+                    }
+                    val flapCol = Color.Black.copy(alpha = 0.45f)
 
-            // Soft drop shadow
-            val shadowPath = Path().apply {
-                moveTo(mx(w - innerEdge), 1.5.dp.toPx())
-                lineTo(mx(w - outerEdge), 1.5.dp.toPx())
-                lineTo(mx(w - 1.5.dp.toPx()), outerEdge)
-                lineTo(mx(w - 1.5.dp.toPx()), innerEdge)
-                close()
-            }
-            drawPath(shadowPath, color = Color.Black.copy(alpha = 0.34f))
+                    val shadowPath = Path().apply {
+                        moveTo(mx(w - innerEdge), 1.5.dp.toPx())
+                        lineTo(mx(w - outerEdge), 1.5.dp.toPx())
+                        lineTo(mx(w - 1.5.dp.toPx()), outerEdge)
+                        lineTo(mx(w - 1.5.dp.toPx()), innerEdge)
+                        close()
+                    }
+                    val shadowColor = Color.Black.copy(alpha = 0.34f)
 
-            // Main diagonal ribbon band
-            val ribbonPath = Path().apply {
-                moveTo(mx(w - innerEdge), 0f)
-                lineTo(mx(w - outerEdge), 0f)
-                lineTo(mx(w), outerEdge)
-                lineTo(mx(w), innerEdge)
-                close()
-            }
-            val midOffset = (outerEdge + innerEdge) * 0.5f
-            val cx = mx(w - midOffset * 0.5f)
-            val cy = midOffset * 0.5f
-            val rotDeg = if (corner == RibbonCorner.TOP_END) 45f else -45f
+                    val ribbonPath = Path().apply {
+                        moveTo(mx(w - innerEdge), 0f)
+                        lineTo(mx(w - outerEdge), 0f)
+                        lineTo(mx(w), outerEdge)
+                        lineTo(mx(w), innerEdge)
+                        close()
+                    }
+                    val ribbonBrush = Brush.linearGradient(colors = listOf(topCol, botCol))
+                    val midOffset = (outerEdge + innerEdge) * 0.5f
+                    val cx = mx(w - midOffset * 0.5f)
+                    val cy = midOffset * 0.5f
+                    val rotDeg = if (corner == RibbonCorner.TOP_END) 45f else -45f
 
-            fun drawCenteredText(
-                txt: String,
-                targetX: Float,
-                targetY: Float,
-                color: Color,
-                fontSizePx: Float,
-                shadow: Shadow? = null,
-            ) {
-                val layout = textMeasurer.measure(
-                    text = txt,
-                    style = TextStyle(
-                        color = color,
-                        fontSize = fontSizePx.toSp(),
-                        fontWeight = FontWeight.Bold,
-                        shadow = shadow,
-                    ),
-                    softWrap = false,
-                    maxLines = 1,
-                )
-                drawText(
-                    textLayoutResult = layout,
-                    topLeft = Offset(
-                        x = targetX - layout.size.width / 2f,
-                        y = targetY - layout.size.height / 2f,
-                    ),
-                )
-            }
-
-            clipPath(ribbonPath) {
-                drawPath(
-                    path = ribbonPath,
-                    brush = Brush.linearGradient(colors = listOf(topCol, botCol)),
-                )
-                if (isPressed) {
-                    drawPath(
-                        path = ribbonPath,
-                        color = Color.White.copy(alpha = 0.24f),
-                    )
-                }
-
-                // Period watermark integrated across the ribbon background
-                rotate(degrees = rotDeg, pivot = Offset(cx, cy)) {
                     val watermarkPx = (w * 0.13f).coerceAtLeast(3.8.dp.toPx())
                     val watermarkCol = textCol.copy(alpha = 0.25f)
+                    val watermarkLayout = textMeasurer.measure(
+                        text = periodWatermark,
+                        style = TextStyle(
+                            color = watermarkCol,
+                            fontSize = watermarkPx.toSp(),
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        softWrap = false,
+                        maxLines = 1,
+                    )
                     val wingX = w * 0.22f
                     val bandY = w * 0.088f
-                    drawCenteredText(periodWatermark, cx - wingX, cy - bandY, watermarkCol, watermarkPx)
-                    drawCenteredText(periodWatermark, cx + wingX, cy - bandY, watermarkCol, watermarkPx)
-                    drawCenteredText(periodWatermark, cx - wingX, cy + bandY, watermarkCol, watermarkPx)
-                    drawCenteredText(periodWatermark, cx + wingX, cy + bandY, watermarkCol, watermarkPx)
-                    drawCenteredText(periodWatermark, cx, cy - w * 0.102f, watermarkCol, watermarkPx)
-                    drawCenteredText(periodWatermark, cx, cy + w * 0.102f, watermarkCol, watermarkPx)
-                }
-            }
-
-            // Specular seam highlights along top & bottom edges of the band
-            drawLine(
-                color = Color.White.copy(alpha = 0.32f),
-                start = Offset(mx(w - outerEdge), 0.7.dp.toPx()),
-                end = Offset(mx(w - 0.7.dp.toPx()), outerEdge),
-                strokeWidth = 0.8.dp.toPx(),
-            )
-            drawLine(
-                color = Color.Black.copy(alpha = 0.25f),
-                start = Offset(mx(w - innerEdge), 0.7.dp.toPx()),
-                end = Offset(mx(w - 0.7.dp.toPx()), innerEdge),
-                strokeWidth = 0.8.dp.toPx(),
-            )
-
-            // Beat-reactive outer edges matching turntable perimeter pulse
-            val beat = beatPulseProvider().coerceIn(0f, 1f)
-            if (beat > 0.02f && beatGlowColor.alpha > 0.01f) {
-                val halfStroke = 0.75.dp.toPx()
-                val softAlpha = (0.36f * beat).coerceIn(0f, 0.42f)
-                val softWidth = (1.6.dp + 3.2.dp * beat).toPx()
-                val coreAlpha = (0.88f * beat).coerceIn(0f, 0.90f)
-                val coreWidth = (1.0.dp + 1.0.dp * beat).toPx()
-
-                drawLine(
-                    color = beatGlowColor.copy(alpha = softAlpha),
-                    start = Offset(mx(w - innerEdge), halfStroke),
-                    end = Offset(mx(w - outerEdge), halfStroke),
-                    strokeWidth = softWidth,
-                    cap = StrokeCap.Round,
-                )
-                drawLine(
-                    color = beatGlowColor.copy(alpha = coreAlpha),
-                    start = Offset(mx(w - innerEdge), halfStroke),
-                    end = Offset(mx(w - outerEdge), halfStroke),
-                    strokeWidth = coreWidth,
-                    cap = StrokeCap.Round,
-                )
-
-                drawLine(
-                    color = beatGlowColor.copy(alpha = softAlpha),
-                    start = Offset(mx(w - halfStroke), outerEdge),
-                    end = Offset(mx(w - halfStroke), innerEdge),
-                    strokeWidth = softWidth,
-                    cap = StrokeCap.Round,
-                )
-                drawLine(
-                    color = beatGlowColor.copy(alpha = coreAlpha),
-                    start = Offset(mx(w - halfStroke), outerEdge),
-                    end = Offset(mx(w - halfStroke), innerEdge),
-                    strokeWidth = coreWidth,
-                    cap = StrokeCap.Round,
-                )
-
-                drawLine(
-                    color = beatGlowColor.copy(alpha = softAlpha * 0.85f),
-                    start = Offset(mx(w - outerEdge), halfStroke),
-                    end = Offset(mx(w - halfStroke), outerEdge),
-                    strokeWidth = softWidth * 0.85f,
-                    cap = StrokeCap.Round,
-                )
-                drawLine(
-                    color = beatGlowColor.copy(alpha = coreAlpha * 0.82f),
-                    start = Offset(mx(w - outerEdge), halfStroke),
-                    end = Offset(mx(w - halfStroke), outerEdge),
-                    strokeWidth = coreWidth * 0.85f,
-                    cap = StrokeCap.Round,
-                )
-            }
-
-            // Large visually-centered play count inside the diagonal band
-            rotate(degrees = rotDeg, pivot = Offset(cx, cy)) {
-                val countPx = when {
-                    compact && countStr.length >= 4 -> w * 0.175f
-                    compact && countStr.length == 3 -> w * 0.205f
-                    compact -> w * 0.24f
-                    countStr.length >= 4 -> w * 0.195f
-                    countStr.length == 3 -> w * 0.23f
-                    else -> w * 0.265f
-                }
-                val countShadow = if (textCol == Color.White) {
-                    Shadow(
-                        color = Color.Black.copy(alpha = 96f / 255f),
-                        offset = Offset(0f, 1f),
-                        blurRadius = 2.5f,
+                    val wmHalfW = watermarkLayout.size.width / 2f
+                    val wmHalfH = watermarkLayout.size.height / 2f
+                    val watermarkOffsets = arrayOf(
+                        Offset(cx - wingX - wmHalfW, cy - bandY - wmHalfH),
+                        Offset(cx + wingX - wmHalfW, cy - bandY - wmHalfH),
+                        Offset(cx - wingX - wmHalfW, cy + bandY - wmHalfH),
+                        Offset(cx + wingX - wmHalfW, cy + bandY - wmHalfH),
+                        Offset(cx - wmHalfW, cy - w * 0.102f - wmHalfH),
+                        Offset(cx - wmHalfW, cy + w * 0.102f - wmHalfH),
                     )
-                } else {
-                    null
-                }
-                drawCenteredText(countStr, cx, cy, textCol, countPx, countShadow)
-            }
-        }
+
+                    val countPx = when {
+                        compact && countStr.length >= 4 -> w * 0.175f
+                        compact && countStr.length == 3 -> w * 0.205f
+                        compact -> w * 0.24f
+                        countStr.length >= 4 -> w * 0.195f
+                        countStr.length == 3 -> w * 0.23f
+                        else -> w * 0.265f
+                    }
+                    val countShadow = if (textCol == Color.White) {
+                        Shadow(
+                            color = Color.Black.copy(alpha = 96f / 255f),
+                            offset = Offset(0f, 1f),
+                            blurRadius = 2.5f,
+                        )
+                    } else {
+                        null
+                    }
+                    val countLayout = textMeasurer.measure(
+                        text = countStr,
+                        style = TextStyle(
+                            color = textCol,
+                            fontSize = countPx.toSp(),
+                            fontWeight = FontWeight.Bold,
+                            shadow = countShadow,
+                        ),
+                        softWrap = false,
+                        maxLines = 1,
+                    )
+                    val countTopLeft = Offset(
+                        x = cx - countLayout.size.width / 2f,
+                        y = cy - countLayout.size.height / 2f,
+                    )
+
+                    val topSeamStart = Offset(mx(w - outerEdge), 0.7.dp.toPx())
+                    val topSeamEnd = Offset(mx(w - 0.7.dp.toPx()), outerEdge)
+                    val botSeamStart = Offset(mx(w - innerEdge), 0.7.dp.toPx())
+                    val botSeamEnd = Offset(mx(w - 0.7.dp.toPx()), innerEdge)
+                    val seamStrokePx = 0.8.dp.toPx()
+                    val halfStroke = 0.75.dp.toPx()
+
+                    onDrawBehind {
+                        drawPath(leftFold, color = flapCol)
+                        drawPath(rightFold, color = flapCol)
+                        drawPath(shadowPath, color = shadowColor)
+
+                        clipPath(ribbonPath) {
+                            drawPath(path = ribbonPath, brush = ribbonBrush)
+                            if (isPressed) {
+                                drawPath(path = ribbonPath, color = Color.White.copy(alpha = 0.24f))
+                            }
+                            rotate(degrees = rotDeg, pivot = Offset(cx, cy)) {
+                                for (pos in watermarkOffsets) {
+                                    drawText(textLayoutResult = watermarkLayout, topLeft = pos)
+                                }
+                            }
+                        }
+
+                        drawLine(
+                            color = Color.White.copy(alpha = 0.32f),
+                            start = topSeamStart,
+                            end = topSeamEnd,
+                            strokeWidth = seamStrokePx,
+                        )
+                        drawLine(
+                            color = Color.Black.copy(alpha = 0.25f),
+                            start = botSeamStart,
+                            end = botSeamEnd,
+                            strokeWidth = seamStrokePx,
+                        )
+
+                        val beat = beatPulseProvider().coerceIn(0f, 1f)
+                        if (beat > 0.02f && beatGlowColor.alpha > 0.01f) {
+                            val softAlpha = (0.36f * beat).coerceIn(0f, 0.42f)
+                            val softWidth = (1.6.dp + 3.2.dp * beat).toPx()
+                            val coreAlpha = (0.88f * beat).coerceIn(0f, 0.90f)
+                            val coreWidth = (1.0.dp + 1.0.dp * beat).toPx()
+
+                            drawLine(
+                                color = beatGlowColor.copy(alpha = softAlpha),
+                                start = Offset(mx(w - innerEdge), halfStroke),
+                                end = Offset(mx(w - outerEdge), halfStroke),
+                                strokeWidth = softWidth,
+                                cap = StrokeCap.Round,
+                            )
+                            drawLine(
+                                color = beatGlowColor.copy(alpha = coreAlpha),
+                                start = Offset(mx(w - innerEdge), halfStroke),
+                                end = Offset(mx(w - outerEdge), halfStroke),
+                                strokeWidth = coreWidth,
+                                cap = StrokeCap.Round,
+                            )
+
+                            drawLine(
+                                color = beatGlowColor.copy(alpha = softAlpha),
+                                start = Offset(mx(w - halfStroke), outerEdge),
+                                end = Offset(mx(w - halfStroke), innerEdge),
+                                strokeWidth = softWidth,
+                                cap = StrokeCap.Round,
+                            )
+                            drawLine(
+                                color = beatGlowColor.copy(alpha = coreAlpha),
+                                start = Offset(mx(w - halfStroke), outerEdge),
+                                end = Offset(mx(w - halfStroke), innerEdge),
+                                strokeWidth = coreWidth,
+                                cap = StrokeCap.Round,
+                            )
+
+                            drawLine(
+                                color = beatGlowColor.copy(alpha = softAlpha * 0.85f),
+                                start = Offset(mx(w - outerEdge), halfStroke),
+                                end = Offset(mx(w - halfStroke), outerEdge),
+                                strokeWidth = softWidth * 0.85f,
+                                cap = StrokeCap.Round,
+                            )
+                            drawLine(
+                                color = beatGlowColor.copy(alpha = coreAlpha * 0.82f),
+                                start = Offset(mx(w - outerEdge), halfStroke),
+                                end = Offset(mx(w - halfStroke), outerEdge),
+                                strokeWidth = coreWidth * 0.85f,
+                                cap = StrokeCap.Round,
+                            )
+                        }
+
+                        rotate(degrees = rotDeg, pivot = Offset(cx, cy)) {
+                            drawText(textLayoutResult = countLayout, topLeft = countTopLeft)
+                        }
+                    }
+                },
+        )
     }
 }
 
@@ -736,7 +744,7 @@ fun TopArtistsSection(
                     )
                     if (snapshot.periodRangeLabel.isNotBlank()) {
                         Text(
-                            text = snapshot.periodRangeLabel,
+                            text = strings.localizedPeriodRange(PlayStatsPeriod.YEAR, snapshot.periodRangeLabel),
                             fontSize = 12.sp,
                             color = colorScheme.onSurfaceVariant,
                         )
@@ -953,7 +961,7 @@ fun AllTopArtistsSheet(
                     )
                     if (snapshot.periodRangeLabel.isNotBlank()) {
                         Text(
-                            text = snapshot.periodRangeLabel,
+                            text = strings.localizedPeriodRange(PlayStatsPeriod.YEAR, snapshot.periodRangeLabel),
                             fontSize = 12.sp,
                             color = colorScheme.onSurfaceVariant,
                         )

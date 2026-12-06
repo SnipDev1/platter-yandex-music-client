@@ -156,7 +156,7 @@ fun Modifier.liquidGlass(
     val effectiveBlurDp = when {
         moderateGlass && baseBlurDp > 0.dp -> (baseBlurDp + 6.dp).coerceAtLeast(20.dp)
         moderateGlass -> 16.dp
-        baseBlurDp == 0.dp -> 8.dp
+        baseBlurDp == 0.dp && (explicitBackdrop != null || useContentBackdrop) -> 8.dp
         else -> baseBlurDp
     }
 

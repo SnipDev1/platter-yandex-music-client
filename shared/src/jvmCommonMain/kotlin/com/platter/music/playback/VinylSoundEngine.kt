@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.sin
@@ -19,17 +20,17 @@ import kotlin.random.Random
 class VinylSoundEngine(
     private val audioOutput: VinylAudioOutput,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val sampleRate = 44_100
     private val dropSamples: ShortArray = buildNeedleDropPcm()
     private val liftSamples: ShortArray = buildNeedleLiftPcm()
-    private val crackleLoopSamples: ShortArray = buildCrackleLoopPcm()
+    private val crackleLoopSamples: ShortArray by lazy { buildCrackleLoopPcm() }
 
     @Volatile
     private var crackleActive = false
 
     @Volatile
-    private var scrubActive = false
+    private var activeScrubToken: AtomicBoolean? = null
 
     @Volatile
     private var targetScrubVelDegPerSec = 0f
@@ -55,9 +56,10 @@ class VinylSoundEngine(
         activeBuffer = buffer
         targetScrubPosMs = initialPosMs
         targetScrubVelDegPerSec = 0f
-        if (scrubActive && scrubJob?.isActive == true) return
-        scrubActive = true
-        scrubJob = scope.launch { runScrubSynthLoop(initialPosMs.toDouble()) }
+        if (activeScrubToken?.get() == true && scrubJob?.isActive == true) return
+        val token = AtomicBoolean(true)
+        activeScrubToken = token
+        scrubJob = scope.launch { runScrubSynthLoop(initialPosMs.toDouble(), token) }
     }
 
     fun updateScrubState(positionMs: Long, degPerSec: Float) {
@@ -67,14 +69,19 @@ class VinylSoundEngine(
 
     @Synchronized
     fun stopScrubAudio() {
-        scrubActive = false
+        activeScrubToken?.set(false)
+        activeScrubToken = null
         targetScrubVelDegPerSec = 0f
     }
 
-    private fun runScrubSynthLoop(initialPosMs: Double) {
+    private fun runScrubSynthLoop(initialPosMs: Double, runToken: AtomicBoolean) {
         val stream = audioOutput.openScrubStream(sampleRate) ?: return
         val chunkSize = 256
         val buf = ShortArray(chunkSize)
+        val positionsMs = DoubleArray(chunkSize)
+        val absVels = FloatArray(chunkSize)
+        val sampledPcm = ShortArray(chunkSize)
+        val hasSample = BooleanArray(chunkSize)
         val rng = Random(404)
         var smoothedVel = 0f
         var cursorMs = initialPosMs
@@ -82,7 +89,7 @@ class VinylSoundEngine(
         val msPerOutputSample = 1000.0 / sampleRate.toDouble()
 
         runCatching {
-            while (scrubActive) {
+            while (runToken.get()) {
                 val targetVel = targetScrubVelDegPerSec
                 val targetPos = targetScrubPosMs.toDouble()
                 val buffer = activeBuffer
@@ -94,23 +101,35 @@ class VinylSoundEngine(
                 for (i in 0 until chunkSize) {
                     smoothedVel += (targetVel - smoothedVel) * 0.015f
                     val absVel = abs(smoothedVel)
+                    absVels[i] = absVel
+                    if (absVel >= 16f) {
+                        val rate = (smoothedVel / TonearmGeometry.RPM_33_DEG_PER_SEC).coerceIn(-3.5f, 3.5f)
+                        cursorMs += msPerOutputSample * rate
+                    }
+                    positionsMs[i] = cursorMs
+                }
+
+                if (buffer != null) {
+                    buffer.sampleBatchAtTimelineMs(positionsMs, sampledPcm, hasSample, chunkSize)
+                } else {
+                    hasSample.fill(false)
+                }
+
+                for (i in 0 until chunkSize) {
+                    val absVel = absVels[i]
                     if (absVel < 16f) {
                         buf[i] = 0
                         continue
                     }
 
-                    val rate = (smoothedVel / TonearmGeometry.RPM_33_DEG_PER_SEC).coerceIn(-3.5f, 3.5f)
-                    cursorMs += msPerOutputSample * rate
-
                     val white = rng.nextDouble() * 2.0 - 1.0
                     filteredNoise = 0.80 * filteredNoise + 0.20 * white
                     val speedNorm = (absVel / 420f).coerceIn(0f, 1.2f)
 
-                    val songSample = buffer?.sampleAtTimelineMs(cursorMs)
-                    val mixedSample = if (songSample != null) {
+                    val mixedSample = if (hasSample[i]) {
                         val songGain = (0.35 + speedNorm * 0.65).coerceAtMost(0.95)
                         val grooveTexture = filteredNoise * 0.06 * Short.MAX_VALUE * speedNorm
-                        (songSample * songGain + grooveTexture).toInt()
+                        (sampledPcm[i] * songGain + grooveTexture).toInt()
                     } else {
                         (filteredNoise * 0.12 * speedNorm * Short.MAX_VALUE).toInt()
                     }

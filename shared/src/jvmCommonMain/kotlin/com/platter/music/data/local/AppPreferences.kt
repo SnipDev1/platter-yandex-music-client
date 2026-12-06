@@ -147,7 +147,7 @@ class AppPreferences(private val store: KeyValueStore) {
         avatars.forEach { (id, uri) ->
             if (uri.isNotBlank()) existing[id] = uri
         }
-        val strMap = existing.entries.take(500).associate { it.key.toString() to it.value }
+        val strMap = existing.entries.toList().takeLast(500).associate { it.key.toString() to it.value }
         store.putLong(KEY_ARTIST_AVATARS_UID, uid)
         store.putString(KEY_ARTIST_AVATARS_JSON, json.encodeToString(strMap))
     }

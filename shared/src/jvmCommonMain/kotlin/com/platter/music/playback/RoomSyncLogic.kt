@@ -164,6 +164,7 @@ class ClockSyncTracker {
     var offsetMs: Long = 0L
         private set
 
+    @Synchronized
     fun recordSample(clientSendMs: Long, clientRecvMs: Long, serverNowMs: Long): Long {
         val rtt = (clientRecvMs - clientSendMs).coerceAtLeast(0L)
         val midpoint = clientSendMs + rtt / 2L
@@ -190,6 +191,7 @@ class ClockSyncTracker {
         return offsetMs
     }
 
+    @Synchronized
     fun reset() {
         samples.clear()
         bestRttMs = Long.MAX_VALUE

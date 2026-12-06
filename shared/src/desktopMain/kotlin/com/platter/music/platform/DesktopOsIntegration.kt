@@ -42,6 +42,7 @@ import java.net.Socket
 import java.net.URI
 import java.nio.channels.FileChannel
 import java.nio.channels.FileLock
+import java.nio.file.Files
 import java.nio.file.StandardOpenOption
 import java.util.Locale
 import java.util.UUID
@@ -75,7 +76,14 @@ class DesktopSingleInstance private constructor(
                 runCatching {
                     client.soTimeout = 1500
                     client.use { sock ->
-                        val line = BufferedReader(InputStreamReader(sock.getInputStream(), Charsets.UTF_8)).readLine()
+                        val reader = BufferedReader(InputStreamReader(sock.getInputStream(), Charsets.UTF_8))
+                        val sb = StringBuilder()
+                        while (sb.length < 8192) {
+                            val ch = reader.read()
+                            if (ch == -1 || ch == '\n'.code) break
+                            if (ch != '\r'.code) sb.append(ch.toChar())
+                        }
+                        val line = if (sb.isEmpty()) null else sb.toString()
                         val parts = line?.split('\t', limit = 2)
                         if (parts != null && parts.size == 2 && parts[0] == secret) {
                             PrintWriter(sock.getOutputStream(), true, Charsets.UTF_8).println("OK")
@@ -99,6 +107,12 @@ class DesktopSingleInstance private constructor(
         runCatching { lockChannel.close() }
     }
 
+    sealed class AcquireResult {
+        data class Acquired(val instance: DesktopSingleInstance) : AcquireResult()
+        data object Forwarded : AcquireResult()
+        data object Failed : AcquireResult()
+    }
+
     companion object {
         private const val FOCUS_TOKEN = "__FOCUS__"
 
@@ -107,7 +121,7 @@ class DesktopSingleInstance private constructor(
             args: Array<String>,
             onDeepLink: (String) -> Unit,
             onBringToFront: () -> Unit,
-        ): DesktopSingleInstance? {
+        ): AcquireResult {
             configDir.mkdirs()
             val lockFile = File(configDir, "instance.lock")
             val portFile = File(configDir, "instance.port")
@@ -119,32 +133,58 @@ class DesktopSingleInstance private constructor(
                     StandardOpenOption.CREATE,
                     StandardOpenOption.WRITE,
                 )
-            }.getOrNull() ?: return null
+            }.getOrNull() ?: return AcquireResult.Failed
 
             val fileLock = runCatching { channel.tryLock() }.getOrNull()
             if (fileLock == null) {
                 runCatching { channel.close() }
-                forwardToRunningInstance(portFile, payload)
-                return null
+                return if (forwardToRunningInstance(portFile, payload)) {
+                    AcquireResult.Forwarded
+                } else {
+                    AcquireResult.Failed
+                }
             }
 
+            var server: ServerSocket? = null
             return runCatching {
-                val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+                val bound = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+                server = bound
                 val secret = UUID.randomUUID().toString()
-                portFile.writeText("${server.localPort}:$secret", Charsets.UTF_8)
-                DesktopSingleInstance(
-                    lockChannel = channel,
-                    lock = fileLock,
-                    portFile = portFile,
-                    server = server,
-                    secret = secret,
-                    onDeepLink = onDeepLink,
-                    onBringToFront = onBringToFront,
+                writeOwnerOnlyText(portFile, "${bound.localPort}:$secret")
+                AcquireResult.Acquired(
+                    DesktopSingleInstance(
+                        lockChannel = channel,
+                        lock = fileLock,
+                        portFile = portFile,
+                        server = bound,
+                        secret = secret,
+                        onDeepLink = onDeepLink,
+                        onBringToFront = onBringToFront,
+                    ),
                 )
             }.onFailure {
+                runCatching { server?.close() }
                 runCatching { fileLock.release() }
                 runCatching { channel.close() }
-            }.getOrNull()
+            }.getOrElse { AcquireResult.Failed }
+        }
+
+        private fun writeOwnerOnlyText(target: File, text: String) {
+            val bytes = text.toByteArray(Charsets.UTF_8)
+            val tmp = File(target.parentFile, "${target.name}.tmp")
+            runCatching { tmp.delete() }
+            if (!DesktopOs.isWindows) {
+                val attrs = java.nio.file.attribute.PosixFilePermissions.asFileAttribute(
+                    java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"),
+                )
+                Files.createFile(tmp.toPath(), attrs)
+            }
+            Files.write(tmp.toPath(), bytes)
+            Files.move(
+                tmp.toPath(),
+                target.toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+            )
         }
 
         fun extractDeepLinkArg(args: Array<String>): String? {
@@ -571,7 +611,9 @@ class DesktopPlatformUiActions(
     }
 
     override fun openExternalUrl(url: String) {
-        val parsed = runCatching { URI(url) }.getOrNull() ?: return
+        val parsed = runCatching { URI(url.trim()) }.getOrNull() ?: return
+        val scheme = parsed.scheme?.lowercase(Locale.ROOT)
+        if (scheme != "http" && scheme != "https") return
         val desktopOpened = !GraphicsEnvironment.isHeadless() &&
             Desktop.isDesktopSupported() &&
             Desktop.getDesktop().isSupported(Desktop.Action.BROWSE) &&
@@ -579,11 +621,16 @@ class DesktopPlatformUiActions(
         if (desktopOpened) return
 
         runCatching {
-            when {
-                DesktopOs.isLinux -> ProcessBuilder("xdg-open", url).start()
-                DesktopOs.isWindows -> ProcessBuilder("rundll32", "url.dll,FileProtocolHandler", url).start()
-                else -> ProcessBuilder("open", url).start()
+            val cmd = when {
+                DesktopOs.isLinux -> listOf("xdg-open", parsed.toASCIIString())
+                DesktopOs.isWindows -> listOf("rundll32", "url.dll,FileProtocolHandler", parsed.toASCIIString())
+                else -> listOf("open", parsed.toASCIIString())
             }
+            ProcessBuilder(cmd)
+                .redirectInput(ProcessBuilder.Redirect.DISCARD)
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .start()
         }
     }
 

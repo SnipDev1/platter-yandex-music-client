@@ -10,6 +10,8 @@ import com.platter.music.playback.RoomPermissions
 import com.platter.music.playback.RoomPlaybackStatus
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -301,6 +303,11 @@ class RoomSyncClient(
         explicitNulls = false
     }
 
+    private val wsHttpClient = httpClient.newBuilder()
+        .pingInterval(20, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.SECONDS)
+        .build()
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val clockTracker = ClockSyncTracker()
 
@@ -354,6 +361,9 @@ class RoomSyncClient(
 
     suspend fun fetchRoomInfo(code: String): Result<RoomInfoWireResponse> = withContext(Dispatchers.IO) {
         val norm = code.trim().uppercase()
+        if (!ROOM_CODE_REGEX.matches(norm)) {
+            return@withContext Result.failure(IllegalArgumentException("Invalid room code"))
+        }
         runCatching {
             executeAuthedRequest { jwt ->
                 val request = Request.Builder()
@@ -374,7 +384,7 @@ class RoomSyncClient(
 
     fun connect(code: String) {
         val norm = code.trim().uppercase()
-        if (norm.length != 6) return
+        if (!ROOM_CODE_REGEX.matches(norm)) return
         disconnect(sendLeave = false)
         intentionalStop = false
         currentCode = norm
@@ -422,9 +432,6 @@ class RoomSyncClient(
 
     fun sendTransferHost(targetDeviceId: String): Boolean =
         sendJson(json.encodeToString(SimpleTypeWireRequest(type = "transfer_host", targetDeviceId = targetDeviceId)))
-
-    fun sendSetAllowGuestsQueue(enabled: Boolean): Boolean =
-        sendJson(json.encodeToString(SimpleTypeWireRequest(type = "set_allow_guests_queue", enabled = enabled)))
 
     fun sendSetGuestPermissions(permissions: RoomPermissions): Boolean =
         sendJson(
@@ -481,7 +488,7 @@ class RoomSyncClient(
         var attempt = 0
         var forceRefresh = false
         while (scope.isActive && !intentionalStop && currentCode == code) {
-            val jwt = jwtProvider(forceRefresh)
+            val jwt = runCatching { jwtProvider(forceRefresh) }.getOrNull()
             forceRefresh = false
             if (jwt.isNullOrBlank()) {
                 delay(2_000L)
@@ -520,10 +527,10 @@ class RoomSyncClient(
             .header("Authorization", "Bearer $jwt")
             .build()
 
-        var pingJob: Job? = null
+        val pingJob = AtomicReference<Job?>(null)
         var closedNotified = false
 
-        val socket = httpClient.newWebSocket(
+        val socket = wsHttpClient.newWebSocket(
             request,
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -534,18 +541,20 @@ class RoomSyncClient(
                     }
                     activeSocket = webSocket
                     eventListener?.invoke(RoomClientEvent.ConnectionChanged(RoomConnectionState.CONNECTED))
-                    pingJob = scope.launch {
-                        // Burst 3 quick RTT samples for immediate sub-100ms clock alignment, then periodic.
-                        repeat(3) { idx ->
-                            if (!isActive || activeSocket !== webSocket) return@launch
-                            sendPing(webSocket)
-                            if (idx < 2) delay(220L)
-                        }
-                        while (isActive && activeSocket === webSocket) {
-                            delay(10_000L)
-                            if (activeSocket === webSocket) sendPing(webSocket)
-                        }
-                    }
+                    pingJob.getAndSet(
+                        scope.launch {
+                            // Burst 3 quick RTT samples for immediate sub-100ms clock alignment, then periodic.
+                            repeat(3) { idx ->
+                                if (!isActive || activeSocket !== webSocket) return@launch
+                                sendPing(webSocket)
+                                if (idx < 2) delay(220L)
+                            }
+                            while (isActive && activeSocket === webSocket) {
+                                delay(10_000L)
+                                if (activeSocket === webSocket) sendPing(webSocket)
+                            }
+                        },
+                    )?.cancel()
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
@@ -584,7 +593,7 @@ class RoomSyncClient(
 
                 override fun onClosed(webSocket: WebSocket, closeCode: Int, reason: String) {
                     if (activeSocket === webSocket) activeSocket = null
-                    pingJob?.cancel()
+                    pingJob.getAndSet(null)?.cancel()
                     if (intentionalStop || currentCode != code) {
                         done.complete(WsSessionOutcome(shouldReconnect = false))
                         return
@@ -609,7 +618,7 @@ class RoomSyncClient(
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                     if (activeSocket === webSocket) activeSocket = null
-                    pingJob?.cancel()
+                    pingJob.getAndSet(null)?.cancel()
                     if (intentionalStop || currentCode != code) {
                         done.complete(WsSessionOutcome(shouldReconnect = false))
                         return
@@ -626,11 +635,12 @@ class RoomSyncClient(
         )
         return try {
             done.await()
-        } catch (t: Throwable) {
-            pingJob?.cancel()
+        } finally {
+            pingJob.getAndSet(null)?.cancel()
             if (activeSocket === socket) activeSocket = null
-            runCatching { socket.cancel() }
-            throw t
+            if (!intentionalStop) {
+                runCatching { socket.cancel() }
+            }
         }
     }
 
@@ -643,5 +653,6 @@ class RoomSyncClient(
 
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        private val ROOM_CODE_REGEX = Regex("^[A-Z0-9]{6}$")
     }
 }

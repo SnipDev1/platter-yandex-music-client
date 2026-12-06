@@ -93,6 +93,8 @@ class DesktopStorageAndMediaTest {
 
             store2.clearToken()
             assertNull(store2.getToken())
+            assertNull(store2.getStatsJwt(424242L))
+            store2.saveStatsSession(424242L, "jwt_abc_123")
             assertEquals("jwt_abc_123", store2.getStatsJwt(424242L))
             store2.clearStatsSession()
             assertNull(store2.getStatsJwt(424242L))
@@ -109,7 +111,7 @@ class DesktopStorageAndMediaTest {
             val latch = CountDownLatch(1)
             val focusLatch = CountDownLatch(1)
 
-            val primary = DesktopSingleInstance.acquireOrForward(
+            val primaryResult = DesktopSingleInstance.acquireOrForward(
                 configDir = tempDir,
                 args = emptyArray(),
                 onDeepLink = { link ->
@@ -120,6 +122,7 @@ class DesktopStorageAndMediaTest {
                     focusLatch.countDown()
                 },
             )
+            val primary = (primaryResult as? DesktopSingleInstance.AcquireResult.Acquired)?.instance
             assertNotNull("Primary lock acquisition should succeed", primary)
 
             val secondary = DesktopSingleInstance.acquireOrForward(
@@ -128,7 +131,11 @@ class DesktopStorageAndMediaTest {
                 onDeepLink = {},
                 onBringToFront = {},
             )
-            assertNull("Secondary instance must forward instead of acquiring primary lock", secondary)
+            assertEquals(
+                "Secondary instance must forward instead of acquiring primary lock",
+                DesktopSingleInstance.AcquireResult.Forwarded,
+                secondary,
+            )
             assertTrue("Deep link did not arrive", latch.await(2, TimeUnit.SECONDS))
             assertTrue("Focus signal did not arrive", focusLatch.await(2, TimeUnit.SECONDS))
             assertEquals(listOf("platter://room/9911"), received)

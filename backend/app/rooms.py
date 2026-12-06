@@ -414,12 +414,13 @@ class RoomManager:
                 return None
             existing = room.participants.get(device_id)
             if existing is not None:
+                if existing.uid != uid:
+                    return None
                 if existing.offline_prune_task is not None:
                     existing.offline_prune_task.cancel()
                     existing.offline_prune_task = None
                 old_ws = existing.ws
                 existing.ws = ws
-                existing.uid = uid
                 if raw_nickname and raw_nickname.strip():
                     existing.nickname = nickname
                 existing.is_online = True
@@ -528,6 +529,7 @@ class RoomManager:
             if participant is None or participant.is_online or device_id == room.host_device_id:
                 return
             room.participants.pop(device_id, None)
+            room.participant_overrides.pop(device_id, None)
             room.seq += 1
             snapshot = room.snapshot_dict(event="participant_left", event_actor=participant.nickname)
             sockets = [p.ws for p in room.participants.values() if p.is_online and p.ws is not None]
@@ -574,6 +576,9 @@ class RoomManager:
         return None, []
 
     async def handle_ws_message(self, code: str, device_id: str, ws: WebSocket, raw_text: str) -> None:
+        if len(raw_text) > 256_000:
+            await self._safe_send_json(ws, {"type": "error", "code": "payload_too_large", "message": "frame too large"})
+            return
         room = self.get_room(code)
         if room is None:
             return
@@ -613,6 +618,7 @@ class RoomManager:
             snapshot: dict[str, Any] | None = None
             async with room.lock:
                 removed = room.participants.pop(device_id, None)
+                room.participant_overrides.pop(device_id, None)
                 if removed is None:
                     return
                 if removed.offline_prune_task is not None:
@@ -692,7 +698,12 @@ class RoomManager:
                             if all(getattr(req.overrides, key) is None for key in PERMISSION_KEYS):
                                 room.participant_overrides.pop(target_id, None)
                             else:
-                                room.participant_overrides[target_id] = req.overrides.model_copy()
+                                if target_id not in room.participant_overrides and len(room.participant_overrides) >= MAX_PARTICIPANTS * 2:
+                                    stale_ids = [tid for tid in room.participant_overrides if tid not in room.participants]
+                                    for tid in stale_ids:
+                                        room.participant_overrides.pop(tid, None)
+                                if target_id in room.participant_overrides or len(room.participant_overrides) < MAX_PARTICIPANTS * 2:
+                                    room.participant_overrides[target_id] = req.overrides.model_copy()
                             room.seq += 1
                             target_p = room.participants.get(target_id)
                             snapshot = room.snapshot_dict(
@@ -713,6 +724,7 @@ class RoomManager:
                         error_payload = {"type": "error", "code": "target_unavailable", "message": "target participant must be online"}
                     else:
                         room.host_device_id = target_id
+                        room.participant_overrides.pop(target_id, None)
                         room.host_offline = False
                         room.host_close_deadline_ms = None
                         if room.host_grace_task is not None:

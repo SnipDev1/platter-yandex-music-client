@@ -497,6 +497,11 @@ actual fun PlatformOAuthWebView(
                     loadUrl(oauthUrl)
                 }
             },
+            onRelease = { view ->
+                view.stopLoading()
+                view.webViewClient = WebViewClient()
+                view.destroy()
+            },
         )
     }
 }

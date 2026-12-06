@@ -44,9 +44,11 @@ from app.models import (
 )
 from app.rate_limit import (
     auth_ip_limiter,
+    public_ip_limiter,
     read_uid_limiter,
     write_ip_limiter,
     write_uid_limiter,
+    ws_connect_ip_limiter,
 )
 from app.playback_sync import UserPlaybackSyncHub
 from app.rooms import RoomManager, render_room_landing_html
@@ -96,6 +98,9 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         await rooms.close_all()
+        sync_hub: UserPlaybackSyncHub | None = getattr(app.state, "sync_hub", None)
+        if sync_hub is not None:
+            await sync_hub.close_all()
         await http_client.aclose()
         await pool.close()
 
@@ -246,9 +251,19 @@ async def room_landing_page(
     request: Request,
     code: str = Path(pattern=r"^[A-Za-z0-9]{1,12}$"),
 ) -> HTMLResponse:
+    public_ip_limiter.check(client_ip(request))
     info = _get_rooms(request.app).get_room_info(code)
     status = 200 if info.exists else 404
     return HTMLResponse(content=render_room_landing_html(code, info), status_code=status)
+
+
+def _check_ws_rate_limit(websocket: WebSocket) -> bool:
+    host = websocket.client.host if websocket.client and websocket.client.host else "unknown"
+    try:
+        ws_connect_ip_limiter.check(host)
+        return True
+    except HTTPException:
+        return False
 
 
 @app.websocket("/v1/rooms/{code}/ws")
@@ -260,6 +275,9 @@ async def room_websocket(
     token: str | None = Query(default=None),
 ) -> None:
     await websocket.accept()
+    if not _check_ws_rate_limit(websocket):
+        await websocket.close(code=4429, reason="rate_limited")
+        return
     uid = _extract_ws_uid(websocket, token)
     if uid is None:
         await websocket.close(code=4401, reason="unauthorized")
@@ -291,6 +309,9 @@ async def playback_sync_websocket(
     token: str | None = Query(default=None),
 ) -> None:
     await websocket.accept()
+    if not _check_ws_rate_limit(websocket):
+        await websocket.close(code=4429, reason="rate_limited")
+        return
     uid = _extract_ws_uid(websocket, token)
     if uid is None:
         await websocket.close(code=4401, reason="unauthorized")

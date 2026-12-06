@@ -206,7 +206,10 @@ class YandexMusicApi(
             postFormJson<List<TrackDto>>("/tracks", form)
         } catch (ce: CancellationException) {
             throw ce
-        } catch (_: Throwable) {
+        } catch (apiEx: YandexApiException) {
+            if (apiEx.statusCode == 401 || apiEx.statusCode == 429 || apiEx.statusCode !in 400..499) {
+                throw apiEx
+            }
             null
         }
         if (direct != null) return direct
@@ -354,36 +357,48 @@ class YandexMusicApi(
             return null
         }
 
-        val ownerRef = ownerLogin?.trim()?.takeIf { it.isNotEmpty() }
+        val ownerRef = ownerLogin?.trim()?.takeIf { it.isNotEmpty() && SAFE_PATH_SEGMENT.matches(it) }
             ?: ownerUid.takeIf { it > 0L }?.toString()
         if (ownerRef != null && kind > 0) {
+            val playlistUrl = normalizedBaseUrl.toHttpUrl().newBuilder()
+                .addPathSegment("users")
+                .addPathSegment(ownerRef)
+                .addPathSegment("playlists")
+                .addPathSegment(kind.toString())
             tryEndpoint {
-                getJson<PlaylistDto>(
-                    path = "/users/$ownerRef/playlists/$kind",
-                    query = mapOf("rich-tracks" to "true"),
+                getJsonByUrl<PlaylistDto>(
+                    playlistUrl.build().newBuilder().addQueryParameter("rich-tracks", "true").build(),
                 )
             }?.let { return it }
 
             // Some large / legacy / UGC-containing playlists reject rich-tracks=true on the backend;
             // retry without rich-tracks and hydrate track stubs via POST /tracks.
             tryEndpoint {
-                getJson<PlaylistDto>(
-                    path = "/users/$ownerRef/playlists/$kind",
-                    query = mapOf("rich-tracks" to "false"),
+                getJsonByUrl<PlaylistDto>(
+                    playlistUrl.build().newBuilder().addQueryParameter("rich-tracks", "false").build(),
                 )
             }?.let { return it }
 
             tryEndpoint {
-                getJson<List<PlaylistDto>>(
-                    path = "/users/$ownerRef/playlists",
-                    query = mapOf("kinds" to kind.toString(), "rich-tracks" to "true"),
-                ).firstOrNull()
+                val listUrl = normalizedBaseUrl.toHttpUrl().newBuilder()
+                    .addPathSegment("users")
+                    .addPathSegment(ownerRef)
+                    .addPathSegment("playlists")
+                    .addQueryParameter("kinds", kind.toString())
+                    .addQueryParameter("rich-tracks", "true")
+                    .build()
+                getJsonByUrl<List<PlaylistDto>>(listUrl).firstOrNull()
             }?.let { return it }
         }
 
-        if (!playlistUuid.isNullOrBlank()) {
+        val cleanUuid = playlistUuid?.trim()?.takeIf { it.isNotEmpty() && SAFE_PATH_SEGMENT.matches(it) }
+        if (cleanUuid != null) {
             tryEndpoint {
-                getJson<PlaylistDto>("/playlist/$playlistUuid")
+                val uuidUrl = normalizedBaseUrl.toHttpUrl().newBuilder()
+                    .addPathSegment("playlist")
+                    .addPathSegment(cleanUuid)
+                    .build()
+                getJsonByUrl<PlaylistDto>(uuidUrl)
             }?.let { return it }
         }
 
@@ -391,8 +406,10 @@ class YandexMusicApi(
     }
 
     suspend fun resolveExternalRedirectUrl(url: String): String? = withContext(Dispatchers.IO) {
+        val parsed = runCatching { url.toHttpUrl() }.getOrNull() ?: return@withContext null
+        if (parsed.scheme != "https" && parsed.scheme != "http") return@withContext null
         val req = Request.Builder()
-            .url(url)
+            .url(parsed)
             .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36")
             .get()
             .build()
@@ -402,7 +419,14 @@ class YandexMusicApi(
             if (finalUrl != url && parsedFinal != null && parsedFinal !is YandexMusicDeepLink.DeferredRedirect) {
                 return@withContext finalUrl
             }
-            val snippet = resp.body?.string()?.take(65_536).orEmpty()
+            val source = resp.body?.source()
+            val snippet = if (source != null) {
+                source.request(65_536L)
+                val len = minOf(source.buffer.size, 65_536L)
+                source.buffer.clone().readString(len, Charsets.UTF_8)
+            } else {
+                ""
+            }
             YandexMusicLinkParser.extractEmbeddedYandexUrl(snippet) ?: finalUrl
         }
     }
@@ -590,6 +614,7 @@ class YandexMusicApi(
         val nowMs = System.currentTimeMillis()
         val embeddedById = LinkedHashMap<String, Track>()
         val orderedIds = ArrayList<String>()
+        val queuedIds = HashSet<String>()
         val missingIds = ArrayList<String>()
         val countsById = HashMap<String, Int>()
         val rawEvents = ArrayList<Pair<String, Long>>()
@@ -607,9 +632,11 @@ class YandexMusicApi(
                 if (fullTrack != null) {
                     if (inWindow) countsById[fullTrack.id] = (countsById[fullTrack.id] ?: 0) + 1
                     rawEvents += fullTrack.id to eventMs
-                    if (!embeddedById.containsKey(fullTrack.id)) {
+                    if (queuedIds.add(fullTrack.id)) {
                         embeddedById[fullTrack.id] = fullTrack
                         orderedIds += fullTrack.id
+                    } else {
+                        embeddedById.putIfAbsent(fullTrack.id, fullTrack)
                     }
                 } else {
                     val idObj = item.data?.itemId
@@ -617,7 +644,7 @@ class YandexMusicApi(
                     val numericId = tid.substringBefore(":")
                     if (inWindow) countsById[numericId] = (countsById[numericId] ?: 0) + 1
                     rawEvents += numericId to eventMs
-                    if (!embeddedById.containsKey(numericId) && orderedIds.none { it == numericId }) {
+                    if (!embeddedById.containsKey(numericId) && queuedIds.add(numericId)) {
                         orderedIds += numericId
                         val reqId = if (!idObj.albumId.isNullOrBlank()) "$numericId:${idObj.albumId}" else numericId
                         missingIds += reqId
@@ -815,7 +842,12 @@ class YandexMusicApi(
         if (fileInfoAttempt != null) return@withContext fileInfoAttempt
 
         // Fallback to standard /tracks/{id}/download-info XML signing (always raw AAC/MP3).
-        val infos = getJson<List<LegacyDownloadInfoDto>>("/tracks/$trackId/download-info")
+        val infoUrl = normalizedBaseUrl.toHttpUrl().newBuilder()
+            .addPathSegment("tracks")
+            .addPathSegment(numericId)
+            .addPathSegment("download-info")
+            .build()
+        val infos = getJsonByUrl<List<LegacyDownloadInfoDto>>(infoUrl)
         val selected = infos
             .filter { !it.preview }
             .sortedWith(
@@ -862,14 +894,15 @@ class YandexMusicApi(
     private suspend fun fetchLyricsFormat(trackId: String, format: String): TrackLyricsDto? {
         val signed = YandexSigner.signLyrics(trackId)
         return runCatching {
-            getJson<TrackLyricsDto>(
-                path = "/tracks/$trackId/lyrics",
-                query = mapOf(
-                    "format" to format,
-                    "timeStamp" to signed.timestampSec.toString(),
-                    "sign" to signed.sign,
-                ),
-            )
+            val url = normalizedBaseUrl.toHttpUrl().newBuilder()
+                .addPathSegment("tracks")
+                .addPathSegment(trackId)
+                .addPathSegment("lyrics")
+                .addQueryParameter("format", format)
+                .addQueryParameter("timeStamp", signed.timestampSec.toString())
+                .addQueryParameter("sign", signed.sign)
+                .build()
+            getJsonByUrl<TrackLyricsDto>(url)
         }.getOrNull()
     }
 
@@ -990,16 +1023,22 @@ class YandexMusicApi(
                 CrateType.MY_WAVE, CrateType.CUSTOM_WAVE -> "radio"
                 else -> "playlist"
             }
+            val (windowedTracks, mappedIndex) = com.platter.music.playback.RoomSyncRules.windowRoomQueue(
+                tracks,
+                currentIndex,
+                maxSize = 100,
+            )
+            if (windowedTracks.isEmpty()) return@withContext null
             val payload = QueueCreateRequest(
                 context = QueueContextDto(
                     type = contextType,
                     id = crate.id,
                     description = crate.title,
                 ),
-                tracks = tracks.take(100).map {
+                tracks = windowedTracks.map {
                     QueueTrackRefDto(trackId = it.id, albumId = it.albumId)
                 },
-                currentIndex = currentIndex.coerceIn(0, (tracks.size - 1).coerceAtLeast(0)),
+                currentIndex = mappedIndex.coerceIn(0, windowedTracks.lastIndex),
             )
             postJsonBody<QueueCreateResultDto>(
                 path = "/queues",
@@ -1053,7 +1092,14 @@ class YandexMusicApi(
     ): T {
         val urlBuilder = (normalizedBaseUrl + path).toHttpUrl().newBuilder()
         query.forEach { (k, v) -> urlBuilder.addQueryParameter(k, v) }
-        val requestBuilder = Request.Builder().url(urlBuilder.build()).get()
+        return getJsonByUrl(urlBuilder.build(), extraHeaders)
+    }
+
+    private suspend inline fun <reified T> getJsonByUrl(
+        url: okhttp3.HttpUrl,
+        extraHeaders: Map<String, String> = emptyMap(),
+    ): T {
+        val requestBuilder = Request.Builder().url(url).get()
         applyStandardHeaders(requestBuilder, extraHeaders)
         return executeAndDecode(requestBuilder.build())
     }
@@ -1168,7 +1214,15 @@ class YandexMusicApi(
     )
 
     private fun parseDownloadInfoXml(xml: String): DownloadXml {
-        val doc = DocumentBuilderFactory.newInstance()
+        val factory = DocumentBuilderFactory.newInstance().apply {
+            runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+            runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
+            runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+            runCatching { setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false) }
+            isXIncludeAware = false
+            isExpandEntityReferences = false
+        }
+        val doc = factory
             .newDocumentBuilder()
             .parse(ByteArrayInputStream(xml.toByteArray(Charsets.UTF_8)))
         val root = doc.documentElement
@@ -1278,6 +1332,7 @@ class YandexMusicApi(
     companion object {
         const val DEFAULT_BASE_URL = "https://api.music.yandex.net"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        private val SAFE_PATH_SEGMENT = Regex("^[A-Za-z0-9._:@-]{1,128}$")
         private const val DEVICE_HEADER =
             "os=Android; os_version=15; manufacturer=Platter; model=VinylDeck; clid=0; device_id=platter-android; uuid=platter-android"
     }

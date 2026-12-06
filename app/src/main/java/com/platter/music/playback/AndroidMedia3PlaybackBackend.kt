@@ -88,8 +88,10 @@ class AndroidMedia3PlaybackBackend(
                     if (!controllerReady.isCompleted) {
                         controllerReady.complete(controller)
                     }
-                }.onFailure {
-                    if (controllerReady.isCompleted) {
+                }.onFailure { err ->
+                    if (!controllerReady.isCompleted) {
+                        controllerReady.completeExceptionally(err)
+                    } else {
                         controllerReady = CompletableDeferred()
                     }
                 }

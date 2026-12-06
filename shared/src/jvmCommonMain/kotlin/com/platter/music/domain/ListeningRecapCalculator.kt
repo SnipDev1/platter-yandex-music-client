@@ -135,8 +135,10 @@ object ListeningRecapCalculator {
 
             if (period != PlayStatsPeriod.MONTH) {
                 st.monthlyBuckets.forEach { bucket ->
-                    val idx = (bucket.monthIndex - 1).coerceIn(0, visibleMonths - 1)
-                    monthTotals[idx] += bucket.count
+                    val idx = bucket.monthIndex - 1
+                    if (idx in 0 until visibleMonths) {
+                        monthTotals[idx] += bucket.count
+                    }
                 }
             }
 
@@ -171,6 +173,7 @@ object ListeningRecapCalculator {
         for (ev in playEvents) {
             val zdt = Instant.ofEpochMilli(ev.playedAtMs).atZone(zoneId)
             val d = zdt.toLocalDate()
+            if (d.isAfter(today)) continue
             val inPeriod = when (period) {
                 PlayStatsPeriod.MONTH -> !d.isBefore(monthCutoff)
                 PlayStatsPeriod.YEAR -> d.year == year
@@ -287,9 +290,9 @@ object ListeningRecapCalculator {
             }
             PlayStatsPeriod.YEAR, PlayStatsPeriod.ALL_TIME -> {
                 if (period == PlayStatsPeriod.YEAR && snapshot.topArtists.any { a -> a.monthlyBuckets.any { it.count > 0.0 } }) {
-                    val yearArtists = snapshot.topArtists.map { a ->
+                    val yearArtists = snapshot.topArtists.mapNotNull { a ->
                         val yearSum = a.monthlyBuckets.sumOf { it.count }
-                        a.copy(weightedStreams = if (yearSum > 0.0) yearSum else a.weightedStreams)
+                        if (yearSum > 0.0) a.copy(weightedStreams = yearSum) else null
                     }.sortedByDescending { it.weightedStreams }
                     snapshotToRecapArtists(yearArtists)
                 } else {

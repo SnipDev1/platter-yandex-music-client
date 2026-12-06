@@ -135,6 +135,7 @@ import com.platter.music.domain.model.formatYandexCoverUrl
 import com.platter.music.playback.PlayerState
 import com.platter.music.playback.RoomNoticeType
 import com.platter.music.playback.RoomSyncRules
+import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.platform.PlatformBackHandler
 import com.platter.music.platform.platformAmbientBlur
@@ -168,6 +169,7 @@ import com.platter.music.ui.theme.liquidGlassBackdropSource
 import com.platter.music.ui.theme.rememberLiquidGlassBackdrop
 import kotlin.math.roundToLong
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
@@ -298,6 +300,8 @@ fun PlatterRoot(
 
     var searchResults by remember { mutableStateOf<GlobalSearchResults?>(null) }
     var isSearching by remember { mutableStateOf(false) }
+    var artistLoadJob by remember { mutableStateOf<Job?>(null) }
+    var searchJob by remember { mutableStateOf<Job?>(null) }
 
     // Auto-update state
     var availableUpdate by remember { mutableStateOf<ReleaseUpdate?>(null) }
@@ -322,32 +326,34 @@ fun PlatterRoot(
         }
     }
 
+    val latestStrings by rememberUpdatedState(strings)
     LaunchedEffect(Unit) {
         app.playbackController.roomNotices.collect { notice ->
+            val currentStrings = latestStrings
             val msg = when (notice.type) {
-                RoomNoticeType.LOCAL_TRACK_BLOCKED -> strings.roomLocalTrackBlockedMsg
-                RoomNoticeType.GUEST_CONTROLS_LOCKED -> strings.roomGuestControlsLockedMsg
-                RoomNoticeType.GUEST_QUEUE_DISABLED -> strings.roomGuestQueueDisabledMsg
-                RoomNoticeType.PERMISSION_DENIED -> strings.roomPermissionDeniedMsg
-                RoomNoticeType.GUEST_ENQUEUED -> strings.roomGuestEnqueuedMsg(
+                RoomNoticeType.LOCAL_TRACK_BLOCKED -> currentStrings.roomLocalTrackBlockedMsg
+                RoomNoticeType.GUEST_CONTROLS_LOCKED -> currentStrings.roomGuestControlsLockedMsg
+                RoomNoticeType.GUEST_QUEUE_DISABLED -> currentStrings.roomGuestQueueDisabledMsg
+                RoomNoticeType.PERMISSION_DENIED -> currentStrings.roomPermissionDeniedMsg
+                RoomNoticeType.GUEST_ENQUEUED -> currentStrings.roomGuestEnqueuedMsg(
                     notice.actor ?: "Guest",
                     notice.detail.orEmpty(),
                 )
-                RoomNoticeType.REMOTE_SOURCE_CHANGED -> strings.roomRemoteSourceChangedMsg(
+                RoomNoticeType.REMOTE_SOURCE_CHANGED -> currentStrings.roomRemoteSourceChangedMsg(
                     notice.actor ?: "Participant",
                     notice.detail.orEmpty(),
                 )
-                RoomNoticeType.PERMISSIONS_UPDATED -> strings.roomPermissionsUpdatedMsg(
+                RoomNoticeType.PERMISSIONS_UPDATED -> currentStrings.roomPermissionsUpdatedMsg(
                     notice.detail.orEmpty(),
                 )
-                RoomNoticeType.HOST_TRANSFERRED -> strings.roomHostTransferredMsg(
-                    notice.actor ?: strings.roomHostBadge,
+                RoomNoticeType.HOST_TRANSFERRED -> currentStrings.roomHostTransferredMsg(
+                    notice.actor ?: currentStrings.roomHostBadge,
                 )
-                RoomNoticeType.ROOM_CLOSED_HOST_LEFT -> strings.roomClosedHostLeftMsg
-                RoomNoticeType.ROOM_CLOSED_HOST_TIMEOUT -> strings.roomClosedHostTimeoutMsg
-                RoomNoticeType.ROOM_NOT_FOUND -> strings.roomNotFoundMsg
-                RoomNoticeType.ROOM_UNAVAILABLE -> strings.syncFailedMsg
-                RoomNoticeType.ERROR -> notice.detail ?: strings.syncFailedMsg
+                RoomNoticeType.ROOM_CLOSED_HOST_LEFT -> currentStrings.roomClosedHostLeftMsg
+                RoomNoticeType.ROOM_CLOSED_HOST_TIMEOUT -> currentStrings.roomClosedHostTimeoutMsg
+                RoomNoticeType.ROOM_NOT_FOUND -> currentStrings.roomNotFoundMsg
+                RoomNoticeType.ROOM_UNAVAILABLE -> currentStrings.syncFailedMsg
+                RoomNoticeType.ERROR -> notice.detail ?: currentStrings.syncFailedMsg
             }
             snackbarHostState.showSnackbar(msg)
         }
@@ -360,7 +366,6 @@ fun PlatterRoot(
     val listeningStats by app.repository.listeningStatsFlow.collectAsStateWithLifecycle()
     val localDeviceTracks by app.repository.localDeviceTracksFlow.collectAsStateWithLifecycle()
     val offlineIds by app.repository.offlineTrackIdsFlow.collectAsStateWithLifecycle(initialValue = emptySet())
-    val downloadProgress by app.offlineManager.progress.collectAsStateWithLifecycle()
     val offlineBytes by app.offlineManager.totalOfflineBytes.collectAsStateWithLifecycle(initialValue = 0L)
     val energyProvider = remember(app) { { app.scrubAudioBuffer.liveAudioEnergy } }
     val beatProvider = remember(app) { { app.scrubAudioBuffer.liveBeatPulse } }
@@ -383,19 +388,24 @@ fun PlatterRoot(
     }
 
     val currentRecap = remember(
+        showRecap,
         recapPeriod,
         listeningStats,
         recapTracksMap,
         recapPlayEvents,
         personalTopTrackIds,
     ) {
-        ListeningRecapCalculator.compute(
-            period = recapPeriod,
-            snapshot = listeningStats,
-            tracksById = recapTracksMap,
-            playEvents = recapPlayEvents,
-            personalTopTrackIds = personalTopTrackIds,
-        )
+        if (!showRecap) {
+            null
+        } else {
+            ListeningRecapCalculator.compute(
+                period = recapPeriod,
+                snapshot = listeningStats,
+                tracksById = recapTracksMap,
+                playEvents = recapPlayEvents,
+                personalTopTrackIds = personalTopTrackIds,
+            )
+        }
     }
 
     fun openRecap(initialPeriod: PlayStatsPeriod = playStatsPeriod) {
@@ -495,21 +505,33 @@ fun PlatterRoot(
         artistTracksPage = 0
         artistHasMore = true
         isArtistLoading = true
-        scope.launch {
-            runUiCatching {
-                val brief = app.repository.getArtistBriefInfo(artistId)
-                val page0 = app.repository.getArtistTracksPage(artistId, page = 0, pageSize = 50)
-                brief to page0
-            }.onSuccess { (brief, page0) ->
-                artistPageData = brief
-                val merged = if (page0.isNotEmpty()) page0 else brief.popularTracks
-                artistTracks = merged
-                artistHasMore = page0.size >= 50
-            }.onFailure { err ->
-                snackbarHostState.showSnackbar(err.localizedMessage ?: strings.artistLoadFailedMsg)
+        artistLoadJob?.cancel()
+        var job: Job? = null
+        job = scope.launch {
+            try {
+                runUiCatching {
+                    val brief = app.repository.getArtistBriefInfo(artistId)
+                    val page0 = app.repository.getArtistTracksPage(artistId, page = 0, pageSize = 50)
+                    brief to page0
+                }.onSuccess { (brief, page0) ->
+                    if (openedArtistId == artistId) {
+                        artistPageData = brief
+                        val merged = if (page0.isNotEmpty()) page0 else brief.popularTracks
+                        artistTracks = merged
+                        artistHasMore = page0.size >= 50
+                    }
+                }.onFailure { err ->
+                    if (openedArtistId == artistId) {
+                        snackbarHostState.showSnackbar(err.localizedMessage ?: strings.artistLoadFailedMsg)
+                    }
+                }
+            } finally {
+                if (artistLoadJob === job && openedArtistId == artistId) {
+                    isArtistLoading = false
+                }
             }
-            isArtistLoading = false
         }
+        artistLoadJob = job
     }
 
     fun loadMoreArtistTracks() {
@@ -518,16 +540,23 @@ fun PlatterRoot(
         isArtistLoadingMore = true
         val nextPage = artistTracksPage + 1
         scope.launch {
-            runUiCatching { app.repository.getArtistTracksPage(aid, page = nextPage, pageSize = 50) }
-                .onSuccess { more ->
-                    if (more.isNotEmpty()) {
-                        val existing = artistTracks.mapTo(HashSet()) { it.id }
-                        artistTracks = artistTracks + more.filter { existing.add(it.id) }
-                        artistTracksPage = nextPage
+            try {
+                runUiCatching { app.repository.getArtistTracksPage(aid, page = nextPage, pageSize = 50) }
+                    .onSuccess { more ->
+                        if (openedArtistId == aid) {
+                            if (more.isNotEmpty()) {
+                                val existing = artistTracks.mapTo(HashSet()) { it.id }
+                                artistTracks = artistTracks + more.filter { existing.add(it.id) }
+                                artistTracksPage = nextPage
+                            }
+                            artistHasMore = more.size >= 50
+                        }
                     }
-                    artistHasMore = more.size >= 50
+            } finally {
+                if (openedArtistId == aid) {
+                    isArtistLoadingMore = false
                 }
-            isArtistLoadingMore = false
+            }
         }
     }
 
@@ -825,34 +854,42 @@ fun PlatterRoot(
     val baseDeckColors = LocalPlatterDeckColors.current
     val coverPrimaryTarget = playerState.coverPrimaryArgb?.let(::Color) ?: baseColorScheme.primary
     val coverSecondaryTarget = playerState.coverSecondaryArgb?.let(::Color) ?: baseColorScheme.secondaryContainer
-    val bgTopColor by animateColorAsState(
+    val bgTopColorState = animateColorAsState(
         targetValue = coverPrimaryTarget,
         animationSpec = tween(700),
         label = "playerBgTop",
     )
-    val bgMidColor by animateColorAsState(
+    val bgMidColorState = animateColorAsState(
         targetValue = coverSecondaryTarget,
         animationSpec = tween(700),
         label = "playerBgMid",
     )
     val hasTrackBackdrop = !showRecap && playerState.currentTrack != null
-    val bgIntensity by animateFloatAsState(
+    val bgIntensityState = animateFloatAsState(
         targetValue = if (hasTrackBackdrop) 1f else 0f,
         animationSpec = tween(450),
         label = "playerBgIntensity",
     )
-    val topAlpha = (if (baseDeckColors.isDark) 0.66f else 0.46f) * bgIntensity
-    val midAlpha = (if (baseDeckColors.isDark) 0.42f else 0.28f) * bgIntensity
-    val lowAlpha = (if (baseDeckColors.isDark) 0.16f else 0.10f) * bgIntensity
+    val targetBackdropIntensity = if (hasTrackBackdrop) 1f else 0f
+    val targetTopAlpha = (if (baseDeckColors.isDark) 0.66f else 0.46f) * targetBackdropIntensity
+    val targetMidAlpha = (if (baseDeckColors.isDark) 0.42f else 0.28f) * targetBackdropIntensity
+    val targetLowAlpha = (if (baseDeckColors.isDark) 0.16f else 0.10f) * targetBackdropIntensity
 
-    val effectiveBackdropColor = remember(baseColorScheme.background, bgTopColor, bgMidColor, topAlpha, midAlpha, lowAlpha) {
+    val effectiveBackdropColor = remember(
+        baseColorScheme.background,
+        coverPrimaryTarget,
+        coverSecondaryTarget,
+        targetTopAlpha,
+        targetMidAlpha,
+        targetLowAlpha,
+    ) {
         computeEffectiveBackdropColor(
             baseBackground = baseColorScheme.background,
-            topColor = bgTopColor,
-            midColor = bgMidColor,
-            topAlpha = topAlpha,
-            midAlpha = midAlpha,
-            lowAlpha = lowAlpha,
+            topColor = coverPrimaryTarget,
+            midColor = coverSecondaryTarget,
+            topAlpha = targetTopAlpha,
+            midAlpha = targetMidAlpha,
+            lowAlpha = targetLowAlpha,
         )
     }
     val (colorScheme, effectiveIsDark) = remember(baseColorScheme, effectiveBackdropColor) {
@@ -943,96 +980,76 @@ fun PlatterRoot(
                     scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
                 }
 
+        val parentAnimationsActive = LocalPlatterAnimationsActive.current
         val mainPagerArea: @Composable (Modifier) -> Unit = { areaModifier ->
             Box(modifier = areaModifier) {
                 val pagerContent: @Composable PagerScope.(Int) -> Unit = { page ->
-                    when (PlatterTab.entries[page]) {
-                        PlatterTab.PLAYER -> {
-                            val desktopVolume by app.playbackController.volumeFlow.collectAsStateWithLifecycle()
-                            PlayerScreen(
-                                playerState = playerState,
-                                positionMsFlow = app.playbackController.positionMsFlow,
-                                hapticsEnabled = settings.hapticsEnabled,
-                                userPlaylists = crates.filter { it.type == CrateType.USER_PLAYLIST },
-                                likedTrackIds = likedTrackIds,
-                                likedAlbumIds = likedAlbumIds,
-                                personalTopTrackIds = personalTopTrackIds,
-                                playScores = playScores,
-                                playStatsPeriod = playStatsPeriod,
-                                listeningStats = listeningStats,
-                                offlineTrackIds = offlineIds,
-                                downloadProgress = downloadProgress,
-                                lastAnimatedSwapEpoch = lastAnimatedSwapEpoch,
-                                onSwapEpochAnimated = { lastAnimatedSwapEpoch = it },
-                                onCyclePlayStatsPeriod = cycleStatsPeriod,
-                                onOpenTrackStats = { statsTrack = it },
-                                onOpenRecap = { openRecap() },
-                                roomState = roomState,
-                                onOpenRoom = { showListeningRoom = true },
-                                onOpenWaveTuner = { showWaveTuner = true },
-                                onOpenSearch = { showSearch = true },
-                                audioEnergyProvider = energyProvider,
-                                beatPulseProvider = beatProvider,
-                                onTogglePlayPause = { app.playbackController.togglePlayPause() },
-                                onBeginScrub = { app.playbackController.beginPlatterScrub() },
-                                onScrubPosition = { ms -> app.playbackController.updateScrubPosition(ms) },
-                                onEndScrub = { ms -> app.playbackController.endPlatterScrub(ms) },
-                                onScrubVelocity = { vel -> app.playbackController.updateScrubVelocity(vel) },
-                                onCommitLiveSwipeNext = {
-                                    app.playbackController.commitLiveSwipeNext()
-                                    lastAnimatedSwapEpoch = app.playbackController.state.value.recordSwapEpoch
-                                },
-                                onCommitLiveSwipePrev = {
-                                    app.playbackController.commitLiveSwipePrev()
-                                    lastAnimatedSwapEpoch = app.playbackController.state.value.recordSwapEpoch
-                                },
-                                onSeekToMs = { ms -> app.playbackController.seekToMs(ms) },
-                                onPrev = { app.playbackController.skipPrevious() },
-                                onNext = { app.playbackController.skipNext() },
-                                onToggleLike = { app.playbackController.toggleLikeCurrent() },
-                                onToggleLikeTrack = { track -> app.playbackController.toggleLikeTrack(track) },
-                                onToggleLikeAlbum = ::toggleLikeAlbum,
-                                onToggleDislike = { app.playbackController.toggleDislikeCurrent() },
-                                onToggleShuffle = { app.playbackController.toggleShuffle() },
-                                onCycleRepeat = { app.playbackController.cycleRepeatMode() },
-                                onSelectQueueIndex = { idx -> app.playbackController.selectQueueIndex(idx) },
-                                onOpenQueue = { showQueueSheet = true },
-                                onStartWave = { seeds, title, tuning ->
-                                    app.playbackController.playWave(seeds, title, tuning)
-                                },
-                                onAddToPlaylist = { playlist, track ->
-                                    scope.launch {
-                                        runUiCatching { app.repository.addTrackToPlaylist(playlist, track) }
-                                            .onSuccess {
-                                                snackbarHostState.showSnackbar(strings.addedToPlaylistMsg(playlist.title))
-                                            }
-                                            .onFailure { err ->
-                                                snackbarHostState.showSnackbar(err.localizedMessage ?: strings.addTrackFailedMsg)
-                                            }
-                                    }
-                                },
-                                onDownloadTrack = { track ->
-                                    app.offlineManager.enqueueTrack(track)
-                                    scope.launch { snackbarHostState.showSnackbar(strings.downloadingNamedMsg(track.title)) }
-                                },
-                                onDownloadCrate = { tracks ->
-                                    app.offlineManager.enqueueCrate(tracks)
-                                    scope.launch { snackbarHostState.showSnackbar(strings.downloadingCountMsg(tracks.size)) }
-                                },
-                                onStartWaveFromCrate = ::startWaveFromCrate,
-                                onOpenArtist = ::openArtist,
-                                onOpenAlbum = ::openAlbumForTrack,
-                                onLongPressTrack = ::handleLongPressTrack,
-                                onOpenTrackMenu = { activeMenuTrack = it },
-                                volume = desktopVolume,
-                                onVolumeChange = app.playbackController::setVolume,
-                                onToggleMute = app.playbackController::toggleMute,
-                                onTakeOverRemotePlayback = app.playbackController::takeOverRemotePlayback,
-                                bottomNavClearance = navBarClearance,
-                            )
-                        }
+                    val isPageVisible = pagerState.currentPage == page &&
+                        !showSearch &&
+                        openedArtistId == null &&
+                        !showSettings &&
+                        !showRecap
+                    CompositionLocalProvider(
+                        LocalPlatterAnimationsActive provides (parentAnimationsActive && isPageVisible),
+                    ) {
+                        when (PlatterTab.entries[page]) {
+                            PlatterTab.PLAYER -> {
+                                val desktopVolume by app.playbackController.volumeFlow.collectAsStateWithLifecycle()
+                                PlayerScreen(
+                                    playerState = playerState,
+                                    positionMsFlow = app.playbackController.positionMsFlow,
+                                    hapticsEnabled = settings.hapticsEnabled,
+                                    likedTrackIds = likedTrackIds,
+                                    personalTopTrackIds = personalTopTrackIds,
+                                    playScores = playScores,
+                                    playStatsPeriod = playStatsPeriod,
+                                    listeningStats = listeningStats,
+                                    lastAnimatedSwapEpoch = lastAnimatedSwapEpoch,
+                                    onSwapEpochAnimated = { lastAnimatedSwapEpoch = it },
+                                    onCyclePlayStatsPeriod = cycleStatsPeriod,
+                                    onOpenTrackStats = { statsTrack = it },
+                                    roomState = roomState,
+                                    onOpenRoom = { showListeningRoom = true },
+                                    onOpenWaveTuner = { showWaveTuner = true },
+                                    onOpenSearch = { showSearch = true },
+                                    audioEnergyProvider = energyProvider,
+                                    beatPulseProvider = beatProvider,
+                                    onTogglePlayPause = { app.playbackController.togglePlayPause() },
+                                    onBeginScrub = { app.playbackController.beginPlatterScrub() },
+                                    onScrubPosition = { ms -> app.playbackController.updateScrubPosition(ms) },
+                                    onEndScrub = { ms -> app.playbackController.endPlatterScrub(ms) },
+                                    onScrubVelocity = { vel -> app.playbackController.updateScrubVelocity(vel) },
+                                    onCommitLiveSwipeNext = {
+                                        app.playbackController.commitLiveSwipeNext()
+                                        lastAnimatedSwapEpoch = app.playbackController.state.value.recordSwapEpoch
+                                    },
+                                    onCommitLiveSwipePrev = {
+                                        app.playbackController.commitLiveSwipePrev()
+                                        lastAnimatedSwapEpoch = app.playbackController.state.value.recordSwapEpoch
+                                    },
+                                    onSeekToMs = { ms -> app.playbackController.seekToMs(ms) },
+                                    onPrev = { app.playbackController.skipPrevious() },
+                                    onNext = { app.playbackController.skipNext() },
+                                    onToggleLike = { app.playbackController.toggleLikeCurrent() },
+                                    onToggleDislike = { app.playbackController.toggleDislikeCurrent() },
+                                    onSelectQueueIndex = { idx -> app.playbackController.selectQueueIndex(idx) },
+                                    onOpenQueue = { showQueueSheet = true },
+                                    onStartWave = { seeds, title, tuning ->
+                                        app.playbackController.playWave(seeds, title, tuning)
+                                    },
+                                    onOpenArtist = ::openArtist,
+                                    onOpenAlbum = ::openAlbumForTrack,
+                                    onLongPressTrack = ::handleLongPressTrack,
+                                    onOpenTrackMenu = ::handleLongPressTrack,
+                                    volume = desktopVolume,
+                                    onVolumeChange = app.playbackController::setVolume,
+                                    onToggleMute = app.playbackController::toggleMute,
+                                    onTakeOverRemotePlayback = app.playbackController::takeOverRemotePlayback,
+                                    bottomNavClearance = navBarClearance,
+                                )
+                            }
 
-                        PlatterTab.COLLECTION -> {
+                            PlatterTab.COLLECTION -> {
                             CollectionScreen(
                                 crates = crates,
                                 likedAlbumIds = likedAlbumIds,
@@ -1093,6 +1110,7 @@ fun PlatterRoot(
                                 bottomContentPadding = scrollBottomClearance,
                             )
                         }
+                        }
                     }
                 }
                 if (isLandscape) {
@@ -1138,16 +1156,19 @@ fun PlatterRoot(
                                 .graphicsLayer {
                                     scaleX = 1.18f
                                     scaleY = 1.18f
-                                    alpha = (if (deckColors.isDark) 0.44f else 0.30f) * bgIntensity
+                                    alpha = (if (deckColors.isDark) 0.44f else 0.30f) * bgIntensityState.value
                                 }
                                 .platformAmbientBlur(34.dp),
                         )
                     } else {
                         Canvas(modifier = Modifier.fillMaxSize()) {
+                            val currentTop = bgTopColorState.value
+                            val currentMid = bgMidColorState.value
+                            val intensity = bgIntensityState.value
                             drawCircle(
                                 brush = Brush.radialGradient(
                                     colors = listOf(
-                                        bgTopColor.copy(alpha = (if (deckColors.isDark) 0.45f else 0.30f) * bgIntensity),
+                                        currentTop.copy(alpha = (if (deckColors.isDark) 0.45f else 0.30f) * intensity),
                                         Color.Transparent,
                                     ),
                                     center = Offset(size.width * 0.25f, size.height * 0.28f),
@@ -1157,7 +1178,7 @@ fun PlatterRoot(
                             drawCircle(
                                 brush = Brush.radialGradient(
                                     colors = listOf(
-                                        bgMidColor.copy(alpha = (if (deckColors.isDark) 0.38f else 0.26f) * bgIntensity),
+                                        currentMid.copy(alpha = (if (deckColors.isDark) 0.38f else 0.26f) * intensity),
                                         Color.Transparent,
                                     ),
                                     center = Offset(size.width * 0.78f, size.height * 0.62f),
@@ -1170,14 +1191,22 @@ fun PlatterRoot(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0.00f to bgTopColor.copy(alpha = topAlpha),
-                                0.38f to bgMidColor.copy(alpha = midAlpha),
-                                0.76f to bgMidColor.copy(alpha = lowAlpha),
-                                1.00f to colorScheme.background.copy(alpha = 0.82f),
-                            ),
-                        ),
+                        .drawBehind {
+                            val currentTop = bgTopColorState.value
+                            val currentMid = bgMidColorState.value
+                            val intensity = bgIntensityState.value
+                            val topAlpha = (if (baseDeckColors.isDark) 0.66f else 0.46f) * intensity
+                            val midAlpha = (if (baseDeckColors.isDark) 0.42f else 0.28f) * intensity
+                            val lowAlpha = (if (baseDeckColors.isDark) 0.16f else 0.10f) * intensity
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    0.00f to currentTop.copy(alpha = topAlpha),
+                                    0.38f to currentMid.copy(alpha = midAlpha),
+                                    0.76f to currentMid.copy(alpha = lowAlpha),
+                                    1.00f to colorScheme.background.copy(alpha = 0.82f),
+                                ),
+                            )
+                        },
                 )
             }
 
@@ -1191,7 +1220,7 @@ fun PlatterRoot(
                         LandscapeNavRail(
                             selectedTabIndex = pagerState.currentPage,
                             isSearchActive = showSearch,
-                            glassTint = bgTopColor,
+                            glassTint = coverPrimaryTarget,
                             onSelectTab = { index ->
                                 showSearch = false
                                 scope.launch { pagerState.animateScrollToPage(index) }
@@ -1233,15 +1262,25 @@ fun PlatterRoot(
                         onOpenTrackStats = { statsTrack = it },
                         onClose = { showSearch = false },
                         onSearch = { q, type ->
-                            scope.launch {
+                            searchJob?.cancel()
+                            var job: Job? = null
+                            job = scope.launch {
                                 isSearching = true
-                                runUiCatching { app.repository.search(q, type) }
-                                    .onSuccess { searchResults = it }
-                                    .onFailure { err ->
-                                        snackbarHostState.showSnackbar(err.localizedMessage ?: strings.searchFailedMsg)
+                                try {
+                                    runUiCatching { app.repository.search(q, type) }
+                                        .onSuccess { if (searchJob === job) searchResults = it }
+                                        .onFailure { err ->
+                                            if (searchJob === job) {
+                                                snackbarHostState.showSnackbar(err.localizedMessage ?: strings.searchFailedMsg)
+                                            }
+                                        }
+                                } finally {
+                                    if (searchJob === job) {
+                                        isSearching = false
                                     }
-                                isSearching = false
+                                }
                             }
+                            searchJob = job
                         },
                         onPlayTrack = { track, all ->
                             val idx = all.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
@@ -1476,10 +1515,11 @@ fun PlatterRoot(
 
         // Fullscreen Listening Recap overlay
         if (showRecap) {
-            ListeningRecapOverlay(
-                selectedPeriod = recapPeriod,
-                recap = currentRecap,
-                isLoading = isRecapLoading,
+            currentRecap?.let { recap ->
+                ListeningRecapOverlay(
+                    selectedPeriod = recapPeriod,
+                    recap = recap,
+                    isLoading = isRecapLoading,
                 personalTopTrackIds = personalTopTrackIds,
                 audioEnergyProvider = energyProvider,
                 onSelectPeriod = { recapPeriod = it },
@@ -1509,6 +1549,7 @@ fun PlatterRoot(
                 onDismiss = { showRecap = false },
                 modifier = Modifier.zIndex(35f),
             )
+            }
         }
 
         if (activeSheetCrate != null) {
@@ -1524,7 +1565,6 @@ fun PlatterRoot(
                 playStatsPeriod = playStatsPeriod,
                 listeningStats = listeningStats,
                 offlineTrackIds = offlineIds,
-                downloadProgress = downloadProgress,
                 hapticsEnabled = settings.hapticsEnabled,
                 audioEnergyProvider = energyProvider,
                 beatPulseProvider = beatProvider,
@@ -1543,9 +1583,6 @@ fun PlatterRoot(
                 onDownloadCrate = { tracks ->
                     app.offlineManager.enqueueCrate(tracks)
                     scope.launch { snackbarHostState.showSnackbar(strings.downloadingNamedMsg(activeSheetCrate.title)) }
-                },
-                onDownloadTrack = { track ->
-                    app.offlineManager.enqueueTrack(track)
                 },
                 onToggleLikeTrack = { track -> app.playbackController.toggleLikeTrack(track) },
                 onToggleLikeAlbum = ::toggleLikeAlbum,
@@ -1582,7 +1619,7 @@ fun PlatterRoot(
                         }
                         else -> null
                     }
-                    handleLongPressTrack(track)
+                    activeMenuTrack = track
                 },
                 onRemoveTrack = when {
                     showingQueueSheet -> { index, _ ->
@@ -1705,7 +1742,7 @@ fun PlatterRoot(
                         .liquidGlass(
                             cornerRadius = 32.dp,
                             isDark = deckColors.isDark,
-                            tint = bgTopColor,
+                            tint = coverPrimaryTarget,
                             strong = true,
                             useContentBackdrop = true,
                             blurRadius = 12.dp,
@@ -1821,7 +1858,7 @@ fun PlatterRoot(
                     hapticsEnabled = settings.hapticsEnabled,
                     controlsLocked = playbackLocked,
                     skipLocked = skipLocked,
-                    glassTint = bgTopColor,
+                    glassTint = coverPrimaryTarget,
                     onOpenPlayer = {
                         openedCrate = null
                         showQueueSheet = false
@@ -1829,7 +1866,7 @@ fun PlatterRoot(
                         showSearch = false
                         scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
                     },
-                    onOpenMenu = { activeMenuTrack = playerState.currentTrack },
+                    onOpenMenu = { playerState.currentTrack?.let(::handleLongPressTrack) },
                     onToggleLike = { app.playbackController.toggleLikeCurrent() },
                     onSeekToMs = { ms -> app.playbackController.seekToMs(ms) },
                     onPrev = { app.playbackController.skipPrevious() },
@@ -2230,59 +2267,63 @@ private fun LandscapeNavRail(
 private fun MiniPlayerProgressTrack(
     positionMsFlow: StateFlow<Long>,
     playerState: PlayerState,
+    enabled: Boolean = true,
     onSeekToMs: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val livePosMs by positionMsFlow.collectAsStateWithLifecycle()
-    val effectivePos = if (playerState.isScrubbing) playerState.scrubPositionMs else livePosMs
+    val livePosState = positionMsFlow.collectAsStateWithLifecycle()
     val durationMs = playerState.durationMs.takeIf { it > 0L } ?: playerState.currentTrack?.durationMs ?: 0L
-    val progress = if (durationMs > 0L) {
-        (effectivePos.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-    } else {
-        0f
-    }
 
     var isDragging by remember { mutableStateOf(false) }
-    var dragFraction by remember { mutableFloatStateOf(progress) }
+    var dragFraction by remember { mutableFloatStateOf(0f) }
     val latestDurationMs by rememberUpdatedState(durationMs)
     val latestOnSeek by rememberUpdatedState(onSeekToMs)
-    val displayedFraction = if (isDragging) dragFraction else progress
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(11.dp)
-            .pointerInput(durationMs > 0L) {
-                if (durationMs <= 0L) return@pointerInput
+            .pointerInput(enabled, durationMs > 0L) {
+                if (!enabled || durationMs <= 0L) return@pointerInput
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    isDragging = true
                     var frac = (down.position.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
-                    dragFraction = frac
-                    down.consume()
-
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) {
-                            change.consume()
-                            break
-                        }
-                        frac = (change.position.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    isDragging = true
+                    try {
                         dragFraction = frac
-                        change.consume()
-                    }
-                    isDragging = false
-                    val dur = latestDurationMs
-                    if (dur > 0L) {
-                        latestOnSeek((frac * dur).roundToLong())
+                        down.consume()
+
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                change.consume()
+                                break
+                            }
+                            frac = (change.position.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                            dragFraction = frac
+                            change.consume()
+                        }
+                        val dur = latestDurationMs
+                        if (dur > 0L) {
+                            latestOnSeek((frac * dur).roundToLong())
+                        }
+                    } finally {
+                        isDragging = false
                     }
                 }
             },
         contentAlignment = Alignment.TopCenter,
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
+            val effectivePos = if (playerState.isScrubbing) playerState.scrubPositionMs else livePosState.value
+            val progress = if (durationMs > 0L) {
+                (effectivePos.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            val displayedFraction = if (isDragging) dragFraction else progress
             val trackH = if (isDragging) 4.dp.toPx() else 2.5.dp.toPx()
             val yCenter = trackH / 2f + 1.dp.toPx()
             drawRect(
@@ -2523,6 +2564,7 @@ private fun CollectionMiniPlayerBar(
             MiniPlayerProgressTrack(
                 positionMsFlow = positionMsFlow,
                 playerState = playerState,
+                enabled = !controlsLocked,
                 onSeekToMs = onSeekToMs,
                 modifier = Modifier
                     .align(Alignment.TopCenter)

@@ -215,6 +215,7 @@ object ListeningStatsCalculator {
         val artistMonthlyArrays = HashMap<Long, DoubleArray>()
 
         for (key in allKeys) {
+            if (key.date.isAfter(today)) continue
             val l = localByDay[key]
             val r = remoteByDay[key]
             val dayCount = maxOf(l?.count ?: 0, r?.count ?: 0)

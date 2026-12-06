@@ -16,7 +16,7 @@ import androidx.sqlite.execSQL
         OfflineFileEntity::class,
         PlayEventEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = false,
 )
 @ConstructedBy(PlatterDatabaseConstructor::class)
@@ -72,12 +72,23 @@ abstract class PlatterDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("CREATE INDEX IF NOT EXISTS index_tracks_isLiked ON tracks (isLiked)")
+                connection.execSQL("CREATE INDEX IF NOT EXISTS index_tracks_isDisliked ON tracks (isDisliked)")
+                connection.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_play_events_syncedToCloud_playedAtMs ON play_events (syncedToCloud, playedAtMs)",
+                )
+            }
+        }
+
         fun allMigrations(): Array<Migration> = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
             MIGRATION_3_4,
             MIGRATION_4_5,
             MIGRATION_5_6,
+            MIGRATION_6_7,
         )
     }
 }

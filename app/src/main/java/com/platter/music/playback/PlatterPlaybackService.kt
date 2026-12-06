@@ -48,6 +48,7 @@ class PlatterPlaybackService : MediaSessionService() {
     private var simpleCache: SimpleCache? = null
     private var scrubProcessor: ScrubAudioBufferProcessor? = null
     private var forwardingPlayer: PlatterForwardingPlayer? = null
+    private var streamClient: OkHttpClient? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -75,13 +76,14 @@ class PlatterPlaybackService : MediaSessionService() {
         val cache = SimpleCache(cacheDir, evictor, StandaloneDatabaseProvider(this))
         simpleCache = cache
 
-        val streamClient = OkHttpClient.Builder()
+        val client = OkHttpClient.Builder()
             .retryOnConnectionFailure(true)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .build()
+        streamClient = client
 
-        val httpFactory = OkHttpDataSource.Factory(streamClient)
+        val httpFactory = OkHttpDataSource.Factory(client)
         val upstreamFactory = DefaultDataSource.Factory(this, httpFactory)
         val cacheFactory = CacheDataSource.Factory()
             .setCache(cache)
@@ -260,7 +262,6 @@ class PlatterPlaybackService : MediaSessionService() {
         val app = application as PlatterApp
         app.onServiceSyncTrackState = null
         app.onServiceTimelineReset = null
-        app.onServiceAutoTransition = null
         mediaSession?.run {
             player.release()
             release()
@@ -270,6 +271,11 @@ class PlatterPlaybackService : MediaSessionService() {
         scrubProcessor = null
         runCatching { simpleCache?.release() }
         simpleCache = null
+        streamClient?.let { client ->
+            runCatching { client.dispatcher.executorService.shutdown() }
+            runCatching { client.connectionPool.evictAll() }
+        }
+        streamClient = null
         super.onDestroy()
     }
 

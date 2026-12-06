@@ -1,6 +1,7 @@
 package com.platter.music.playback
 
 import com.platter.music.platform.VinylAudioOutput
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.sound.sampled.AudioFormat
 import javax.sound.sampled.AudioSystem
 import javax.sound.sampled.DataLine
@@ -9,39 +10,45 @@ import kotlin.concurrent.thread
 import kotlin.math.roundToInt
 
 class DesktopVinylAudioOutput : VinylAudioOutput {
-    @Volatile
-    private var crackleRunning = false
+    private var crackleToken: AtomicBoolean? = null
+    private var crackleLine: SourceDataLine? = null
     private var crackleThread: Thread? = null
 
-    private fun openMonoLine(sampleRate: Int, bufferBytes: Int? = null): SourceDataLine? = runCatching {
-        val format = AudioFormat(
-            sampleRate.toFloat(),
-            16,
-            1,
-            true,
-            false,
-        )
-        val info = DataLine.Info(SourceDataLine::class.java, format)
-        val line = if (AudioSystem.isLineSupported(info)) {
-            AudioSystem.getLine(info) as SourceDataLine
-        } else {
-            AudioSystem.getMixerInfo().asSequence()
-                .mapNotNull { mixerInfo ->
-                    runCatching {
-                        val mixer = AudioSystem.getMixer(mixerInfo)
-                        if (mixer.isLineSupported(info)) mixer.getLine(info) as? SourceDataLine else null
-                    }.getOrNull()
-                }
-                .firstOrNull()
-        } ?: return@runCatching null
-        if (bufferBytes != null) {
-            line.open(format, bufferBytes)
-        } else {
-            line.open(format)
-        }
-        line.start()
-        line
-    }.getOrNull()
+    private fun openMonoLine(sampleRate: Int, bufferBytes: Int? = null): SourceDataLine? {
+        var line: SourceDataLine? = null
+        return runCatching {
+            val format = AudioFormat(
+                sampleRate.toFloat(),
+                16,
+                1,
+                true,
+                false,
+            )
+            val info = DataLine.Info(SourceDataLine::class.java, format)
+            val resolved = if (AudioSystem.isLineSupported(info)) {
+                AudioSystem.getLine(info) as SourceDataLine
+            } else {
+                AudioSystem.getMixerInfo().asSequence()
+                    .mapNotNull { mixerInfo ->
+                        runCatching {
+                            val mixer = AudioSystem.getMixer(mixerInfo)
+                            if (mixer.isLineSupported(info)) mixer.getLine(info) as? SourceDataLine else null
+                        }.getOrNull()
+                    }
+                    .firstOrNull()
+            } ?: return@runCatching null
+            line = resolved
+            if (bufferBytes != null) {
+                resolved.open(format, bufferBytes)
+            } else {
+                resolved.open(format)
+            }
+            resolved.start()
+            resolved
+        }.onFailure {
+            runCatching { line?.close() }
+        }.getOrNull()
+    }
 
     private fun shortsToScaledLittleEndianBytes(
         samples: ShortArray,
@@ -75,15 +82,17 @@ class DesktopVinylAudioOutput : VinylAudioOutput {
 
     @Synchronized
     override fun startCrackleLoop(samples: ShortArray, sampleRate: Int, volume: Float) {
-        if (crackleRunning) return
+        if (crackleToken?.get() == true) return
         val bytes = shortsToScaledLittleEndianBytes(samples, samples.size, volume)
         val line = openMonoLine(sampleRate, bufferBytes = (sampleRate / 4) * 2) ?: return
-        crackleRunning = true
+        val token = AtomicBoolean(true)
+        crackleToken = token
+        crackleLine = line
         crackleThread = thread(isDaemon = true, name = "PlatterVinylCrackle") {
             val chunkBytes = 4096
             var offset = 0
             runCatching {
-                while (crackleRunning) {
+                while (token.get()) {
                     val toWrite = minOf(chunkBytes, bytes.size - offset)
                     if (toWrite > 0) {
                         line.write(bytes, offset, toWrite)
@@ -104,7 +113,14 @@ class DesktopVinylAudioOutput : VinylAudioOutput {
 
     @Synchronized
     override fun stopCrackleLoop() {
-        crackleRunning = false
+        crackleToken?.set(false)
+        crackleToken = null
+        crackleLine?.let { line ->
+            runCatching { line.stop() }
+            runCatching { line.flush() }
+            runCatching { line.close() }
+        }
+        crackleLine = null
         crackleThread = null
     }
 

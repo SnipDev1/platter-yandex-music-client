@@ -106,6 +106,18 @@ class HistoryRecordIn(BaseModel):
             raise ValueError("invalid track_id format")
         return s
 
+    @field_validator("album_id")
+    @classmethod
+    def validate_album_id(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        s = v.strip()
+        if not s:
+            return None
+        if not ID_RE.match(s):
+            raise ValueError("invalid album_id format")
+        return s
+
     @field_validator("date")
     @classmethod
     def validate_date(cls, v: str) -> str:
@@ -136,6 +148,17 @@ class ArtistAvatarIn(BaseModel):
     artist_id: int = Field(ge=1)
     name: str = Field(min_length=1, max_length=160)
     cover_uri: str = Field(min_length=1, max_length=320)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def clip_name(cls, v: object) -> str:
+        return _clip_nonempty(v, 160, "Artist")
+
+    @field_validator("cover_uri", mode="before")
+    @classmethod
+    def clip_cover_uri(cls, v: object) -> str:
+        s = str(v).strip() if v is not None else ""
+        return s[:320]
 
 
 class HiddenTrackIn(BaseModel):

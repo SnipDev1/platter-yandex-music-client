@@ -300,8 +300,9 @@ class AndroidVinylAudioOutput : VinylAudioOutput {
     private var crackleTrack: AudioTrack? = null
 
     override fun playOneShot(samples: ShortArray, sampleRate: Int, gain: Float) {
-        runCatching {
-            val track = AudioTrack.Builder()
+        var track: AudioTrack? = null
+        try {
+            track = AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -322,16 +323,21 @@ class AndroidVinylAudioOutput : VinylAudioOutput {
             track.setVolume(gain)
             track.play()
             Thread.sleep((samples.size * 1000L / sampleRate) + 40L)
-            track.stop()
-            track.release()
+        } catch (_: Throwable) {
+        } finally {
+            track?.let {
+                runCatching { it.stop() }
+                runCatching { it.release() }
+            }
         }
     }
 
     @Synchronized
     override fun startCrackleLoop(samples: ShortArray, sampleRate: Int, volume: Float) {
         if (crackleTrack != null) return
-        runCatching {
-            val track = AudioTrack.Builder()
+        var track: AudioTrack? = null
+        try {
+            track = AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -353,6 +359,13 @@ class AndroidVinylAudioOutput : VinylAudioOutput {
             track.setVolume(volume)
             track.play()
             crackleTrack = track
+            track = null
+        } catch (_: Throwable) {
+        } finally {
+            track?.let {
+                runCatching { it.stop() }
+                runCatching { it.release() }
+            }
         }
     }
 
@@ -472,10 +485,13 @@ object AndroidMediaHelper {
     }
 
     fun openExternalUrl(context: Context, url: String) {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+        val parsed = runCatching { Uri.parse(url.trim()) }.getOrNull() ?: return
+        val scheme = parsed.scheme?.lowercase()
+        if (scheme != "http" && scheme != "https") return
+        val intent = Intent(Intent.ACTION_VIEW, parsed).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(intent)
+        runCatching { context.startActivity(intent) }
     }
 
     fun decodeCenteredSquareJpeg(

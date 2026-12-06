@@ -11,10 +11,15 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.platter.music.platform.AndroidLocalAudioProvider
 import com.platter.music.platform.AndroidMediaHelper
+import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.ui.PlatterAppScreen
 import com.platter.music.ui.theme.applyPreferredHighRefreshRate
 import com.platter.music.ui.theme.registerHighRefreshDisplayListener
@@ -59,6 +64,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private var unregisterDisplayListener: (() -> Unit)? = null
+    private var isResumedState by mutableStateOf(true)
+    private var registeredAudioPermCallback: (((Boolean) -> Unit) -> Unit)? = null
+    private var registeredCoverCallback: (((Result<ByteArray>?) -> Unit) -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -72,34 +80,46 @@ class MainActivity : ComponentActivity() {
         }
 
         val app = application as PlatterApp
-        app.requestAudioPermissionCallback = { onResult ->
+        val audioCb: ((Boolean) -> Unit) -> Unit = { onResult ->
             pendingPermissionCallback = onResult
             audioPermissionLauncher.launch(AndroidLocalAudioProvider.requiredAudioPermission())
         }
-        app.pickCoverImageCallback = { onResult ->
+        val coverCb: ((Result<ByteArray>?) -> Unit) -> Unit = { onResult ->
             pendingCoverCallback = onResult
             coverPickerLauncher.launch("image/*")
         }
+        registeredAudioPermCallback = audioCb
+        registeredCoverCallback = coverCb
+        app.requestAudioPermissionCallback = audioCb
+        app.pickCoverImageCallback = coverCb
         handleRoomIntent(app, intent)
 
         setContent {
-            PlatterAppScreen(
-                container = app.container,
-                onEffectiveDarkChanged = { effectiveBarsDark ->
-                    val style = if (effectiveBarsDark) {
-                        SystemBarStyle.dark(Color.TRANSPARENT)
-                    } else {
-                        SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
-                    }
-                    enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
-                },
-            )
+            CompositionLocalProvider(LocalPlatterAnimationsActive provides isResumedState) {
+                PlatterAppScreen(
+                    container = app.container,
+                    onEffectiveDarkChanged = { effectiveBarsDark ->
+                        val style = if (effectiveBarsDark) {
+                            SystemBarStyle.dark(Color.TRANSPARENT)
+                        } else {
+                            SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                        }
+                        enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+                    },
+                )
+            }
         }
     }
 
     override fun onResume() {
         super.onResume()
+        isResumedState = true
         applyPreferredHighRefreshRate()
+    }
+
+    override fun onPause() {
+        isResumedState = false
+        super.onPause()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -129,8 +149,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         val app = application as PlatterApp
-        app.requestAudioPermissionCallback = null
-        app.pickCoverImageCallback = null
+        if (app.requestAudioPermissionCallback === registeredAudioPermCallback) {
+            app.requestAudioPermissionCallback = null
+        }
+        if (app.pickCoverImageCallback === registeredCoverCallback) {
+            app.pickCoverImageCallback = null
+        }
         unregisterDisplayListener?.invoke()
         unregisterDisplayListener = null
         super.onDestroy()

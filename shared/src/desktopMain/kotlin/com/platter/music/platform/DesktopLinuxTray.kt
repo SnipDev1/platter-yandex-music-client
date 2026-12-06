@@ -131,9 +131,6 @@ class DesktopLinuxTray(
         icons.map { img -> SniPixmap(img.width, img.height, bufferedImageToArgbBytes(img)) }.toTypedArray()
     }
 
-    val isActive: Boolean
-        get() = started.get()
-
     val registeredBusName: String?
         get() = busName
 
@@ -150,17 +147,19 @@ class DesktopLinuxTray(
             } else {
                 DBusConnectionBuilder.forAddress(busAddressOverride).build()
             }
+            connection = conn
             val daemon = conn.getRemoteObject(
                 "org.freedesktop.DBus",
                 "/org/freedesktop/DBus",
                 DBusDaemonLookup::class.java,
             )
             if (!daemon.NameHasOwner(WATCHER_BUS_NAME)) {
-                runCatching { conn.close() }
+                close()
                 return false
             }
             val pid = runCatching { ProcessHandle.current().pid() }.getOrDefault(1L)
             val ownedName = "org.kde.StatusNotifierItem-$pid-${INSTANCE_SEQ.incrementAndGet()}"
+            busName = ownedName
             conn.requestBusName(ownedName)
             conn.exportObject(SNI_PATH, sniObject)
             conn.exportObject(MENU_PATH, menuObject)
@@ -170,8 +169,6 @@ class DesktopLinuxTray(
                 StatusNotifierWatcherProxy::class.java,
             )
             watcher.RegisterStatusNotifierItem(ownedName)
-            connection = conn
-            busName = ownedName
             started.set(true)
             true
         }.getOrElse { err ->
@@ -439,7 +436,5 @@ class DesktopLinuxTray(
             }
             return out
         }
-
-        fun buildMenuLayoutSignature(): String = LAYOUT_NODE_SIG
     }
 }

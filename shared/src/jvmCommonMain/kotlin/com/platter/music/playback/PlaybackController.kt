@@ -43,7 +43,10 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -463,11 +466,9 @@ class PlaybackController(
     private var lastPlayingTickMs: Long = 0L
     private var lastFlushedPlayedMs: Long = 0L
     private var cloudQueueId: String? = null
-    private var lastAppliedRemoteSignature: String? = null
     private var remoteSyncJob: Job? = null
-
-    @Volatile
-    private var lastLocalActionTsMs: Long = 0L
+    private var persistJob: Job? = null
+    private var pendingPersistRemote: Boolean = false
 
     private var lastLocalPersistClockMs: Long = 0L
     private var lastRemotePersistClockMs: Long = 0L
@@ -631,7 +632,7 @@ class PlaybackController(
         }
     }
 
-    private fun persistPlaybackSnapshot(pushRemote: Boolean) {
+    private fun persistPlaybackSnapshot(pushRemote: Boolean, debounceMs: Long = 0L) {
         if (isRoomParticipant) return
         val s = _state.value
         val crate = s.activeCrate ?: return
@@ -643,17 +644,26 @@ class PlaybackController(
         lastLocalPersistClockMs = clockNow
         if (pushRemote) {
             lastRemotePersistClockMs = clockNow
+            pendingPersistRemote = true
         }
-        scope.launch {
-            runCatching {
+        val effectivePushRemote = pendingPersistRemote
+        persistJob?.cancel()
+        persistJob = scope.launch {
+            if (debounceMs > 0L) delay(debounceMs)
+            pendingPersistRemote = false
+            val latest = _state.value
+            val latestCrate = latest.activeCrate ?: crate
+            val latestQueue = latest.queue.takeIf { it.isNotEmpty() && latest.currentIndex in it.indices } ?: s.queue
+            val latestIdx = if (latestQueue === latest.queue) latest.currentIndex else s.currentIndex
+            runPlaybackCatching {
                 repository.savePlaybackState(
-                    crate = crate,
-                    queue = s.queue,
-                    currentIndex = s.currentIndex,
-                    positionMs = pos,
-                    repeatMode = s.repeatMode,
-                    isShuffle = s.isShuffleEnabled,
-                    pushRemote = pushRemote,
+                    crate = latestCrate,
+                    queue = latestQueue,
+                    currentIndex = latestIdx,
+                    positionMs = livePositionMs().takeIf { latestQueue === latest.queue } ?: pos,
+                    repeatMode = latest.repeatMode,
+                    isShuffle = latest.isShuffleEnabled,
+                    pushRemote = effectivePushRemote,
                 )
             }
         }
@@ -696,10 +706,14 @@ class PlaybackController(
     private fun observeAuthoritativeLikes() {
         scope.launch {
             var hasSeenDislikes = false
-            combine(repository.likedIdsFlow, repository.dislikedIdsFlow) { liked, disliked ->
-                liked to disliked
-            }.collect { (likedIds, dislikedIds) ->
-                if (likedIds.isNotEmpty()) {
+            combine(
+                repository.likedIdsFlow,
+                repository.dislikedIdsFlow,
+                repository.hasSyncedLikesFlow,
+            ) { liked, disliked, syncedLikes ->
+                Triple(liked, disliked, syncedLikes)
+            }.collect { (likedIds, dislikedIds, syncedLikes) ->
+                if (syncedLikes || likedIds.isNotEmpty()) {
                     hasLoadedAuthoritativeLikes = true
                 }
                 latestLikedIds = likedIds
@@ -748,92 +762,98 @@ class PlaybackController(
 
     private fun startPositionTicker() {
         scope.launch {
-            while (isActive) {
-                val s = _state.value
-                val track = s.currentTrack
-                if (!s.isScrubbing && track != null && s.isRemoteMirror && !s.isPlaying) {
-                    if (s.isRemotePlaying) {
-                        val dur = (s.durationMs.takeIf { it > 0L } ?: track.durationMs).coerceAtLeast(remoteAnchorPosMs)
-                        val elapsed = (monotonicMs() - remoteAnchorMonoMs).coerceAtLeast(0L)
-                        val liveMirrorPos = (remoteAnchorPosMs + elapsed).let { p ->
-                            if (dur > 0L) p.coerceIn(0L, dur) else p
-                        }
-                        if (liveMirrorPos != _positionMs.value) {
-                            _positionMs.value = liveMirrorPos
-                        }
-                    }
-                } else if (backend.isConnected && !s.isScrubbing && track != null) {
-                    val isBoundToCurrent = backend.currentMediaId == track.id
-                    val pos = if (isBoundToCurrent) backend.currentPositionMs.coerceAtLeast(0L) else _positionMs.value
-                    val dur = (if (isBoundToCurrent) backend.durationMs.takeIf { it > 0L } else null) ?: track.durationMs
-                    if (isBoundToCurrent && pos != _positionMs.value) {
-                        _positionMs.value = pos
-                    }
-                    if (dur != s.durationMs) {
-                        _state.update { it.copy(durationMs = dur) }
-                    }
-                    if (isBoundToCurrent && isRoomParticipant && s.isPlaying) {
-                        val clockNow = monotonicMs()
-                        if (clockNow - lastDriftCheckClockMs >= 750L) {
-                            lastDriftCheckClockMs = clockNow
-                            correctGuestPlaybackDrift(pos, dur)
-                        }
-                    }
-                    if (s.isPlaying) {
-                        val clockNow = monotonicMs()
-                        val shouldRemote = clockNow - lastRemotePersistClockMs >= 20_000L
-                        val shouldLocal = shouldRemote || (clockNow - lastLocalPersistClockMs >= 10_000L)
-                        if (shouldLocal) {
-                            persistPlaybackSnapshot(pushRemote = shouldRemote)
-                        }
-                        if (!_roomState.value.isActive &&
-                            isBoundToCurrent &&
-                            clockNow - lastYnisonHeartbeatClockMs >= 8_000L
-                        ) {
-                            lastYnisonHeartbeatClockMs = clockNow
-                            publishPlaybackToRemotes(
-                                fullQueue = false,
-                                positionMsOverride = pos,
-                                pausedOverride = false,
-                            )
-                        }
-                    }
-                    if (s.isPlaying && !milestoneScrobbleSent && !track.id.startsWith("local_")) {
-                        val liveRun = if (lastPlayingTickMs > 0L) {
-                            (monotonicMs() - lastPlayingTickMs).coerceAtLeast(0L)
-                        } else {
-                            0L
-                        }
-                        val totalPlayedMs = accumulatedPlayedMs + liveRun
-                        val thresholdMs = ListeningStatsCalculator.playCountThresholdMs(dur)
-                        if (totalPlayedMs >= thresholdMs) {
-                            milestoneScrobbleSent = true
-                            lastFlushedPlayedMs = totalPlayedMs
-                            val pid = currentPlayId ?: UUID.randomUUID().toString().also { currentPlayId = it }
-                            val crate = s.activeCrate
-                            val fromCache = s.streamBadge.startsWith("Offline") || s.streamBadge.startsWith("Офлайн")
-                            launch {
-                                repository.recordPlayedInHistory(
-                                    track = track,
-                                    playId = pid,
-                                    listenedMs = totalPlayedMs,
-                                )
+            _state
+                .map { it.isPlaying || (it.isRemoteMirror && it.isRemotePlaying) }
+                .distinctUntilChanged()
+                .collectLatest { active ->
+                    do {
+                        val s = _state.value
+                        val track = s.currentTrack
+                        if (!s.isScrubbing && track != null && s.isRemoteMirror && !s.isPlaying) {
+                            if (s.isRemotePlaying) {
+                                val dur = (s.durationMs.takeIf { it > 0L } ?: track.durationMs).coerceAtLeast(remoteAnchorPosMs)
+                                val elapsed = (monotonicMs() - remoteAnchorMonoMs).coerceAtLeast(0L)
+                                val liveMirrorPos = (remoteAnchorPosMs + elapsed).let { p ->
+                                    if (dur > 0L) p.coerceIn(0L, dur) else p
+                                }
+                                if (liveMirrorPos != _positionMs.value) {
+                                    _positionMs.value = liveMirrorPos
+                                }
                             }
-                            launch {
-                                repository.reportPlayAudio(
-                                    track = track,
-                                    totalPlayedSeconds = totalPlayedMs / 1000.0,
-                                    endPositionSeconds = pos / 1000.0,
-                                    fromCache = fromCache,
-                                    crate = crate,
-                                    playId = pid,
-                                )
+                        } else if (backend.isConnected && !s.isScrubbing && track != null) {
+                            val isBoundToCurrent = backend.currentMediaId == track.id
+                            val pos = if (isBoundToCurrent) backend.currentPositionMs.coerceAtLeast(0L) else _positionMs.value
+                            val dur = (if (isBoundToCurrent) backend.durationMs.takeIf { it > 0L } else null) ?: track.durationMs
+                            if (isBoundToCurrent && pos != _positionMs.value) {
+                                _positionMs.value = pos
+                            }
+                            if (dur != s.durationMs) {
+                                _state.update { it.copy(durationMs = dur) }
+                            }
+                            if (isBoundToCurrent && isRoomParticipant && s.isPlaying) {
+                                val clockNow = monotonicMs()
+                                if (clockNow - lastDriftCheckClockMs >= 750L) {
+                                    lastDriftCheckClockMs = clockNow
+                                    correctGuestPlaybackDrift(pos, dur)
+                                }
+                            }
+                            if (s.isPlaying) {
+                                val clockNow = monotonicMs()
+                                val remoteFallbackMs = if (cloudSyncClient?.isConnected == true) Long.MAX_VALUE else 60_000L
+                                val shouldRemote = clockNow - lastRemotePersistClockMs >= remoteFallbackMs
+                                val shouldLocal = shouldRemote || (clockNow - lastLocalPersistClockMs >= 30_000L)
+                                if (shouldLocal) {
+                                    persistPlaybackSnapshot(pushRemote = shouldRemote)
+                                }
+                                if (!_roomState.value.isActive &&
+                                    isBoundToCurrent &&
+                                    clockNow - lastYnisonHeartbeatClockMs >= 8_000L
+                                ) {
+                                    lastYnisonHeartbeatClockMs = clockNow
+                                    publishPlaybackToRemotes(
+                                        fullQueue = false,
+                                        positionMsOverride = pos,
+                                        pausedOverride = false,
+                                    )
+                                }
+                            }
+                            if (s.isPlaying && !milestoneScrobbleSent && !track.id.startsWith("local_")) {
+                                val liveRun = if (lastPlayingTickMs > 0L) {
+                                    (monotonicMs() - lastPlayingTickMs).coerceAtLeast(0L)
+                                } else {
+                                    0L
+                                }
+                                val totalPlayedMs = accumulatedPlayedMs + liveRun
+                                val thresholdMs = ListeningStatsCalculator.playCountThresholdMs(dur)
+                                if (totalPlayedMs >= thresholdMs) {
+                                    milestoneScrobbleSent = true
+                                    lastFlushedPlayedMs = totalPlayedMs
+                                    val pid = currentPlayId ?: UUID.randomUUID().toString().also { currentPlayId = it }
+                                    val crate = s.activeCrate
+                                    val fromCache = s.streamBadge.startsWith("Offline") || s.streamBadge.startsWith("Офлайн")
+                                    launch {
+                                        repository.recordPlayedInHistory(
+                                            track = track,
+                                            playId = pid,
+                                            listenedMs = totalPlayedMs,
+                                        )
+                                    }
+                                    launch {
+                                        repository.reportPlayAudio(
+                                            track = track,
+                                            totalPlayedSeconds = totalPlayedMs / 1000.0,
+                                            endPositionSeconds = pos / 1000.0,
+                                            fromCache = fromCache,
+                                            crate = crate,
+                                            playId = pid,
+                                        )
+                                    }
+                                }
                             }
                         }
-                    }
+                        if (active) delay(50L)
+                    } while (isActive && active)
                 }
-                delay(50L)
-            }
         }
     }
 
@@ -957,7 +977,6 @@ class PlaybackController(
         remoteSyncJob?.cancel()
         remoteHydratingKey = null
         latestRemoteSnapshotForHydration = null
-        lastAppliedRemoteSignature = null
         ynisonClient.stop()
         cloudSyncClient?.stop()
         clearRemoteMirrorState()
@@ -1448,7 +1467,6 @@ class PlaybackController(
         val mirrorSnapshotPos = if (_state.value.isRemoteMirror && progress == null) livePositionMs() else null
         markLocalTakeoverAndClearMirror()
         scope.launch {
-            lastLocalActionTsMs = System.currentTimeMillis()
             val s = _state.value
             val track = s.currentTrack ?: return@launch
             val controller = awaitController()
@@ -1508,7 +1526,6 @@ class PlaybackController(
             return
         }
         scope.launch {
-            if (notifyYnison) lastLocalActionTsMs = System.currentTimeMillis()
             val s = _state.value
             if (!backend.isConnected) return@launch
             if ((s.isTonearmOnRecord || s.isPlaying) && prefs.settings.value.needleSoundEnabled) {
@@ -1570,7 +1587,6 @@ class PlaybackController(
 
     fun seekToMs(positionMs: Long) {
         if (!guardRoomPermission(RoomPermission.PLAYBACK)) return
-        lastLocalActionTsMs = System.currentTimeMillis()
         val s = _state.value
         val dur = s.durationMs.takeIf { it > 0L } ?: s.currentTrack?.durationMs ?: return
         val clamped = positionMs.coerceIn(0L, dur)
@@ -1668,6 +1684,7 @@ class PlaybackController(
     }
 
     fun endPlatterScrub(finalPositionMs: Long) {
+        if (!_state.value.isScrubbing) return
         grainBurstJob?.cancel()
         vinylSound.stopScrubAudio()
         if (!backend.isConnected) return
@@ -1817,7 +1834,6 @@ class PlaybackController(
         val s = _state.value
         val res = computeQueueAfterRemoval(s.queue, s.currentIndex, index) ?: return
         val removedTrack = s.queue[index]
-        lastLocalActionTsMs = System.currentTimeMillis()
         excludedWaveIds.add(removedTrack.compositeId)
         val origIdx = originalQueue.indexOfFirst { it.id == removedTrack.id }
         if (origIdx >= 0) {
@@ -1906,7 +1922,6 @@ class PlaybackController(
         if (!s.isShuffleEnabled) {
             originalQueue = updatedQueue
         }
-        lastLocalActionTsMs = System.currentTimeMillis()
         _state.update { cur ->
             cur.copy(queue = updatedQueue, currentIndex = newCurrentIndex)
         }
@@ -2471,7 +2486,6 @@ class PlaybackController(
         }
         pendingAutoWave = null
         markLocalTakeoverAndClearMirror()
-        lastLocalActionTsMs = System.currentTimeMillis()
         lastYnisonHeartbeatClockMs = monotonicMs()
         val prevCover = s.currentTrack?.coverUrl(600)
         if (!keepRetryCount) {
@@ -2826,8 +2840,11 @@ class PlaybackController(
         lyricsJob?.cancel()
         lyricsJob = scope.launch {
             _state.update { it.copy(isLyricsLoading = true, lyricsResult = LyricsResult.Unavailable) }
-            val result = runCatching { repository.fetchLyrics(trackId) }.getOrDefault(LyricsResult.Unavailable)
-            _state.update { it.copy(isLyricsLoading = false, lyricsResult = result) }
+            val result = runPlaybackCatching { repository.fetchLyrics(trackId) }
+                .getOrDefault(LyricsResult.Unavailable)
+            if (_state.value.currentTrack?.id == trackId) {
+                _state.update { it.copy(isLyricsLoading = false, lyricsResult = result) }
+            }
         }
     }
 
@@ -2839,13 +2856,15 @@ class PlaybackController(
         }
         paletteJob = scope.launch {
             val colors = withContext(Dispatchers.IO) {
-                runCatching { coverAccentExtractor.extractColors(coverUrl) }.getOrNull()
+                runPlaybackCatching { coverAccentExtractor.extractColors(coverUrl) }.getOrNull()
             }
-            _state.update {
-                it.copy(
-                    coverPrimaryArgb = colors?.first,
-                    coverSecondaryArgb = colors?.second,
-                )
+            if (_state.value.currentTrack?.coverUrl(600) == coverUrl) {
+                _state.update {
+                    it.copy(
+                        coverPrimaryArgb = colors?.first,
+                        coverSecondaryArgb = colors?.second,
+                    )
+                }
             }
         }
     }
@@ -2969,11 +2988,6 @@ class PlaybackController(
     fun transferRoomHost(targetDeviceId: String) {
         if (!isRoomHost) return
         roomClient.sendTransferHost(targetDeviceId)
-    }
-
-    fun setRoomAllowGuestsQueue(enabled: Boolean) {
-        if (!isRoomHost) return
-        setRoomGuestPermissions(_roomState.value.resolvedGuestPermissions.copy(enqueue = enabled))
     }
 
     fun setRoomGuestPermissions(permissions: RoomPermissions) {

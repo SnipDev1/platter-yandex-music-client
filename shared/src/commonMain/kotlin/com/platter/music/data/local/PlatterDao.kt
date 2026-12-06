@@ -15,23 +15,41 @@ interface PlatterDao {
     @Query("SELECT sortOrder FROM crates WHERE id = :crateId LIMIT 1")
     suspend fun getCrateSortOrder(crateId: String): Int?
 
-    @Query("UPDATE crates SET title = :title WHERE id = :crateId")
-    suspend fun updateCrateTitle(crateId: String, title: String)
-
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertCrates(crates: List<CrateEntity>)
 
     @Query("DELETE FROM crates WHERE type NOT IN ('MY_WAVE', 'OFFLINE', 'LOCAL_DEVICE')")
     suspend fun clearSyncedCrates()
 
+    @Transaction
+    suspend fun replaceSyncedCrates(crates: List<CrateEntity>) {
+        clearSyncedCrates()
+        if (crates.isNotEmpty()) upsertCrates(crates)
+    }
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTracks(tracks: List<TrackEntity>)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertTracksIgnore(tracks: List<TrackEntity>)
+
+    @Transaction
+    suspend fun upsertTracksPreservingFlags(tracks: List<TrackEntity>) {
+        if (tracks.isEmpty()) return
+        val existingById = tracks.map { it.id }.distinct().chunked(500)
+            .flatMap { chunk -> getTracksByIds(chunk) }
+            .associateBy { it.id }
+        val merged = tracks.map { incoming ->
+            val prev = existingById[incoming.id] ?: return@map incoming
+            incoming.copy(
+                playCount = maxOf(incoming.playCount, prev.playCount),
+            )
+        }
+        upsertTracks(merged)
+    }
+
     @Query("SELECT * FROM tracks WHERE id = :trackId LIMIT 1")
     suspend fun getTrackById(trackId: String): TrackEntity?
-
-    @Query("SELECT id FROM tracks WHERE playCount >= 2 ORDER BY playCount DESC LIMIT 15")
-    suspend fun getTopPlayedTrackIds(): List<String>
 
     @Insert
     suspend fun insertPlayEvent(event: PlayEventEntity)
@@ -47,8 +65,8 @@ interface PlatterDao {
     @Query("SELECT DISTINCT trackId FROM play_events ORDER BY playedAtMs DESC LIMIT :limit")
     suspend fun getRecentLocalPlayedTrackIds(limit: Int = 50): List<String>
 
-    @Query("SELECT * FROM play_events ORDER BY playedAtMs DESC")
-    suspend fun getAllPlayEvents(): List<PlayEventEntity>
+    @Query("SELECT * FROM play_events WHERE playedAtMs >= :sinceMs ORDER BY playedAtMs DESC")
+    suspend fun getPlayEventsSince(sinceMs: Long): List<PlayEventEntity>
 
     @Query("SELECT * FROM play_events WHERE syncedToCloud = 0 ORDER BY playedAtMs ASC LIMIT :limit")
     suspend fun getUnsyncedPlayEvents(limit: Int = 200): List<PlayEventEntity>
@@ -87,16 +105,6 @@ interface PlatterDao {
     )
     suspend fun getTracksForCrate(crateId: String): List<TrackEntity>
 
-    @Query(
-        """
-        SELECT t.* FROM tracks t
-        INNER JOIN crate_tracks ct ON t.id = ct.trackId
-        WHERE ct.crateId = :crateId
-        ORDER BY ct.position ASC
-        """,
-    )
-    fun observeTracksForCrate(crateId: String): Flow<List<TrackEntity>>
-
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCrateRefs(refs: List<CrateTrackCrossRef>)
 
@@ -105,12 +113,12 @@ interface PlatterDao {
 
     @Transaction
     suspend fun replaceCrateTracks(crateId: String, tracks: List<TrackEntity>) {
-        upsertTracks(tracks)
+        upsertTracksPreservingFlags(tracks)
         clearCrateRefs(crateId)
         val refs = tracks.mapIndexed { idx, track ->
             CrateTrackCrossRef(crateId = crateId, trackId = track.id, position = idx)
         }
-        insertCrateRefs(refs)
+        if (refs.isNotEmpty()) insertCrateRefs(refs)
     }
 
     @Query("UPDATE tracks SET isLiked = :liked WHERE id = :trackId")

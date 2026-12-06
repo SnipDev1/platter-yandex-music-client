@@ -54,40 +54,43 @@ class DesktopCoverAccentExtractor(
 
     override suspend fun extractColors(coverUrl: String?): Pair<Int?, Int?> {
         if (coverUrl.isNullOrBlank()) return null to null
-        val bitmap = withContext(Dispatchers.IO) {
-            withTimeoutOrNull(3000L) {
-                loadBitmapForPalette(coverUrl)
-            }
-        } ?: return null to null
-        return extractPaletteColorsFromBitmap(bitmap)
-    }
-
-    private suspend fun loadBitmapForPalette(coverUrl: String): Bitmap? {
         val loader = imageLoaderProvider()
         if (loader != null) {
-            val req = ImageRequest.Builder(PlatformContext.INSTANCE)
-                .data(coverUrl)
-                .size(64, 64)
-                .build()
-            val result = loader.execute(req) as? SuccessResult
-            (result?.image as? BitmapImage)?.bitmap?.let { return it }
+            val coilBitmap = withContext(Dispatchers.IO) {
+                withTimeoutOrNull(3000L) {
+                    val req = ImageRequest.Builder(PlatformContext.INSTANCE)
+                        .data(coverUrl)
+                        .size(64, 64)
+                        .build()
+                    val result = loader.execute(req) as? SuccessResult
+                    (result?.image as? BitmapImage)?.bitmap
+                }
+            }
+            if (coilBitmap != null) {
+                return extractPaletteColorsFromBitmap(coilBitmap)
+            }
         }
-        // Fallback for standalone / pre-DI calls when pointing to a local file URI or path
         val localFile = when {
             coverUrl.startsWith("file:") -> runCatching { File(java.net.URI(coverUrl)) }.getOrNull()
             else -> File(coverUrl).takeIf { it.isFile }
         }
         if (localFile != null && localFile.isFile) {
-            val bytes = runCatching { localFile.readBytes() }.getOrNull() ?: return null
-            return decodeScaledBitmapFromBytes(bytes)
+            val bytes = withContext(Dispatchers.IO) {
+                runCatching { localFile.readBytes() }.getOrNull()
+            } ?: return null to null
+            return extractPaletteColorsFromImageBytes(bytes)
         }
-        return null
+        return null to null
     }
 
     internal companion object {
         fun extractPaletteColorsFromImageBytes(bytes: ByteArray): Pair<Int?, Int?> {
             val bmp = decodeScaledBitmapFromBytes(bytes) ?: return null to null
-            return extractPaletteColorsFromBitmap(bmp)
+            return try {
+                extractPaletteColorsFromBitmap(bmp)
+            } finally {
+                bmp.close()
+            }
         }
 
         private fun decodeScaledBitmapFromBytes(bytes: ByteArray): Bitmap? = runCatching {
@@ -256,23 +259,27 @@ internal object DesktopImageHelper {
             val h = skiaImg.height
             if (w <= 0 || h <= 0) return null
             val bmp = Bitmap().apply { allocPixels(ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.UNPREMUL)) }
-            Surface.makeRasterN32Premul(w, h).use { s ->
-                s.canvas.drawImage(skiaImg, 0f, 0f)
-                s.makeImageSnapshot().use { snap -> snap.readPixels(bmp) }
-            }
-            val bytes = bmp.readPixels(ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.UNPREMUL), w * 4)
-                ?: return null
-            BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB).also { bi ->
-                val argb = IntArray(w * h)
-                for (i in argb.indices) {
-                    val o = i * 4
-                    val b = bytes[o].toInt() and 0xFF
-                    val g = bytes[o + 1].toInt() and 0xFF
-                    val r = bytes[o + 2].toInt() and 0xFF
-                    val a = bytes[o + 3].toInt() and 0xFF
-                    argb[i] = (a shl 24) or (r shl 16) or (g shl 8) or b
+            try {
+                Surface.makeRasterN32Premul(w, h).use { s ->
+                    s.canvas.drawImage(skiaImg, 0f, 0f)
+                    s.makeImageSnapshot().use { snap -> snap.readPixels(bmp) }
                 }
-                bi.setRGB(0, 0, w, h, argb, 0, w)
+                val bytes = bmp.readPixels(ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.UNPREMUL), w * 4)
+                    ?: return null
+                BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB).also { bi ->
+                    val argb = IntArray(w * h)
+                    for (i in argb.indices) {
+                        val o = i * 4
+                        val b = bytes[o].toInt() and 0xFF
+                        val g = bytes[o + 1].toInt() and 0xFF
+                        val r = bytes[o + 2].toInt() and 0xFF
+                        val a = bytes[o + 3].toInt() and 0xFF
+                        argb[i] = (a shl 24) or (r shl 16) or (g shl 8) or b
+                    }
+                    bi.setRGB(0, 0, w, h, argb, 0, w)
+                }
+            } finally {
+                bmp.close()
             }
         } finally {
             skiaImg.close()
@@ -368,118 +375,132 @@ internal object DesktopRecapExporter {
         val w = 1080
         val h = 1380
         return Surface.makeRasterN32Premul(w, h).use { surface ->
-            val c: Canvas = surface.canvas
+            val owned = ArrayList<AutoCloseable>(24)
+            fun <T : AutoCloseable> track(item: T): T = item.also { owned.add(it) }
+            try {
+                val c: Canvas = surface.canvas
 
-            val bgPaint = Paint().apply {
-                isAntiAlias = true
-                shader = Shader.makeLinearGradient(
-                    Point(0f, 0f),
-                    Point(w.toFloat(), h.toFloat()),
-                    intArrayOf(bgColor, surfaceColor, bgColor),
+                val bgShader = track(
+                    Shader.makeLinearGradient(
+                        Point(0f, 0f),
+                        Point(w.toFloat(), h.toFloat()),
+                        intArrayOf(bgColor, surfaceColor, bgColor),
+                    ),
                 )
-            }
-            c.drawRect(Rect.makeWH(w.toFloat(), h.toFloat()), bgPaint)
-            bgPaint.close()
-
-            val cardRect = RRect.makeXYWH(64f, 64f, w - 128f, h - 128f, 48f)
-            c.drawRRect(cardRect, fillPaint(surfaceColor))
-            c.drawRRect(cardRect, strokePaint(outlineColor, 3f))
-
-            val sansNormal = resolveTypeface("sans-serif", FontStyle.NORMAL)
-            val sansBold = resolveTypeface("sans-serif", FontStyle.BOLD)
-            val monoBold = resolveTypeface("monospace", FontStyle.BOLD)
-
-            val labelFont = Font(monoBold, 30f)
-            val titleFont = Font(sansBold, 54f)
-            val subFont = Font(sansNormal, 32f)
-            val bodyBoldFont = Font(sansBold, 38f)
-            val trackFont = Font(sansBold, 33f)
-            val countFont = Font(sansBold, 34f)
-            val noteFont = Font(sansBold, 72f)
-
-            val labelPaint = fillPaint(primaryColor)
-            val titlePaint = fillPaint(onSurfaceColor)
-            val subPaint = fillPaint(mutedColor)
-
-            c.drawString("PLATTER · ${strings.statsPeriodFull(recap.period).uppercase()}", 118f, 154f, labelFont, labelPaint)
-            c.drawString(strings.localizedPeriodRange(recap.period, recap.periodRangeLabel), 118f, 206f, subFont, subPaint)
-
-            val discCx = w - 168f
-            val discCy = 166f
-            c.drawCircle(discCx, discCy, 54f, fillPaint(vinylBodyColor))
-            c.drawCircle(discCx, discCy, 18f, fillPaint(primaryColor))
-            c.drawCircle(discCx, discCy, 5f, fillPaint(surfaceColor))
-
-            c.drawString(strings.formatPlaysCount(recap.totalPlays), 118f, 314f, titleFont, titlePaint)
-            c.drawString(
-                strings.formatRecapPosterHeroSub(recap.estimatedMinutes, recap.uniqueTracks, recap.uniqueArtists),
-                118f,
-                368f,
-                subFont,
-                subPaint,
-            )
-
-            val spotRect = RRect.makeXYWH(118f, 420f, w - 236f, 250f, 32f)
-            c.drawRRect(spotRect, fillPaint(surfaceVariantColor))
-            val coverRRect = RRect.makeXYWH(146f, 448f, 194f, 194f, 24f)
-            if (coverImage != null) {
-                c.save()
-                c.clipRRect(coverRRect, ClipMode.INTERSECT, true)
-                c.drawImageRect(coverImage, Rect.makeXYWH(146f, 448f, 194f, 194f))
-                c.restore()
-            } else {
-                c.drawRRect(coverRRect, labelPaint)
-                val noteStr = "♪"
-                val nw = noteFont.measureTextWidth(noteStr)
-                c.drawString(
-                    noteStr,
-                    146f + 97f - nw / 2f,
-                    448f + 97f + 24f,
-                    noteFont,
-                    fillPaint(onPrimaryColor),
+                val bgPaint = track(
+                    Paint().apply {
+                        isAntiAlias = true
+                        shader = bgShader
+                    },
                 )
-            }
+                c.drawRect(Rect.makeWH(w.toFloat(), h.toFloat()), bgPaint)
 
-            val topArtist = recap.topArtists.firstOrNull()
-            val topTrack = recap.topTracks.firstOrNull()
-            var spotY = 505f
-            if (topArtist != null) {
-                c.drawString(strings.recapTopArtistLabel, 374f, spotY, labelFont, labelPaint)
-                spotY += 46f
-                c.drawString(recapEllipsize(topArtist.name, 22), 374f, spotY, bodyBoldFont, titlePaint)
-                spotY += 52f
-            }
-            if (topTrack != null) {
-                c.drawString(recapEllipsize("${strings.recapTopTrackLabel}: ${topTrack.title}", 28), 374f, spotY, subFont, subPaint)
-            }
+                val cardRect = RRect.makeXYWH(64f, 64f, w - 128f, h - 128f, 48f)
+                val surfacePaint = track(fillPaint(surfaceColor))
+                val outlinePaint = track(strokePaint(outlineColor, 3f))
+                c.drawRRect(cardRect, surfacePaint)
+                c.drawRRect(cardRect, outlinePaint)
 
-            var y = 748f
-            c.drawString(strings.recapKeyTracksCaps, 118f, y, labelFont, labelPaint)
-            y += 56f
-            recap.topTracks.take(5).forEach { tr ->
+                val sansNormal = track(resolveTypeface("sans-serif", FontStyle.NORMAL))
+                val sansBold = track(resolveTypeface("sans-serif", FontStyle.BOLD))
+                val monoBold = track(resolveTypeface("monospace", FontStyle.BOLD))
+
+                val labelFont = track(Font(monoBold, 30f))
+                val titleFont = track(Font(sansBold, 54f))
+                val subFont = track(Font(sansNormal, 32f))
+                val bodyBoldFont = track(Font(sansBold, 38f))
+                val trackFont = track(Font(sansBold, 33f))
+                val countFont = track(Font(sansBold, 34f))
+                val noteFont = track(Font(sansBold, 72f))
+
+                val labelPaint = track(fillPaint(primaryColor))
+                val titlePaint = track(fillPaint(onSurfaceColor))
+                val subPaint = track(fillPaint(mutedColor))
+                val vinylPaint = track(fillPaint(vinylBodyColor))
+                val variantPaint = track(fillPaint(surfaceVariantColor))
+
+                c.drawString("PLATTER · ${strings.statsPeriodFull(recap.period).uppercase()}", 118f, 154f, labelFont, labelPaint)
+                c.drawString(strings.localizedPeriodRange(recap.period, recap.periodRangeLabel), 118f, 206f, subFont, subPaint)
+
+                val discCx = w - 168f
+                val discCy = 166f
+                c.drawCircle(discCx, discCy, 54f, vinylPaint)
+                c.drawCircle(discCx, discCy, 18f, labelPaint)
+                c.drawCircle(discCx, discCy, 5f, surfacePaint)
+
+                c.drawString(strings.formatPlaysCount(recap.totalPlays), 118f, 314f, titleFont, titlePaint)
                 c.drawString(
-                    "${tr.rank}. ${recapEllipsize("${tr.title} — ${tr.artists}", 36)}",
+                    strings.formatRecapPosterHeroSub(recap.estimatedMinutes, recap.uniqueTracks, recap.uniqueArtists),
                     118f,
-                    y,
-                    trackFont,
-                    titlePaint,
+                    368f,
+                    subFont,
+                    subPaint,
                 )
-                val countText = "${tr.plays}"
-                val countW = countFont.measureTextWidth(countText)
-                c.drawString(countText, (w - 118f) - countW, y, countFont, labelPaint)
-                y += 68f
-            }
 
-            recap.timeOfDayVibe?.let { vibe ->
-                val vibeRect = RRect.makeXYWH(118f, h - 220f, w - 236f, 104f, 24f)
-                c.drawRRect(vibeRect, fillPaint(surfaceVariantColor))
-                c.drawString(strings.vibeTitle(vibe), 152f, h - 174f, labelFont, labelPaint)
-                c.drawString(recapEllipsize(strings.vibeSubtitle(vibe), 46), 152f, h - 134f, subFont, subPaint)
-            }
+                val spotRect = RRect.makeXYWH(118f, 420f, w - 236f, 250f, 32f)
+                c.drawRRect(spotRect, variantPaint)
+                val coverRRect = RRect.makeXYWH(146f, 448f, 194f, 194f, 24f)
+                if (coverImage != null) {
+                    c.save()
+                    c.clipRRect(coverRRect, ClipMode.INTERSECT, true)
+                    c.drawImageRect(coverImage, Rect.makeXYWH(146f, 448f, 194f, 194f))
+                    c.restore()
+                } else {
+                    c.drawRRect(coverRRect, labelPaint)
+                    val noteStr = "♪"
+                    val nw = noteFont.measureTextWidth(noteStr)
+                    c.drawString(
+                        noteStr,
+                        146f + 97f - nw / 2f,
+                        448f + 97f + 24f,
+                        noteFont,
+                        track(fillPaint(onPrimaryColor)),
+                    )
+                }
 
-            surface.makeImageSnapshot().use { img ->
-                img.encodeToData(EncodedImageFormat.PNG, 96)?.bytes
-                    ?: error("Failed to encode recap PNG")
+                val topArtist = recap.topArtists.firstOrNull()
+                val topTrack = recap.topTracks.firstOrNull()
+                var spotY = 505f
+                if (topArtist != null) {
+                    c.drawString(strings.recapTopArtistLabel, 374f, spotY, labelFont, labelPaint)
+                    spotY += 46f
+                    c.drawString(recapEllipsize(topArtist.name, 22), 374f, spotY, bodyBoldFont, titlePaint)
+                    spotY += 52f
+                }
+                if (topTrack != null) {
+                    c.drawString(recapEllipsize("${strings.recapTopTrackLabel}: ${topTrack.title}", 28), 374f, spotY, subFont, subPaint)
+                }
+
+                var y = 748f
+                c.drawString(strings.recapKeyTracksCaps, 118f, y, labelFont, labelPaint)
+                y += 56f
+                recap.topTracks.take(5).forEach { tr ->
+                    c.drawString(
+                        "${tr.rank}. ${recapEllipsize("${tr.title} — ${tr.artists}", 36)}",
+                        118f,
+                        y,
+                        trackFont,
+                        titlePaint,
+                    )
+                    val countText = "${tr.plays}"
+                    val countW = countFont.measureTextWidth(countText)
+                    c.drawString(countText, (w - 118f) - countW, y, countFont, labelPaint)
+                    y += 68f
+                }
+
+                recap.timeOfDayVibe?.let { vibe ->
+                    val vibeRect = RRect.makeXYWH(118f, h - 220f, w - 236f, 104f, 24f)
+                    c.drawRRect(vibeRect, variantPaint)
+                    c.drawString(strings.vibeTitle(vibe), 152f, h - 174f, labelFont, labelPaint)
+                    c.drawString(recapEllipsize(strings.vibeSubtitle(vibe), 46), 152f, h - 134f, subFont, subPaint)
+                }
+
+                surface.makeImageSnapshot().use { img ->
+                    img.encodeToData(EncodedImageFormat.PNG, 96)?.use { data -> data.bytes }
+                        ?: error("Failed to encode recap PNG")
+                }
+            } finally {
+                owned.asReversed().forEach { runCatching { it.close() } }
             }
         }
     }

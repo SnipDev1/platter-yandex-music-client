@@ -1,15 +1,20 @@
 package com.platter.music.data.update
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 
 @Serializable
 data class GitHubReleaseDto(
@@ -48,9 +53,20 @@ object AppUpdater {
 
     private val json = Json { ignoreUnknownKeys = true }
     private val httpClient = OkHttpClient.Builder()
+        .followSslRedirects(false)
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
+
+    private fun isAllowedDownloadUrl(rawUrl: String): Boolean {
+        val parsed = rawUrl.toHttpUrlOrNull() ?: return false
+        if (!parsed.isHttps) return false
+        val host = parsed.host.lowercase()
+        return host == "github.com" ||
+            host.endsWith(".github.com") ||
+            host == "githubusercontent.com" ||
+            host.endsWith(".githubusercontent.com")
+    }
 
     fun isNewerVersion(remoteTag: String, currentVersion: String): Boolean {
         val remoteParts = parseVersionParts(remoteTag)
@@ -117,33 +133,57 @@ object AppUpdater {
         url: String,
         onProgress: (Float) -> Unit,
     ): File = withContext(Dispatchers.IO) {
+        require(isAllowedDownloadUrl(url)) { "Недопустимый URL обновления" }
         updatesDir.mkdirs()
-        val tmpFile = File(updatesDir, "$fileName.tmp")
-        val finalFile = File(updatesDir, fileName)
+        val safeName = File(fileName).name
+        require(safeName.isNotBlank() && safeName != "." && safeName != ".." && !safeName.contains("..")) {
+            "Недопустимое имя файла обновления"
+        }
+        val basePath = updatesDir.canonicalFile.toPath()
+        val tmpFile = File(updatesDir, "$safeName.tmp")
+        val finalFile = File(updatesDir, safeName)
+        require(
+            tmpFile.canonicalFile.toPath().startsWith(basePath) &&
+                finalFile.canonicalFile.toPath().startsWith(basePath),
+        ) { "Недопустимый путь файла обновления" }
 
         val req = Request.Builder().url(url).get().build()
-        httpClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) error("HTTP ${resp.code} при скачивании обновления")
-            val body = resp.body ?: error("Пустой файл обновления")
-            val total = body.contentLength()
-            body.byteStream().use { input ->
-                FileOutputStream(tmpFile).use { output ->
-                    val buf = ByteArray(16 * 1024)
-                    var copied = 0L
-                    while (true) {
-                        val read = input.read(buf)
-                        if (read <= 0) break
-                        output.write(buf, 0, read)
-                        copied += read
-                        if (total > 0L) {
-                            onProgress((copied.toFloat() / total.toFloat()).coerceIn(0f, 1f))
+        try {
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code} при скачивании обновления")
+                val body = resp.body ?: error("Пустой файл обновления")
+                val total = body.contentLength()
+                var copied = 0L
+                var lastPct = 0f
+                var lastEmitMs = 0L
+                body.byteStream().use { input ->
+                    FileOutputStream(tmpFile).use { output ->
+                        val buf = ByteArray(16 * 1024)
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read <= 0) break
+                            output.write(buf, 0, read)
+                            copied += read
+                            if (total > 0L) {
+                                val pct = (copied.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                                val now = System.currentTimeMillis()
+                                if (pct >= 1f || abs(pct - lastPct) >= 0.01f || now - lastEmitMs >= 100L) {
+                                    lastPct = pct
+                                    lastEmitMs = now
+                                    onProgress(pct)
+                                }
+                            }
                         }
                     }
                 }
+                if (total > 0L && copied != total) error("Файл обновления скачан не полностью ($copied/$total)")
             }
+            Files.move(tmpFile.toPath(), finalFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            finalFile
+        } catch (t: Throwable) {
+            tmpFile.delete()
+            if (t is CancellationException) throw t
+            throw t
         }
-        if (finalFile.exists()) finalFile.delete()
-        tmpFile.renameTo(finalFile)
-        finalFile
     }
 }

@@ -39,11 +39,38 @@ class UserPlaybackSyncHub:
     """Real-time per-UID WebSocket broadcast hub for cross-device silent playback mirroring."""
 
     STALE_MS = 15 * 60 * 1000
+    MAX_FRAME_CHARS = 256_000
+    MAX_LATEST_USERS = 5_000
 
     def __init__(self) -> None:
         self._lock = asyncio.Lock()
         self._connections: dict[int, dict[str, _ConnectedDevice]] = {}
         self._latest: dict[int, _LatestUserPlayback] = {}
+
+    def _prune_stale_locked(self, now_ms: int) -> None:
+        cutoff = now_ms - self.STALE_MS
+        stale_uids = [uid for uid, entry in self._latest.items() if entry.published_server_ms < cutoff]
+        for uid in stale_uids:
+            self._latest.pop(uid, None)
+        if len(self._latest) > self.MAX_LATEST_USERS:
+            overflow = len(self._latest) - self.MAX_LATEST_USERS
+            oldest = sorted(self._latest.items(), key=lambda kv: kv[1].published_server_ms)[:overflow]
+            for uid, _ in oldest:
+                self._latest.pop(uid, None)
+
+    async def close_all(self) -> None:
+        async with self._lock:
+            sockets = [
+                conn.websocket
+                for user_map in self._connections.values()
+                for conn in user_map.values()
+            ]
+            self._connections.clear()
+        for ws in sockets:
+            try:
+                await ws.close(code=1001, reason="server_shutdown")
+            except Exception:
+                pass
 
     async def connect(
         self,
@@ -56,6 +83,8 @@ class UserPlaybackSyncHub:
         stale_ws: WebSocket | None = None
         snapshot_to_send: dict | None = None
         async with self._lock:
+            now = _now_ms()
+            self._prune_stale_locked(now)
             user_map = self._connections.setdefault(uid, {})
             prev = user_map.get(device_id)
             if prev is not None and prev.websocket is not websocket:
@@ -67,7 +96,6 @@ class UserPlaybackSyncHub:
                 websocket=websocket,
             )
             latest = self._latest.get(uid)
-            now = _now_ms()
             if (
                 latest is not None
                 and latest.device_id != device_id
@@ -108,6 +136,8 @@ class UserPlaybackSyncHub:
         websocket: WebSocket,
         raw_text: str,
     ) -> None:
+        if len(raw_text) > self.MAX_FRAME_CHARS:
+            return
         try:
             data = json.loads(raw_text)
         except Exception:
@@ -128,22 +158,30 @@ class UserPlaybackSyncHub:
         crate = data.get("crate")
         if not isinstance(queue, list) or not isinstance(crate, dict) or not queue:
             return
+        trimmed_queue = queue[:80]
+        try:
+            progress_ms = max(0, int(data.get("progress_ms", 0)))
+            duration_ms = max(0, int(data.get("duration_ms", 0)))
+            raw_idx = int(data.get("current_index", 0))
+        except (TypeError, ValueError):
+            return
         now = _now_ms()
         entry = _LatestUserPlayback(
             device_id=device_id,
             device_name=(str(data.get("device_name") or device_name)[:64] or "Device"),
             device_type=(str(data.get("device_type") or device_type)[:24] or "ANDROID"),
             paused=bool(data.get("paused", False)),
-            progress_ms=max(0, int(data.get("progress_ms", 0))),
-            duration_ms=max(0, int(data.get("duration_ms", 0))),
-            current_index=max(0, min(len(queue) - 1, int(data.get("current_index", 0)))),
+            progress_ms=progress_ms,
+            duration_ms=duration_ms,
+            current_index=max(0, min(len(trimmed_queue) - 1, raw_idx)),
             repeat_mode=str(data.get("repeat_mode") or "OFF"),
             crate=crate,
-            queue=queue[:80],
+            queue=trimmed_queue,
             published_server_ms=now,
         )
         frame = json.dumps(self._build_remote_frame(entry, elapsed_ms=0))
         async with self._lock:
+            self._prune_stale_locked(now)
             self._latest[uid] = entry
             targets = [
                 conn.websocket

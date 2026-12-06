@@ -277,6 +277,16 @@ fun AuthScreen(
 }
 
 internal fun extractTokenFromOAuthRedirect(url: String): String? {
+    val host = runCatching { java.net.URI(url.trim()).host?.lowercase() }.getOrNull().orEmpty()
+    val isAllowedYandexHost = host == "oauth.yandex.ru" ||
+        host == "music.yandex.ru" ||
+        host == "passport.yandex.ru" ||
+        host == "yandex.ru" ||
+        host == "ya.ru" ||
+        host.endsWith(".yandex.ru") ||
+        host.endsWith(".yandex.com") ||
+        host.endsWith(".ya.ru")
+    if (!isAllowedYandexHost) return null
     val match = Regex("""[#&?]access_token=([^&\s]+)""").find(url)
     return match?.groupValues?.getOrNull(1)
 }

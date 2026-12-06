@@ -443,3 +443,83 @@ def test_playback_ws_relay_and_late_join(room_client: TestClient) -> None:
         assert snap["elapsed_ms"] >= 0
         assert snap["crate"]["id"] == "pl_1_3"
         assert snap["queue"][0]["id"] == "501"
+
+
+def test_different_uid_cannot_hijack_host_device_id(room_client: TestClient) -> None:
+    host_hdr = {"Authorization": f"Bearer {_jwt(1111)}"}
+    attacker_hdr = {"Authorization": f"Bearer {_jwt(9999)}"}
+    code = room_client.post(
+        "/v1/rooms",
+        headers=host_hdr,
+        json={"device_id": "host-dev", "nickname": "Owner"},
+    ).json()["code"]
+
+    with room_client.websocket_connect(f"/v1/rooms/{code}/ws?device_id=host-dev&nickname=Owner", headers=host_hdr) as ws_host:
+        _recv_until(ws_host, lambda d: d.get("type") == "room_state")
+        with pytest.raises(WebSocketDisconnect) as exc_info:
+            with room_client.websocket_connect(
+                f"/v1/rooms/{code}/ws?device_id=host-dev&nickname=Attacker",
+                headers=attacker_hdr,
+            ) as ws_attacker:
+                ws_attacker.receive_json()
+        assert exc_info.value.code == 4403
+        # Original host remains connected and controls the room
+        ws_host.send_json({"type": "ping", "client_send_ms": 55})
+        pong = _recv_until(ws_host, lambda d: d.get("type") == "pong")
+        assert pong["client_send_ms"] == 55
+
+
+@pytest.mark.asyncio
+async def test_playback_sync_hub_validates_bounds_and_prunes_stale(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.playback_sync import UserPlaybackSyncHub
+
+    hub = UserPlaybackSyncHub()
+
+    class _DummyWs:
+        def __init__(self) -> None:
+            self.sent: list[str] = []
+
+        async def send_text(self, text: str) -> None:
+            self.sent.append(text)
+
+        async def close(self, code: int = 1000, reason: str = "") -> None:
+            pass
+
+    ws_a = _DummyWs()
+    ws_b = _DummyWs()
+    await hub.connect(1, "dev-a", "A", "ANDROID", ws_a)  # type: ignore[arg-type]
+    await hub.connect(1, "dev-b", "B", "DESKTOP", ws_b)  # type: ignore[arg-type]
+
+    # Malformed int should be ignored without crashing
+    await hub.handle_message(
+        1,
+        "dev-a",
+        "A",
+        "ANDROID",
+        ws_a,  # type: ignore[arg-type]
+        '{"type":"publish","progress_ms":"not-an-int","crate":{"id":"c1"},"queue":[{"id":"1"}]}',
+    )
+    assert ws_b.sent == []
+
+    # Queue > 80 items should clamp current_index to <= 79 after truncation
+    big_queue = [{"id": str(i)} for i in range(95)]
+    await hub.handle_message(
+        1,
+        "dev-a",
+        "A",
+        "ANDROID",
+        ws_a,  # type: ignore[arg-type]
+        '{"type":"publish","progress_ms":100,"duration_ms":200,"current_index":90,"crate":{"id":"c1"},"queue":'
+        + __import__("json").dumps(big_queue)
+        + "}",
+    )
+    assert len(ws_b.sent) == 1
+    relayed = __import__("json").loads(ws_b.sent[0])
+    assert len(relayed["queue"]) == 80
+    assert relayed["current_index"] == 79
+
+    # Stale _latest entries older than STALE_MS are pruned on subsequent publish/connect
+    hub._latest[1].published_server_ms = 1
+    ws_c = _DummyWs()
+    await hub.connect(2, "dev-c", "C", "ANDROID", ws_c)  # type: ignore[arg-type]
+    assert 1 not in hub._latest

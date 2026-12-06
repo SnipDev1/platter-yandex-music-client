@@ -186,6 +186,7 @@ private class CachedDesktopGlassEffect(
     var thicknessPx: Float = -1f,
     var blurPx: Float = -1f,
     var isDark: Boolean = true,
+    var refractionFactor: Float = -1f,
     var dispersion: Float = -1f,
     var glareFactor: Float = -1f,
     var fresnelFactor: Float = -1f,
@@ -225,6 +226,13 @@ actual fun rememberPlatformLiquidGlassModifier(
         val thicknessPx = with(density) { refractionThickness.toPx() }
         val tintArgb = effectiveTint.toArgb()
 
+        DisposableEffect(panelLayer) {
+            onDispose {
+                panelLayer.renderEffect = null
+                cachedEffect.effect = null
+            }
+        }
+
         this
             .onGloballyPositioned { coords ->
                 panelPos = coords.positionInRoot()
@@ -256,6 +264,7 @@ actual fun rememberPlatformLiquidGlassModifier(
                         cachedEffect.thicknessPx != thicknessPx ||
                         cachedEffect.blurPx != blurPx ||
                         cachedEffect.isDark != isDark ||
+                        cachedEffect.refractionFactor != refractionFactor ||
                         cachedEffect.dispersion != dispersion ||
                         cachedEffect.glareFactor != glareFactor ||
                         cachedEffect.fresnelFactor != fresnelFactor ||
@@ -264,35 +273,40 @@ actual fun rememberPlatformLiquidGlassModifier(
 
                     if (paramsChanged) {
                         val composeEffect = runCatching {
-                            val builder = RuntimeShaderBuilder(effect).apply {
-                                uniform("u_resolution", size.width, size.height)
-                                uniform("u_cornerRadius", cornerPx)
-                                uniform(
+                            val builder = RuntimeShaderBuilder(effect)
+                            var blurFilter: ImageFilter? = null
+                            try {
+                                builder.uniform("u_resolution", size.width, size.height)
+                                builder.uniform("u_cornerRadius", cornerPx)
+                                builder.uniform(
                                     "u_tint",
                                     effectiveTint.red,
                                     effectiveTint.green,
                                     effectiveTint.blue,
                                     effectiveTint.alpha,
                                 )
-                                uniform("u_refThickness", thicknessPx)
-                                uniform("u_refFactor", refractionFactor)
-                                uniform("u_refDispersion", dispersion)
-                                uniform("u_fresnelFactor", fresnelFactor)
-                                uniform("u_glareFactor", glareFactor)
-                                uniform("u_glareAngle", glareAngleRad)
-                                uniform("u_darkEdgeFactor", darkEdgeFactor)
-                                uniform("u_isDark", if (isDark) 1f else 0f)
+                                builder.uniform("u_refThickness", thicknessPx)
+                                builder.uniform("u_refFactor", refractionFactor)
+                                builder.uniform("u_refDispersion", dispersion)
+                                builder.uniform("u_fresnelFactor", fresnelFactor)
+                                builder.uniform("u_glareFactor", glareFactor)
+                                builder.uniform("u_glareAngle", glareAngleRad)
+                                builder.uniform("u_darkEdgeFactor", darkEdgeFactor)
+                                builder.uniform("u_isDark", if (isDark) 1f else 0f)
+                                blurFilter = if (blurPx > 0.5f) {
+                                    ImageFilter.makeBlur(blurPx, blurPx, FilterTileMode.CLAMP, null, null)
+                                } else {
+                                    null
+                                }
+                                ImageFilter.makeRuntimeShader(
+                                    runtimeShaderBuilder = builder,
+                                    shaderName = "u_bg",
+                                    input = blurFilter,
+                                ).asComposeRenderEffect()
+                            } finally {
+                                blurFilter?.close()
+                                builder.close()
                             }
-                            val blurFilter = if (blurPx > 0.5f) {
-                                ImageFilter.makeBlur(blurPx, blurPx, FilterTileMode.CLAMP, null, null)
-                            } else {
-                                null
-                            }
-                            ImageFilter.makeRuntimeShader(
-                                runtimeShaderBuilder = builder,
-                                shaderName = "u_bg",
-                                input = blurFilter,
-                            ).asComposeRenderEffect()
                         }.getOrNull()
 
                         cachedEffect.w = w
@@ -302,6 +316,7 @@ actual fun rememberPlatformLiquidGlassModifier(
                         cachedEffect.thicknessPx = thicknessPx
                         cachedEffect.blurPx = blurPx
                         cachedEffect.isDark = isDark
+                        cachedEffect.refractionFactor = refractionFactor
                         cachedEffect.dispersion = dispersion
                         cachedEffect.glareFactor = glareFactor
                         cachedEffect.fresnelFactor = fresnelFactor
@@ -364,8 +379,11 @@ actual fun PlatformFireOverlay(
         }
     }
 
-    DisposableEffect(skiaPaint) {
-        onDispose { runCatching { skiaPaint.close() } }
+    DisposableEffect(skiaPaint, builder) {
+        onDispose {
+            runCatching { skiaPaint.close() }
+            runCatching { builder.close() }
+        }
     }
 
     val paletteVal = when (style) {
@@ -462,8 +480,11 @@ actual fun PlatformVinylRimFireRing(
 
     val builder = remember(effect) { RuntimeShaderBuilder(effect) }
     val skiaPaint = remember { SkiaPaint().apply { isAntiAlias = true } }
-    DisposableEffect(skiaPaint) {
-        onDispose { runCatching { skiaPaint.close() } }
+    DisposableEffect(skiaPaint, builder) {
+        onDispose {
+            runCatching { skiaPaint.close() }
+            runCatching { builder.close() }
+        }
     }
 
     Canvas(modifier = modifier) {
@@ -504,15 +525,18 @@ object DesktopOAuthBrowserHost {
     @Volatile
     private var failed: Boolean = false
 
+    @Volatile
+    private var disposed: Boolean = false
+
     suspend fun acquire(
         installDir: File,
         onProgress: (EnumProgress, Float) -> Unit,
     ): CefApp? {
+        if (disposed || failed) return null
         app?.let { return it }
-        if (failed) return null
         return mutex.withLock {
+            if (disposed || failed) return null
             app?.let { return it }
-            if (failed) return null
             withContext(Dispatchers.IO) {
                 runCatching {
                     installDir.mkdirs()
@@ -527,7 +551,14 @@ object DesktopOAuthBrowserHost {
                             onProgress(state, percent)
                         }
                     }
-                    builder.build().also { app = it }
+                    builder.build().also { built ->
+                        if (disposed) {
+                            runCatching { built.dispose() }
+                            return@runCatching null
+                        }
+                        app = built
+                        built
+                    }
                 }.onFailure {
                     failed = true
                 }.getOrNull()
@@ -536,6 +567,7 @@ object DesktopOAuthBrowserHost {
     }
 
     fun disposeIfInitialized() {
+        disposed = true
         runCatching { app?.dispose() }
         app = null
     }
@@ -553,7 +585,7 @@ actual fun PlatformOAuthWebView(
     val jcefDir = LocalDesktopJcefDir.current
     val currentOnToken by rememberUpdatedState(onTokenCaptured)
 
-    var captured by remember { mutableStateOf(false) }
+    val capturedRef = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
     var progressLabel by remember { mutableStateOf<String?>(null) }
     var progressPct by remember { mutableFloatStateOf(0f) }
     var cefApp by remember { mutableStateOf<CefApp?>(null) }
@@ -561,8 +593,12 @@ actual fun PlatformOAuthWebView(
 
     LaunchedEffect(jcefDir) {
         val acquired = DesktopOAuthBrowserHost.acquire(jcefDir) { state, pct ->
-            progressLabel = state.name.lowercase().replaceFirstChar { it.uppercase() }
-            progressPct = (pct / 100f).coerceIn(0f, 1f)
+            val label = state.name.lowercase().replaceFirstChar { it.uppercase() }
+            val normPct = (pct / 100f).coerceIn(0f, 1f)
+            SwingUtilities.invokeLater {
+                progressLabel = label
+                progressPct = normPct
+            }
         }
         if (acquired == null) {
             loadFailed = true
@@ -655,10 +691,9 @@ actual fun PlatformOAuthWebView(
                 val clientAndBrowser = remember(activeApp, oauthUrl) {
                     val client = activeApp.createClient()
                     fun handleUrl(url: String?): Boolean {
-                        if (captured || url.isNullOrBlank()) return false
+                        if (capturedRef.get() || url.isNullOrBlank()) return false
                         val token = extractTokenFromOAuthRedirect(url)
-                        if (!token.isNullOrBlank()) {
-                            captured = true
+                        if (!token.isNullOrBlank() && capturedRef.compareAndSet(false, true)) {
                             SwingUtilities.invokeLater {
                                 currentOnToken(token)
                             }

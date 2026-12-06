@@ -94,6 +94,9 @@ class YnisonSyncClient(
     private var syncJob: Job? = null
 
     @Volatile
+    private var intentionalStop = true
+
+    @Volatile
     private var activeStateSocket: WebSocket? = null
 
     @Volatile
@@ -122,6 +125,7 @@ class YnisonSyncClient(
     ) {
         onConnectedCallback = onConnected
         onRemoteStateCallback = onRemoteState
+        intentionalStop = false
         if (syncJob?.isActive == true) return
         syncJob = scope.launch {
             runSyncLoop()
@@ -129,6 +133,7 @@ class YnisonSyncClient(
     }
 
     fun stop() {
+        intentionalStop = true
         syncJob?.cancel()
         syncJob = null
         activeStateSocket?.close(1000, "logout")
@@ -198,7 +203,7 @@ class YnisonSyncClient(
     private suspend fun runSyncLoop() {
         val backoffSteps = longArrayOf(1_000L, 5_000L, 15_000L, 30_000L)
         var attempt = 0
-        while (scope.isActive && syncJob?.isActive == true) {
+        while (scope.isActive && !intentionalStop) {
             val token = tokenProvider()?.takeIf { it.isNotBlank() }
             if (token == null) {
                 delay(2_000L)
@@ -239,11 +244,19 @@ class YnisonSyncClient(
             )
             .build()
 
-        var receivedFrame = false
+        var openedAtNano = 0L
+        fun hasStableSession(): Boolean =
+            openedAtNano > 0L && (System.nanoTime() - openedAtNano) >= 20_000_000_000L
         val ws = wsHttpClient.newWebSocket(
             stateReq,
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
+                    if (intentionalStop) {
+                        webSocket.close(1000, "cancelled")
+                        closedChannel.trySend(SessionOutcome.Stop)
+                        return
+                    }
+                    openedAtNano = System.nanoTime()
                     activeStateSocket = webSocket
                     val initJson = buildFullStatePayloadJson(
                         deviceId = deviceId,
@@ -267,14 +280,13 @@ class YnisonSyncClient(
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     when (val parsed = parseIncomingStateFrame(text)) {
                         is YnisonParsedFrame.State -> {
-                            receivedFrame = true
                             onRemoteStateCallback?.invoke(parsed.state)
                         }
                         is YnisonParsedFrame.ServerError -> {
                             if (parsed.terminal) {
                                 closedChannel.trySend(SessionOutcome.Stop)
                             } else {
-                                closedChannel.trySend(SessionOutcome.Reconnect(parsed.backoffMs, resetBackoff = receivedFrame))
+                                closedChannel.trySend(SessionOutcome.Reconnect(parsed.backoffMs, resetBackoff = hasStableSession()))
                             }
                             webSocket.close(1000, null)
                         }
@@ -287,12 +299,12 @@ class YnisonSyncClient(
                     if (code == 401 || code == 403) {
                         closedChannel.trySend(SessionOutcome.Stop)
                     } else {
-                        closedChannel.trySend(SessionOutcome.Reconnect(delayMs = null, resetBackoff = receivedFrame))
+                        closedChannel.trySend(SessionOutcome.Reconnect(delayMs = null, resetBackoff = hasStableSession()))
                     }
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                    closedChannel.trySend(SessionOutcome.Reconnect(delayMs = null, resetBackoff = receivedFrame))
+                    closedChannel.trySend(SessionOutcome.Reconnect(delayMs = null, resetBackoff = hasStableSession()))
                 }
             },
         )
@@ -358,7 +370,9 @@ class YnisonSyncClient(
     private fun parseRedirectFrame(text: String): RedirectInfo? = runCatching {
         val root = wireJson.parseToJsonElement(text).jsonObject
         if (root["error"] is JsonObject) return null
-        val host = root["host"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
+        val host = root["host"]?.jsonPrimitive?.contentOrNull?.takeIf {
+            it.isNotBlank() && YNISON_HOST_REGEX.matches(it)
+        } ?: return null
         val ticket = root["redirect_ticket"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
         val sid = root["session_id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
         RedirectInfo(host = host, ticket = ticket, sessionId = sid)
@@ -367,6 +381,7 @@ class YnisonSyncClient(
     companion object {
         private const val YNISON_ORIGIN = "https://music.yandex.ru"
         private const val APP_NAME = "Platter"
+        private val YNISON_HOST_REGEX = Regex("""^[a-zA-Z0-9.-]+\.yandex\.(ru|net)(:\d+)?$""")
 
         private val wireJson = Json {
             ignoreUnknownKeys = true
@@ -424,14 +439,12 @@ class YnisonSyncClient(
             deviceType: String = "ANDROID",
         ): String {
             val nowMs = versionTimestampMs
-            val nonLocalTracks = queue.filter { !it.id.startsWith("local_") }.take(100)
-            val resolvedIndex = if (nonLocalTracks.isEmpty()) {
-                -1
-            } else {
-                val targetId = queue.getOrNull(currentIndex)?.id
-                val found = if (targetId != null) nonLocalTracks.indexOfFirst { it.id == targetId } else -1
-                if (found >= 0) found else currentIndex.coerceIn(0, nonLocalTracks.lastIndex)
-            }
+            val (nonLocalTracks, windowedIdx) = com.platter.music.playback.RoomSyncRules.windowRoomQueue(
+                queue,
+                currentIndex,
+                maxSize = 100,
+            )
+            val resolvedIndex = if (nonLocalTracks.isEmpty()) -1 else windowedIdx
             val (entityType, entityId) = when (crate?.type) {
                 CrateType.ALBUM -> "ALBUM" to (crate.ownerUid?.toString() ?: "")
                 CrateType.ARTIST -> "ARTIST" to (crate.ownerUid?.toString() ?: "")

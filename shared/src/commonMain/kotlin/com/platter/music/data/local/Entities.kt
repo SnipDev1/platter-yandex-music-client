@@ -13,7 +13,10 @@ import kotlinx.serialization.json.Json
 
 private val entityJson = Json { ignoreUnknownKeys = true }
 
-@Entity(tableName = "tracks")
+@Entity(
+    tableName = "tracks",
+    indices = [Index("isLiked"), Index("isDisliked")],
+)
 data class TrackEntity(
     @PrimaryKey val id: String,
     val albumId: String?,
@@ -138,7 +141,7 @@ data class OfflineFileEntity(
 
 @Entity(
     tableName = "play_events",
-    indices = [Index("playedAtMs"), Index("trackId")],
+    indices = [Index("playedAtMs"), Index("trackId"), Index(value = ["syncedToCloud", "playedAtMs"])],
 )
 data class PlayEventEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,

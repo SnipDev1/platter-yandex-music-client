@@ -67,6 +67,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -103,6 +104,7 @@ import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.RepeatMode
 import com.platter.music.domain.model.Track
 import com.platter.music.domain.model.WaveTuning
+import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.playback.ListeningRoomState
 import com.platter.music.playback.PlayerState
@@ -154,20 +156,15 @@ fun PlayerScreen(
     playerState: PlayerState,
     positionMsFlow: StateFlow<Long>,
     hapticsEnabled: Boolean,
-    userPlaylists: List<Crate>,
     likedTrackIds: Set<String>,
-    likedAlbumIds: Set<String>,
     personalTopTrackIds: Set<String> = emptySet(),
     playScores: Map<String, Int> = emptyMap(),
     playStatsPeriod: PlayStatsPeriod = PlayStatsPeriod.MONTH,
     listeningStats: ListeningStatsSnapshot = ListeningStatsSnapshot.EMPTY,
-    offlineTrackIds: Set<String>,
-    downloadProgress: Map<String, Float>,
     lastAnimatedSwapEpoch: Int,
     onSwapEpochAnimated: (Int) -> Unit,
     onCyclePlayStatsPeriod: () -> Unit = {},
     onOpenTrackStats: (Track) -> Unit = {},
-    onOpenRecap: () -> Unit = {},
     roomState: ListeningRoomState = ListeningRoomState(),
     onOpenRoom: () -> Unit = {},
     onOpenWaveTuner: () -> Unit = {},
@@ -185,18 +182,10 @@ fun PlayerScreen(
     onPrev: () -> Unit,
     onNext: () -> Unit,
     onToggleLike: () -> Unit,
-    onToggleLikeTrack: (Track) -> Unit,
-    onToggleLikeAlbum: (Crate) -> Unit,
     onToggleDislike: () -> Unit,
-    onToggleShuffle: () -> Unit,
-    onCycleRepeat: () -> Unit,
     onSelectQueueIndex: (Int) -> Unit,
     onOpenQueue: () -> Unit = {},
     onStartWave: (List<String>, String, WaveTuning) -> Unit,
-    onAddToPlaylist: (Crate, Track) -> Unit,
-    onDownloadTrack: (Track) -> Unit,
-    onDownloadCrate: (List<Track>) -> Unit,
-    onStartWaveFromCrate: (Crate) -> Unit,
     onOpenArtist: (Long, String) -> Unit,
     onOpenAlbum: (Track) -> Unit,
     onLongPressTrack: (Track) -> Unit,
@@ -348,12 +337,16 @@ fun PlayerScreen(
         val compactLandscape = isLandscape && maxHeight < 430.dp
 
         if (isTrackLiked) {
-            FloatingHeartsOverlay(
-                modifier = Modifier.fillMaxSize(),
-                heartCount = if (isLandscape) 10 else 8,
-                intensity = 0.72f,
-                beatProvider = beatPulseProvider,
-            )
+            CompositionLocalProvider(
+                LocalPlatterAnimationsActive provides (LocalPlatterAnimationsActive.current && playerState.isPlaying),
+            ) {
+                FloatingHeartsOverlay(
+                    modifier = Modifier.fillMaxSize(),
+                    heartCount = if (isLandscape) 10 else 8,
+                    intensity = 0.72f,
+                    beatProvider = beatPulseProvider,
+                )
+            }
         }
 
         if (isLandscape) {

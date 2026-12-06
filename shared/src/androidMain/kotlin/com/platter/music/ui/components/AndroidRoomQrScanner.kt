@@ -136,12 +136,18 @@ actual fun RoomQrScanDialog(
                     }
                 }
                 val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
+                val handledRef = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
 
                 DisposableEffect(previewView, lifecycleOwner) {
+                    var disposed = false
                     val providerFuture = ProcessCameraProvider.getInstance(context)
                     var cameraProviderRef: ProcessCameraProvider? = null
                     val listener = Runnable {
                         val provider = runCatching { providerFuture.get() }.getOrNull() ?: return@Runnable
+                        if (disposed) {
+                            runCatching { provider.unbindAll() }
+                            return@Runnable
+                        }
                         cameraProviderRef = provider
                         val preview = Preview.Builder().build().apply {
                             surfaceProvider = previewView.surfaceProvider
@@ -153,8 +159,7 @@ actual fun RoomQrScanDialog(
                                 setAnalyzer(analysisExecutor) { proxy ->
                                     analyzeCameraFrame(proxy)?.let { text ->
                                         val valid = RoomSyncRules.parseRoomCodeInput(text)
-                                        if (valid != null && !handled) {
-                                            handled = true
+                                        if (valid != null && handledRef.compareAndSet(false, true)) {
                                             ContextCompat.getMainExecutor(context).execute {
                                                 latestOnDecoded(valid)
                                             }
@@ -174,6 +179,7 @@ actual fun RoomQrScanDialog(
                     }
                     providerFuture.addListener(listener, ContextCompat.getMainExecutor(context))
                     onDispose {
+                        disposed = true
                         runCatching { cameraProviderRef?.unbindAll() }
                         analysisExecutor.shutdown()
                     }

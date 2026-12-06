@@ -133,4 +133,47 @@ class ListeningRecapCalculatorTest {
         assertEquals("11 прослушиваний", ListeningRecapCalculator.formatPlaysRu(11))
         assertEquals("24 прослушивания", ListeningRecapCalculator.formatPlaysRu(24))
     }
+
+    @Test
+    fun `year recap excludes zero-year artists and skips future or out-of-range buckets`() {
+        val prevToday = LocalDate.of(2026, 4, 10)
+        val snapshot = ListeningStatsSnapshot(
+            periodRangeLabel = "1 января — 10 апреля",
+            trackStats = mapOf(
+                "t1" to TrackListeningStats(
+                    trackId = "t1",
+                    monthCount = 3,
+                    yearCount = 3,
+                    allTimeCount = 3,
+                    monthlyBuckets = listOf(
+                        MonthlyBucket(2, "Февраль", 3.0),
+                        MonthlyBucket(12, "Декабрь", 99.0),
+                    ),
+                ),
+            ),
+            topArtists = listOf(
+                ArtistListeningStats(1L, "Current Year", null, 3.0, listOf(MonthlyBucket(2, "Февраль", 3.0))),
+                ArtistListeningStats(2L, "All-Time Only", null, 50.0, listOf(MonthlyBucket(2, "Февраль", 0.0))),
+            ),
+        )
+        val futureEvent = PlayEventEntity(
+            trackId = "t1",
+            albumId = null,
+            playedAtMs = msOn(2026, 4, 15, 18),
+            listenedMs = 120_000L,
+        )
+
+        val yearRecap = ListeningRecapCalculator.compute(
+            period = PlayStatsPeriod.YEAR,
+            snapshot = snapshot,
+            tracksById = emptyMap(),
+            playEvents = listOf(futureEvent),
+            today = prevToday,
+            zoneId = zone,
+        )
+
+        assertEquals(listOf("Current Year"), yearRecap.topArtists.map { it.name })
+        assertEquals(0, yearRecap.activeDays)
+        assertEquals(3.0, yearRecap.monthlyActivity.sumOf { it.count }, 0.001)
+    }
 }

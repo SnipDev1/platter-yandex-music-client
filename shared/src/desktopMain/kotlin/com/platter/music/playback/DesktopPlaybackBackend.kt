@@ -22,10 +22,8 @@ import kotlin.concurrent.thread
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
-import kotlinx.coroutines.CompletableDeferred
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.bytedeco.ffmpeg.avcodec.AVCodec
 import org.bytedeco.ffmpeg.avcodec.AVCodecContext
 import org.bytedeco.ffmpeg.avcodec.AVPacket
 import org.bytedeco.ffmpeg.avformat.AVFormatContext
@@ -79,6 +77,7 @@ class DesktopPlaybackBackend(
         private const val SEEK_END = 2
         private const val AVSEEK_SIZE = 0x10000
         private const val AVERROR_EOF = -541478725
+        private val AVERROR_EAGAIN = if (DesktopOs.current == DesktopOs.MAC) -35 else -11
 
         @Volatile
         private var nativeLibsPreloaded = false
@@ -235,7 +234,7 @@ class DesktopPlaybackBackend(
     private val mediaCacheDir = File(cacheDir, "media_cache").apply { mkdirs() }
     private val listeners = CopyOnWriteArrayList<PlaybackBackend.Listener>()
     private val metadataListeners = CopyOnWriteArrayList<(DesktopTrackMetadata?) -> Unit>()
-    private val commandLock = Any()
+    private val commandLock = Object()
 
     @Volatile
     private var currentItem: QueuedTrack? = null
@@ -270,8 +269,7 @@ class DesktopPlaybackBackend(
     @Volatile
     private var pitchState = 1.0f
 
-    @Volatile
-    private var pendingSeekMs: Long = -1L
+    private val pendingSeekMs = AtomicLong(-1L)
 
     @Volatile
     private var isLikedState = false
@@ -290,6 +288,9 @@ class DesktopPlaybackBackend(
 
     @Volatile
     private var playbackThread: Thread? = null
+
+    @Volatile
+    private var activeLine: SourceDataLine? = null
 
     @Volatile
     private var stopSignal = AtomicBoolean(false)
@@ -357,7 +358,7 @@ class DesktopPlaybackBackend(
             val item = QueuedTrack(mediaId, url, title, artist, album, artworkUrl)
             currentItem = item
             nextItem = null
-            pendingSeekMs = -1L
+            pendingSeekMs.set(-1L)
             positionMsState = 0L
             durationMsState = 0L
             readyState = false
@@ -373,8 +374,8 @@ class DesktopPlaybackBackend(
         synchronized(commandLock) {
             val item = currentItem ?: return
             if (playbackThread?.isAlive == true) return
-            startWorkerLocked(item, initialSeekMs = pendingSeekMs.takeIf { it >= 0L } ?: 0L)
-            pendingSeekMs = -1L
+            val initialSeek = pendingSeekMs.getAndSet(-1L).takeIf { it >= 0L } ?: 0L
+            startWorkerLocked(item, initialSeekMs = initialSeek)
         }
     }
 
@@ -383,11 +384,12 @@ class DesktopPlaybackBackend(
             playWhenReadyState = true
             val item = currentItem ?: return
             if (playbackThread?.isAlive != true) {
-                startWorkerLocked(item, initialSeekMs = pendingSeekMs.takeIf { it >= 0L } ?: positionMsState)
-                pendingSeekMs = -1L
+                val initialSeek = pendingSeekMs.getAndSet(-1L).takeIf { it >= 0L } ?: positionMsState
+                startWorkerLocked(item, initialSeekMs = initialSeek)
             } else if (readyState) {
                 setPlayingLocked(true)
             }
+            commandLock.notifyAll()
         }
     }
 
@@ -395,6 +397,7 @@ class DesktopPlaybackBackend(
         synchronized(commandLock) {
             playWhenReadyState = false
             setPlayingLocked(false)
+            commandLock.notifyAll()
         }
     }
 
@@ -411,13 +414,14 @@ class DesktopPlaybackBackend(
     override fun seekTo(positionMs: Long) {
         val clamped = positionMs.coerceAtLeast(0L)
         synchronized(commandLock) {
-            pendingSeekMs = clamped
+            pendingSeekMs.set(clamped)
             positionMsState = clamped
             timelineSamples.set((clamped * OUTPUT_SAMPLE_RATE) / 1000L)
             if (currentItem != null && playbackThread?.isAlive != true && playWhenReadyState) {
+                pendingSeekMs.set(-1L)
                 startWorkerLocked(currentItem!!, initialSeekMs = clamped)
-                pendingSeekMs = -1L
             }
+            commandLock.notifyAll()
         }
     }
 
@@ -429,6 +433,7 @@ class DesktopPlaybackBackend(
             } else if (readyState && playbackThread?.isAlive == true) {
                 setPlayingLocked(true)
             }
+            commandLock.notifyAll()
         }
     }
 
@@ -438,7 +443,7 @@ class DesktopPlaybackBackend(
             stopCurrentWorkerLocked()
             currentItem = null
             nextItem = null
-            pendingSeekMs = -1L
+            pendingSeekMs.set(-1L)
             positionMsState = 0L
             durationMsState = 0L
             readyState = false
@@ -494,9 +499,32 @@ class DesktopPlaybackBackend(
     }
 
     private fun stopCurrentWorkerLocked() {
+        val prevGen = sessionGeneration
         sessionGeneration++
         stopSignal.set(true)
+        activeLine?.let { ln ->
+            runCatching { ln.stop() }
+            runCatching { ln.flush() }
+            runCatching { ln.close() }
+        }
+        activeLine = null
+        cancelCallsForGeneration(prevGen)
+        playbackThread?.interrupt()
         playbackThread = null
+        commandLock.notifyAll()
+    }
+
+    private fun cancelCallsForGeneration(gen: Long) {
+        for (call in httpClient.dispatcher.queuedCalls()) {
+            if (call.request().tag(Long::class.javaObjectType) == gen) {
+                call.cancel()
+            }
+        }
+        for (call in httpClient.dispatcher.runningCalls()) {
+            if (call.request().tag(Long::class.javaObjectType) == gen) {
+                call.cancel()
+            }
+        }
     }
 
     private fun setPlayingLocked(playing: Boolean) {
@@ -565,6 +593,14 @@ class DesktopPlaybackBackend(
 
         try {
             line = openStereoOutputLine()
+            if (localStop.get() || sessionGeneration != gen) {
+                line?.let {
+                    runCatching { it.stop() }
+                    runCatching { it.close() }
+                }
+                return
+            }
+            activeLine = line
 
             while (!localStop.get() && sessionGeneration == gen) {
                 val endedNaturally = decodeAndPlaySingleItem(
@@ -578,10 +614,17 @@ class DesktopPlaybackBackend(
                     break
                 }
 
-                val upcoming = nextItem
+                val upcoming = synchronized(commandLock) {
+                    if (localStop.get() || sessionGeneration != gen) {
+                        null
+                    } else {
+                        nextItem?.also {
+                            nextItem = null
+                            currentItem = it
+                        }
+                    }
+                }
                 if (upcoming != null) {
-                    nextItem = null
-                    currentItem = upcoming
                     activeItem = upcoming
                     activeSeekMs = 0L
                     positionMsState = 0L
@@ -611,6 +654,9 @@ class DesktopPlaybackBackend(
                 listeners.forEach { it.onPlayerError(t.message ?: t.javaClass.simpleName) }
             }
         } finally {
+            if (activeLine === line) {
+                activeLine = null
+            }
             runCatching {
                 line?.stop()
                 line?.flush()
@@ -645,7 +691,7 @@ class DesktopPlaybackBackend(
         val outChannelLayout = AVChannelLayout()
 
         try {
-            source = openSeekableSource(item.url)
+            source = openSeekableSource(item.url, gen) { localStop.get() || sessionGeneration != gen }
             val src = source
 
             val mallocPtr = avutil.av_malloc(AVIO_BUFFER_SIZE.toLong())
@@ -725,9 +771,9 @@ class DesktopPlaybackBackend(
                 error("Failed to initialize SwrContext")
             }
 
-            val streamDurUs = if (stream.duration() > 0L) {
-                val tb = stream.time_base()
-                (stream.duration() * 1_000_000L * tb.num()) / tb.den().coerceAtLeast(1)
+            val tb = stream.time_base()
+            val streamDurUs = if (stream.duration() > 0L && tb.num() > 0 && tb.den() > 0) {
+                avutil.av_rescale(stream.duration(), tb.num().toLong() * 1_000_000L, tb.den().toLong())
             } else if (fmtCtx.duration() > 0L) {
                 fmtCtx.duration()
             } else {
@@ -750,8 +796,8 @@ class DesktopPlaybackBackend(
                 setPlayingLocked(playWhenReadyState)
             }
 
-            packet = avcodec.av_packet_alloc()
-            frame = avutil.av_frame_alloc()
+            packet = avcodec.av_packet_alloc() ?: error("Failed to allocate AVPacket")
+            frame = avutil.av_frame_alloc() ?: error("Failed to allocate AVFrame")
 
             var outCapacityFrames = 16384
             outStereoBuf = BytePointer(outCapacityFrames.toLong() * OUTPUT_CHANNELS * 2L)
@@ -767,10 +813,31 @@ class DesktopPlaybackBackend(
             var reachedEof = false
             val streamTimeBase = stream.time_base()
 
+            fun waitWhilePaused(): Boolean {
+                var wasPaused = false
+                synchronized(commandLock) {
+                    while (!playWhenReadyState && pendingSeekMs.get() < 0L && !localStop.get() && sessionGeneration == gen) {
+                        if (!wasPaused) {
+                            wasPaused = true
+                            setPlayingLocked(false)
+                            runCatching { line?.stop() }
+                        }
+                        runCatching { commandLock.wait(250L) }
+                    }
+                    if (localStop.get() || sessionGeneration != gen) return false
+                    if (wasPaused && playWhenReadyState) {
+                        runCatching { line?.start() }
+                        setPlayingLocked(true)
+                    } else if (!playingState && playWhenReadyState) {
+                        setPlayingLocked(true)
+                    }
+                }
+                return true
+            }
+
             while (!localStop.get() && sessionGeneration == gen) {
-                val pending = pendingSeekMs
+                val pending = pendingSeekMs.getAndSet(-1L)
                 if (pending >= 0L) {
-                    pendingSeekMs = -1L
                     reachedEof = false
                     line?.flush()
                     performSeek(fmtCtx, codecCtx, swrCtx, streamIdx, pending)
@@ -779,14 +846,7 @@ class DesktopPlaybackBackend(
                     fractionalFramePos = 0.0
                 }
 
-                if (!playWhenReadyState) {
-                    if (playingState) setPlayingLocked(false)
-                    Thread.sleep(15L)
-                    continue
-                }
-                if (!playingState) {
-                    setPlayingLocked(true)
-                }
+                if (!waitWhilePaused()) return false
 
                 if (reachedEof) {
                     line?.drain()
@@ -809,21 +869,25 @@ class DesktopPlaybackBackend(
                     }
                     val sendRes = avcodec.avcodec_send_packet(codecCtx, packet)
                     avcodec.av_packet_unref(packet)
-                    if (sendRes < 0 && sendRes != -11 /* EAGAIN */) {
+                    if (sendRes < 0 && sendRes != AVERROR_EAGAIN) {
                         continue
                     }
                 }
 
                 while (!localStop.get() && sessionGeneration == gen) {
+                    if (pendingSeekMs.get() >= 0L) break
+                    if (!waitWhilePaused()) return false
+                    if (pendingSeekMs.get() >= 0L) break
+
                     val recvRes = avcodec.avcodec_receive_frame(codecCtx, frame)
-                    if (recvRes == -11 /* EAGAIN */ || recvRes == AVERROR_EOF) {
+                    if (recvRes == AVERROR_EAGAIN || recvRes == AVERROR_EOF) {
                         break
                     }
                     if (recvRes < 0) break
 
                     val framePts = frame.best_effort_timestamp()
-                    if (framePts != avutil.AV_NOPTS_VALUE && streamTimeBase.den() > 0) {
-                        val ptsMs = (framePts * 1000L * streamTimeBase.num()) / streamTimeBase.den()
+                    if (framePts != avutil.AV_NOPTS_VALUE && streamTimeBase.num() > 0 && streamTimeBase.den() > 0) {
+                        val ptsMs = avutil.av_rescale(framePts, streamTimeBase.num().toLong() * 1000L, streamTimeBase.den().toLong())
                         if (ptsMs >= 0L) {
                             positionMsState = ptsMs
                         }
@@ -899,18 +963,21 @@ class DesktopPlaybackBackend(
                     avgBassRms = avgBassRms * 0.94f + bassRms * 0.06f
                     scrubAudioBuffer.updateAudioMetrics(smoothedEnergy, beatLevel)
 
-                    if (pendingSeekMs >= 0L || !playWhenReadyState || localStop.get() || sessionGeneration != gen) {
+                    if (pendingSeekMs.get() >= 0L || localStop.get() || sessionGeneration != gen) {
                         break
                     }
+                    if (!waitWhilePaused()) return false
+                    if (pendingSeekMs.get() >= 0L) break
 
                     // Linear-interpolated variable-speed resampling & software volume scaling
                     val speed = speedState.toDouble()
                     val vol = volumeState
                     val outBytesToWrite: Int
+                    val writeBuffer: ByteArray
                     if (abs(speed - 1.0) < 0.002) {
                         fractionalFramePos = 0.0
                         if (abs(vol - 1.0f) < 0.005f) {
-                            System.arraycopy(outByteArray, 0, resampledOutBytes, 0, rawByteCount)
+                            writeBuffer = outByteArray
                             outBytesToWrite = rawByteCount
                         } else {
                             if (resampledOutBytes.size < rawByteCount) {
@@ -922,6 +989,7 @@ class DesktopPlaybackBackend(
                                 resampledOutBytes[i * 2] = (scaled and 0xFF).toByte()
                                 resampledOutBytes[i * 2 + 1] = ((scaled ushr 8) and 0xFF).toByte()
                             }
+                            writeBuffer = resampledOutBytes
                             outBytesToWrite = rawByteCount
                         }
                     } else {
@@ -961,13 +1029,17 @@ class DesktopPlaybackBackend(
                             cursor += speed
                         }
                         fractionalFramePos = cursor - convertedFrames.toDouble()
+                        writeBuffer = resampledOutBytes
                         outBytesToWrite = outIdx * 4
                     }
                     prevL = pcmShorts[(convertedFrames - 1) * 2].toInt()
                     prevR = pcmShorts[(convertedFrames - 1) * 2 + 1].toInt()
 
                     if (line != null && outBytesToWrite > 0) {
-                        line.write(resampledOutBytes, 0, outBytesToWrite)
+                        val written = line.write(writeBuffer, 0, outBytesToWrite)
+                        if (written == 0 && !localStop.get() && sessionGeneration == gen && playWhenReadyState) {
+                            Thread.sleep(10L)
+                        }
                     } else if (line == null && outBytesToWrite > 0) {
                         val sleepMs = (outBytesToWrite * 1000L) / (OUTPUT_SAMPLE_RATE * OUTPUT_CHANNELS * 2L)
                         if (sleepMs > 0L) Thread.sleep(sleepMs)
@@ -1012,15 +1084,15 @@ class DesktopPlaybackBackend(
         val stream = fmtCtx.streams(streamIdx)
         val tb = stream.time_base()
         val targetTs = if (tb.num() > 0 && tb.den() > 0) {
-            (targetMs * tb.den()) / (1000L * tb.num())
+            avutil.av_rescale(targetMs, tb.den().toLong(), tb.num().toLong() * 1000L)
         } else {
-            (targetMs * avutil.AV_TIME_BASE) / 1000L
+            avutil.av_rescale(targetMs, avutil.AV_TIME_BASE.toLong(), 1000L)
         }
         val seekIdx = if (tb.num() > 0 && tb.den() > 0) streamIdx else -1
         avformat.av_seek_frame(fmtCtx, seekIdx, targetTs.coerceAtLeast(0L), avformat.AVSEEK_FLAG_BACKWARD)
         avcodec.avcodec_flush_buffers(codecCtx)
         // Drain any stale swresample buffered samples
-        swresample.swr_convert(swrCtx, null as BytePointer?, 0, null as BytePointer?, 0)
+        swresample.swr_drop_output(swrCtx, Int.MAX_VALUE)
     }
 
     private fun openStereoOutputLine(): SourceDataLine? = runCatching {
@@ -1046,18 +1118,29 @@ class DesktopPlaybackBackend(
         } ?: return@runCatching null
         // ~120ms buffer balances low seek/pause latency against glitch-free playback
         val bufferBytes = ((OUTPUT_SAMPLE_RATE * OUTPUT_CHANNELS * 2) / 8).let { it - (it % 4) }
-        line.open(format, bufferBytes)
-        line.start()
-        line
+        try {
+            line.open(format, bufferBytes)
+            line.start()
+            line
+        } catch (t: Throwable) {
+            runCatching { line.close() }
+            throw t
+        }
     }.getOrNull()
 
-    private fun openSeekableSource(url: String): SeekableByteSource {
+    private fun openSeekableSource(
+        url: String,
+        gen: Long,
+        shouldStop: () -> Boolean,
+    ): SeekableByteSource {
         if (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)) {
             pruneMediaCacheIfNeeded()
             return HttpBlockCachedSource(
                 url = url,
                 httpClient = httpClient,
                 cacheDir = mediaCacheDir,
+                callTag = gen,
+                shouldStop = shouldStop,
             )
         }
         val localFile = if (url.startsWith("file:", ignoreCase = true)) {
@@ -1120,6 +1203,8 @@ private class HttpBlockCachedSource(
     private val url: String,
     private val httpClient: OkHttpClient,
     cacheDir: File,
+    private val callTag: Long,
+    private val shouldStop: () -> Boolean,
 ) : SeekableByteSource {
     companion object {
         private const val BLOCK_SIZE = 256 * 1024 // 256 KB
@@ -1132,6 +1217,7 @@ private class HttpBlockCachedSource(
     private val lock = Any()
     private val raf = RandomAccessFile(cacheFile, "rw")
     private val completedBlocks = BitSet()
+    private val inFlightBlocks = BitSet()
     private val prefetchExecutor: ExecutorService = Executors.newSingleThreadExecutor { r ->
         Thread(r, "PlatterHttpPrefetch").apply { isDaemon = true }
     }
@@ -1146,7 +1232,12 @@ private class HttpBlockCachedSource(
     private var rangeSupported = true
 
     init {
-        loadOrProbeInitial()
+        try {
+            loadOrProbeInitial()
+        } catch (t: Throwable) {
+            close()
+            throw t
+        }
     }
 
     private fun loadOrProbeInitial() {
@@ -1207,21 +1298,32 @@ private class HttpBlockCachedSource(
 
     private fun schedulePrefetch(blockIdx: Int) {
         synchronized(lock) {
-            if (closed || completedBlocks.get(blockIdx)) return
+            if (closed || shouldStop() || completedBlocks.get(blockIdx) || inFlightBlocks.get(blockIdx)) return
+            inFlightBlocks.set(blockIdx)
         }
-        runCatching {
+        val submitted = runCatching {
             prefetchExecutor.execute {
-                runCatching {
-                    synchronized(lock) {
-                        if (closed || completedBlocks.get(blockIdx)) return@execute
+                try {
+                    if (!closed && !shouldStop()) {
+                        val needed = synchronized(lock) { !closed && !completedBlocks.get(blockIdx) }
+                        if (needed) {
+                            fetchBlockRange(startBlock = blockIdx, blockCount = 1)
+                        }
                     }
-                    fetchBlockRange(startBlock = blockIdx, blockCount = 1)
+                } catch (_: Throwable) {
+                } finally {
+                    synchronized(lock) { inFlightBlocks.clear(blockIdx) }
                 }
             }
+            true
+        }.getOrDefault(false)
+        if (!submitted) {
+            synchronized(lock) { inFlightBlocks.clear(blockIdx) }
         }
     }
 
     private fun fetchBlockRange(startBlock: Int, blockCount: Int) {
+        if (closed || shouldStop()) return
         val startByte = startBlock.toLong() * BLOCK_SIZE
         val knownTotal = totalBytes
         if (knownTotal >= 0L && startByte >= knownTotal) return
@@ -1231,6 +1333,7 @@ private class HttpBlockCachedSource(
 
         val req = Request.Builder()
             .url(url)
+            .tag(Long::class.javaObjectType, callTag)
             .header("Range", "bytes=$startByte-$endByte")
             .get()
             .build()
@@ -1249,12 +1352,24 @@ private class HttpBlockCachedSource(
                 if (parsedTotal != null && parsedTotal > 0L) {
                     totalBytes = parsedTotal
                 }
-                val bytes = body.bytes()
+                val buf = ByteArray(32 * 1024)
+                var writePos = startByte
+                body.byteStream().use { input ->
+                    while (!closed && !shouldStop()) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        synchronized(lock) {
+                            if (closed) return
+                            raf.seek(writePos)
+                            raf.write(buf, 0, n)
+                            writePos += n
+                        }
+                    }
+                }
+                if (closed || shouldStop()) return
                 synchronized(lock) {
                     if (closed) return
-                    raf.seek(startByte)
-                    raf.write(bytes)
-                    val endWritten = startByte + bytes.size
+                    val endWritten = writePos
                     val firstBlk = (startByte / BLOCK_SIZE).toInt()
                     val lastBlk = ((endWritten - 1L).coerceAtLeast(startByte) / BLOCK_SIZE).toInt()
                     for (b in firstBlk..lastBlk) {
@@ -1278,7 +1393,7 @@ private class HttpBlockCachedSource(
                 val buf = ByteArray(32 * 1024)
                 var pos = 0L
                 body.byteStream().use { input ->
-                    while (!closed) {
+                    while (!closed && !shouldStop()) {
                         val n = input.read(buf)
                         if (n <= 0) break
                         synchronized(lock) {
@@ -1289,7 +1404,7 @@ private class HttpBlockCachedSource(
                         }
                     }
                 }
-                if (!closed && pos > 0L) {
+                if (!closed && !shouldStop() && pos > 0L) {
                     totalBytes = pos
                     synchronized(lock) {
                         val numBlocks = ((pos + BLOCK_SIZE - 1) / BLOCK_SIZE).toInt()

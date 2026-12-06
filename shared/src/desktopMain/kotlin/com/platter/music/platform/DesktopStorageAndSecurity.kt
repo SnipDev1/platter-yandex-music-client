@@ -135,7 +135,7 @@ class DesktopSecureTokenStore(
     override fun getToken(): String? = readPayload().token
 
     override fun clearToken() {
-        updatePayload { it.copy(token = null) }
+        updatePayload { it.copy(token = null, statsUid = null, statsJwt = null) }
     }
 
     override fun saveStatsSession(uid: Long, jwt: String) {
@@ -183,46 +183,81 @@ class DesktopSecureTokenStore(
     private fun saveToOsKeyring(rawJson: String): Boolean {
         if (!allowOsKeyring || !DesktopOs.isLinux) return false
         if (System.getenv("DBUS_SESSION_BUS_ADDRESS").isNullOrBlank()) return false
+        var proc: Process? = null
         return runCatching {
             val encoded = Base64.getEncoder().encodeToString(rawJson.toByteArray(Charsets.UTF_8))
-            val proc = ProcessBuilder(
+            val started = ProcessBuilder(
                 "secret-tool", "store",
                 "--label=Platter Yandex Music Credentials",
                 "application", "com.platter.music",
                 "account", "default",
             ).start()
-            proc.outputStream.use { it.write(encoded.toByteArray(Charsets.UTF_8)) }
-            proc.waitFor(2, TimeUnit.SECONDS) && proc.exitValue() == 0
-        }.getOrDefault(false)
+            proc = started
+            started.outputStream.use { it.write(encoded.toByteArray(Charsets.UTF_8)) }
+            if (!started.waitFor(2, TimeUnit.SECONDS)) {
+                started.destroyForcibly()
+                return false
+            }
+            started.exitValue() == 0
+        }.getOrDefault(false).also {
+            proc?.let { p ->
+                runCatching { p.inputStream.close() }
+                runCatching { p.errorStream.close() }
+                if (p.isAlive) p.destroyForcibly()
+            }
+        }
     }
 
     private fun loadFromOsKeyring(): SecretPayload? {
         if (!allowOsKeyring || !DesktopOs.isLinux) return null
         if (System.getenv("DBUS_SESSION_BUS_ADDRESS").isNullOrBlank()) return null
+        var proc: Process? = null
         return runCatching {
-            val proc = ProcessBuilder(
+            val started = ProcessBuilder(
                 "secret-tool", "lookup",
                 "application", "com.platter.music",
                 "account", "default",
             ).start()
-            if (!proc.waitFor(2, TimeUnit.SECONDS) || proc.exitValue() != 0) return null
-            val encoded = proc.inputStream.bufferedReader(Charsets.UTF_8).readText().trim()
+            proc = started
+            if (!started.waitFor(2, TimeUnit.SECONDS)) {
+                started.destroyForcibly()
+                return null
+            }
+            if (started.exitValue() != 0) return null
+            val encoded = started.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText().trim() }
             if (encoded.isBlank()) return null
             val raw = String(Base64.getDecoder().decode(encoded), Charsets.UTF_8)
             json.decodeFromString<SecretPayload>(raw)
-        }.getOrNull()
+        }.getOrNull().also {
+            proc?.let { p ->
+                runCatching { p.outputStream.close() }
+                runCatching { p.inputStream.close() }
+                runCatching { p.errorStream.close() }
+                if (p.isAlive) p.destroyForcibly()
+            }
+        }
     }
 
     private fun clearOsKeyring() {
         if (!allowOsKeyring || !DesktopOs.isLinux) return
         if (System.getenv("DBUS_SESSION_BUS_ADDRESS").isNullOrBlank()) return
+        var proc: Process? = null
         runCatching {
-            val proc = ProcessBuilder(
+            val started = ProcessBuilder(
                 "secret-tool", "clear",
                 "application", "com.platter.music",
                 "account", "default",
             ).start()
-            proc.waitFor(2, TimeUnit.SECONDS)
+            proc = started
+            if (!started.waitFor(2, TimeUnit.SECONDS)) {
+                started.destroyForcibly()
+            }
+        }
+        proc?.let { p ->
+            runCatching { p.outputStream.close() }
+            runCatching { p.inputStream.close() }
+            runCatching { p.errorStream.close() }
+            if (p.isAlive) p.destroyForcibly()
         }
     }
 
@@ -234,8 +269,7 @@ class DesktopSecureTokenStore(
         } else {
             aesGcmEncrypt(plain)
         }
-        secretFile.writeBytes(encrypted)
-        restrictOwnerOnly(secretFile)
+        writeOwnerOnlyBytes(secretFile, encrypted)
     }
 
     private fun loadFromSealedFile(): SecretPayload? {
@@ -262,9 +296,21 @@ class DesktopSecureTokenStore(
         configDir.mkdirs()
         val gen = KeyGenerator.getInstance("AES").apply { init(256) }
         val key = gen.generateKey().encoded
-        keyFile.writeBytes(key)
-        restrictOwnerOnly(keyFile)
+        writeOwnerOnlyBytes(keyFile, key)
         return SecretKeySpec(key, "AES")
+    }
+
+    private fun writeOwnerOnlyBytes(target: File, bytes: ByteArray) {
+        val tmp = File(target.parentFile, "${target.name}.tmp")
+        runCatching { tmp.delete() }
+        if (!DesktopOs.isWindows) {
+            Files.createFile(
+                tmp.toPath(),
+                PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")),
+            )
+        }
+        Files.write(tmp.toPath(), bytes)
+        Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
     }
 
     private fun aesGcmEncrypt(plain: ByteArray): ByteArray {

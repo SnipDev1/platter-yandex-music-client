@@ -27,7 +27,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -74,6 +76,7 @@ import com.platter.music.ui.components.smoothExp
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.PlatterDeckColors
 import com.platter.music.ui.theme.liquidGlass
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.PI
@@ -171,6 +174,7 @@ fun TurntableDeck(
 
     // Live swipe translation (Animatable read only inside graphicsLayer for zero recomposition!)
     val liveSwipeOffset = remember { Animatable(0f) }
+    var swipeSnapJob by remember { mutableStateOf<Job?>(null) }
 
     // Programmatic button-triggered two-disc swap animation (only runs once per epoch, never on tab switch)
     val swapProgress = remember { Animatable(1f) }
@@ -466,7 +470,8 @@ fun TurntableDeck(
                                     hasPrev = canSwipePrev,
                                     slideStepPx = slideStepPx,
                                 )
-                                scope.launch { liveSwipeOffset.snapTo(clampedInit) }
+                                swipeSnapJob?.cancel()
+                                swipeSnapJob = scope.launch { liveSwipeOffset.snapTo(clampedInit) }
 
                                 while (true) {
                                     val event = awaitPointerEvent()
@@ -479,7 +484,8 @@ fun TurntableDeck(
                                             canSwipePrev
 
                                         dragMode = DragMode.NONE
-                                        scope.launch {
+                                        swipeSnapJob?.cancel()
+                                        swipeSnapJob = scope.launch {
                                             when {
                                                 commitNext -> {
                                                     liveSwipeOffset.animateTo(
@@ -524,7 +530,8 @@ fun TurntableDeck(
                                         hasPrev = canSwipePrev,
                                         slideStepPx = slideStepPx,
                                     )
-                                    scope.launch { liveSwipeOffset.snapTo(clampedDx) }
+                                    swipeSnapJob?.cancel()
+                                    swipeSnapJob = scope.launch { liveSwipeOffset.snapTo(clampedDx) }
                                 }
                                 return@awaitEachGesture
                             }
@@ -564,57 +571,69 @@ fun TurntableDeck(
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 }
 
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                    if (!change.pressed) {
-                                        dragMode = DragMode.NONE
-                                        val staleMs = change.uptimeMillis - lastEventMs
-                                        val releaseVel = if (staleMs > 85L) 0f else smoothedFingerVel
-                                        if (abs(releaseVel) >= 48f) {
-                                            coastVelocityDegPerSec = releaseVel.coerceIn(
-                                                -TonearmGeometry.MAX_SCRUB_VEL_DEG_PER_SEC,
-                                                TonearmGeometry.MAX_SCRUB_VEL_DEG_PER_SEC,
-                                            )
-                                            coastHapticAccum = 0f
-                                            isCoastingScrub = true
-                                        } else {
-                                            onScrubVelocity(0f)
-                                            onEndScrub(scrubPreviewMs)
+                                var completedCleanly = false
+                                try {
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                        if (!change.pressed) {
+                                            completedCleanly = true
+                                            dragMode = DragMode.NONE
+                                            val staleMs = change.uptimeMillis - lastEventMs
+                                            val releaseVel = if (staleMs > 85L) 0f else smoothedFingerVel
+                                            if (abs(releaseVel) >= 48f) {
+                                                coastVelocityDegPerSec = releaseVel.coerceIn(
+                                                    -TonearmGeometry.MAX_SCRUB_VEL_DEG_PER_SEC,
+                                                    TonearmGeometry.MAX_SCRUB_VEL_DEG_PER_SEC,
+                                                )
+                                                coastHapticAccum = 0f
+                                                isCoastingScrub = true
+                                            } else {
+                                                onScrubVelocity(0f)
+                                                onEndScrub(scrubPreviewMs)
+                                            }
+                                            break
                                         }
-                                        break
+                                        change.consume()
+                                        val nextAngle = atan2(
+                                            (change.position.y - platterCenter.y).toDouble(),
+                                            (change.position.x - platterCenter.x).toDouble(),
+                                        ) * 180.0 / PI
+                                        val delta = TonearmGeometry.normalizeAngleDelta((nextAngle - lastFingerAngle).toFloat())
+                                        val dtSec = ((change.uptimeMillis - lastEventMs).coerceAtLeast(1L)) / 1000f
+                                        lastFingerAngle = nextAngle
+                                        lastEventMs = change.uptimeMillis
+
+                                        val instVel = (delta / dtSec).coerceIn(
+                                            -TonearmGeometry.MAX_SCRUB_VEL_DEG_PER_SEC,
+                                            TonearmGeometry.MAX_SCRUB_VEL_DEG_PER_SEC,
+                                        )
+                                        smoothedFingerVel = smoothedFingerVel * 0.45f + instVel * 0.55f
+
+                                        platterAngleDeg = (platterAngleDeg + delta) % 360f
+                                        scrubPreviewMs = TonearmGeometry.applyPlatterRotationDelta(
+                                            currentMs = scrubPreviewMs,
+                                            durationMs = latestDurationMs,
+                                            rawDeltaDeg = delta,
+                                        )
+                                        onScrubPosition(scrubPreviewMs)
+                                        onScrubVelocity(smoothedFingerVel)
+
+                                        hapticAccum += abs(delta)
+                                        if (hapticAccum >= 18f) {
+                                            hapticAccum = 0f
+                                            if (latestHapticsEnabled) {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                        }
                                     }
-                                    change.consume()
-                                    val nextAngle = atan2(
-                                        (change.position.y - platterCenter.y).toDouble(),
-                                        (change.position.x - platterCenter.x).toDouble(),
-                                    ) * 180.0 / PI
-                                    val delta = TonearmGeometry.normalizeAngleDelta((nextAngle - lastFingerAngle).toFloat())
-                                    val dtSec = ((change.uptimeMillis - lastEventMs).coerceAtLeast(1L)) / 1000f
-                                    lastFingerAngle = nextAngle
-                                    lastEventMs = change.uptimeMillis
-
-                                    val instVel = (delta / dtSec).coerceIn(
-                                        -TonearmGeometry.MAX_SCRUB_VEL_DEG_PER_SEC,
-                                        TonearmGeometry.MAX_SCRUB_VEL_DEG_PER_SEC,
-                                    )
-                                    smoothedFingerVel = smoothedFingerVel * 0.45f + instVel * 0.55f
-
-                                    platterAngleDeg = (platterAngleDeg + delta) % 360f
-                                    scrubPreviewMs = TonearmGeometry.applyPlatterRotationDelta(
-                                        currentMs = scrubPreviewMs,
-                                        durationMs = latestDurationMs,
-                                        rawDeltaDeg = delta,
-                                    )
-                                    onScrubPosition(scrubPreviewMs)
-                                    onScrubVelocity(smoothedFingerVel)
-
-                                    hapticAccum += abs(delta)
-                                    if (hapticAccum >= 18f) {
-                                        hapticAccum = 0f
-                                        if (latestHapticsEnabled) {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        }
+                                } finally {
+                                    if (!completedCleanly && dragMode == DragMode.PLATTER) {
+                                        dragMode = DragMode.NONE
+                                        isCoastingScrub = false
+                                        coastVelocityDegPerSec = 0f
+                                        onScrubVelocity(0f)
+                                        onEndScrub(scrubPreviewMs)
                                     }
                                 }
                             }
@@ -703,8 +722,16 @@ fun TurntableDeck(
             }
 
             // 2. Vinyl Discs (Live finger-following swipe OR programmatic directional swap)
-            val swapFraction = swapProgress.value
             val dir = if (recordSwapDirection >= 0) 1f else -1f
+            val showOutgoingSwap by remember(recordSwapEpoch) {
+                derivedStateOf { swapProgress.value < 0.999f && recordSwapEpoch > 0 }
+            }
+            val showPeekNext by remember {
+                derivedStateOf { liveSwipeOffset.value < -1f }
+            }
+            val showPeekPrev by remember {
+                derivedStateOf { liveSwipeOffset.value > 1f }
+            }
 
             Box(
                 modifier = Modifier
@@ -719,12 +746,13 @@ fun TurntableDeck(
                 val innerOffsetY = -heightPx * 0.04f
 
                 // Programmatic swap outgoing disc
-                if (swapFraction < 0.999f && recordSwapEpoch > 0) {
-                    val outgoingTranslation = -dir * slideStepPx * swapFraction
+                if (showOutgoingSwap) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
+                                val swapFraction = swapProgress.value
+                                val outgoingTranslation = -dir * slideStepPx * swapFraction
                                 translationX = innerOffsetX + outgoingTranslation
                                 translationY = innerOffsetY
                                 alpha = (1f - swapFraction * 0.65f).coerceIn(0f, 1f)
@@ -742,7 +770,7 @@ fun TurntableDeck(
                 }
 
                 // Live swipe peeking NEXT disc (coming in from the right as user swipes right-to-left)
-                if (liveSwipeOffset.value < -1f && nextCoverUrl != null) {
+                if (showPeekNext && nextCoverUrl != null) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -763,7 +791,7 @@ fun TurntableDeck(
                 }
 
                 // Live swipe peeking PREVIOUS disc (coming in from the left as user swipes left-to-right)
-                if (liveSwipeOffset.value > 1f && prevQueueCoverUrl != null) {
+                if (showPeekPrev && prevQueueCoverUrl != null) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -788,6 +816,7 @@ fun TurntableDeck(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
+                            val swapFraction = swapProgress.value
                             val progOffset = if (swapFraction < 0.999f && recordSwapEpoch > 0) {
                                 dir * slideStepPx * (1f - swapFraction)
                             } else {
@@ -813,26 +842,28 @@ fun TurntableDeck(
 
             // Physical rim flame ring rendered above plinth & spinning vinyl, below tonearm/needle/badges
             if (fireStyle != null) {
-                val activeDiscOffsetX = (if (swapFraction < 0.999f && recordSwapEpoch > 0) {
-                    dir * slideStepPx * (1f - swapFraction)
-                } else {
-                    0f
-                }) + liveSwipeOffset.value
-                val fireAlpha = (1f - abs(activeDiscOffsetX) / (slideStepPx * 0.45f)).coerceIn(0f, 1f)
-                VinylRimFireRing(
-                    platterCenter = platterCenter,
-                    platterRadius = platterRadius,
-                    platterAngleProvider = { platterAngleDeg },
-                    style = fireStyle,
-                    energyProvider = { displayEnergy },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            translationX = activeDiscOffsetX
-                            alpha = fireAlpha
-                            clip = false
-                        },
-                )
+                CompositionLocalProvider(LocalPlatterAnimationsActive provides (animationsActive && isPlaying)) {
+                    VinylRimFireRing(
+                        platterCenter = platterCenter,
+                        platterRadius = platterRadius,
+                        platterAngleProvider = { platterAngleDeg },
+                        style = fireStyle,
+                        energyProvider = { displayEnergy },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val swapFraction = swapProgress.value
+                                val activeDiscOffsetX = (if (swapFraction < 0.999f && recordSwapEpoch > 0) {
+                                    dir * slideStepPx * (1f - swapFraction)
+                                } else {
+                                    0f
+                                }) + liveSwipeOffset.value
+                                translationX = activeDiscOffsetX
+                                alpha = (1f - abs(activeDiscOffsetX) / (slideStepPx * 0.45f)).coerceIn(0f, 1f)
+                                clip = false
+                            },
+                    )
+                }
             }
 
             // 3. Precision Tonearm + Clickable Pivot Base + Rest Post + Cartridge

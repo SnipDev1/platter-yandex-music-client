@@ -168,7 +168,7 @@ def compute_stats_summary(
             track_month[tid] = track_month.get(tid, 0) + day_count
         if d >= window_90_cutoff:
             track_window_90[tid] = track_window_90.get(tid, 0) + day_count
-        if d.year == year:
+        if d.year == year and 1 <= d.month <= visible_months and d <= today:
             track_year[tid] = track_year.get(tid, 0) + day_count
             arr = track_monthly.setdefault(tid, [0] * visible_months)
             arr[d.month - 1] += day_count
@@ -186,7 +186,7 @@ def compute_stats_summary(
                 weighted = day_count * share
                 artist_names[ref.id] = ref.name
                 artist_weighted[ref.id] = artist_weighted.get(ref.id, 0.0) + weighted
-                if d.year == year:
+                if d.year == year and 1 <= d.month <= visible_months and d <= today:
                     a_arr = artist_monthly.setdefault(ref.id, [0.0] * visible_months)
                     a_arr[d.month - 1] += weighted
 

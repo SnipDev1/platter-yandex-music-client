@@ -94,7 +94,7 @@ fun main(args: Array<String>) {
     var containerRef: PlatterContainer? = null
     var windowFocusRequest: (() -> Unit)? = null
 
-    val singleInstance = DesktopSingleInstance.acquireOrForward(
+    val singleInstanceResult = DesktopSingleInstance.acquireOrForward(
         configDir = paths.configDir,
         args = args,
         onDeepLink = { rawUrl ->
@@ -105,10 +105,11 @@ fun main(args: Array<String>) {
             windowFocusRequest?.invoke()
         },
     )
-    if (singleInstance == null && DesktopSingleInstance.extractDeepLinkArg(args) != null) {
-        // Primary instance already handled forwarding
+    if (singleInstanceResult is DesktopSingleInstance.AcquireResult.Forwarded) {
+        // Primary instance already handled focus/deep-link forwarding
         exitProcess(0)
     }
+    val singleInstance = (singleInstanceResult as? DesktopSingleInstance.AcquireResult.Acquired)?.instance
 
     SingletonImageLoader.setSafe { _ ->
         ImageLoader.Builder(PlatformContext.INSTANCE)
@@ -170,6 +171,7 @@ fun main(args: Array<String>) {
         coverAccentExtractor = coverAccentExtractor,
         uiActions = uiActions,
         scrubAudioBuffer = scrubAudioBuffer,
+        preferences = prePrefs,
     )
     containerRef = container
 
@@ -239,11 +241,14 @@ fun main(args: Array<String>) {
         if (!hasShutDown.compareAndSet(false, true)) return
         runCatching { container.playbackController.persistLocalSnapshotNow() }
         runCatching { container.playbackController.stopRemoteSync() }
+        runCatching { vinylAudioOutput.stopCrackleLoop() }
         runCatching { linuxTrayController?.close() }
         runCatching { mprisController.close() }
         runCatching { mediaKeysController.close() }
         runCatching { singleInstance?.close() }
         runCatching { backend.release() }
+        runCatching { streamHttpClient.dispatcher.executorService.shutdown() }
+        runCatching { streamHttpClient.connectionPool.evictAll() }
         runCatching { DesktopOAuthBrowserHost.disposeIfInitialized() }
         runCatching { database.close() }
         appScope.cancel()
@@ -307,20 +312,24 @@ fun main(args: Array<String>) {
         DisposableEffect(backend) {
             val backendListener = object : PlaybackBackend.Listener {
                 override fun onIsPlayingChanged(playing: Boolean) {
-                    isPlaying = playing
+                    SwingUtilities.invokeLater { isPlaying = playing }
                 }
 
                 override fun onPlaybackStateChanged(isBuffering: Boolean, isReady: Boolean, isEnded: Boolean) {
-                    isPlaying = backend.isPlaying
+                    val playingNow = backend.isPlaying
+                    SwingUtilities.invokeLater { isPlaying = playingNow }
                 }
 
                 override fun onAutoTransition(mediaId: String) {
-                    trackMeta = backend.currentMetadata()
+                    val metaNow = backend.currentMetadata()
+                    SwingUtilities.invokeLater { trackMeta = metaNow }
                 }
 
                 override fun onPlayerError(message: String) = Unit
             }
-            val metaListener: (DesktopTrackMetadata?) -> Unit = { meta -> trackMeta = meta }
+            val metaListener: (DesktopTrackMetadata?) -> Unit = { meta ->
+                SwingUtilities.invokeLater { trackMeta = meta }
+            }
             backend.addListener(backendListener)
             backend.addMetadataListener(metaListener)
             onDispose {
@@ -481,7 +490,7 @@ fun main(args: Array<String>) {
             CompositionLocalProvider(
                 LocalDesktopBackDispatcher provides backDispatcher,
                 LocalDesktopJcefDir provides paths.jcefDir,
-                LocalPlatterAnimationsActive provides windowVisible,
+                LocalPlatterAnimationsActive provides (windowVisible && !windowState.isMinimized),
             ) {
                 PlatterAppScreen(container = container)
             }

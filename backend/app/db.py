@@ -207,7 +207,7 @@ async def insert_platter_events(
                         cover_uri = COALESCE(EXCLUDED.cover_uri, artist_meta.cover_uri),
                         updated_at_ms = EXCLUDED.updated_at_ms
                     """,
-                    [(uid, aid, nm, cov, now_ms) for aid, (nm, cov) in artist_pairs.items()],
+                    [(uid, aid, nm, cov, now_ms) for aid, (nm, cov) in sorted(artist_pairs.items())],
                 )
     return accepted
 
@@ -240,34 +240,36 @@ async def sync_user_snapshot(
 
             # Apply any locally deleted tracks sent from client first
             if hidden_tracks:
+                hidden_params: list[tuple] = []
+                del_event_params: list[tuple] = []
+                del_baseline_ids: list[str] = []
                 for h in hidden_tracks:
                     r_date = h.removed_date or datetime.fromtimestamp(
                         h.removed_at_ms / 1000.0, tz=timezone.utc
                     ).astimezone(tz).date().isoformat()
-                    await conn.execute(
-                        """
-                        INSERT INTO hidden_tracks (uid, track_id, removed_at_ms, removed_date)
-                        VALUES ($1, $2, $3, $4)
-                        ON CONFLICT (uid, track_id) DO UPDATE SET
-                            removed_at_ms = GREATEST(hidden_tracks.removed_at_ms, EXCLUDED.removed_at_ms),
-                            removed_date = GREATEST(hidden_tracks.removed_date, EXCLUDED.removed_date)
-                        """,
-                        uid,
-                        h.track_id,
-                        h.removed_at_ms,
-                        r_date,
-                    )
-                    await conn.execute(
-                        "DELETE FROM play_events WHERE uid = $1 AND track_id = $2 AND played_at_ms <= $3",
-                        uid,
-                        h.track_id,
-                        h.removed_at_ms,
-                    )
-                    await conn.execute(
-                        "DELETE FROM track_baselines WHERE uid = $1 AND track_id = $2",
-                        uid,
-                        h.track_id,
-                    )
+                    hidden_params.append((uid, h.track_id, h.removed_at_ms, r_date))
+                    del_event_params.append((uid, h.track_id, h.removed_at_ms))
+                    del_baseline_ids.append(h.track_id)
+
+                await conn.executemany(
+                    """
+                    INSERT INTO hidden_tracks (uid, track_id, removed_at_ms, removed_date)
+                    VALUES ($1, $2, $3, $4)
+                    ON CONFLICT (uid, track_id) DO UPDATE SET
+                        removed_at_ms = GREATEST(hidden_tracks.removed_at_ms, EXCLUDED.removed_at_ms),
+                        removed_date = GREATEST(hidden_tracks.removed_date, EXCLUDED.removed_date)
+                    """,
+                    hidden_params,
+                )
+                await conn.executemany(
+                    "DELETE FROM play_events WHERE uid = $1 AND track_id = $2 AND played_at_ms <= $3",
+                    del_event_params,
+                )
+                await conn.execute(
+                    "DELETE FROM track_baselines WHERE uid = $1 AND track_id = ANY($2::text[])",
+                    uid,
+                    del_baseline_ids,
+                )
 
             hidden_rows = await conn.fetch(
                 "SELECT track_id, removed_at_ms, removed_date FROM hidden_tracks WHERE uid = $1",
@@ -369,7 +371,7 @@ async def sync_user_snapshot(
                         cover_uri = COALESCE(EXCLUDED.cover_uri, artist_meta.cover_uri),
                         updated_at_ms = EXCLUDED.updated_at_ms
                     """,
-                    [(uid, aid, nm, cov, now_ms) for aid, (nm, cov) in artist_pairs.items()],
+                    [(uid, aid, nm, cov, now_ms) for aid, (nm, cov) in sorted(artist_pairs.items())],
                 )
 
     return hist_upserts, base_upserts

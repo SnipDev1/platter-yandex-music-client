@@ -94,6 +94,41 @@ class ScrubAudioBuffer(
         return interp.roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
     }
 
+    /**
+     * Batch-samples interpolated PCM values for [count] timeline positions under a single lock acquisition.
+     */
+    @Synchronized
+    fun sampleBatchAtTimelineMs(
+        positionsMs: DoubleArray,
+        outSamples: ShortArray,
+        outPresent: BooleanArray,
+        count: Int,
+    ) {
+        val n = count.coerceAtMost(minOf(positionsMs.size, outSamples.size, outPresent.size))
+        if (validCount < 2) {
+            for (i in 0 until n) outPresent[i] = false
+            return
+        }
+        val maxBack = (validCount - 1).toDouble()
+        val srPerMs = sampleRate.toDouble() / 1000.0
+        for (i in 0 until n) {
+            val samplesBackFloat = (latestEndMs.toDouble() - positionsMs[i]) * srPerMs
+            if (samplesBackFloat < 0.0 || samplesBackFloat >= maxBack) {
+                outPresent[i] = false
+                continue
+            }
+            val idxNewerOffset = floor(samplesBackFloat).toInt()
+            val fracFromNewer = samplesBackFloat - idxNewerOffset
+            val posNewer = ((writeCursor - 1 - idxNewerOffset) % capacitySamples + capacitySamples) % capacitySamples
+            val posOlder = ((writeCursor - 2 - idxNewerOffset) % capacitySamples + capacitySamples) % capacitySamples
+            val sNewer = ring[posNewer].toDouble()
+            val sOlder = ring[posOlder].toDouble()
+            val interp = sNewer * (1.0 - fracFromNewer) + sOlder * fracFromNewer
+            outSamples[i] = interp.roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+            outPresent[i] = true
+        }
+    }
+
     companion object {
         const val DEFAULT_CAPACITY_SAMPLES = 44_100 * 16
     }
