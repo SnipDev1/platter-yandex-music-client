@@ -89,7 +89,6 @@ import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.Track
 import com.platter.music.ui.collection.AllAlbumsSheet
 import com.platter.music.ui.collection.CollectionCard
-import com.platter.music.ui.components.CrossedHeartIcon
 import com.platter.music.ui.components.DownloadedTrayIconVector
 import com.platter.music.ui.components.FloatingHeartsOverlay
 import com.platter.music.ui.components.LikeHeartButton
@@ -275,7 +274,7 @@ fun ArtistScreen(
 
                     val artistId = pageData?.artistId ?: 0L
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Surface(
@@ -285,9 +284,9 @@ fun ArtistScreen(
                             color = Color.Transparent,
                             shadowElevation = 0.dp,
                             modifier = Modifier
-                                .height(42.dp)
+                                .size(44.dp)
                                 .liquidGlass(
-                                    cornerRadius = 21.dp,
+                                    cornerRadius = 22.dp,
                                     isDark = deckColors.isDark,
                                     tint = colorScheme.primary,
                                     strong = true,
@@ -296,23 +295,12 @@ fun ArtistScreen(
                                     shapeOverride = CircleShape,
                                 ),
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
+                            Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     Icons.Rounded.GraphicEq,
                                     contentDescription = strings.waveByArtistCta,
                                     tint = colorScheme.primary,
-                                    modifier = Modifier.size(19.dp),
-                                )
-                                Text(
-                                    text = strings.waveByArtistCta,
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = colorScheme.onSurface,
-                                    maxLines = 1,
+                                    modifier = Modifier.size(21.dp),
                                 )
                             }
                         }
@@ -324,9 +312,9 @@ fun ArtistScreen(
                             color = Color.Transparent,
                             shadowElevation = 0.dp,
                             modifier = Modifier
-                                .size(42.dp)
+                                .size(44.dp)
                                 .liquidGlass(
-                                    cornerRadius = 21.dp,
+                                    cornerRadius = 22.dp,
                                     isDark = deckColors.isDark,
                                     tint = if (isArtistLiked) LikedPink else Color.Transparent,
                                     useContentBackdrop = false,
@@ -339,33 +327,7 @@ fun ArtistScreen(
                                     imageVector = if (isArtistLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                                     contentDescription = strings.artistLikeDesc,
                                     tint = if (isArtistLiked) LikedPink else colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                        }
-
-                        Surface(
-                            onClick = onToggleDislikeArtist,
-                            enabled = artistId > 0L,
-                            shape = CircleShape,
-                            color = Color.Transparent,
-                            shadowElevation = 0.dp,
-                            modifier = Modifier
-                                .size(42.dp)
-                                .liquidGlass(
-                                    cornerRadius = 21.dp,
-                                    isDark = deckColors.isDark,
-                                    tint = if (isArtistDisliked) colorScheme.error else Color.Transparent,
-                                    useContentBackdrop = false,
-                                    refractionThickness = 12.dp,
-                                    shapeOverride = CircleShape,
-                                ),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                CrossedHeartIcon(
-                                    isDisliked = isArtistDisliked,
-                                    tint = if (isArtistDisliked) colorScheme.error else colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp),
+                                    modifier = Modifier.size(21.dp),
                                 )
                             }
                         }
@@ -513,7 +475,7 @@ fun ArtistScreen(
                                     onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                                     onLongPressPlayStats = { onOpenTrackStats(track) },
                                     audioEnergyProvider = audioEnergyProvider,
-                                    animateEffects = false,
+                                    animateEffects = animationsActive && !isListScrolling,
                                     modifier = Modifier.trackCoverDragToQueue(
                                         track = track,
                                         hapticsEnabled = hapticsEnabled,

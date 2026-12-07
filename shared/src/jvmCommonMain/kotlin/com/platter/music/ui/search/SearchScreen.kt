@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -45,6 +46,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,6 +77,7 @@ import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.Track
+import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.ui.collection.CollectionCard
 import com.platter.music.ui.components.LikeHeartButton
 import com.platter.music.ui.components.LikedPink
@@ -188,7 +191,11 @@ fun SearchScreen(
                     }
                 }
                 results != null -> {
+                    val searchListState = rememberLazyListState()
+                    val isListScrolling by remember { derivedStateOf { searchListState.isScrollInProgress } }
+                    val animationsActive = LocalPlatterAnimationsActive.current
                     LazyColumn(
+                        state = searchListState,
                         modifier = Modifier
                             .fillMaxSize()
                             .widthIn(max = 860.dp),
@@ -305,7 +312,7 @@ fun SearchScreen(
                                             onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                                             onLongPressPlayStats = { onOpenTrackStats(track) },
                                             audioEnergyProvider = audioEnergyProvider,
-                                            animateEffects = false,
+                                            animateEffects = LocalPlatterAnimationsActive.current && !isListScrolling,
                                             modifier = Modifier.trackCoverDragToQueue(
                                                 track = track,
                                                 hapticsEnabled = hapticsEnabled,

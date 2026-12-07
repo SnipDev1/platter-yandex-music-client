@@ -45,6 +45,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -280,10 +282,11 @@ fun RecordCrateSheet(
     val deckColors = LocalPlatterDeckColors.current
     val isAlbumLiked = crate.type == CrateType.ALBUM && (crate.isLiked || likedAlbumIds.contains(crate.id))
     val effectivePersonalTopIds = remember(crate.id, crate.type, tracks, personalTopTrackIds, playScores) {
-        if (crate.type == CrateType.ALBUM) {
-            PersonalTopCalculator.computeAlbumTop(tracks.map { it.id }, playScores, maxCount = 2)
-        } else {
-            personalTopTrackIds
+        when (crate.type) {
+            CrateType.ALBUM -> PersonalTopCalculator.computeAlbumTop(tracks.map { it.id }, playScores, maxCount = 2)
+            CrateType.USER_PLAYLIST, CrateType.SMART_PLAYLIST ->
+                personalTopTrackIds + PersonalTopCalculator.computeAlbumTop(tracks.map { it.id }, playScores, maxCount = 2)
+            else -> personalTopTrackIds
         }
     }
 
@@ -558,10 +561,17 @@ fun RecordCrateSheet(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
+                                    val subMeta = if (crate.type == CrateType.ALBUM && crate.subtitle.isNotBlank()) {
+                                        "${crate.subtitle} · ${strings.formatTrackCount(filteredIndexedTracks.size)}"
+                                    } else {
+                                        strings.formatTrackCount(filteredIndexedTracks.size)
+                                    }
                                     Text(
-                                        text = strings.formatTrackCount(filteredIndexedTracks.size),
+                                        text = subMeta,
                                         fontSize = 12.sp,
                                         color = colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
 
@@ -1044,138 +1054,8 @@ private fun TrackCardsList(
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
     val swipeScope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
-    val density = LocalDensity.current
+    val animationsActive = LocalPlatterAnimationsActive.current
     val isListScrolling by remember { derivedStateOf { listState.isScrollInProgress } }
-    var previewEntries by remember { mutableStateOf(buildIndexedQueueDragEntries(indexedTracks)) }
-    var draggedKey by remember { mutableStateOf<String?>(null) }
-    var dragStartIndex by remember { mutableIntStateOf(-1) }
-    var dragCurrentIndex by remember { mutableIntStateOf(-1) }
-    var dragAbortedExternally by remember { mutableStateOf(false) }
-    var dragGrabOffsetInItem by remember { mutableFloatStateOf(0f) }
-    var dragPointerY by remember { mutableFloatStateOf(0f) }
-    var draggedItemHeightPx by remember { mutableIntStateOf(0) }
-    var draggedOverlaySnapshot by remember { mutableStateOf<Pair<Int, Track>?>(null) }
-    val latestIndexedTracks by rememberUpdatedState(indexedTracks)
-    val latestOnMove by rememberUpdatedState(onMove)
-    val latestHapticsEnabled by rememberUpdatedState(hapticsEnabled)
-    val latestDraggedKey by rememberUpdatedState(draggedKey)
-
-    LaunchedEffect(indexedTracks) {
-        if (draggedKey == null) {
-            previewEntries = buildIndexedQueueDragEntries(indexedTracks)
-        } else if (
-            indexedTracks.size == previewEntries.size &&
-            indexedTracks.groupingBy { it.second.id }.eachCount() == previewEntries.groupingBy { it.track.id }.eachCount()
-        ) {
-            // Preserve active drag order if only track metadata (likes/counts) refreshed in background.
-            val byId = indexedTracks.associate { it.second.id to it.second }
-            previewEntries = previewEntries.map { entry ->
-                entry.copy(track = byId[entry.track.id] ?: entry.track)
-            }
-        } else {
-            dragAbortedExternally = true
-            draggedKey = null
-            dragStartIndex = -1
-            dragCurrentIndex = -1
-            draggedOverlaySnapshot = null
-            previewEntries = buildIndexedQueueDragEntries(indexedTracks)
-        }
-    }
-
-    LaunchedEffect(draggedKey, indexedTracks) {
-        if (draggedKey == null) {
-            kotlinx.coroutines.delay(250L)
-            if (draggedKey == null && previewEntries.map { it.track.id } != indexedTracks.map { it.second.id }) {
-                previewEntries = buildIndexedQueueDragEntries(indexedTracks)
-            }
-        }
-    }
-
-    fun computeOverlayTopPx(layoutInfo: androidx.compose.foundation.lazy.LazyListLayoutInfo = listState.layoutInfo): Float {
-        val viewportH = layoutInfo.viewportSize.height.toFloat()
-        val maxTop = (viewportH - draggedItemHeightPx.toFloat()).coerceAtLeast(0f)
-        return (dragPointerY - dragGrabOffsetInItem).coerceIn(0f, maxTop)
-    }
-
-    fun trySwapDraggedItem(activeKey: String) {
-        val layoutInfo = listState.layoutInfo
-        val visible = layoutInfo.visibleItemsInfo
-        val curInfo = visible.firstOrNull { it.key == activeKey }
-        // If our placeholder is still laid out at its previous slot while waiting for relayout,
-        // wait one layout pass before reading neighbor offsets so rapid pointer events cannot ping-pong.
-        if (curInfo != null && curInfo.index != dragCurrentIndex) return
-
-        val overlayContentTop = computeOverlayTopPx(layoutInfo) - layoutInfo.beforeContentPadding
-        val draggedMidY = overlayContentTop + draggedItemHeightPx * 0.5f
-        val slots = visible.map { VisibleDragSlot(index = it.index, offset = it.offset, size = it.size) }
-        val targetIdx = resolveDragSwapTargetIndex(
-            currentIndex = dragCurrentIndex,
-            draggedMidY = draggedMidY,
-            itemCount = previewEntries.size,
-            visibleSlots = slots,
-        ) ?: return
-
-        val oldFirstIdx = listState.firstVisibleItemIndex
-        val oldFirstOffset = listState.firstVisibleItemScrollOffset
-        previewEntries = previewEntries.toMutableList().apply {
-            val entry = removeAt(dragCurrentIndex)
-            add(targetIdx, entry)
-        }
-        if (dragCurrentIndex == oldFirstIdx || targetIdx == oldFirstIdx ||
-            (dragCurrentIndex < oldFirstIdx && targetIdx >= oldFirstIdx) ||
-            (dragCurrentIndex > oldFirstIdx && targetIdx <= oldFirstIdx)
-        ) {
-            listState.requestScrollToItem(oldFirstIdx, oldFirstOffset)
-        }
-        dragCurrentIndex = targetIdx
-        draggedOverlaySnapshot = draggedOverlaySnapshot?.let { (_, tr) -> entryOrigIndex(targetIdx, previewEntries) to tr }
-        if (latestHapticsEnabled) {
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        }
-    }
-
-    fun finishDrag(commit: Boolean) {
-        val from = dragStartIndex
-        val to = dragCurrentIndex
-        val entries = previewEntries
-        val externalAbort = dragAbortedExternally
-        draggedKey = null
-        dragStartIndex = -1
-        dragCurrentIndex = -1
-        dragAbortedExternally = false
-        draggedOverlaySnapshot = null
-        if (!externalAbort && commit && from in entries.indices && to in entries.indices && from != to) {
-            latestOnMove?.invoke(from, to)
-        } else {
-            previewEntries = buildIndexedQueueDragEntries(latestIndexedTracks)
-        }
-    }
-
-    LaunchedEffect(draggedKey) {
-        val activeKey = draggedKey ?: return@LaunchedEffect
-        val maxStepPx = with(density) { 14.dp.toPx() }
-        val maxEdgeZonePx = with(density) { 74.dp.toPx() }
-        while (draggedKey == activeKey) {
-            withFrameNanos { }
-            val layoutInfo = listState.layoutInfo
-            val viewportH = layoutInfo.viewportSize.height.toFloat()
-            val edgeZonePx = minOf(maxEdgeZonePx, viewportH * 0.26f)
-            val scrollSpeed = computeEdgeAutoScrollSpeedPx(
-                pointerY = dragPointerY,
-                viewportHeight = viewportH,
-                edgeZonePx = edgeZonePx,
-                maxStepPx = maxStepPx,
-            )
-            if (scrollSpeed != 0f) {
-                val consumed = listState.scrollBy(scrollSpeed)
-                if (consumed != 0f) {
-                    trySwapDraggedItem(activeKey)
-                }
-            } else {
-                trySwapDraggedItem(activeKey)
-            }
-        }
-    }
 
     LaunchedEffect(listState) {
         var lastIdx = -1
@@ -1183,11 +1063,11 @@ private fun TrackCardsList(
         snapshotFlow { listState.firstVisibleItemIndex }
             .distinctUntilChanged()
             .collect { firstIdx ->
-                if (latestDraggedKey != null) return@collect
+                if (listState.isScrollInProgress.not()) return@collect
                 val now = System.nanoTime() / 1_000_000L
                 if (lastIdx != -1 &&
                     lastIdx != firstIdx &&
-                    latestHapticsEnabled &&
+                    hapticsEnabled &&
                     now - lastAt >= 55L
                 ) {
                     lastAt = now
@@ -1197,62 +1077,53 @@ private fun TrackCardsList(
             }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .clipToBounds()
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    if (latestOnMove == null || draggedKey != null) return@awaitEachGesture
-                    val handleLeftX = size.width - with(density) { 58.dp.toPx() }
-                    val handleRightX = size.width - with(density) { 6.dp.toPx() }
-                    if (down.position.x < handleLeftX || down.position.x > handleRightX) return@awaitEachGesture
-
-                    val layoutInfo = listState.layoutInfo
-                    val contentY = down.position.y - layoutInfo.beforeContentPadding
-                    val hitItem = layoutInfo.visibleItemsInfo.firstOrNull { info ->
-                        contentY >= info.offset && contentY <= info.offset + info.size
-                    } ?: return@awaitEachGesture
-                    val hitEntry = previewEntries.getOrNull(hitItem.index) ?: return@awaitEachGesture
-
-                    val hitKey = hitEntry.key
-                    down.consume()
-                    dragAbortedExternally = false
-                    draggedKey = hitKey
-                    dragStartIndex = hitItem.index
-                    dragCurrentIndex = hitItem.index
-                    dragGrabOffsetInItem = contentY - hitItem.offset
-                    dragPointerY = down.position.y
-                    draggedItemHeightPx = hitItem.size
-                    draggedOverlaySnapshot = hitEntry.origIndex to hitEntry.track
-                    if (latestHapticsEnabled) {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    }
-
-                    var committed = false
-                    try {
-                        while (draggedKey == hitKey) {
-                            val event = awaitPointerEvent(PointerEventPass.Initial)
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) {
-                                change.consume()
-                                committed = true
-                                break
-                            }
-                            change.consume()
-                            dragPointerY = change.position.y
-                            trySwapDraggedItem(hitKey)
-                        }
-                    } finally {
-                        finishDrag(commit = committed)
-                    }
-                }
-            },
-    ) {
+    VerticalQueueReorderContainer(
+        indexedTracks = indexedTracks,
+        listState = listState,
+        canReorder = onMove != null,
+        hapticsEnabled = hapticsEnabled,
+        handleStartOffsetFromRight = 58.dp,
+        handleEndOffsetFromRight = 6.dp,
+        overlayHorizontalPadding = 14.dp,
+        onMove = { from, to -> onMove?.invoke(from, to) },
+        modifier = Modifier.fillMaxSize(),
+        overlayContent = { overlayIdx, overlayTrack ->
+            val overlayCurrent = isTrackRowCurrent(
+                origIndex = overlayIdx,
+                track = overlayTrack,
+                isQueueMode = isQueueMode,
+                activeTrackId = activeTrackId,
+                activeQueueIndex = activeQueueIndex,
+            )
+            QueueTrackRowCard(
+                idx = overlayIdx,
+                track = overlayTrack,
+                isCurrent = overlayCurrent,
+                isLiked = likedTrackIds.contains(overlayTrack.id),
+                isOffline = offlineTrackIds.contains(overlayTrack.id),
+                isPersonalTop = personalTopTrackIds.contains(overlayTrack.id),
+                isQueueMode = isQueueMode,
+                isDragging = true,
+                playStatsPeriod = playStatsPeriod,
+                listeningStats = listeningStats,
+                hapticsEnabled = hapticsEnabled,
+                audioEnergyProvider = audioEnergyProvider,
+                beatPulseProvider = beatPulseProvider,
+                showReorderHandle = true,
+                dragInteractionActive = true,
+                animateFire = true,
+                onCyclePlayStatsPeriod = {},
+                onOpenTrackStats = {},
+                onSelect = {},
+                onLongPress = {},
+                onToggleLike = {},
+            )
+        },
+    ) { previewEntries, draggedKey ->
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
+            userScrollEnabled = draggedKey == null,
             contentPadding = PaddingValues(
                 start = 14.dp,
                 top = 8.dp,
@@ -1323,7 +1194,8 @@ private fun TrackCardsList(
                             beatPulseProvider = beatPulseProvider,
                             showReorderHandle = onMove != null,
                             dragInteractionActive = draggedKey != null,
-                            marqueeActive = LocalPlatterAnimationsActive.current && draggedKey == null && !isListScrolling,
+                            marqueeActive = animationsActive && draggedKey == null && !isListScrolling,
+                            animateFire = animationsActive && draggedKey == null && !isListScrolling,
                             onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                             onOpenTrackStats = onOpenTrackStats,
                             onSelect = { onSelect(origIdx, track) },
@@ -1339,21 +1211,220 @@ private fun TrackCardsList(
                 }
             }
         }
+    }
+}
+
+/**
+ * Shared Queue vertical drag-reorder host with immediate DragHandle pickup,
+ * floating lifted clone, anti-ping-pong slot swapping, and edge auto-scroll.
+ */
+@Composable
+internal fun VerticalQueueReorderContainer(
+    indexedTracks: List<Pair<Int, Track>>,
+    listState: LazyListState,
+    canReorder: Boolean,
+    hapticsEnabled: Boolean,
+    handleStartOffsetFromRight: Dp,
+    handleEndOffsetFromRight: Dp,
+    overlayHorizontalPadding: Dp = 0.dp,
+    onMove: (Int, Int) -> Unit,
+    modifier: Modifier = Modifier,
+    overlayContent: @Composable (origIndex: Int, track: Track) -> Unit,
+    listContent: @Composable (
+        previewEntries: List<QueueDragEntry>,
+        draggedKey: String?,
+    ) -> Unit,
+) {
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    var previewEntries by remember { mutableStateOf(buildIndexedQueueDragEntries(indexedTracks)) }
+    var draggedKey by remember { mutableStateOf<String?>(null) }
+    var dragStartIndex by remember { mutableIntStateOf(-1) }
+    var dragCurrentIndex by remember { mutableIntStateOf(-1) }
+    var dragAbortedExternally by remember { mutableStateOf(false) }
+    var dragGrabOffsetInItem by remember { mutableFloatStateOf(0f) }
+    var dragPointerY by remember { mutableFloatStateOf(0f) }
+    var draggedItemHeightPx by remember { mutableIntStateOf(0) }
+    var draggedOverlaySnapshot by remember { mutableStateOf<Pair<Int, Track>?>(null) }
+    val latestIndexedTracks by rememberUpdatedState(indexedTracks)
+    val latestCanReorder by rememberUpdatedState(canReorder)
+    val latestOnMove by rememberUpdatedState(onMove)
+    val latestHapticsEnabled by rememberUpdatedState(hapticsEnabled)
+
+    LaunchedEffect(indexedTracks) {
+        if (draggedKey == null) {
+            previewEntries = buildIndexedQueueDragEntries(indexedTracks)
+        } else if (
+            indexedTracks.size == previewEntries.size &&
+            indexedTracks.groupingBy { it.second.id }.eachCount() == previewEntries.groupingBy { it.track.id }.eachCount()
+        ) {
+            val byId = indexedTracks.associate { it.second.id to it.second }
+            previewEntries = previewEntries.map { entry ->
+                entry.copy(track = byId[entry.track.id] ?: entry.track)
+            }
+        } else {
+            dragAbortedExternally = true
+            draggedKey = null
+            dragStartIndex = -1
+            dragCurrentIndex = -1
+            draggedOverlaySnapshot = null
+            previewEntries = buildIndexedQueueDragEntries(indexedTracks)
+        }
+    }
+
+    LaunchedEffect(draggedKey, indexedTracks) {
+        if (draggedKey == null) {
+            kotlinx.coroutines.delay(250L)
+            if (draggedKey == null && previewEntries.map { it.track.id } != indexedTracks.map { it.second.id }) {
+                previewEntries = buildIndexedQueueDragEntries(indexedTracks)
+            }
+        }
+    }
+
+    fun computeOverlayTopPx(layoutInfo: LazyListLayoutInfo = listState.layoutInfo): Float {
+        val viewportH = layoutInfo.viewportSize.height.toFloat()
+        val maxTop = (viewportH - draggedItemHeightPx.toFloat()).coerceAtLeast(0f)
+        return (dragPointerY - dragGrabOffsetInItem).coerceIn(0f, maxTop)
+    }
+
+    fun trySwapDraggedItem(activeKey: String) {
+        val layoutInfo = listState.layoutInfo
+        val visible = layoutInfo.visibleItemsInfo
+        val curInfo = visible.firstOrNull { it.key == activeKey }
+        if (curInfo != null && curInfo.index != dragCurrentIndex) return
+
+        val overlayContentTop = computeOverlayTopPx(layoutInfo) - layoutInfo.beforeContentPadding
+        val draggedMidY = overlayContentTop + draggedItemHeightPx * 0.5f
+        val slots = visible.map { VisibleDragSlot(index = it.index, offset = it.offset, size = it.size) }
+        val targetIdx = resolveDragSwapTargetIndex(
+            currentIndex = dragCurrentIndex,
+            draggedMidY = draggedMidY,
+            itemCount = previewEntries.size,
+            visibleSlots = slots,
+        ) ?: return
+
+        val oldFirstIdx = listState.firstVisibleItemIndex
+        val oldFirstOffset = listState.firstVisibleItemScrollOffset
+        previewEntries = previewEntries.toMutableList().apply {
+            val entry = removeAt(dragCurrentIndex)
+            add(targetIdx, entry)
+        }
+        if (dragCurrentIndex == oldFirstIdx || targetIdx == oldFirstIdx ||
+            (dragCurrentIndex < oldFirstIdx && targetIdx >= oldFirstIdx) ||
+            (dragCurrentIndex > oldFirstIdx && targetIdx <= oldFirstIdx)
+        ) {
+            listState.requestScrollToItem(oldFirstIdx, oldFirstOffset)
+        }
+        dragCurrentIndex = targetIdx
+        draggedOverlaySnapshot = draggedOverlaySnapshot?.let { (_, tr) -> entryOrigIndex(targetIdx, previewEntries) to tr }
+        if (latestHapticsEnabled) {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
+
+    fun finishDrag(commit: Boolean) {
+        val from = dragStartIndex
+        val to = dragCurrentIndex
+        val entries = previewEntries
+        val externalAbort = dragAbortedExternally
+        draggedKey = null
+        dragStartIndex = -1
+        dragCurrentIndex = -1
+        dragAbortedExternally = false
+        draggedOverlaySnapshot = null
+        if (!externalAbort && commit && from in entries.indices && to in entries.indices && from != to) {
+            latestOnMove(from, to)
+        } else {
+            previewEntries = buildIndexedQueueDragEntries(latestIndexedTracks)
+        }
+    }
+
+    LaunchedEffect(draggedKey) {
+        val activeKey = draggedKey ?: return@LaunchedEffect
+        val maxStepPx = with(density) { 14.dp.toPx() }
+        val maxEdgeZonePx = with(density) { 74.dp.toPx() }
+        while (draggedKey == activeKey) {
+            withFrameNanos { }
+            val layoutInfo = listState.layoutInfo
+            val viewportH = layoutInfo.viewportSize.height.toFloat()
+            val edgeZonePx = minOf(maxEdgeZonePx, viewportH * 0.26f)
+            val scrollSpeed = computeEdgeAutoScrollSpeedPx(
+                pointerY = dragPointerY,
+                viewportHeight = viewportH,
+                edgeZonePx = edgeZonePx,
+                maxStepPx = maxStepPx,
+            )
+            if (scrollSpeed != 0f) {
+                val consumed = listState.scrollBy(scrollSpeed)
+                if (consumed != 0f) {
+                    trySwapDraggedItem(activeKey)
+                }
+            } else {
+                trySwapDraggedItem(activeKey)
+            }
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .clipToBounds()
+            .pointerInput(handleStartOffsetFromRight, handleEndOffsetFromRight) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    if (!latestCanReorder || draggedKey != null) return@awaitEachGesture
+                    val handleLeftX = size.width - with(density) { handleStartOffsetFromRight.toPx() }
+                    val handleRightX = size.width - with(density) { handleEndOffsetFromRight.toPx() }
+                    if (down.position.x < handleLeftX || down.position.x > handleRightX) return@awaitEachGesture
+
+                    val layoutInfo = listState.layoutInfo
+                    val contentY = down.position.y - layoutInfo.beforeContentPadding
+                    val hitItem = layoutInfo.visibleItemsInfo.firstOrNull { info ->
+                        contentY >= info.offset && contentY <= info.offset + info.size
+                    } ?: return@awaitEachGesture
+                    val hitEntry = previewEntries.getOrNull(hitItem.index) ?: return@awaitEachGesture
+
+                    val hitKey = hitEntry.key
+                    down.consume()
+                    dragAbortedExternally = false
+                    draggedKey = hitKey
+                    dragStartIndex = hitItem.index
+                    dragCurrentIndex = hitItem.index
+                    dragGrabOffsetInItem = contentY - hitItem.offset
+                    dragPointerY = down.position.y
+                    draggedItemHeightPx = hitItem.size
+                    draggedOverlaySnapshot = hitEntry.origIndex to hitEntry.track
+                    if (latestHapticsEnabled) {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    }
+
+                    var committed = false
+                    try {
+                        while (draggedKey == hitKey) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                change.consume()
+                                committed = true
+                                break
+                            }
+                            change.consume()
+                            dragPointerY = change.position.y
+                            trySwapDraggedItem(hitKey)
+                        }
+                    } finally {
+                        finishDrag(commit = committed)
+                    }
+                }
+            },
+    ) {
+        listContent(previewEntries, draggedKey)
 
         val activeOverlay = draggedOverlaySnapshot
         if (draggedKey != null && activeOverlay != null) {
-            val (overlayIdx, overlayTrack) = activeOverlay
-            val overlayCurrent = isTrackRowCurrent(
-                origIndex = overlayIdx,
-                track = overlayTrack,
-                isQueueMode = isQueueMode,
-                activeTrackId = activeTrackId,
-                activeQueueIndex = activeQueueIndex,
-            )
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp)
+                    .padding(horizontal = overlayHorizontalPadding)
                     .zIndex(20f)
                     .graphicsLayer {
                         translationY = computeOverlayTopPx()
@@ -1361,28 +1432,7 @@ private fun TrackCardsList(
                         scaleY = 1.02f
                     },
             ) {
-                QueueTrackRowCard(
-                    idx = overlayIdx,
-                    track = overlayTrack,
-                    isCurrent = overlayCurrent,
-                    isLiked = likedTrackIds.contains(overlayTrack.id),
-                    isOffline = offlineTrackIds.contains(overlayTrack.id),
-                    isPersonalTop = personalTopTrackIds.contains(overlayTrack.id),
-                    isQueueMode = isQueueMode,
-                    isDragging = true,
-                    playStatsPeriod = playStatsPeriod,
-                    listeningStats = listeningStats,
-                    hapticsEnabled = hapticsEnabled,
-                    audioEnergyProvider = audioEnergyProvider,
-                    beatPulseProvider = beatPulseProvider,
-                    showReorderHandle = true,
-                    dragInteractionActive = true,
-                    onCyclePlayStatsPeriod = {},
-                    onOpenTrackStats = {},
-                    onSelect = {},
-                    onLongPress = {},
-                    onToggleLike = {},
-                )
+                overlayContent(activeOverlay.first, activeOverlay.second)
             }
         }
     }
@@ -1408,6 +1458,7 @@ private fun QueueTrackRowCard(
     showReorderHandle: Boolean,
     dragInteractionActive: Boolean,
     marqueeActive: Boolean = false,
+    animateFire: Boolean = false,
     onCyclePlayStatsPeriod: () -> Unit,
     onOpenTrackStats: (Track) -> Unit,
     onSelect: () -> Unit,
@@ -1499,7 +1550,7 @@ private fun QueueTrackRowCard(
                         onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                         onLongPressPlayStats = { onOpenTrackStats(track) },
                         audioEnergyProvider = audioEnergyProvider,
-                        animateEffects = false,
+                        animateEffects = animateFire,
                         modifier = Modifier.trackCoverDragToQueue(
                             track = track,
                             hapticsEnabled = hapticsEnabled,

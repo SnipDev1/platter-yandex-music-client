@@ -29,7 +29,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -71,6 +70,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DragHandle
@@ -107,7 +107,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -127,7 +126,6 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
@@ -197,11 +195,8 @@ import com.platter.music.ui.components.rememberSharedLikedPulseAlphaState
 import com.platter.music.ui.player.PlayerScreen
 import com.platter.music.ui.player.RecordCrateSheet
 import com.platter.music.ui.player.RepeatHoldContainer
-import com.platter.music.ui.player.VisibleDragSlot
+import com.platter.music.ui.player.VerticalQueueReorderContainer
 import com.platter.music.ui.player.WaveTunerSheet
-import com.platter.music.ui.player.buildQueueDragEntries
-import com.platter.music.ui.player.computeEdgeAutoScrollSpeedPx
-import com.platter.music.ui.player.resolveDragSwapTargetIndex
 import com.platter.music.ui.search.SearchScreen
 import com.platter.music.ui.settings.SettingsScreen
 import com.platter.music.ui.theme.GlassCircleButton
@@ -1094,12 +1089,19 @@ fun PlatterRoot(
                     !showSettings &&
                     !showRecap
                 val isBottomNavVisible = bottomNavBaseEligible && !showingQueueSheet
-                val dropHoverRadiusPx = with(LocalDensity.current) { 56.dp.toPx() }
-                val miniPlayerDropHovered by remember(showFloatingMiniPlayer, dropHoverRadiusPx) {
+                val dropHoverRadiusPx = with(LocalDensity.current) { 64.dp.toPx() }
+                val visualChipProbeOffsetPx = with(LocalDensity.current) { 26.dp.toPx() }
+                val showDragDropDock = !showFloatingMiniPlayer && draggedEnqueueTracks.isNotEmpty()
+                val dropTargetActive = showFloatingMiniPlayer || showDragDropDock
+                fun isOverDropBounds(pos: Offset): Boolean {
+                    val expanded = miniPlayerBoundsRef.value?.inflate(dropHoverRadiusPx) ?: return false
+                    return expanded.contains(pos) || expanded.contains(pos.copy(y = pos.y - visualChipProbeOffsetPx))
+                }
+                val miniPlayerDropHovered by remember(dropTargetActive, dropHoverRadiusPx) {
                     derivedStateOf {
                         draggedEnqueueTracks.isNotEmpty() &&
-                            showFloatingMiniPlayer &&
-                            miniPlayerBoundsRef.value?.inflate(dropHoverRadiusPx)?.contains(draggedEnqueueRootPos) == true
+                            dropTargetActive &&
+                            isOverDropBounds(draggedEnqueueRootPos)
                     }
                 }
                 val handleDragTracksToQueueStart: (List<Track>, Offset) -> Unit = { tracksToDrag, pos ->
@@ -1110,8 +1112,7 @@ fun PlatterRoot(
                     draggedEnqueueRootPos = pos
                 }
                 val handleDragTracksToQueueEnd: (List<Track>, Offset) -> Unit = { tracksToDrop, pos ->
-                    val droppedOnMiniPlayer = showFloatingMiniPlayer &&
-                        miniPlayerBoundsRef.value?.inflate(dropHoverRadiusPx)?.contains(pos) == true
+                    val droppedOnMiniPlayer = dropTargetActive && isOverDropBounds(pos)
                     draggedEnqueueTracks = emptyList()
                     if (droppedOnMiniPlayer && tracksToDrop.isNotEmpty()) {
                         app.playbackController.addAllToQueue(tracksToDrop)
@@ -1159,14 +1160,14 @@ fun PlatterRoot(
                 var wasFloatingVisibleForOffset by remember { mutableStateOf(showFloatingMiniPlayer) }
                 var pendingEntrySnap by remember { mutableStateOf(false) }
 
-                if (!wasFloatingVisibleForOffset && showFloatingMiniPlayer) {
+                if (!wasFloatingVisibleForOffset && (showFloatingMiniPlayer || showDragDropDock)) {
                     pendingEntrySnap = true
                 }
                 SideEffect {
-                    wasFloatingVisibleForOffset = showFloatingMiniPlayer
+                    wasFloatingVisibleForOffset = showFloatingMiniPlayer || showDragDropDock
                 }
-                LaunchedEffect(showFloatingMiniPlayer, targetFloatingBottom) {
-                    if (showFloatingMiniPlayer) {
+                LaunchedEffect(showFloatingMiniPlayer, showDragDropDock, targetFloatingBottom) {
+                    if (showFloatingMiniPlayer || showDragDropDock) {
                         if (pendingEntrySnap) {
                             floatingBottomOffsetAnim.snapTo(targetFloatingBottom)
                             pendingEntrySnap = false
@@ -2129,10 +2130,55 @@ fun PlatterRoot(
                 .navigationBarsPadding()
                 .offset { IntOffset(0, -floatingBottomOffsetAnim.value.roundToPx()) }
                 .onGloballyPositioned { coords ->
-                    miniPlayerBoundsRef.value = if (showFloatingMiniPlayer) coords.boundsInRoot() else null
+                    miniPlayerBoundsRef.value = if (showFloatingMiniPlayer || showDragDropDock) coords.boundsInRoot() else null
                 }
                 .zIndex(20f),
         ) {
+            if (showDragDropDock) {
+                Surface(
+                    shape = CircleShape,
+                    color = if (miniPlayerDropHovered) {
+                        colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.28f else 0.22f)
+                    } else if (deckColors.isDark) {
+                        Color(0xFF141B26).copy(alpha = 0.88f)
+                    } else {
+                        Color.White.copy(alpha = 0.90f)
+                    },
+                    border = BorderStroke(
+                        width = if (miniPlayerDropHovered) 2.dp else 1.dp,
+                        color = if (miniPlayerDropHovered) colorScheme.primary else colorScheme.primary.copy(alpha = 0.55f),
+                    ),
+                    shadowElevation = 14.dp,
+                    modifier = Modifier
+                        .padding(horizontal = 18.dp, vertical = 4.dp)
+                        .widthIn(max = 440.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                            contentDescription = null,
+                            tint = colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text(
+                            text = if (draggedEnqueueTracks.size > 1) {
+                                "${strings.dropToQueueHint} (+${draggedEnqueueTracks.size})"
+                            } else {
+                                strings.dropToQueueHint
+                            },
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
             AnimatedVisibility(
                 visible = showFloatingMiniPlayer,
                 enter = fadeIn(tween(180)) + slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it },
@@ -2915,66 +2961,10 @@ private fun CollectionMiniPlayerBar(
                     }
                 }
                 if (isExpanded && playerState.queue.isNotEmpty()) {
-                    var previewEntries by remember { mutableStateOf(buildQueueDragEntries(playerState.queue)) }
-                    var draggedKey by remember { mutableStateOf<String?>(null) }
-                    var dragStartIndex by remember { mutableIntStateOf(-1) }
-                    var dragCurrentIndex by remember { mutableIntStateOf(-1) }
-                    var dragPointerY by remember { mutableFloatStateOf(0f) }
-                    var dragGrabOffsetInItem by remember { mutableFloatStateOf(0f) }
-                    var draggedItemHeightPx by remember { mutableIntStateOf(0) }
-                    val latestQueue by rememberUpdatedState(playerState.queue)
-                    val latestOnMoveQueueTrack by rememberUpdatedState(onMoveQueueTrack)
-                    val latestCanReorder by rememberUpdatedState(!queueEditLocked && playerState.queue.size > 1)
-                    val latestHapticsEnabled by rememberUpdatedState(hapticsEnabled)
-
-                    LaunchedEffect(playerState.queue) {
-                        if (draggedKey == null) {
-                            previewEntries = buildQueueDragEntries(playerState.queue)
-                        }
-                    }
-
-                    LaunchedEffect(draggedKey) {
-                        val activeKey = draggedKey ?: return@LaunchedEffect
-                        val maxStepPx = with(density) { 12.dp.toPx() }
-                        val maxEdgePx = with(density) { 56.dp.toPx() }
-                        while (draggedKey == activeKey) {
-                            withFrameNanos { }
-                            val layoutInfo = queueListState.layoutInfo
-                            val viewportH = layoutInfo.viewportSize.height.toFloat()
-                            val edgePx = minOf(maxEdgePx, viewportH * 0.28f)
-                            val scrollSpeed = computeEdgeAutoScrollSpeedPx(
-                                pointerY = dragPointerY,
-                                viewportHeight = viewportH,
-                                edgeZonePx = edgePx,
-                                maxStepPx = maxStepPx,
-                            )
-                            if (scrollSpeed != 0f) {
-                                queueListState.scrollBy(scrollSpeed)
-                            }
-                            val visible = queueListState.layoutInfo.visibleItemsInfo
-                            val curInfo = visible.firstOrNull { it.key == activeKey }
-                            if (curInfo == null || curInfo.index == dragCurrentIndex) {
-                                val overlayMidY = (dragPointerY - dragGrabOffsetInItem - layoutInfo.beforeContentPadding) +
-                                    draggedItemHeightPx * 0.5f
-                                val slots = visible.map { VisibleDragSlot(index = it.index, offset = it.offset, size = it.size) }
-                                val target = resolveDragSwapTargetIndex(
-                                    currentIndex = dragCurrentIndex,
-                                    draggedMidY = overlayMidY,
-                                    itemCount = previewEntries.size,
-                                    visibleSlots = slots,
-                                )
-                                if (target != null && target in previewEntries.indices && target != dragCurrentIndex) {
-                                    previewEntries = previewEntries.toMutableList().apply {
-                                        val moved = removeAt(dragCurrentIndex)
-                                        add(target, moved)
-                                    }
-                                    dragCurrentIndex = target
-                                    if (latestHapticsEnabled) {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    }
-                                }
-                            }
-                        }
+                    val animationsActive = LocalPlatterAnimationsActive.current
+                    val isQueueScrolling by remember { derivedStateOf { queueListState.isScrollInProgress } }
+                    val indexedQueue = remember(playerState.queue) {
+                        playerState.queue.mapIndexed { idx, qTrack -> idx to qTrack }
                     }
 
                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -3023,65 +3013,35 @@ private fun CollectionMiniPlayerBar(
                                 .background(colorScheme.outline.copy(alpha = 0.22f)),
                         )
 
-                        Box(
+                        VerticalQueueReorderContainer(
+                            indexedTracks = indexedQueue,
+                            listState = queueListState,
+                            canReorder = !queueEditLocked && playerState.queue.size > 1,
+                            hapticsEnabled = hapticsEnabled,
+                            handleStartOffsetFromRight = 78.dp,
+                            handleEndOffsetFromRight = 36.dp,
+                            overlayHorizontalPadding = 0.dp,
+                            onMove = onMoveQueueTrack,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 260.dp)
-                                .pointerInput(Unit) {
-                                    awaitEachGesture {
-                                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                                        if (!latestCanReorder || draggedKey != null) return@awaitEachGesture
-                                        val rightReserved = if (playerState.queue.size > 1) 76.dp else 44.dp
-                                        val handleStartX = size.width - with(density) { rightReserved.toPx() }
-                                        val handleEndX = size.width - with(density) { 36.dp.toPx() }
-                                        if (down.position.x < handleStartX || down.position.x > handleEndX) return@awaitEachGesture
-
-                                        val layoutInfo = queueListState.layoutInfo
-                                        val contentY = down.position.y - layoutInfo.beforeContentPadding
-                                        val hitItem = layoutInfo.visibleItemsInfo.firstOrNull { info ->
-                                            contentY >= info.offset && contentY <= info.offset + info.size
-                                        } ?: return@awaitEachGesture
-                                        val hitEntry = previewEntries.getOrNull(hitItem.index) ?: return@awaitEachGesture
-                                        down.consume()
-
-                                        val activeKey = hitEntry.key
-                                        draggedKey = activeKey
-                                        dragStartIndex = hitItem.index
-                                        dragCurrentIndex = hitItem.index
-                                        dragPointerY = down.position.y
-                                        dragGrabOffsetInItem = contentY - hitItem.offset
-                                        draggedItemHeightPx = hitItem.size
-                                        if (latestHapticsEnabled) {
-                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        }
-
-                                        var committed = false
-                                        try {
-                                            while (draggedKey == activeKey) {
-                                                val event = awaitPointerEvent(PointerEventPass.Initial)
-                                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                                change.consume()
-                                                if (!change.pressed) {
-                                                    committed = true
-                                                    break
-                                                }
-                                                dragPointerY = change.position.y
-                                            }
-                                        } finally {
-                                            val from = dragStartIndex
-                                            val to = dragCurrentIndex
-                                            draggedKey = null
-                                            dragStartIndex = -1
-                                            dragCurrentIndex = -1
-                                            if (committed && from >= 0 && to >= 0 && from != to) {
-                                                latestOnMoveQueueTrack(from, to)
-                                            } else {
-                                                previewEntries = buildQueueDragEntries(latestQueue)
-                                            }
-                                        }
-                                    }
-                                },
-                        ) {
+                                .heightIn(max = 260.dp),
+                            overlayContent = { overlayIdx, overlayTrack ->
+                                MiniQueueTrackRow(
+                                    origIndex = overlayIdx,
+                                    track = overlayTrack,
+                                    isCurrent = overlayIdx == playerState.currentIndex,
+                                    isDragging = true,
+                                    canReorder = !queueEditLocked && playerState.queue.size > 1,
+                                    animateFire = true,
+                                    personalTopTrackIds = personalTopTrackIds,
+                                    playStatsPeriod = playStatsPeriod,
+                                    listeningStats = listeningStats,
+                                    audioEnergyProvider = audioEnergyProvider,
+                                    onSelect = {},
+                                    onRemove = {},
+                                )
+                            },
+                        ) { previewEntries, draggedKey ->
                             LazyColumn(
                                 state = queueListState,
                                 modifier = Modifier.fillMaxWidth(),
@@ -3091,101 +3051,39 @@ private fun CollectionMiniPlayerBar(
                                     items = previewEntries,
                                     key = { _, entry -> entry.key },
                                     contentType = { _, _ -> "miniQueueRow" },
-                                ) { idx, entry ->
-                                    val qTrack = entry.track
+                                ) { _, entry ->
                                     val isDraggingRow = draggedKey == entry.key
-                                    val isCurrent = entry.origIndex == playerState.currentIndex
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .animateItem()
-                                            .background(
-                                                when {
-                                                    isDraggingRow -> colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.28f else 0.18f)
-                                                    isCurrent -> colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.16f else 0.10f)
-                                                    else -> Color.Transparent
-                                                },
-                                            )
-                                            .clickable(enabled = draggedKey == null) { onSelectQueueIndex(entry.origIndex) }
-                                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Box(
-                                            modifier = Modifier.width(18.dp),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Text(
-                                                text = (entry.origIndex + 1).toString(),
-                                                fontSize = 10.sp,
-                                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
-                                                color = if (isCurrent) colorScheme.primary else colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                textAlign = TextAlign.Center,
-                                                modifier = Modifier.rotate(-90f),
-                                            )
-                                        }
-                                        VinylTrackCover(
-                                            coverUrl = qTrack.coverUrl(200),
-                                            size = 42.dp,
-                                            isActive = isCurrent,
-                                            isPopular = qTrack.isPopular,
-                                            isPersonalTop = personalTopTrackIds.contains(qTrack.id),
-                                            playCount = listeningStats.countFor(qTrack.id, PlayStatsPeriod.ALL_TIME, qTrack.playCount),
-                                            playStatsPeriod = playStatsPeriod,
-                                            showCornerRibbon = false,
-                                            audioEnergyProvider = audioEnergyProvider,
-                                            animateEffects = false,
+                                    val rowMod = if (isDraggingRow) {
+                                        Modifier.fillMaxWidth().alpha(0f)
+                                    } else {
+                                        Modifier.fillMaxWidth().animateItem(
+                                            fadeInSpec = tween(180),
+                                            fadeOutSpec = tween(150),
+                                            placementSpec = spring(
+                                                dampingRatio = 0.88f,
+                                                stiffness = Spring.StiffnessMediumLow,
+                                            ),
                                         )
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(0.dp),
-                                        ) {
-                                            Text(
-                                                text = qTrack.title,
-                                                fontSize = 12.5.sp,
-                                                lineHeight = 15.sp,
-                                                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
-                                                color = if (isCurrent) colorScheme.primary else colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            Text(
-                                                text = qTrack.artists,
-                                                fontSize = 11.sp,
-                                                lineHeight = 13.sp,
-                                                color = colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                        if (!queueEditLocked && playerState.queue.size > 1) {
-                                            Box(
-                                                modifier = Modifier.size(28.dp),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.DragHandle,
-                                                    contentDescription = strings.reorderTrackDesc,
-                                                    tint = if (isDraggingRow) colorScheme.primary else colorScheme.onSurfaceVariant.copy(alpha = 0.68f),
-                                                    modifier = Modifier.size(18.dp),
-                                                )
-                                            }
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(28.dp)
-                                                    .clip(CircleShape)
-                                                    .clickable(enabled = draggedKey == null) { onRemoveQueueIndex(entry.origIndex) },
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Close,
-                                                    contentDescription = strings.removeFromQueueAction,
-                                                    tint = colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                                                    modifier = Modifier.size(15.dp),
-                                                )
-                                            }
-                                        }
+                                    }
+                                    Box(modifier = rowMod) {
+                                        MiniQueueTrackRow(
+                                            origIndex = entry.origIndex,
+                                            track = entry.track,
+                                            isCurrent = entry.origIndex == playerState.currentIndex,
+                                            isDragging = false,
+                                            canReorder = !queueEditLocked && playerState.queue.size > 1,
+                                            animateFire = animationsActive && draggedKey == null && !isQueueScrolling,
+                                            personalTopTrackIds = personalTopTrackIds,
+                                            playStatsPeriod = playStatsPeriod,
+                                            listeningStats = listeningStats,
+                                            audioEnergyProvider = audioEnergyProvider,
+                                            onSelect = {
+                                                if (draggedKey == null) onSelectQueueIndex(entry.origIndex)
+                                            },
+                                            onRemove = {
+                                                if (draggedKey == null) onRemoveQueueIndex(entry.origIndex)
+                                            },
+                                        )
                                     }
                                 }
                             }
@@ -3435,15 +3333,26 @@ private fun CollectionMiniPlayerBar(
             Surface(
                 shape = CircleShape,
                 color = if (deckColors.isDark) {
-                    Color(0xFF172230).copy(alpha = 0.94f)
+                    Color(0xFF0E141E).copy(alpha = 0.56f)
                 } else {
-                    Color(0xFFF6F8FC).copy(alpha = 0.96f)
+                    Color.White.copy(alpha = 0.62f)
                 },
-                border = BorderStroke(0.75.dp, colorScheme.primary.copy(alpha = 0.65f)),
-                shadowElevation = 6.dp,
+                border = BorderStroke(0.75.dp, colorScheme.primary.copy(alpha = 0.52f)),
+                shadowElevation = 4.dp,
                 modifier = Modifier
                     .onGloballyPositioned { seekPillWidthPx = it.size.width }
-                    .offset { IntOffset(clampedX.roundToInt(), offsetY) },
+                    .offset { IntOffset(clampedX.roundToInt(), offsetY) }
+                    .liquidGlass(
+                        cornerRadius = 50.dp,
+                        isDark = deckColors.isDark,
+                        tint = colorScheme.primary.copy(alpha = 0.28f),
+                        strong = false,
+                        useContentBackdrop = true,
+                        blurRadius = 10.dp,
+                        refractionThickness = 8.dp,
+                        dispersion = 2.8f,
+                        shapeOverride = CircleShape,
+                    ),
             ) {
                 Text(
                     text = formatDurationMs(previewMs),
@@ -3452,6 +3361,124 @@ private fun CollectionMiniPlayerBar(
                     color = colorScheme.onSurface,
                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiniQueueTrackRow(
+    origIndex: Int,
+    track: Track,
+    isCurrent: Boolean,
+    isDragging: Boolean,
+    canReorder: Boolean,
+    animateFire: Boolean,
+    personalTopTrackIds: Set<String>,
+    playStatsPeriod: PlayStatsPeriod,
+    listeningStats: ListeningStatsSnapshot,
+    audioEnergyProvider: () -> Float,
+    onSelect: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
+    val strings = LocalPlatterStrings.current
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (!isDragging) Modifier.clickable(onClick = onSelect) else Modifier),
+        shape = RoundedCornerShape(if (isDragging) 14.dp else 0.dp),
+        color = when {
+            isDragging && deckColors.isDark -> Color(0xFF171C28).copy(alpha = 0.94f)
+            isDragging -> Color.White.copy(alpha = 0.94f)
+            isCurrent -> colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.16f else 0.10f)
+            else -> Color.Transparent
+        },
+        border = if (isDragging) BorderStroke(1.5.dp, colorScheme.primary) else null,
+        shadowElevation = if (isDragging) 10.dp else 0.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier.width(18.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = (origIndex + 1).toString(),
+                    fontSize = 10.sp,
+                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                    color = if (isCurrent) colorScheme.primary else colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.rotate(-90f),
+                )
+            }
+            VinylTrackCover(
+                coverUrl = track.coverUrl(200),
+                size = 42.dp,
+                isActive = isCurrent,
+                isPopular = track.isPopular,
+                isPersonalTop = personalTopTrackIds.contains(track.id),
+                playCount = listeningStats.countFor(track.id, PlayStatsPeriod.ALL_TIME, track.playCount),
+                playStatsPeriod = playStatsPeriod,
+                showCornerRibbon = false,
+                audioEnergyProvider = audioEnergyProvider,
+                animateEffects = animateFire,
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(0.dp),
+            ) {
+                Text(
+                    text = track.title,
+                    fontSize = 12.5.sp,
+                    lineHeight = 15.sp,
+                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (isCurrent) colorScheme.primary else colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = track.artists,
+                    fontSize = 11.sp,
+                    lineHeight = 13.sp,
+                    color = colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (canReorder) {
+                Box(
+                    modifier = Modifier.size(28.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DragHandle,
+                        contentDescription = strings.reorderTrackDesc,
+                        tint = if (isDragging) colorScheme.primary else colorScheme.onSurfaceVariant.copy(alpha = 0.68f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .then(if (!isDragging) Modifier.clickable(onClick = onRemove) else Modifier),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = strings.removeFromQueueAction,
+                        tint = colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
             }
         }
     }
@@ -3655,8 +3682,6 @@ private fun PortraitBottomNavIsland(
                 popupAbove = true,
             ) {
                 Surface(
-                    onClick = {},
-                    enabled = navInteractive && !playbackLocked,
                     shape = CircleShape,
                     color = Color.Transparent,
                     shadowElevation = 0.dp,
@@ -3708,7 +3733,7 @@ private fun DraggedTracksGhostChip(
             .graphicsLayer {
                 val pos = rootPosProvider()
                 translationX = pos.x - 105.dp.toPx()
-                translationY = pos.y - 54.dp.toPx()
+                translationY = pos.y - 40.dp.toPx()
             },
         shape = CircleShape,
         color = if (deckColors.isDark) Color(0xFF141923).copy(alpha = 0.94f) else Color.White.copy(alpha = 0.96f),

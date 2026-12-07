@@ -3,6 +3,7 @@ package com.platter.music.ui.collection
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +31,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -67,6 +69,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -90,15 +93,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.platter.music.domain.ListeningStatsSnapshot
+import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.WaveTuning
+import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.ui.components.AllTopArtistsSheet
 import com.platter.music.ui.components.DownloadedTrayIconVector
 import com.platter.music.ui.components.FireStyle
 import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.RealisticFireOverlay
 import com.platter.music.ui.components.TopArtistsSection
+import com.platter.music.ui.components.VinylTrackCover
 import com.platter.music.ui.components.likedPulseBorderAndTint
 import com.platter.music.ui.components.rememberLikedPulseAlphaState
 import com.platter.music.ui.theme.GlassCircleButton
@@ -895,7 +901,7 @@ fun CollectionScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun AllAlbumsSheet(
     albums: List<Crate>,
@@ -907,6 +913,7 @@ internal fun AllAlbumsSheet(
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
+    val animationsActive = LocalPlatterAnimationsActive.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var query by remember { mutableStateOf("") }
     val filteredAlbums = remember(albums, query) {
@@ -916,6 +923,10 @@ internal fun AllAlbumsSheet(
             it.title.lowercase().contains(q) || it.subtitle.lowercase().contains(q)
         }
     }
+    val albumListState = rememberLazyListState()
+    val isListScrolling by remember { derivedStateOf { albumListState.isScrollInProgress } }
+    val marqueeActive = animationsActive && !isListScrolling
+    val cardTintBorder = Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.38f)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -936,35 +947,46 @@ internal fun AllAlbumsSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "${strings.albumsSection} (${filteredAlbums.size})",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colorScheme.onSurface,
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = strings.crateTypeLabel(CrateType.ALBUM),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colorScheme.primary,
+                    )
+                    Text(
+                        text = "${strings.albumsSection} (${filteredAlbums.size})",
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Rounded.Close, contentDescription = strings.close, tint = colorScheme.onSurfaceVariant)
                 }
             }
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(8.dp))
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
                 placeholder = { Text(strings.filterByTitleOrAuthor, fontSize = 13.sp) },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = colorScheme.onSurfaceVariant) },
                 trailingIcon = {
                     if (query.isNotEmpty()) {
                         IconButton(onClick = { query = "" }) {
-                            Icon(Icons.Rounded.Close, contentDescription = strings.clear)
+                            Icon(Icons.Rounded.Close, contentDescription = strings.clear, tint = colorScheme.onSurfaceVariant)
                         }
                     }
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
+                shape = CircleShape,
                 modifier = Modifier.fillMaxWidth(),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = colorScheme.primary,
-                    unfocusedBorderColor = colorScheme.outline,
+                    focusedContainerColor = Color.White.copy(alpha = if (deckColors.isDark) 0.10f else 0.56f),
+                    unfocusedContainerColor = Color.White.copy(alpha = if (deckColors.isDark) 0.07f else 0.42f),
+                    focusedBorderColor = colorScheme.primary.copy(alpha = 0.72f),
+                    unfocusedBorderColor = Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.50f),
                     focusedTextColor = colorScheme.onSurface,
                     unfocusedTextColor = colorScheme.onSurface,
                 ),
@@ -980,9 +1002,10 @@ internal fun AllAlbumsSheet(
                 }
             } else {
                 LazyColumn(
+                    state = albumListState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     items(filteredAlbums, key = { it.id }, contentType = { "albumListRow" }) { album ->
                         val isLiked = album.isLiked || likedAlbumIds.contains(album.id)
@@ -994,76 +1017,84 @@ internal fun AllAlbumsSheet(
                                     enabled = isLiked,
                                     alphaState = likedPulseState,
                                     cornerRadius = 14.dp,
-                                    borderWidth = 1.5.dp,
+                                    borderWidth = 1.4.dp,
+                                    tintAlphaFactor = 0.04f,
                                 )
                                 .clickable { onSelectAlbum(album) },
                             shape = RoundedCornerShape(14.dp),
-                            color = colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                            border = if (isLiked) null else BorderStroke(1.dp, colorScheme.outline),
+                            color = if (deckColors.isDark) Color.White.copy(alpha = 0.05f) else Color.White.copy(alpha = 0.28f),
+                            border = if (isLiked) null else BorderStroke(1.dp, cardTintBorder),
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(10.dp),
+                                    .background(colorScheme.onSurface.copy(alpha = 0.02f))
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(54.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(colorScheme.surfaceVariant),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    val coverUrl = album.coverUrl(200)
-                                    if (coverUrl != null) {
-                                        AsyncImage(
-                                            model = coverUrl,
-                                            contentDescription = album.title,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize(),
-                                        )
-                                    } else {
-                                        Icon(
-                                            Icons.Rounded.Album,
-                                            contentDescription = null,
-                                            tint = colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(26.dp),
-                                        )
-                                    }
-                                    if (album.isPopular) {
-                                        RealisticFireOverlay(
-                                            modifier = Modifier.fillMaxSize(),
-                                            style = FireStyle.POPULAR_RED,
-                                            energyProvider = audioEnergyProvider,
-                                            subtle = true,
-                                            edgeToEdge = true,
-                                            animate = true,
-                                        )
-                                    }
-                                }
-                                Spacer(modifier = Modifier.width(12.dp))
+                                VinylTrackCover(
+                                    coverUrl = album.coverUrl(200),
+                                    size = 54.dp,
+                                    isActive = false,
+                                    isPopular = album.isPopular,
+                                    isPersonalTop = false,
+                                    playCount = 0,
+                                    playStatsPeriod = PlayStatsPeriod.ALL_TIME,
+                                    showCornerRibbon = false,
+                                    audioEnergyProvider = audioEnergyProvider,
+                                    animateEffects = animationsActive && !isListScrolling,
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Album,
+                                            contentDescription = null,
+                                            tint = colorScheme.primary,
+                                            modifier = Modifier.size(11.dp),
+                                        )
+                                        Text(
+                                            text = strings.formatTrackCount(album.trackCount),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontSize = 10.5.sp,
+                                            color = colorScheme.primary,
+                                            maxLines = 1,
+                                        )
+                                    }
                                     Text(
                                         text = album.title,
-                                        fontSize = 15.sp,
+                                        fontSize = 14.sp,
+                                        lineHeight = 16.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = colorScheme.onSurface,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .basicMarquee(iterations = if (marqueeActive) Int.MAX_VALUE else 0),
                                     )
                                     if (album.subtitle.isNotBlank()) {
                                         Text(
                                             text = album.subtitle,
                                             fontSize = 12.sp,
+                                            lineHeight = 14.sp,
                                             color = colorScheme.onSurfaceVariant,
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .basicMarquee(iterations = if (marqueeActive) Int.MAX_VALUE else 0),
                                         )
                                     }
-                                    Text(
-                                        text = strings.formatTrackCount(album.trackCount),
-                                        fontSize = 11.sp,
-                                        color = colorScheme.primary,
+                                }
+                                if (isLiked) {
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Icon(
+                                        imageVector = Icons.Rounded.Favorite,
+                                        contentDescription = null,
+                                        tint = LikedPink,
+                                        modifier = Modifier.size(17.dp),
                                     )
                                 }
                             }
@@ -1305,10 +1336,11 @@ fun CollectionCard(
     val strings = LocalPlatterStrings.current
     val isPulsingLiked = crate.type == CrateType.ALBUM && isLiked
     val pulseAlphaState = rememberLikedPulseAlphaState(enabled = isPulsingLiked)
+    val cardShape = RoundedCornerShape(16.dp)
     val cardBorder = if (isPulsingLiked) {
         null
     } else {
-        BorderStroke(1.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.20f else 0.55f))
+        BorderStroke(1.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.48f))
     }
     val crateDisplayTitle = strings.crateTitle(crate)
 
@@ -1326,11 +1358,11 @@ fun CollectionCard(
                     .likedPulseBorderAndTint(
                         enabled = isPulsingLiked,
                         alphaState = pulseAlphaState,
-                        cornerRadius = 14.dp,
+                        cornerRadius = 16.dp,
                         borderWidth = 2.dp,
                     ),
-                shape = RoundedCornerShape(14.dp),
-                color = colorScheme.surface,
+                shape = cardShape,
+                color = if (deckColors.isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.32f),
                 border = cardBorder,
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -1358,21 +1390,20 @@ fun CollectionCard(
                         }
                     }
 
-                    Box(
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.54f),
+                        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.20f)),
                         modifier = Modifier
                             .align(Alignment.BottomStart)
-                            .fillMaxWidth()
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f)),
-                                ),
-                            )
                             .padding(8.dp),
                     ) {
                         Text(
                             text = strings.formatTrackCount(crate.trackCount),
                             style = MaterialTheme.typography.labelSmall,
+                            fontSize = 10.5.sp,
                             color = Color.White,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                         )
                     }
                 }
@@ -1383,7 +1414,7 @@ fun CollectionCard(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .layout { measurable, constraints ->
-                            val extra = 6.dp.roundToPx()
+                            val extra = 14.dp.roundToPx()
                             val boundedMax = if (constraints.hasBoundedWidth) {
                                 constraints.maxWidth + extra
                             } else {
@@ -1400,8 +1431,8 @@ fun CollectionCard(
                             }
                         }
                         .fillMaxWidth()
-                        .offset(y = 1.dp)
-                        .height(68.dp)
+                        .offset(y = 2.dp)
+                        .height(72.dp)
                         .graphicsLayer { clip = false },
                     style = FireStyle.POPULAR_RED,
                     energyProvider = audioEnergyProvider,

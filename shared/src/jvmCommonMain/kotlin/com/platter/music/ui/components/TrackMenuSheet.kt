@@ -67,6 +67,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -75,15 +76,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
@@ -158,6 +166,7 @@ fun TrackMenuSheet(
     val strings = LocalPlatterStrings.current
     val uiActions = LocalPlatformUiActions.current
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
 
     var showArtistPicker by remember { mutableStateOf(false) }
     var showLyricsModal by remember { mutableStateOf(false) }
@@ -167,6 +176,20 @@ fun TrackMenuSheet(
     var entered by remember { mutableStateOf(false) }
     var isDismissing by remember { mutableStateOf(false) }
     val dragOffsetY = remember { Animatable(0f) }
+    var sheetHeightPx by remember { mutableFloatStateOf(0f) }
+    val scrollState = rememberScrollState()
+    val dismissThresholdPx = with(density) { 88.dp.toPx() }
+
+    val dismissFromDrag: () -> Unit = {
+        if (!isDismissing) {
+            isDismissing = true
+            scope.launch {
+                val targetY = sheetHeightPx.takeIf { it > 0f } ?: with(density) { 460.dp.toPx() }
+                dragOffsetY.animateTo(targetValue = targetY, animationSpec = tween(165))
+                onDismiss()
+            }
+        }
+    }
 
     val triggerDismiss: () -> Unit = {
         if (!isDismissing) {
@@ -180,6 +203,58 @@ fun TrackMenuSheet(
     }
     PlatformBackHandler(onBack = triggerDismiss)
     LaunchedEffect(Unit) { entered = true }
+
+    val sheetNestedScroll = remember(dismissThresholdPx) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && dragOffsetY.value > 0f && available.y < 0f) {
+                    val consumedY = maxOf(available.y, -dragOffsetY.value)
+                    val next = (dragOffsetY.value + consumedY).coerceAtLeast(0f)
+                    scope.launch { dragOffsetY.snapTo(next) }
+                    return Offset(0f, consumedY)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput &&
+                    available.y > 0f &&
+                    scrollState.value == 0
+                ) {
+                    val next = (dragOffsetY.value + available.y).coerceAtLeast(0f)
+                    scope.launch { dragOffsetY.snapTo(next) }
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (dragOffsetY.value > 0f) {
+                    if (dragOffsetY.value >= dismissThresholdPx || (available.y > 500f && dragOffsetY.value > 18f)) {
+                        dismissFromDrag()
+                    } else {
+                        dragOffsetY.animateTo(
+                            targetValue = 0f,
+                            animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow),
+                            initialVelocity = available.y.coerceAtLeast(0f),
+                        )
+                    }
+                    return available
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+
+    LaunchedEffect(scrollState.isScrollInProgress) {
+        if (!scrollState.isScrollInProgress && !isDismissing && dragOffsetY.value > 0f) {
+            if (dragOffsetY.value >= dismissThresholdPx) {
+                dismissFromDrag()
+            } else {
+                dragOffsetY.animateTo(0f, spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow))
+            }
+        }
+    }
 
     LaunchedEffect(showLyricsModal, track.id) {
         if (showLyricsModal && !track.id.startsWith("local_")) {
@@ -222,78 +297,101 @@ fun TrackMenuSheet(
             ) { it / 2 } + fadeIn(tween(180)),
             exit = slideOutVertically(tween(170)) { it / 2 } + fadeOut(tween(150)),
         ) {
-            Surface(
+            // Attach nestedScroll & pointer drag OUTSIDE translationY graphicsLayer so pointer coordinates do not oscillate.
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 540.dp)
                     .navigationBarsPadding()
                     .displayCutoutPadding()
                     .padding(horizontal = 12.dp, vertical = 10.dp)
-                    .graphicsLayer { translationY = dragOffsetY.value.coerceAtLeast(0f) }
-                    .pointerInput(Unit) {
-                        val velTracker = VelocityTracker()
-                        detectVerticalDragGestures(
-                            onDragStart = { velTracker.resetTracking() },
-                            onDragEnd = {
-                                val vy = velTracker.calculateVelocity().y
-                                if (dragOffsetY.value > 110f || (vy > 700f && dragOffsetY.value > 20f)) {
-                                    triggerDismiss()
-                                } else {
-                                    scope.launch {
-                                        dragOffsetY.animateTo(
-                                            targetValue = 0f,
-                                            animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow),
-                                            initialVelocity = vy,
-                                        )
-                                    }
-                                }
-                            },
-                            onDragCancel = {
-                                scope.launch { dragOffsetY.animateTo(0f, spring(dampingRatio = 0.84f)) }
-                            },
-                        ) { change, dragAmount ->
-                            velTracker.addPosition(change.uptimeMillis, change.position)
-                            val clamped = (dragOffsetY.value + dragAmount).coerceAtLeast(0f)
-                            scope.launch { dragOffsetY.snapTo(clamped) }
-                        }
-                    }
-                    .liquidGlass(
-                        cornerRadius = 28.dp,
-                        isDark = deckColors.isDark,
-                        tint = colorScheme.primary,
-                        strong = true,
-                        useContentBackdrop = true,
-                        blurRadius = 16.dp,
-                        refractionThickness = 18.dp,
-                        dispersion = 4.4f,
-                        shapeOverride = RoundedCornerShape(28.dp),
-                    )
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    ),
-                shape = RoundedCornerShape(28.dp),
-                color = Color.Transparent,
-                contentColor = colorScheme.onSurface,
-                shadowElevation = 0.dp,
+                    .nestedScroll(sheetNestedScroll)
+                    .onSizeChanged { sheetHeightPx = it.height.toFloat() },
             ) {
-                Column(
+                Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 660.dp)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                        .graphicsLayer { translationY = dragOffsetY.value.coerceAtLeast(0f) }
+                        .liquidGlass(
+                            cornerRadius = 28.dp,
+                            isDark = deckColors.isDark,
+                            tint = colorScheme.primary,
+                            strong = true,
+                            useContentBackdrop = true,
+                            blurRadius = 16.dp,
+                            refractionThickness = 18.dp,
+                            dispersion = 4.4f,
+                            shapeOverride = RoundedCornerShape(28.dp),
+                        )
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        ),
+                    shape = RoundedCornerShape(28.dp),
+                    color = Color.Transparent,
+                    contentColor = colorScheme.onSurface,
+                    shadowElevation = 0.dp,
                 ) {
-                    Box(
+                    Column(
                         modifier = Modifier
-                            .width(36.dp)
-                            .height(4.dp)
-                            .clip(CircleShape)
-                            .background(colorScheme.outline.copy(alpha = 0.72f)),
-                    )
+                            .fillMaxWidth()
+                            .heightIn(max = 660.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .pointerInput(dismissThresholdPx) {
+                                    val velTracker = VelocityTracker()
+                                    detectVerticalDragGestures(
+                                        onDragStart = { velTracker.resetTracking() },
+                                        onDragEnd = {
+                                            val vy = velTracker.calculateVelocity().y
+                                            if (dragOffsetY.value >= dismissThresholdPx || (vy > 500f && dragOffsetY.value > 18f)) {
+                                                dismissFromDrag()
+                                            } else {
+                                                scope.launch {
+                                                    dragOffsetY.animateTo(
+                                                        targetValue = 0f,
+                                                        animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow),
+                                                        initialVelocity = vy.coerceAtLeast(0f),
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        onDragCancel = {
+                                            scope.launch {
+                                                dragOffsetY.animateTo(0f, spring(dampingRatio = 0.84f))
+                                            }
+                                        },
+                                    ) { change, dragAmount ->
+                                        change.consume()
+                                        velTracker.addPosition(change.uptimeMillis, change.position)
+                                        val clamped = (dragOffsetY.value + dragAmount).coerceAtLeast(0f)
+                                        scope.launch { dragOffsetY.snapTo(clamped) }
+                                    }
+                                }
+                                .padding(top = 12.dp, bottom = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(40.dp)
+                                    .height(4.dp)
+                                    .clip(CircleShape)
+                                    .background(colorScheme.outline.copy(alpha = 0.72f)),
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(scrollState)
+                                .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
 
                     // 1. Unified Glass Track + Artist Card
                     Surface(
@@ -654,10 +752,12 @@ fun TrackMenuSheet(
                                 },
                             )
                         }
+                        }
                     }
                 }
             }
         }
+    }
     }
 
     if (showArtistPicker) {

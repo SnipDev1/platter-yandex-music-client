@@ -748,16 +748,22 @@ class YandexMusicApi(
 
     suspend fun getArtistBriefInfo(artistId: Long): ArtistPageData = withContext(Dispatchers.IO) {
         val dto = getJson<ArtistBriefInfoDto>("/artists/$artistId/brief-info")
-        val combinedAlbums = (dto.albums + dto.alsoAlbums)
+        val resolvedArtistId = dto.artist?.id ?: artistId
+        // Exclude `alsoAlbums` ("Appears on") and uncredited compilations so only official artist releases appear.
+        val officialAlbums = dto.albums
+            .filter { alb ->
+                !alb.type.equals("compilation", ignoreCase = true) ||
+                    alb.artists.any { it.id == resolvedArtistId }
+            }
             .distinctBy { it.id }
             .map { it.toCrate() }
             .sortedWith(::compareAlbumsNewestFirst)
         ArtistPageData(
-            artistId = dto.artist?.id ?: artistId,
+            artistId = resolvedArtistId,
             name = dto.artist?.name?.takeIf { it.isNotBlank() } ?: "Исполнитель",
             coverUri = dto.artist?.resolvedAvatarUri(),
             popularTracks = dto.popularTracks.map { it.toDomain() },
-            albums = combinedAlbums,
+            albums = officialAlbums,
             similarArtists = dto.similarArtists.map { it.toCrate() },
         )
     }

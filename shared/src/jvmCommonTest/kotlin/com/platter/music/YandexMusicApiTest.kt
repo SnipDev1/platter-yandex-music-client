@@ -611,17 +611,19 @@ class YandexMusicApiTest {
     }
 
     @Test
-    fun `getArtistBriefInfo sorts albums newest first and supports artist likes and dislikes`() = runTest {
+    fun `getArtistBriefInfo excludes alsoAlbums and uncredited compilations and sorts official releases newest first`() = runTest {
         val briefJson = """
             {
               "result": {
                 "artist": {"id": 55, "name": "Artist"},
                 "albums": [
                   {"id": 1, "title": "Old", "year": 2018, "releaseDate": "2018-05-01T00:00:00+03:00"},
-                  {"id": 2, "title": "Newest", "year": 2025, "releaseDate": "2025-11-20T00:00:00+03:00"}
+                  {"id": 2, "title": "Newest", "year": 2025, "releaseDate": "2025-11-20T00:00:00+03:00"},
+                  {"id": 3, "title": "ArtistCompilation", "type": "compilation", "year": 2025, "releaseDate": "2025-02-10T00:00:00+03:00", "artists": [{"id": 55, "name": "Artist"}]},
+                  {"id": 4, "title": "RandomCompilation", "type": "compilation", "year": 2026, "artists": [{"id": 999, "name": "Various Artists"}]}
                 ],
                 "alsoAlbums": [
-                  {"id": 3, "title": "OlderInSameYear", "year": 2025, "releaseDate": "2025-02-10T00:00:00+03:00"}
+                  {"id": 5, "title": "AppearsOnRandom", "year": 2026, "releaseDate": "2026-01-10T00:00:00+03:00"}
                 ],
                 "popularTracks": [],
                 "similarArtists": []

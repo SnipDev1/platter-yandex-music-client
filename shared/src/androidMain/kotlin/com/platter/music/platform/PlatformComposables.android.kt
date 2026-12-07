@@ -328,7 +328,7 @@ private fun AgslFireOverlay(
     }
     val intensityVal = if (subtle) 0.48f else 1.0f
     val featherBottomVal = if (featherBottom) 1f else 0f
-    val edgeFeatherVal = if (edgeToEdge) 0.0f else 0.032f
+    val edgeFeatherVal = if (edgeToEdge) 0.14f else 0.18f
     val circularVal = if (circularOverflow) 1f else 0f
     Canvas(modifier = modifier) {
         if (size.width <= 1f || size.height <= 1f) return@Canvas

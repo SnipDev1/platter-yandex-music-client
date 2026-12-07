@@ -357,15 +357,17 @@ private fun StaticFireGlowOverlay(
                     0.00f to Color.Transparent,
                     0.44f to Color.Transparent,
                     0.78f to Color(0x66FF4D2A).copy(alpha = 0.44f * scale),
-                    0.93f to Color(0x9938B6FF).copy(alpha = 0.72f * scale),
-                    1.00f to if (featherBottom) Color.Transparent else Color(0x8838B6FF).copy(alpha = 0.68f * scale),
+                    0.96f to Color(0x9938B6FF).copy(alpha = 0.72f * scale),
+                    1.00f to if (featherBottom) Color(0x4438B6FF).copy(alpha = 0.36f * scale) else Color(0x9938B6FF).copy(alpha = 0.72f * scale),
                 ),
             )
             drawRect(
                 brush = Brush.horizontalGradient(
-                    0.00f to Color(0x88FF4518).copy(alpha = 0.42f * scale),
+                    0.00f to Color.Transparent,
+                    0.12f to Color(0x88FF4518).copy(alpha = 0.36f * scale),
                     0.50f to Color.Transparent,
-                    1.00f to Color(0x8829A8FF).copy(alpha = 0.42f * scale),
+                    0.88f to Color(0x8829A8FF).copy(alpha = 0.36f * scale),
+                    1.00f to Color.Transparent,
                 ),
             )
         }
@@ -378,17 +380,17 @@ private fun StaticFireGlowOverlay(
             brush = if (featherBottom) {
                 Brush.verticalGradient(
                     0.00f to Color.Transparent,
-                    0.38f to Color.Transparent,
-                    0.74f to midColor.copy(alpha = 0.52f * scale),
-                    0.91f to baseColor.copy(alpha = 0.78f * scale),
-                    1.00f to Color.Transparent,
+                    0.40f to Color.Transparent,
+                    0.74f to midColor.copy(alpha = 0.50f * scale),
+                    0.95f to baseColor.copy(alpha = 0.78f * scale),
+                    1.00f to baseColor.copy(alpha = 0.28f * scale),
                 )
             } else {
                 Brush.verticalGradient(
                     0.00f to Color.Transparent,
                     0.42f to Color.Transparent,
                     0.74f to midColor.copy(alpha = 0.52f * scale),
-                    1.00f to baseColor.copy(alpha = 0.78f * scale),
+                    1.00f to baseColor.copy(alpha = 0.80f * scale),
                 )
             },
         )
@@ -484,15 +486,15 @@ internal fun FallbackCanvasFireOverlay(
                     0.00f to Color.Transparent,
                     (if (subtle) 0.42f else 0.34f) to Color.Transparent,
                     0.72f to midColor.copy(alpha = (0.54f * flicker * scale).coerceAtMost(0.76f)),
-                    0.92f to baseColor.copy(alpha = (0.82f * flicker * scale).coerceAtMost(0.92f)),
-                    1.00f to Color.Transparent,
+                    0.95f to baseColor.copy(alpha = (0.84f * flicker * scale).coerceAtMost(0.94f)),
+                    1.00f to baseColor.copy(alpha = (0.32f * flicker * scale).coerceAtMost(0.45f)),
                 )
             } else {
                 Brush.verticalGradient(
                     0.00f to Color.Transparent,
                     (if (subtle) 0.48f else 0.36f) to Color.Transparent,
                     0.72f to midColor.copy(alpha = (0.54f * flicker * scale).coerceAtMost(0.76f)),
-                    1.00f to baseColor.copy(alpha = (0.82f * flicker * scale).coerceAtMost(0.92f)),
+                    1.00f to baseColor.copy(alpha = (0.84f * flicker * scale).coerceAtMost(0.94f)),
                 )
             },
         )
@@ -506,10 +508,10 @@ internal fun FallbackCanvasFireOverlay(
             val tMid = if (useBlue) Color(0x882979FF) else Color(0x88FF3D1A)
             val tCore = if (useBlue) Color(0xDDE0F7FF) else Color(0xDDFFE484)
             val phase = timeSec * (1.45f + i * 0.24f) + i * 1.15f
-            val baseX = if (edgeToEdge) i.toFloat() / (count - 1) else 0.04f + 0.92f * i.toFloat() / (count - 1)
+            val baseX = 0.14f + 0.72f * i.toFloat() / (count - 1)
             val cx = w * baseX + w * 0.025f * sin(phase)
-            val tongueR = w * ((if (subtle) 0.19f else 0.23f) + 0.03f * sin(phase * 1.15f)) * energyBoost.coerceIn(0.85f, 1.25f)
-            val cy = if (featherBottom) h * 0.86f else h * 0.90f
+            val tongueR = w * ((if (subtle) 0.18f else 0.22f) + 0.03f * sin(phase * 1.15f)) * energyBoost.coerceIn(0.85f, 1.25f)
+            val cy = if (featherBottom) h * 0.90f else h * 0.92f
             drawCircle(
                 brush = Brush.radialGradient(
                     0.0f to tCore.copy(alpha = (0.76f * energyBoost * scale).coerceAtMost(1.0f)),
@@ -566,11 +568,10 @@ float fbm(float2 p) {
 half4 main(float2 fragCoord) {
     float2 uv = fragCoord / max(iResolution, float2(1.0, 1.0));
     float fromBottom = clamp(uv.y, 0.0, 1.0);
-    float ef = clamp(iEdgeFeather, 0.0, 0.2);
-    float hFeather = ef <= 0.0001 ? 1.0 : (smoothstep(0.0, ef, uv.x) * smoothstep(1.0, 1.0 - ef, uv.x));
-    float bFeather = mix(1.0, smoothstep(1.0, 0.90, uv.y), clamp(iFeatherBottom, 0.0, 1.0));
-    float edgeDist = clamp((uv.x - 0.5) * 2.0, -1.0, 1.0);
-    float edgeMask = edgeDist * edgeDist;
+    float ef = clamp(max(iEdgeFeather, 0.14), 0.05, 0.28);
+    float hFeather = smoothstep(0.0, ef, uv.x) * smoothstep(1.0, 1.0 - ef, uv.x);
+    float bFeather = mix(1.0, smoothstep(1.0, 0.965, uv.y), clamp(iFeatherBottom, 0.0, 1.0));
+    float centerWeight = smoothstep(1.0, 0.60, abs(uv.x - 0.5) * 2.0);
 
     if (iCircularOverflow > 0.5) {
         // High-detail domain-warped flame filaments along the bottom circular arc (<= 33% area, no hard rect clip)
@@ -623,17 +624,17 @@ half4 main(float2 fragCoord) {
 
     float inten = clamp(iIntensity, 0.0, 1.0);
     float energyBoost = 0.90 + 0.58 * clamp(iEnergy, 0.0, 1.0);
-    float riseBase = (pow(fromBottom, 1.45) + edgeMask * pow(fromBottom, 1.15) * 0.34) * smoothstep(0.0, 0.12, uv.y);
-    float centerSoft = 1.0 - smoothstep(0.18, 0.84, 1.0 - uv.y) * (1.0 - edgeMask * 0.56);
-    if (riseBase * energyBoost * 2.5 <= 0.18 || centerSoft <= 0.001) {
+    float riseBase = pow(fromBottom, 1.50) * mix(0.62, 1.0, centerWeight) * smoothstep(0.02, 0.22, uv.y);
+    float centerSoft = smoothstep(0.04, 0.62, fromBottom);
+    if (riseBase * energyBoost * 2.5 <= 0.08 || centerSoft <= 0.001 || hFeather <= 0.001) {
         return half4(0.0);
     }
 
-    float2 q = float2(uv.x * 5.0, (1.0 - uv.y) * 4.4 - iTime * 1.55);
+    float2 q = float2(uv.x * 5.2, (1.0 - uv.y) * 4.5 - iTime * 1.60);
     float n1 = fbm(q);
-    float n2 = fbm(q * 1.85 + float2(n1 * 1.1, -iTime * 1.1));
-    float flame = riseBase * (0.68 + 1.08 * n1 * (0.72 + 0.48 * n2)) * energyBoost * mix(0.84, 1.0, inten);
-    float intensity = clamp((flame - 0.18) * 1.74 * centerSoft * hFeather, 0.0, 1.0);
+    float n2 = fbm(q * 1.90 + float2(n1 * 1.15, -iTime * 1.15));
+    float flame = riseBase * (0.64 + 1.04 * n1 * (0.72 + 0.48 * n2)) * energyBoost * mix(0.84, 1.0, inten);
+    float intensity = smoothstep(0.12, 0.78, flame) * centerSoft * hFeather;
 
     // Palette 0 = Vivid Crimson/Orange/Gold; Palette 1 = Vivid Cobalt/Cyan/Ice; Palette 2 = Swirling Mix
     float dualMix = iPalette > 1.5
@@ -1131,8 +1132,8 @@ fun VinylTrackCover(
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .offset(x = (-3).dp, y = 1.dp)
-                    .size(width = size + 6.dp, height = (size * 0.64f).coerceAtLeast(22.dp))
+                    .offset(x = (-6).dp, y = 2.dp)
+                    .size(width = size + 12.dp, height = (size * 0.68f).coerceAtLeast(24.dp))
                     .graphicsLayer { clip = false },
             ) {
                 RealisticFireOverlay(
@@ -1153,7 +1154,7 @@ private class CoverDragCoordsRef(var value: LayoutCoordinates? = null)
 
 /**
  * Shared track cover gesture handler: short tap invokes [onTap] without interfering with
- * parent scrolling, while holding (~320ms) picks up this single track for drag-to-queue.
+ * parent scrolling, while holding (~220ms) picks up this single track for drag-to-queue.
  */
 @Composable
 fun Modifier.trackCoverDragToQueue(
@@ -1168,7 +1169,7 @@ fun Modifier.trackCoverDragToQueue(
 ): Modifier {
     if (!enabled) return this
     val haptics = LocalHapticFeedback.current
-    val coordsRef = remember { CoverDragCoordsRef() }
+    val coordsRef = remember(track.id) { CoverDragCoordsRef() }
     val latestOnTap by rememberUpdatedState(onTap)
     val latestHapticsEnabled by rememberUpdatedState(hapticsEnabled)
     val latestDragStart by rememberUpdatedState(onDragStart)
@@ -1181,12 +1182,12 @@ fun Modifier.trackCoverDragToQueue(
         .then(
             if (onDragStart != null) {
                 Modifier.pointerInput(track.id) {
-                    val slopPx = viewConfiguration.touchSlop
+                    val holdSlopPx = viewConfiguration.touchSlop * 1.5f
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         var lastRoot = coordsRef.value?.localToRoot(down.position) ?: down.position
                         var aborted = false
-                        val timedOut = withTimeoutOrNull(320L) {
+                        val timedOut = withTimeoutOrNull(220L) {
                             while (true) {
                                 val event = awaitPointerEvent(PointerEventPass.Main)
                                 val change = event.changes.firstOrNull { it.id == down.id }
@@ -1202,7 +1203,7 @@ fun Modifier.trackCoverDragToQueue(
                                     change.position.x - down.position.x,
                                     change.position.y - down.position.y,
                                 )
-                                if (dist > slopPx) {
+                                if (dist > holdSlopPx) {
                                     aborted = true
                                     return@withTimeoutOrNull false
                                 }
@@ -1216,7 +1217,7 @@ fun Modifier.trackCoverDragToQueue(
                             var finishedCleanly = false
                             try {
                                 while (true) {
-                                    val event = awaitPointerEvent(PointerEventPass.Main)
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
                                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                     change.consume()
                                     if (!change.pressed) {

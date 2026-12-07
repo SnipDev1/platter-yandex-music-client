@@ -95,6 +95,7 @@ data class AlbumDto(
     val id: Long? = null,
     val title: String? = null,
     val version: String? = null,
+    val type: String? = null,
     val year: Int? = null,
     val releaseDate: String? = null,
     val coverUri: String? = null,

@@ -14,6 +14,7 @@ import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -73,6 +74,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -87,6 +89,7 @@ import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -100,6 +103,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
@@ -587,6 +591,7 @@ fun PlayerScreen(
                     compact = false,
                     headerHorizontalPadding = 16.dp,
                     edgeToEdgeStrip = true,
+                    reserveEmptyStripSpace = true,
                 )
 
                 AnimatedVisibility(
@@ -1279,19 +1284,31 @@ private fun LandscapeUtilityRow(
             onReverseQueue = onReverseQueue,
             popupAbove = true,
         ) {
-            GlassCircleButton(
-                onClick = {},
-                enabled = !controlsLocked,
-                size = btnSize,
-                tint = if (repeatMode != RepeatMode.OFF) colorScheme.primary else Color.Transparent,
-                useContentBackdrop = false,
+            Surface(
+                shape = CircleShape,
+                color = Color.Transparent,
+                shadowElevation = 0.dp,
+                modifier = Modifier
+                    .size(btnSize)
+                    .liquidGlass(
+                        cornerRadius = btnSize / 2,
+                        isDark = LocalPlatterDeckColors.current.isDark,
+                        tint = if (repeatMode != RepeatMode.OFF) colorScheme.primary else Color.Transparent,
+                        useContentBackdrop = false,
+                        blurRadius = 0.dp,
+                        refractionThickness = 14.dp,
+                        dispersion = 4.0f,
+                        shapeOverride = CircleShape,
+                    ),
             ) {
-                Icon(
-                    imageVector = if (repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                    contentDescription = strings.repeatOnDesc,
-                    tint = if (repeatMode != RepeatMode.OFF) colorScheme.primary else colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(iconSize),
-                )
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                        contentDescription = strings.repeatOnDesc,
+                        tint = if (repeatMode != RepeatMode.OFF) colorScheme.primary else colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(iconSize),
+                    )
+                }
             }
         }
     }
@@ -1324,13 +1341,23 @@ private fun TopQueueBar(
     compact: Boolean = false,
     headerHorizontalPadding: Dp = 0.dp,
     edgeToEdgeStrip: Boolean = true,
+    reserveEmptyStripSpace: Boolean = false,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     val animationsActive = LocalPlatterAnimationsActive.current
     val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
     val barHeight = if (compact) 38.dp else 44.dp
+    val defaultStripHeightPx = with(density) {
+        if (compact) (13.sp.toDp() + 5.dp + 3.dp + 46.dp).roundToPx()
+        else (14.sp.toDp() + 6.dp + 4.dp + 62.dp).roundToPx()
+    }
+    var measuredStripHeightPx by remember { mutableIntStateOf(0) }
+    val reservedStripHeightDp = with(density) {
+        maxOf(defaultStripHeightPx, measuredStripHeightPx).toDp()
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1453,12 +1480,17 @@ private fun TopQueueBar(
         if (upcoming.isNotEmpty()) {
             Spacer(modifier = Modifier.height(if (compact) 4.dp else 7.dp))
             val rowState = rememberLazyListState()
+            val isRowScrolling by remember { derivedStateOf { rowState.isScrollInProgress } }
             var previewUpcoming by remember { mutableStateOf(upcoming) }
             var draggedKey by remember { mutableStateOf<String?>(null) }
             var dragStartVisIdx by remember { mutableIntStateOf(-1) }
             var dragCurrentVisIdx by remember { mutableIntStateOf(-1) }
             var dragStartQueueIdx by remember { mutableIntStateOf(-1) }
             var dragInitialUpcoming by remember { mutableStateOf(upcoming) }
+            var dragGrabOffsetInItemX by remember { mutableFloatStateOf(0f) }
+            var dragPointerX by remember { mutableFloatStateOf(0f) }
+            var draggedItemWidthPx by remember { mutableIntStateOf(0) }
+            var draggedOverlayPair by remember { mutableStateOf<Pair<Int, Track>?>(null) }
             val latestUpcoming by rememberUpdatedState(upcoming)
             val latestCurrentIndex by rememberUpdatedState(currentIndex)
             val latestTotalCount by rememberUpdatedState(totalCount)
@@ -1474,107 +1506,163 @@ private fun TopQueueBar(
 
             fun upcomingKey(pair: Pair<Int, Track>): String = "${pair.first}_${pair.second.id}"
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .pointerInput(Unit) {
-                        val slopPx = viewConfiguration.touchSlop
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                            if (latestQueueEditLocked || previewUpcoming.size <= 1 || draggedKey != null) {
-                                return@awaitEachGesture
+            fun computeOverlayLeftPx(layoutInfo: androidx.compose.foundation.lazy.LazyListLayoutInfo = rowState.layoutInfo): Float {
+                val viewportW = layoutInfo.viewportSize.width.toFloat()
+                val maxLeft = (viewportW - draggedItemWidthPx.toFloat()).coerceAtLeast(0f)
+                return (dragPointerX - dragGrabOffsetInItemX).coerceIn(0f, maxLeft)
+            }
+
+            fun trySwapUpcomingItem(activeKey: String) {
+                val curLayout = rowState.layoutInfo
+                val visible = curLayout.visibleItemsInfo
+                val curInfo = visible.firstOrNull { it.key == activeKey }
+                if (curInfo != null && curInfo.index != dragCurrentVisIdx) return
+                val overlayMidX = (computeOverlayLeftPx(curLayout) - curLayout.beforeContentPadding) +
+                    draggedItemWidthPx * 0.5f
+                val slots = visible.map { VisibleDragSlot(index = it.index, offset = it.offset, size = it.size) }
+                val targetVis = resolveDragSwapTargetIndex(
+                    currentIndex = dragCurrentVisIdx,
+                    draggedMidY = overlayMidX,
+                    itemCount = previewUpcoming.size,
+                    visibleSlots = slots,
+                ) ?: return
+
+                val oldFirstIdx = rowState.firstVisibleItemIndex
+                val oldFirstOffset = rowState.firstVisibleItemScrollOffset
+                previewUpcoming = previewUpcoming.toMutableList().apply {
+                    val moved = removeAt(dragCurrentVisIdx)
+                    add(targetVis, moved)
+                }
+                if (dragCurrentVisIdx == oldFirstIdx || targetVis == oldFirstIdx ||
+                    (dragCurrentVisIdx < oldFirstIdx && targetVis >= oldFirstIdx) ||
+                    (dragCurrentVisIdx > oldFirstIdx && targetVis <= oldFirstIdx)
+                ) {
+                    rowState.requestScrollToItem(oldFirstIdx, oldFirstOffset)
+                }
+                dragCurrentVisIdx = targetVis
+                if (latestHapticsEnabled) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
+            }
+
+            LaunchedEffect(draggedKey) {
+                val activeKey = draggedKey ?: return@LaunchedEffect
+                val maxStepPx = with(density) { 12.dp.toPx() }
+                val maxEdgeZonePx = with(density) { 64.dp.toPx() }
+                while (draggedKey == activeKey) {
+                    withFrameNanos { }
+                    val layoutInfo = rowState.layoutInfo
+                    val viewportW = layoutInfo.viewportSize.width.toFloat()
+                    val edgeZonePx = minOf(maxEdgeZonePx, viewportW * 0.24f)
+                    val scrollSpeed = computeEdgeAutoScrollSpeedPx(
+                        pointerY = dragPointerX,
+                        viewportHeight = viewportW,
+                        edgeZonePx = edgeZonePx,
+                        maxStepPx = maxStepPx,
+                    )
+                    if (scrollSpeed != 0f) {
+                        val consumed = rowState.scrollBy(scrollSpeed)
+                        if (consumed != 0f) {
+                            trySwapUpcomingItem(activeKey)
+                        }
+                    } else {
+                        trySwapUpcomingItem(activeKey)
+                    }
+                }
+            }
+
+            val stripModifier = Modifier
+                .fillMaxWidth()
+                .onSizeChanged { sz ->
+                    if (sz.height > 0) measuredStripHeightPx = maxOf(measuredStripHeightPx, sz.height)
+                }
+                .then(
+                    if (reserveEmptyStripSpace) Modifier.height(reservedStripHeightDp) else Modifier,
+                )
+                .pointerInput(Unit) {
+                    val slopPx = viewConfiguration.touchSlop * 1.45f
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        if (latestQueueEditLocked || previewUpcoming.size <= 1 || draggedKey != null) {
+                            return@awaitEachGesture
+                        }
+                        var movedEarly = false
+                        val timedOut = withTimeoutOrNull(180L) {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                if (change == null || !change.pressed || change.isConsumed) {
+                                    return@withTimeoutOrNull false
+                                }
+                                val dist = hypot(change.position.x - down.position.x, change.position.y - down.position.y)
+                                if (dist > slopPx) {
+                                    movedEarly = true
+                                    return@withTimeoutOrNull false
+                                }
                             }
-                            var movedEarly = false
-                            val timedOut = withTimeoutOrNull(260L) {
-                                while (true) {
-                                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                                    val change = event.changes.firstOrNull { it.id == down.id }
-                                    if (change == null || !change.pressed || change.isConsumed) {
-                                        return@withTimeoutOrNull false
-                                    }
-                                    val dist = hypot(change.position.x - down.position.x, change.position.y - down.position.y)
-                                    if (dist > slopPx) {
-                                        movedEarly = true
-                                        return@withTimeoutOrNull false
-                                    }
+                        } == null
+                        if (!timedOut || movedEarly) return@awaitEachGesture
+
+                        val layoutInfo = rowState.layoutInfo
+                        val contentX = down.position.x - layoutInfo.beforeContentPadding
+                        val hitItem = layoutInfo.visibleItemsInfo.firstOrNull { info ->
+                            contentX >= info.offset && contentX <= info.offset + info.size
+                        } ?: return@awaitEachGesture
+                        val hitPair = previewUpcoming.getOrNull(hitItem.index) ?: return@awaitEachGesture
+                        val activeKey = upcomingKey(hitPair)
+                        down.consume()
+
+                        draggedKey = activeKey
+                        dragStartVisIdx = hitItem.index
+                        dragCurrentVisIdx = hitItem.index
+                        dragStartQueueIdx = hitPair.first
+                        dragInitialUpcoming = previewUpcoming
+                        dragGrabOffsetInItemX = (contentX - hitItem.offset).coerceIn(0f, hitItem.size.toFloat())
+                        dragPointerX = down.position.x
+                        draggedItemWidthPx = hitItem.size
+                        draggedOverlayPair = hitPair
+                        if (latestHapticsEnabled) {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        }
+
+                        var committed = false
+                        try {
+                            while (draggedKey == activeKey) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                change.consume()
+                                if (!change.pressed) {
+                                    committed = true
+                                    break
                                 }
-                            } == null
-                            if (!timedOut || movedEarly) return@awaitEachGesture
-
-                            val layoutInfo = rowState.layoutInfo
-                            val contentX = down.position.x - layoutInfo.beforeContentPadding
-                            val hitItem = layoutInfo.visibleItemsInfo.firstOrNull { info ->
-                                contentX >= info.offset && contentX <= info.offset + info.size
-                            } ?: return@awaitEachGesture
-                            val hitPair = previewUpcoming.getOrNull(hitItem.index) ?: return@awaitEachGesture
-                            val activeKey = upcomingKey(hitPair)
-
-                            draggedKey = activeKey
-                            dragStartVisIdx = hitItem.index
-                            dragCurrentVisIdx = hitItem.index
-                            dragStartQueueIdx = hitPair.first
-                            dragInitialUpcoming = previewUpcoming
-                            if (latestHapticsEnabled) {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                dragPointerX = change.position.x
+                                trySwapUpcomingItem(activeKey)
                             }
-
-                            var committed = false
-                            try {
-                                while (draggedKey == activeKey) {
-                                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                    change.consume()
-                                    if (!change.pressed) {
-                                        committed = true
-                                        break
-                                    }
-                                    val curLayout = rowState.layoutInfo
-                                    val visible = curLayout.visibleItemsInfo
-                                    val curInfo = visible.firstOrNull { it.key == activeKey }
-                                    if (curInfo == null || curInfo.index == dragCurrentVisIdx) {
-                                        val pointerContentX = change.position.x - curLayout.beforeContentPadding
-                                        val slots = visible.map { VisibleDragSlot(index = it.index, offset = it.offset, size = it.size) }
-                                        val targetVis = resolveDragSwapTargetIndex(
-                                            currentIndex = dragCurrentVisIdx,
-                                            draggedMidY = pointerContentX,
-                                            itemCount = previewUpcoming.size,
-                                            visibleSlots = slots,
-                                        )
-                                        if (targetVis != null && targetVis in previewUpcoming.indices && targetVis != dragCurrentVisIdx) {
-                                            previewUpcoming = previewUpcoming.toMutableList().apply {
-                                                val moved = removeAt(dragCurrentVisIdx)
-                                                add(targetVis, moved)
-                                            }
-                                            dragCurrentVisIdx = targetVis
-                                            if (latestHapticsEnabled) {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            }
-                                        }
-                                    }
-                                }
-                            } finally {
-                                val startQ = dragStartQueueIdx
-                                val endVis = dragCurrentVisIdx
-                                val initialSnap = dragInitialUpcoming
-                                draggedKey = null
-                                dragStartVisIdx = -1
-                                dragCurrentVisIdx = -1
-                                dragStartQueueIdx = -1
-                                if (committed && endVis in initialSnap.indices && startQ != initialSnap[endVis].first) {
-                                    val (fromQ, toQ) = resolveUpcomingQueueMoveIndices(
-                                        currentIndex = latestCurrentIndex,
-                                        origFromQueueIndex = startQ,
-                                        origDestQueueIndex = initialSnap[endVis].first,
-                                        queueSize = latestTotalCount,
-                                    )
-                                    latestOnMoveQueueTrack(fromQ, toQ)
-                                } else {
-                                    previewUpcoming = latestUpcoming
-                                }
+                        } finally {
+                            val startQ = dragStartQueueIdx
+                            val endVis = dragCurrentVisIdx
+                            val initialSnap = dragInitialUpcoming
+                            draggedKey = null
+                            dragStartVisIdx = -1
+                            dragCurrentVisIdx = -1
+                            dragStartQueueIdx = -1
+                            draggedOverlayPair = null
+                            if (committed && endVis in initialSnap.indices && startQ != initialSnap[endVis].first) {
+                                val (fromQ, toQ) = resolveUpcomingQueueMoveIndices(
+                                    currentIndex = latestCurrentIndex,
+                                    origFromQueueIndex = startQ,
+                                    origDestQueueIndex = initialSnap[endVis].first,
+                                    queueSize = latestTotalCount,
+                                )
+                                latestOnMoveQueueTrack(fromQ, toQ)
+                            } else {
+                                previewUpcoming = latestUpcoming
                             }
                         }
-                    },
-            ) {
+                    }
+                }
+
+            Box(modifier = stripModifier) {
                 LazyRow(
                     state = rowState,
                     modifier = Modifier.fillMaxWidth(),
@@ -1588,72 +1676,148 @@ private fun TopQueueBar(
                         contentType = { "upcomingThumb" },
                     ) { (idx, nextTrack) ->
                         val isItemDragging = draggedKey == upcomingKey(idx to nextTrack)
-                        Column(
+                        Box(
                             modifier = Modifier
-                                .width(if (compact) 68.dp else 86.dp)
-                                .zIndex(if (isItemDragging) 6f else 0f)
-                                .graphicsLayer {
-                                    val sc = if (isItemDragging) 1.07f else 1f
-                                    scaleX = sc
-                                    scaleY = sc
-                                }
-                                .animateItem(
-                                    fadeInSpec = tween(240),
-                                    fadeOutSpec = tween(200),
-                                    placementSpec = spring(
-                                        dampingRatio = 0.84f,
-                                        stiffness = Spring.StiffnessMediumLow,
-                                    ),
-                                )
-                                .clickable(enabled = !upcomingLocked && draggedKey == null) {
-                                    onSelectUpcomingIndex(idx)
-                                },
-                            horizontalAlignment = Alignment.CenterHorizontally,
+                                .then(
+                                    if (isItemDragging) {
+                                        Modifier.alpha(0f)
+                                    } else {
+                                        Modifier.animateItem(
+                                            fadeInSpec = tween(220),
+                                            fadeOutSpec = tween(180),
+                                            placementSpec = spring(
+                                                dampingRatio = 0.88f,
+                                                stiffness = Spring.StiffnessMediumLow,
+                                            ),
+                                        )
+                                    },
+                                ),
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(
-                                        if (deckColors.isDark) {
-                                            Color.Black.copy(alpha = 0.48f)
-                                        } else {
-                                            Color.White.copy(alpha = 0.72f)
-                                        },
-                                    )
-                                    .padding(horizontal = 5.dp, vertical = if (compact) 2.dp else 2.5.dp),
-                            ) {
-                                Text(
-                                    text = nextTrack.title,
-                                    fontSize = if (compact) 8.5.sp else 9.5.sp,
-                                    lineHeight = if (compact) 10.5.sp else 11.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = colorScheme.onSurface,
-                                    maxLines = 1,
-                                    modifier = Modifier.basicMarquee(
-                                        iterations = if (animationsActive && draggedKey == null) Int.MAX_VALUE else 0,
-                                    ),
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(if (compact) 3.dp else 4.dp))
-                            VinylTrackCover(
-                                coverUrl = nextTrack.coverUrl(200),
-                                size = if (compact) 46.dp else 62.dp,
-                                isPopular = nextTrack.isPopular,
-                                isPersonalTop = personalTopTrackIds.contains(nextTrack.id),
-                                playCount = listeningStats.countFor(nextTrack.id, playStatsPeriod, nextTrack.playCount),
+                            TopQueueUpcomingCard(
+                                nextTrack = nextTrack,
+                                compact = compact,
+                                personalTopTrackIds = personalTopTrackIds,
                                 playStatsPeriod = playStatsPeriod,
-                                showCornerRibbon = false,
+                                listeningStats = listeningStats,
+                                audioEnergyProvider = audioEnergyProvider,
+                                isDragging = false,
+                                marqueeActive = animationsActive && draggedKey == null && !isRowScrolling,
+                                animateFire = animationsActive && !isRowScrolling && draggedKey == null,
                                 onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                                 onLongPressPlayStats = { onOpenTrackStats(nextTrack) },
-                                audioEnergyProvider = audioEnergyProvider,
-                                animateEffects = false,
+                                onClick = {
+                                    if (!upcomingLocked && draggedKey == null) {
+                                        onSelectUpcomingIndex(idx)
+                                    }
+                                },
                             )
                         }
                     }
                 }
+
+                val activeOverlay = draggedOverlayPair
+                if (draggedKey != null && activeOverlay != null) {
+                    Box(
+                        modifier = Modifier
+                            .zIndex(20f)
+                            .graphicsLayer {
+                                translationX = computeOverlayLeftPx()
+                                scaleX = 1.07f
+                                scaleY = 1.07f
+                            },
+                    ) {
+                        TopQueueUpcomingCard(
+                            nextTrack = activeOverlay.second,
+                            compact = compact,
+                            personalTopTrackIds = personalTopTrackIds,
+                            playStatsPeriod = playStatsPeriod,
+                            listeningStats = listeningStats,
+                            audioEnergyProvider = audioEnergyProvider,
+                            isDragging = true,
+                            marqueeActive = false,
+                            animateFire = true,
+                            onCyclePlayStatsPeriod = {},
+                            onLongPressPlayStats = {},
+                            onClick = {},
+                        )
+                    }
+                }
             }
+        } else if (reserveEmptyStripSpace) {
+            Spacer(modifier = Modifier.height(if (compact) 4.dp else 7.dp))
+            Spacer(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(reservedStripHeightDp),
+            )
         }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun TopQueueUpcomingCard(
+    nextTrack: Track,
+    compact: Boolean,
+    personalTopTrackIds: Set<String>,
+    playStatsPeriod: PlayStatsPeriod,
+    listeningStats: ListeningStatsSnapshot,
+    audioEnergyProvider: () -> Float,
+    isDragging: Boolean,
+    marqueeActive: Boolean,
+    animateFire: Boolean,
+    onCyclePlayStatsPeriod: () -> Unit,
+    onLongPressPlayStats: () -> Unit,
+    onClick: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
+    Column(
+        modifier = Modifier
+            .width(if (compact) 68.dp else 86.dp)
+            .then(if (!isDragging) Modifier.clickable(onClick = onClick) else Modifier),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(
+                    when {
+                        isDragging -> colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.48f else 0.34f)
+                        deckColors.isDark -> Color.Black.copy(alpha = 0.48f)
+                        else -> Color.White.copy(alpha = 0.72f)
+                    },
+                )
+                .padding(horizontal = 5.dp, vertical = if (compact) 2.dp else 2.5.dp),
+        ) {
+            Text(
+                text = nextTrack.title,
+                fontSize = if (compact) 8.5.sp else 9.5.sp,
+                lineHeight = if (compact) 10.5.sp else 11.5.sp,
+                fontWeight = if (isDragging) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (isDragging) colorScheme.primary else colorScheme.onSurface,
+                maxLines = 1,
+                modifier = Modifier.basicMarquee(
+                    iterations = if (marqueeActive) Int.MAX_VALUE else 0,
+                ),
+            )
+        }
+        Spacer(modifier = Modifier.height(if (compact) 3.dp else 4.dp))
+        VinylTrackCover(
+            coverUrl = nextTrack.coverUrl(200),
+            size = if (compact) 46.dp else 62.dp,
+            isActive = isDragging,
+            isPopular = nextTrack.isPopular,
+            isPersonalTop = personalTopTrackIds.contains(nextTrack.id),
+            playCount = listeningStats.countFor(nextTrack.id, playStatsPeriod, nextTrack.playCount),
+            playStatsPeriod = playStatsPeriod,
+            showCornerRibbon = false,
+            onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
+            onLongPressPlayStats = onLongPressPlayStats,
+            audioEnergyProvider = audioEnergyProvider,
+            animateEffects = animateFire,
+        )
     }
 }
 

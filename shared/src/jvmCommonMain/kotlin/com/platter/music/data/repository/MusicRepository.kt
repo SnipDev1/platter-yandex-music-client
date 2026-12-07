@@ -820,6 +820,22 @@ class MusicRepository(
         val likedIds = _likedTrackIds.value
         val dislikedIds = dao.observeDislikedTrackIds().first().toSet()
 
+        suspend fun preserveKnownPopular(list: List<Track>): List<Track> {
+            val missingPopIds = list.asSequence().filter { !it.isPopular }.map { it.id }.distinct().toList()
+            if (missingPopIds.isEmpty()) return list
+            val knownPop = HashSet<String>()
+            for (c in cached) {
+                if (c.isPopular) knownPop.add(c.id)
+            }
+            for (chunk in missingPopIds.chunked(200)) {
+                dao.getTracksByIds(chunk).forEach { entity ->
+                    if (entity.isPopular) knownPop.add(entity.id)
+                }
+            }
+            if (knownPop.isEmpty()) return list
+            return list.map { t -> if (!t.isPopular && t.id in knownPop) t.copy(isPopular = true) else t }
+        }
+
         fun decorate(list: List<Track>): List<Track> = list.map { t ->
             t.copy(
                 isLiked = likedIds.contains(t.id),
@@ -864,7 +880,7 @@ class MusicRepository(
                     remoteHistoryTracks = remoteFiltered,
                     limit = 100,
                 )
-                val decorated = decorate(merged)
+                val decorated = decorate(preserveKnownPopular(merged))
                 if (decorated.isNotEmpty()) {
                     dao.replaceCrateTracks(HISTORY_CRATE_ID, decorated.map { it.toEntity() })
                 } else {
@@ -890,7 +906,7 @@ class MusicRepository(
                     null
                 }
                 if (refreshed != null) {
-                    val decorated = decorate(refreshed)
+                    val decorated = decorate(preserveKnownPopular(refreshed))
                     dao.replaceCrateTracks(crate.id, decorated.map { it.toEntity() })
                     crate.copy(trackCount = decorated.size) to decorated
                 } else {
@@ -924,7 +940,7 @@ class MusicRepository(
                 if (refreshed != null) {
                     val (updatedCrate, tracks) = refreshed
                     val mergedCrate = applyCustomPlaylistCover(updatedCrate.copy(id = crate.id, type = crate.type))
-                    val decorated = decorate(tracks)
+                    val decorated = decorate(preserveKnownPopular(tracks))
                     upsertCratePreservingOrder(mergedCrate, defaultSortOrder = 20)
                     dao.replaceCrateTracks(crate.id, decorated.map { it.toEntity() })
                     mergedCrate to decorated
