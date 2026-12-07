@@ -249,6 +249,20 @@ interface PlatterStrings {
     val vocalRussian: String
     val vocalForeign: String
     val vocalInstrumental: String
+    // Repeat hold menu & queue controls
+    val repeatTrackLabel: String
+    val repeatListLabel: String
+    val shuffleListLabel: String
+    val reverseOrderLabel: String
+    // Wave Presets
+    val wavePresetsTitle: String
+    val wavePresetSaveAction: String
+    val wavePresetNamePlaceholder: String
+    val wavePresetEmptyHint: String
+    val wavePresetSavedMsg: String
+    // Artist actions
+    val artistLikeDesc: String
+    val artistDislikeDesc: String
     // Stats & Recap
     val recapTitle: String
     val statsCaps: String
@@ -1496,6 +1510,17 @@ object EnglishStrings : PlatterStrings {
     override val vocalRussian = "Russian"
     override val vocalForeign = "Foreign"
     override val vocalInstrumental = "Instrumental"
+    override val repeatTrackLabel = "Repeat Track"
+    override val repeatListLabel = "Repeat List"
+    override val shuffleListLabel = "Shuffle List"
+    override val reverseOrderLabel = "Reverse Order"
+    override val wavePresetsTitle = "Saved Presets"
+    override val wavePresetSaveAction = "Save preset"
+    override val wavePresetNamePlaceholder = "Preset name"
+    override val wavePresetEmptyHint = "Save your favorite mood combinations to cloud"
+    override val wavePresetSavedMsg = "Preset saved"
+    override val artistLikeDesc = "Like artist"
+    override val artistDislikeDesc = "Dislike artist"
     override val recapTitle = "Recap"
     override val statsCaps = "STATS"
     override val topArtistsTitle = "Top Artists"
@@ -1777,6 +1802,17 @@ object RussianStrings : PlatterStrings {
     override val vocalRussian = "Русский"
     override val vocalForeign = "Иностранный"
     override val vocalInstrumental = "Без слов"
+    override val repeatTrackLabel = "Повтор трека"
+    override val repeatListLabel = "Повтор списка"
+    override val shuffleListLabel = "Перемешать список"
+    override val reverseOrderLabel = "Обратный порядок"
+    override val wavePresetsTitle = "Сохранённые пресеты"
+    override val wavePresetSaveAction = "Сохранить пресет"
+    override val wavePresetNamePlaceholder = "Название пресета"
+    override val wavePresetEmptyHint = "Сохраняйте настройки волны в облако"
+    override val wavePresetSavedMsg = "Пресет сохранён"
+    override val artistLikeDesc = "Лайкнуть исполнителя"
+    override val artistDislikeDesc = "Дизлайкнуть исполнителя"
     override val recapTitle = "Итоги"
     override val statsCaps = "СТАТИСТИКА"
     override val topArtistsTitle = "Топ исполнителей"
@@ -2058,6 +2094,17 @@ object UkrainianStrings : PlatterStrings {
     override val vocalRussian = "Російська"
     override val vocalForeign = "Іноземна"
     override val vocalInstrumental = "Без слів"
+    override val repeatTrackLabel = "Повтор треку"
+    override val repeatListLabel = "Повтор списку"
+    override val shuffleListLabel = "Перемішати список"
+    override val reverseOrderLabel = "Зворотний порядок"
+    override val wavePresetsTitle = "Збережені пресети"
+    override val wavePresetSaveAction = "Зберегти пресет"
+    override val wavePresetNamePlaceholder = "Назва пресету"
+    override val wavePresetEmptyHint = "Зберігайте налаштування хвилі в хмару"
+    override val wavePresetSavedMsg = "Пресет збережено"
+    override val artistLikeDesc = "Вподобати виконавця"
+    override val artistDislikeDesc = "Не рекомендувати виконавця"
     override val recapTitle = "Підсумки"
     override val statsCaps = "СТАТИСТИКА"
     override val topArtistsTitle = "Топ виконавців"

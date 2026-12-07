@@ -523,3 +523,41 @@ async def test_playback_sync_hub_validates_bounds_and_prunes_stale(monkeypatch: 
     ws_c = _DummyWs()
     await hub.connect(2, "dev-c", "C", "ANDROID", ws_c)  # type: ignore[arg-type]
     assert 1 not in hub._latest
+
+
+def test_room_shuffle_queue_and_reverse_queue_actions(room_client: TestClient) -> None:
+    uid = 888999
+    headers = {"Authorization": f"Bearer {_jwt(uid)}"}
+    init_snap = RoomPlaybackSnapshotIn(
+        queue=[_track("1", "A"), _track("2", "B"), _track("3", "C"), _track("4", "D")],
+        current_index=1,
+    )
+    resp = room_client.post(
+        "/v1/rooms",
+        headers=headers,
+        json={
+            "device_id": "host-dev",
+            "nickname": "Host",
+            "guest_permissions": {"edit_queue": True},
+            "initial_playback": init_snap.model_dump(mode="json"),
+        },
+    )
+    assert resp.status_code == 200
+    code = resp.json()["code"]
+
+    with room_client.websocket_connect(
+        f"/v1/rooms/{code}/ws?device_id=guest-1&nickname=Guest",
+        headers=headers,
+    ) as ws:
+        _recv_until(ws, lambda m: m.get("type") == "room_state")
+        ws.send_json({"type": "room_action", "action": "reverse_queue"})
+        rev_msg = _recv_until(ws, lambda m: m.get("type") == "room_state" and m.get("event") == "remote_queue_edited")
+        assert [t["id"] for t in rev_msg["queue"]] == ["4", "3", "2", "1"]
+        assert rev_msg["current_index"] == 2  # len - 1 - 1 == 2 ("2")
+
+        ws.send_json({"type": "room_action", "action": "shuffle_queue"})
+        shuf_msg = _recv_until(ws, lambda m: m.get("type") == "room_state" and m.get("event") == "remote_queue_edited")
+        assert shuf_msg["is_shuffle"] is True
+        assert shuf_msg["current_index"] == 0
+        assert shuf_msg["queue"][0]["id"] == "2"
+        assert sorted(t["id"] for t in shuf_msg["queue"]) == ["1", "2", "3", "4"]

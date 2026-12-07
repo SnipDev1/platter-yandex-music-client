@@ -20,9 +20,15 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import okhttp3.FormBody
@@ -73,6 +79,8 @@ data class ArtistPageData(
     val popularTracks: List<Track>,
     val albums: List<Crate>,
     val similarArtists: List<Crate>,
+    val isLiked: Boolean = false,
+    val isDisliked: Boolean = false,
 )
 
 /**
@@ -599,6 +607,52 @@ class YandexMusicApi(
         items.mapNotNull { it.artist?.toCrate() }
     }
 
+    suspend fun likeArtist(uid: Long, artistId: Long) = withContext(Dispatchers.IO) {
+        val form = FormBody.Builder().add("artist-ids", artistId.toString()).build()
+        postFormRaw("/users/$uid/likes/artists/add-multiple", form)
+    }
+
+    suspend fun unlikeArtist(uid: Long, artistId: Long) = withContext(Dispatchers.IO) {
+        val form = FormBody.Builder().add("artist-ids", artistId.toString()).build()
+        postFormRaw("/users/$uid/likes/artists/remove", form)
+    }
+
+    suspend fun getDislikedArtistIds(uid: Long): Set<Long> = withContext(Dispatchers.IO) {
+        val root = getJson<JsonElement>("/users/$uid/dislikes/artists")
+        extractArtistIds(root)
+    }
+
+    suspend fun dislikeArtist(uid: Long, artistId: Long) = withContext(Dispatchers.IO) {
+        val form = FormBody.Builder().add("artist-ids", artistId.toString()).build()
+        postFormRaw("/users/$uid/dislikes/artists/add-multiple", form)
+    }
+
+    suspend fun undislikeArtist(uid: Long, artistId: Long) = withContext(Dispatchers.IO) {
+        val form = FormBody.Builder().add("artist-ids", artistId.toString()).build()
+        postFormRaw("/users/$uid/dislikes/artists/remove", form)
+    }
+
+    private fun extractArtistIds(root: JsonElement): Set<Long> {
+        val arr = when (root) {
+            is JsonArray -> root
+            is JsonObject -> (root["artists"] as? JsonArray) ?: JsonArray(emptyList())
+            else -> return emptySet()
+        }
+        val out = LinkedHashSet<Long>()
+        for (el in arr) {
+            when (el) {
+                is JsonPrimitive -> el.longOrNull?.takeIf { it > 0L }?.let(out::add)
+                is JsonObject -> {
+                    val direct = (el["id"] as? JsonPrimitive)?.longOrNull
+                    val nested = ((el["artist"] as? JsonObject)?.get("id") as? JsonPrimitive)?.longOrNull
+                    (direct ?: nested)?.takeIf { it > 0L }?.let(out::add)
+                }
+                else -> Unit
+            }
+        }
+        return out
+    }
+
     suspend fun getListeningHistoryWithCounts(
         fullModelsCount: Int = 50,
     ): Pair<List<Track>, Map<String, Int>> {
@@ -697,6 +751,7 @@ class YandexMusicApi(
         val combinedAlbums = (dto.albums + dto.alsoAlbums)
             .distinctBy { it.id }
             .map { it.toCrate() }
+            .sortedWith(::compareAlbumsNewestFirst)
         ArtistPageData(
             artistId = dto.artist?.id ?: artistId,
             name = dto.artist?.name?.takeIf { it.isNotBlank() } ?: "Исполнитель",
@@ -1305,7 +1360,8 @@ class YandexMusicApi(
     private fun AlbumDto.toCrate(isLiked: Boolean = false): Crate {
         val albumId = id ?: 0L
         val artistText = artists.mapNotNull { it.name }.joinToString(", ")
-        val yearSuffix = year?.let { " · $it" }.orEmpty()
+        val resolvedYear = year ?: releaseDate?.take(4)?.toIntOrNull()
+        val yearSuffix = resolvedYear?.let { " · $it" }.orEmpty()
         return Crate(
             id = "alb_$albumId",
             type = CrateType.ALBUM,
@@ -1316,6 +1372,8 @@ class YandexMusicApi(
             ownerUid = albumId,
             isPopular = likesCount >= 5_000,
             isLiked = isLiked,
+            year = resolvedYear,
+            releaseDate = releaseDate,
         )
     }
 
@@ -1340,6 +1398,28 @@ class YandexMusicApi(
             "os=Android; os_version=15; manufacturer=Platter; model=VinylDeck; clid=0; device_id=platter-android; uuid=platter-android"
     }
 }
+
+internal fun albumReleaseSortKey(crate: Crate): String {
+    val isoPrefix = crate.releaseDate?.trim()?.take(10)?.takeIf {
+        it.length >= 4 && it.take(4).all(Char::isDigit)
+    }
+    if (isoPrefix != null) {
+        val parts = isoPrefix.split('-')
+        val yyyy = parts.getOrNull(0)?.padStart(4, '0') ?: "0000"
+        val mm = parts.getOrNull(1)?.padStart(2, '0') ?: "00"
+        val dd = parts.getOrNull(2)?.padStart(2, '0') ?: "00"
+        return "$yyyy-$mm-$dd"
+    }
+    val yearFromSubtitle = crate.year ?: Regex("""\b(19|20)\d{2}\b""")
+        .findAll(crate.subtitle)
+        .lastOrNull()
+        ?.value
+        ?.toIntOrNull()
+    return yearFromSubtitle?.let { "%04d-00-00".format(it) } ?: "0000-00-00"
+}
+
+internal fun compareAlbumsNewestFirst(a: Crate, b: Crate): Int =
+    albumReleaseSortKey(b).compareTo(albumReleaseSortKey(a))
 
 internal fun formatTitleWithVersion(
     title: String?,

@@ -96,6 +96,7 @@ data class AlbumDto(
     val title: String? = null,
     val version: String? = null,
     val year: Int? = null,
+    val releaseDate: String? = null,
     val coverUri: String? = null,
     val trackCount: Int = 0,
     val artists: List<ArtistDto> = emptyList(),

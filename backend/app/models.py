@@ -481,3 +481,51 @@ class RoomInfoResponse(BaseModel):
     allow_guests_queue: bool = False
     guest_permissions: RoomPermissionsModel = Field(default_factory=RoomPermissionsModel)
     host_offline: bool = False
+
+
+PRESET_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+class WavePresetIn(BaseModel):
+    preset_id: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=60)
+    mood_energy: str | None = Field(default=None, max_length=32)
+    diversity: str | None = Field(default=None, max_length=32)
+    language: str | None = Field(default=None, max_length=32)
+    updated_at_ms: int | None = None
+
+    @field_validator("preset_id")
+    @classmethod
+    def validate_preset_id(cls, v: str) -> str:
+        s = v.strip()
+        if not PRESET_ID_RE.match(s):
+            raise ValueError("invalid preset_id format")
+        return s
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def clip_preset_name(cls, v: object) -> str:
+        return _clip_nonempty(v, 60, "Preset")
+
+    @field_validator("mood_energy", "diversity", "language", mode="before")
+    @classmethod
+    def clip_preset_tuning(cls, v: object) -> str | None:
+        return _clip_opt(v, 32)
+
+    @field_validator("updated_at_ms")
+    @classmethod
+    def validate_preset_updated(cls, v: int | None) -> int | None:
+        return _check_ts_ms(v) if v is not None else None
+
+
+class WavePresetOut(BaseModel):
+    preset_id: str
+    name: str
+    mood_energy: str | None = None
+    diversity: str | None = None
+    language: str | None = None
+    updated_at_ms: int = 0
+
+
+class WavePresetsResponse(BaseModel):
+    presets: list[WavePresetOut] = Field(default_factory=list)

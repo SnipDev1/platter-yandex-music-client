@@ -1,10 +1,17 @@
 package com.platter.music.ui.artist
 
 import coil3.compose.AsyncImage
+import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.PlatformBackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,24 +37,28 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Radio
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -55,12 +66,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -72,12 +89,13 @@ import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.Track
 import com.platter.music.ui.collection.AllAlbumsSheet
 import com.platter.music.ui.collection.CollectionCard
+import com.platter.music.ui.components.CrossedHeartIcon
+import com.platter.music.ui.components.DownloadedTrayIconVector
 import com.platter.music.ui.components.FloatingHeartsOverlay
 import com.platter.music.ui.components.LikeHeartButton
 import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.VinylTrackCover
-import com.platter.music.ui.components.likedPulseBorderAndTint
-import com.platter.music.ui.components.rememberLikedPulseAlphaState
+import com.platter.music.ui.components.trackCoverDragToQueue
 import com.platter.music.ui.theme.GlassCircleButton
 import com.platter.music.ui.theme.LocalGlassBgBackdrop
 import com.platter.music.ui.theme.LocalPlatterDeckColors
@@ -99,6 +117,9 @@ fun ArtistScreen(
     activeTrackId: String?,
     likedTrackIds: Set<String>,
     likedAlbumIds: Set<String>,
+    offlineTrackIds: Set<String> = emptySet(),
+    isArtistLiked: Boolean = pageData?.isLiked == true,
+    isArtistDisliked: Boolean = pageData?.isDisliked == true,
     personalTopTrackIds: Set<String> = emptySet(),
     playStatsPeriod: PlayStatsPeriod = PlayStatsPeriod.MONTH,
     listeningStats: ListeningStatsSnapshot = ListeningStatsSnapshot.EMPTY,
@@ -110,11 +131,17 @@ fun ArtistScreen(
     onBack: () -> Unit,
     onPlayTrack: (Int, List<Track>) -> Unit,
     onStartWaveByArtist: (Long, String) -> Unit,
+    onToggleLikeArtist: () -> Unit = {},
+    onToggleDislikeArtist: () -> Unit = {},
     onOpenAlbum: (Crate) -> Unit,
     onOpenArtist: (Long, String) -> Unit,
     onToggleLikeTrack: (Track) -> Unit,
     onLongPressTrack: (Track) -> Unit,
     onLoadMoreTracks: () -> Unit,
+    onDragTracksToQueueStart: ((List<Track>, Offset) -> Unit)? = null,
+    onDragTracksToQueueMove: ((Offset) -> Unit)? = null,
+    onDragTracksToQueueEnd: ((List<Track>, Offset) -> Unit)? = null,
+    onDragTracksToQueueCancel: (() -> Unit)? = null,
     bottomContentPadding: Dp = 0.dp,
 ) {
     PlatformBackHandler(onBack = onBack)
@@ -123,6 +150,8 @@ fun ArtistScreen(
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     val haptics = LocalHapticFeedback.current
+    val animationsActive = LocalPlatterAnimationsActive.current
+    val density = LocalDensity.current
     var showAllAlbumsSheet by remember { mutableStateOf(false) }
     val displayTitle = pageData?.name ?: artistName
     val avatarUrl = remember(pageData?.coverUri) {
@@ -132,6 +161,25 @@ fun ArtistScreen(
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val bgBackdrop = LocalGlassBgBackdrop.current
     val artistScrollBackdrop = rememberLiquidGlassBackdrop()
+    val listState = rememberLazyListState()
+    var heroNameBottomInItemPx by remember { mutableFloatStateOf(0f) }
+    val isListScrolling by remember { derivedStateOf { listState.isScrollInProgress } }
+    val headerCutoffPx = with(density) { (-8).dp.toPx() }
+    val showFloatingTitle by remember(isLoading, pageData, tracks.size) {
+        derivedStateOf {
+            if (isLoading && pageData == null && tracks.isEmpty()) {
+                false
+            } else {
+                val first = listState.layoutInfo.visibleItemsInfo.firstOrNull()
+                when {
+                    first == null -> false
+                    first.index > 0 -> true
+                    heroNameBottomInItemPx <= 0f -> false
+                    else -> (first.offset + heroNameBottomInItemPx) <= headerCutoffPx
+                }
+            }
+        }
+    }
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -159,78 +207,167 @@ fun ArtistScreen(
                 }
             } else {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier
                         .fillMaxSize()
                         .widthIn(max = 900.dp),
                     contentPadding = PaddingValues(
                         start = 16.dp,
-                        top = statusTop + 68.dp,
+                        top = statusTop + 64.dp,
                         end = 16.dp,
                         bottom = navBottom + 20.dp + bottomContentPadding,
                     ),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-            // Artist Hero
-            item(contentType = "artistHero") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
+            // Centered Artist Hero (avatar -> name -> Wave button + Like/Dislike)
+            item(key = "artistHero", contentType = "artistHero") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(86.dp)
-                            .clip(CircleShape)
-                            .background(colorScheme.surfaceVariant),
-                        contentAlignment = Alignment.Center,
+                    Surface(
+                        shape = CircleShape,
+                        color = colorScheme.surfaceVariant,
+                        border = BorderStroke(1.2.dp, colorScheme.primary.copy(alpha = 0.45f)),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier.size(112.dp),
                     ) {
-                        if (avatarUrl != null) {
-                            AsyncImage(
-                                model = avatarUrl,
-                                contentDescription = displayTitle,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        } else {
-                            Icon(
-                                Icons.Rounded.Person,
-                                contentDescription = null,
-                                tint = colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(40.dp),
-                            )
+                        Box(contentAlignment = Alignment.Center) {
+                            if (avatarUrl != null) {
+                                AsyncImage(
+                                    model = avatarUrl,
+                                    contentDescription = displayTitle,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            } else {
+                                Icon(
+                                    Icons.Rounded.Person,
+                                    contentDescription = null,
+                                    tint = colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(44.dp),
+                                )
+                            }
                         }
                     }
 
-                    Spacer(modifier = Modifier.width(16.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
 
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = strings.artistCaps,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colorScheme.primary,
-                        )
-                        Text(
-                            text = displayTitle,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = colorScheme.onBackground,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        val artistId = pageData?.artistId ?: 0L
-                        Button(
+                    Text(
+                        text = displayTitle,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colorScheme.onBackground,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp)
+                            .onGloballyPositioned { coords ->
+                                heroNameBottomInItemPx = coords.positionInParent().y + coords.size.height
+                            },
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    val artistId = pageData?.artistId ?: 0L
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Surface(
                             onClick = { onStartWaveByArtist(artistId, displayTitle) },
                             enabled = artistId > 0L,
                             shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = colorScheme.primary,
-                                contentColor = colorScheme.onPrimary,
-                            ),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            color = Color.Transparent,
+                            shadowElevation = 0.dp,
+                            modifier = Modifier
+                                .height(42.dp)
+                                .liquidGlass(
+                                    cornerRadius = 21.dp,
+                                    isDark = deckColors.isDark,
+                                    tint = colorScheme.primary,
+                                    strong = true,
+                                    useContentBackdrop = false,
+                                    refractionThickness = 14.dp,
+                                    shapeOverride = CircleShape,
+                                ),
                         ) {
-                            Icon(Icons.Rounded.Radio, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(strings.waveByArtistCta, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.GraphicEq,
+                                    contentDescription = strings.waveByArtistCta,
+                                    tint = colorScheme.primary,
+                                    modifier = Modifier.size(19.dp),
+                                )
+                                Text(
+                                    text = strings.waveByArtistCta,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colorScheme.onSurface,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = onToggleLikeArtist,
+                            enabled = artistId > 0L,
+                            shape = CircleShape,
+                            color = Color.Transparent,
+                            shadowElevation = 0.dp,
+                            modifier = Modifier
+                                .size(42.dp)
+                                .liquidGlass(
+                                    cornerRadius = 21.dp,
+                                    isDark = deckColors.isDark,
+                                    tint = if (isArtistLiked) LikedPink else Color.Transparent,
+                                    useContentBackdrop = false,
+                                    refractionThickness = 12.dp,
+                                    shapeOverride = CircleShape,
+                                ),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (isArtistLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                    contentDescription = strings.artistLikeDesc,
+                                    tint = if (isArtistLiked) LikedPink else colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = onToggleDislikeArtist,
+                            enabled = artistId > 0L,
+                            shape = CircleShape,
+                            color = Color.Transparent,
+                            shadowElevation = 0.dp,
+                            modifier = Modifier
+                                .size(42.dp)
+                                .liquidGlass(
+                                    cornerRadius = 21.dp,
+                                    isDark = deckColors.isDark,
+                                    tint = if (isArtistDisliked) colorScheme.error else Color.Transparent,
+                                    useContentBackdrop = false,
+                                    refractionThickness = 12.dp,
+                                    shapeOverride = CircleShape,
+                                ),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                CrossedHeartIcon(
+                                    isDisliked = isArtistDisliked,
+                                    tint = if (isArtistDisliked) colorScheme.error else colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -308,40 +445,24 @@ fun ArtistScreen(
                 itemsIndexed(tracks, key = { idx, t -> "${t.id}_$idx" }, contentType = { _, _ -> "artistTrackRow" }) { idx, track ->
                     val isCurrent = track.id == activeTrackId
                     val isLiked = likedTrackIds.contains(track.id)
-                    val pulseAlphaState = rememberLikedPulseAlphaState(enabled = isLiked)
+                    val isOffline = offlineTrackIds.contains(track.id)
+                    val allTimePlays = listeningStats.countFor(track.id, PlayStatsPeriod.ALL_TIME, track.playCount)
+                    val cardTintBorder = Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.38f)
+                    val marqueeActive = animationsActive && !isListScrolling
                     Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .likedPulseBorderAndTint(
-                                enabled = isLiked,
-                                alphaState = pulseAlphaState,
-                                cornerRadius = 12.dp,
-                                borderWidth = 1.4.dp,
-                                tintAlphaFactor = 0.05f,
-                            )
-                            .combinedClickable(
-                                onClick = { onPlayTrack(idx, tracks) },
-                                onLongClick = {
-                                    if (hapticsEnabled) {
-                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    }
-                                    onLongPressTrack(track)
-                                },
-                            ),
+                        modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp),
                         color = if (isCurrent) {
-                            colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.22f else 0.14f)
+                            colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.22f else 0.16f)
                         } else if (deckColors.isDark) {
-                            Color.White.copy(alpha = 0.08f)
+                            Color.White.copy(alpha = 0.05f)
                         } else {
-                            Color.White.copy(alpha = 0.45f)
+                            Color.White.copy(alpha = 0.28f)
                         },
-                        border = if (isLiked) {
-                            null
-                        } else if (isCurrent) {
-                            BorderStroke(1.dp, colorScheme.primary)
+                        border = if (isCurrent) {
+                            BorderStroke(1.5.dp, colorScheme.primary)
                         } else {
-                            BorderStroke(1.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.56f))
+                            BorderStroke(1.dp, cardTintBorder)
                         },
                     ) {
                         Box(modifier = Modifier.fillMaxWidth()) {
@@ -354,45 +475,123 @@ fun ArtistScreen(
                                 )
                             }
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(colorScheme.onSurface.copy(alpha = 0.02f))
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(16.dp)
+                                        .height(52.dp)
+                                        .clickable { onPlayTrack(idx, tracks) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "${idx + 1}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontSize = 10.sp,
+                                        color = if (isCurrent) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.graphicsLayer { rotationZ = -90f },
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.width(4.dp))
+
                                 VinylTrackCover(
                                     coverUrl = track.coverUrl(200),
                                     size = 54.dp,
                                     isActive = isCurrent,
                                     isPopular = track.isPopular,
                                     isPersonalTop = personalTopTrackIds.contains(track.id),
-                                    playCount = listeningStats.countFor(track.id, playStatsPeriod, track.playCount),
+                                    playCount = allTimePlays,
                                     playStatsPeriod = playStatsPeriod,
                                     showCornerRibbon = false,
                                     onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                                     onLongPressPlayStats = { onOpenTrackStats(track) },
                                     audioEnergyProvider = audioEnergyProvider,
                                     animateEffects = false,
+                                    modifier = Modifier.trackCoverDragToQueue(
+                                        track = track,
+                                        hapticsEnabled = hapticsEnabled,
+                                        onTap = { onPlayTrack(idx, tracks) },
+                                        onDragStart = onDragTracksToQueueStart?.let { cb -> { pos -> cb(listOf(track), pos) } },
+                                        onDragMove = onDragTracksToQueueMove,
+                                        onDragEnd = onDragTracksToQueueEnd?.let { cb -> { pos -> cb(listOf(track), pos) } },
+                                        onDragCancel = onDragTracksToQueueCancel,
+                                    ),
                                 )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = track.title,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = if (isCurrent) colorScheme.primary else colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = "${track.artists} · ${formatDurationMs(track.durationMs)}",
-                                        fontSize = 12.sp,
-                                        color = colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .combinedClickable(
+                                            onClick = { onPlayTrack(idx, tracks) },
+                                            onLongClick = {
+                                                if (hapticsEnabled) {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                }
+                                                onLongPressTrack(track)
+                                            },
+                                        ),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.MusicNote,
+                                                contentDescription = null,
+                                                tint = colorScheme.primary,
+                                                modifier = Modifier.size(11.dp),
+                                            )
+                                            Text(
+                                                text = "$allTimePlays · ${formatDurationMs(track.durationMs)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontSize = 10.5.sp,
+                                                color = if (isCurrent) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                            )
+                                            Icon(
+                                                imageVector = if (isOffline) DownloadedTrayIconVector else Icons.Rounded.Download,
+                                                contentDescription = if (isOffline) strings.downloadedBadgeDesc else strings.notDownloadedDesc,
+                                                tint = if (isOffline) colorScheme.primary else colorScheme.onSurfaceVariant.copy(alpha = 0.34f),
+                                                modifier = Modifier.size(12.dp),
+                                            )
+                                        }
+                                        Text(
+                                            text = track.title,
+                                            fontSize = 14.sp,
+                                            lineHeight = 16.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = colorScheme.onSurface,
+                                            maxLines = 1,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .basicMarquee(iterations = if (marqueeActive) Int.MAX_VALUE else 0),
+                                        )
+                                        Text(
+                                            text = track.artists,
+                                            fontSize = 12.sp,
+                                            lineHeight = 14.sp,
+                                            color = colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .basicMarquee(iterations = if (marqueeActive) Int.MAX_VALUE else 0),
+                                        )
+                                    }
+                                    LikeHeartButton(
+                                        isLiked = isLiked,
+                                        onClick = { onToggleLikeTrack(track) },
+                                        modifier = Modifier.size(32.dp),
                                     )
                                 }
-                                LikeHeartButton(
-                                    isLiked = isLiked,
-                                    onClick = { onToggleLikeTrack(track) },
-                                )
                             }
                         }
                     }
@@ -513,33 +712,39 @@ fun ArtistScreen(
                 )
             }
 
-            Surface(
-                shape = CircleShape,
-                color = Color.Transparent,
-                shadowElevation = 0.dp,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(horizontal = 52.dp)
-                    .liquidGlass(
-                        cornerRadius = 24.dp,
-                        isDark = deckColors.isDark,
-                        strong = true,
-                        blurRadius = 12.dp,
-                        refractionThickness = 16.dp,
-                        dispersion = 4.4f,
-                        shapeOverride = CircleShape,
-                        explicitBackdrop = artistScrollBackdrop,
-                    ),
+            AnimatedVisibility(
+                visible = showFloatingTitle,
+                enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.92f),
+                exit = fadeOut(tween(140)),
+                modifier = Modifier.align(Alignment.Center),
             ) {
-                Text(
-                    text = displayTitle,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colorScheme.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
-                )
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Transparent,
+                    shadowElevation = 0.dp,
+                    modifier = Modifier
+                        .padding(horizontal = 52.dp)
+                        .liquidGlass(
+                            cornerRadius = 24.dp,
+                            isDark = deckColors.isDark,
+                            strong = true,
+                            blurRadius = 12.dp,
+                            refractionThickness = 16.dp,
+                            dispersion = 4.4f,
+                            shapeOverride = CircleShape,
+                            explicitBackdrop = artistScrollBackdrop,
+                        ),
+                ) {
+                    Text(
+                        text = displayTitle,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
+                    )
+                }
             }
         }
     }

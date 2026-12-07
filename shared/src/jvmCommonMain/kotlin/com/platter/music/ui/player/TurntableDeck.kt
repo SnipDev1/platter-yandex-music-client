@@ -154,6 +154,8 @@ fun TurntableDeck(
     val latestControlsLocked by rememberUpdatedState(controlsLocked)
     val latestSkipLocked by rememberUpdatedState(skipLocked)
     val latestOnCenterCoverClick by rememberUpdatedState(onCenterCoverClick)
+    val latestOnCommitLiveSwipeNext by rememberUpdatedState(onCommitLiveSwipeNext)
+    val latestOnCommitLiveSwipePrev by rememberUpdatedState(onCommitLiveSwipePrev)
 
     var platterAngleDeg by remember { mutableFloatStateOf(0f) }
     val angularVelocityRef = remember { FloatHolder(0f) }
@@ -177,12 +179,17 @@ fun TurntableDeck(
     // Live swipe translation (Animatable read only inside graphicsLayer for zero recomposition!)
     val liveSwipeOffset = remember { Animatable(0f) }
     var swipeSnapJob by remember { mutableStateOf<Job?>(null) }
+    var settleUsesPreviousCover by remember { mutableStateOf(false) }
 
-    // Programmatic button-triggered two-disc swap animation (only runs once per epoch, never on tab switch)
+    // Programmatic button-triggered two-disc swap animation (only runs once per epoch, never on offscreen tab)
     val swapProgress = remember { Animatable(1f) }
-    LaunchedEffect(recordSwapEpoch) {
+    LaunchedEffect(recordSwapEpoch, animationsActive) {
         if (recordSwapEpoch > lastAnimatedSwapEpoch && recordSwapEpoch > 0) {
             onSwapEpochAnimated(recordSwapEpoch)
+            if (!animationsActive) {
+                swapProgress.snapTo(1f)
+                return@LaunchedEffect
+            }
             swapProgress.snapTo(0f)
             swapProgress.animateTo(
                 targetValue = 1f,
@@ -310,15 +317,22 @@ fun TurntableDeck(
                             if (!caughtCoasting) {
                                 // Center cover opens menu on long-press (~350 ms); outer vinyl scrubs after 180 ms.
                                 val holdMs = if (onCenterLabel) 350L else 180L
-                                val holdSlopPx = if (onCenterLabel) touchSlopPx * 2.4f else touchSlopPx
+                                val holdSlopPx = if (onCenterLabel) touchSlopPx * 1.35f else touchSlopPx
+                                var quickFlickRelease: androidx.compose.ui.input.pointer.PointerInputChange? = null
                                 val timedOut = withTimeoutOrNull(holdMs) {
                                     while (true) {
                                         val event = awaitPointerEvent()
                                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                        if (!change.pressed) break
                                         val dx = change.position.x - down.position.x
                                         val dy = change.position.y - down.position.y
                                         val dist = hypot(dx, dy)
+                                        if (!change.pressed) {
+                                            if (dist >= touchSlopPx * 0.65f && abs(dx) >= abs(dy) * 1.1f) {
+                                                quickFlickRelease = change
+                                                enteredSwipe = true
+                                            }
+                                            break
+                                        }
                                         if (dist > holdSlopPx) {
                                             initialMoveChange = change
                                             if (onCenterLabel) {
@@ -361,6 +375,51 @@ fun TurntableDeck(
                                         enteredScrub = true
                                     }
                                 }
+                                if (quickFlickRelease != null && enteredSwipe) {
+                                    val rel = quickFlickRelease!!
+                                    val canSwipeNext = !latestSkipLocked && latestHasNextTrack
+                                    val canSwipePrev = !latestSkipLocked && latestHasPrevTrack
+                                    val dx = rel.position.x - down.position.x
+                                    val dtSec = ((rel.uptimeMillis - down.uptimeMillis).coerceAtLeast(1L)) / 1000f
+                                    val vx = dx / dtSec
+                                    val clamped = clampLiveSwipe(
+                                        dx = dx,
+                                        hasNext = canSwipeNext,
+                                        hasPrev = canSwipePrev,
+                                        slideStepPx = slideStepPx,
+                                    )
+                                    val commitNext = (clamped < -slideStepPx * 0.22f || vx < -540f) && canSwipeNext
+                                    val commitPrev = (clamped > slideStepPx * 0.22f || vx > 540f) && canSwipePrev
+                                    dragMode = DragMode.NONE
+                                    swipeSnapJob?.cancel()
+                                    when {
+                                        commitNext -> {
+                                            latestOnCommitLiveSwipeNext()
+                                            settleUsesPreviousCover = true
+                                            swipeSnapJob = scope.launch {
+                                                liveSwipeOffset.snapTo((clamped + slideStepPx).coerceIn(0f, slideStepPx))
+                                                liveSwipeOffset.animateTo(
+                                                    targetValue = 0f,
+                                                    animationSpec = spring(dampingRatio = 0.88f, stiffness = 520f),
+                                                    initialVelocity = vx.coerceAtMost(-420f),
+                                                )
+                                            }
+                                        }
+                                        commitPrev -> {
+                                            latestOnCommitLiveSwipePrev()
+                                            settleUsesPreviousCover = true
+                                            swipeSnapJob = scope.launch {
+                                                liveSwipeOffset.snapTo((clamped - slideStepPx).coerceIn(-slideStepPx, 0f))
+                                                liveSwipeOffset.animateTo(
+                                                    targetValue = 0f,
+                                                    animationSpec = spring(dampingRatio = 0.88f, stiffness = 520f),
+                                                    initialVelocity = vx.coerceAtLeast(420f),
+                                                )
+                                            }
+                                        }
+                                    }
+                                    return@awaitEachGesture
+                                }
                             }
 
                             if (!caughtCoasting && !enteredSwipe && !enteredScrub) {
@@ -369,6 +428,7 @@ fun TurntableDeck(
 
                             if (enteredSwipe) {
                                 dragMode = DragMode.TRACK_SWIPE
+                                settleUsesPreviousCover = false
                                 val velocityTracker = VelocityTracker().apply {
                                     addPosition(down.uptimeMillis, down.position)
                                     addPosition(initialMoveChange.uptimeMillis, initialMoveChange.position)
@@ -377,60 +437,68 @@ fun TurntableDeck(
                                 val canSwipeNext = !latestSkipLocked && latestHasNextTrack
                                 val canSwipePrev = !latestSkipLocked && latestHasPrevTrack
                                 val initDx = initialMoveChange.position.x - down.position.x
-                                val clampedInit = clampLiveSwipe(
+                                var trackedDx = clampLiveSwipe(
                                     dx = initDx,
                                     hasNext = canSwipeNext,
                                     hasPrev = canSwipePrev,
                                     slideStepPx = slideStepPx,
                                 )
                                 swipeSnapJob?.cancel()
-                                swipeSnapJob = scope.launch { liveSwipeOffset.snapTo(clampedInit) }
+                                swipeSnapJob = scope.launch { liveSwipeOffset.snapTo(trackedDx) }
 
                                 while (true) {
                                     val event = awaitPointerEvent()
                                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                     if (!change.pressed) {
                                         val vxPxPerSec = velocityTracker.calculateVelocity().x
-                                        val currentOffset = liveSwipeOffset.value
-                                        val commitNext = (currentOffset < -slideStepPx * 0.22f || vxPxPerSec < -620f) &&
+                                        val currentOffset = trackedDx
+                                        val commitNext = (currentOffset < -slideStepPx * 0.22f || vxPxPerSec < -560f) &&
                                             canSwipeNext
-                                        val commitPrev = (currentOffset > slideStepPx * 0.22f || vxPxPerSec > 620f) &&
+                                        val commitPrev = (currentOffset > slideStepPx * 0.22f || vxPxPerSec > 560f) &&
                                             canSwipePrev
 
                                         dragMode = DragMode.NONE
                                         swipeSnapJob?.cancel()
-                                        swipeSnapJob = scope.launch {
-                                            when {
-                                                commitNext -> {
+                                        when {
+                                            commitNext -> {
+                                                // Commit synchronously before animating settle so rapid back-to-back swipes never drop tracks.
+                                                latestOnCommitLiveSwipeNext()
+                                                settleUsesPreviousCover = true
+                                                swipeSnapJob = scope.launch {
+                                                    liveSwipeOffset.snapTo((currentOffset + slideStepPx).coerceIn(0f, slideStepPx))
                                                     liveSwipeOffset.animateTo(
-                                                        targetValue = -slideStepPx,
+                                                        targetValue = 0f,
                                                         animationSpec = spring(
                                                             dampingRatio = 0.88f,
-                                                            stiffness = 460f,
+                                                            stiffness = 520f,
                                                         ),
                                                         initialVelocity = vxPxPerSec.coerceAtMost(-420f),
                                                     )
-                                                    onCommitLiveSwipeNext()
-                                                    liveSwipeOffset.snapTo(0f)
                                                 }
-                                                commitPrev -> {
+                                            }
+                                            commitPrev -> {
+                                                latestOnCommitLiveSwipePrev()
+                                                settleUsesPreviousCover = true
+                                                swipeSnapJob = scope.launch {
+                                                    liveSwipeOffset.snapTo((currentOffset - slideStepPx).coerceIn(-slideStepPx, 0f))
                                                     liveSwipeOffset.animateTo(
-                                                        targetValue = slideStepPx,
+                                                        targetValue = 0f,
                                                         animationSpec = spring(
                                                             dampingRatio = 0.88f,
-                                                            stiffness = 460f,
+                                                            stiffness = 520f,
                                                         ),
                                                         initialVelocity = vxPxPerSec.coerceAtLeast(420f),
                                                     )
-                                                    onCommitLiveSwipePrev()
-                                                    liveSwipeOffset.snapTo(0f)
                                                 }
-                                                else -> {
+                                            }
+                                            else -> {
+                                                settleUsesPreviousCover = false
+                                                swipeSnapJob = scope.launch {
                                                     liveSwipeOffset.animateTo(
                                                         targetValue = 0f,
                                                         animationSpec = spring(
                                                             dampingRatio = 0.82f,
-                                                            stiffness = 380f,
+                                                            stiffness = 420f,
                                                         ),
                                                         initialVelocity = vxPxPerSec,
                                                     )
@@ -449,6 +517,7 @@ fun TurntableDeck(
                                         hasPrev = canSwipePrev,
                                         slideStepPx = slideStepPx,
                                     )
+                                    trackedDx = clampedDx
                                     swipeSnapJob?.cancel()
                                     swipeSnapJob = scope.launch { liveSwipeOffset.snapTo(clampedDx) }
                                 }
@@ -648,8 +717,14 @@ fun TurntableDeck(
                     }
                 }
 
-                // Live swipe peeking NEXT disc (coming in from the right as user swipes right-to-left)
-                if (showPeekNext && nextCoverUrl != null) {
+                // Live swipe peeking NEXT disc (or outgoing old disc when settling after commitPrev)
+                val showRightDisc = showPeekNext && ((dragMode == DragMode.NONE && settleUsesPreviousCover) || nextCoverUrl != null)
+                if (showRightDisc) {
+                    val rightCover = if (dragMode == DragMode.NONE && settleUsesPreviousCover) {
+                        previousCoverUrl
+                    } else {
+                        nextCoverUrl
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -658,7 +733,7 @@ fun TurntableDeck(
                             },
                     ) {
                         VinylDiscVisual(
-                            coverUrl = nextCoverUrl,
+                            coverUrl = rightCover,
                             platterCenter = platterCenter,
                             platterRadius = platterRadius,
                             platterAngleProvider = { 0f },
@@ -668,8 +743,14 @@ fun TurntableDeck(
                     }
                 }
 
-                // Live swipe peeking PREVIOUS disc (coming in from the left as user swipes left-to-right)
-                if (showPeekPrev && prevQueueCoverUrl != null) {
+                // Live swipe peeking PREVIOUS disc (or outgoing old disc when settling after commitNext)
+                val showLeftDisc = showPeekPrev && ((dragMode == DragMode.NONE && settleUsesPreviousCover) || prevQueueCoverUrl != null)
+                if (showLeftDisc) {
+                    val leftCover = if (dragMode == DragMode.NONE && settleUsesPreviousCover) {
+                        previousCoverUrl
+                    } else {
+                        prevQueueCoverUrl
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -678,7 +759,7 @@ fun TurntableDeck(
                             },
                     ) {
                         VinylDiscVisual(
-                            coverUrl = prevQueueCoverUrl,
+                            coverUrl = leftCover,
                             platterCenter = platterCenter,
                             platterRadius = platterRadius,
                             platterAngleProvider = { 0f },

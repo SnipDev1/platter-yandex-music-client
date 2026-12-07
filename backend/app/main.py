@@ -20,13 +20,16 @@ from app.auth import (
 from app.db import (
     clear_account_stats,
     create_db_pool,
+    delete_wave_preset,
     insert_platter_events,
+    list_wave_presets,
     load_playback_state,
     load_user_summary,
     remove_track_stats,
     sync_user_snapshot,
     touch_user,
     upsert_playback_state,
+    upsert_wave_preset,
 )
 from app.models import (
     AuthResponse,
@@ -41,6 +44,8 @@ from app.models import (
     StatsSummaryResponse,
     SyncAckResponse,
     SyncSnapshotRequest,
+    WavePresetIn,
+    WavePresetsResponse,
 )
 from app.rate_limit import (
     auth_ip_limiter,
@@ -219,6 +224,40 @@ async def put_playback_state(
     write_uid_limiter.check(str(uid))
     stored_ts, applied = await upsert_playback_state(request.app.state.pool, uid, body)
     return PlaybackStateAckResponse(updated_at_ms=stored_ts, applied=applied)
+
+
+@app.get("/v1/wave/presets", response_model=WavePresetsResponse)
+async def get_wave_presets(
+    request: Request,
+    uid: int = Depends(require_uid),
+) -> WavePresetsResponse:
+    read_uid_limiter.check(str(uid))
+    presets = await list_wave_presets(request.app.state.pool, uid)
+    return WavePresetsResponse(presets=presets)
+
+
+@app.put("/v1/wave/presets", response_model=WavePresetsResponse)
+async def put_wave_preset(
+    request: Request,
+    body: WavePresetIn,
+    uid: int = Depends(require_uid),
+) -> WavePresetsResponse:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    presets = await upsert_wave_preset(request.app.state.pool, uid, body)
+    return WavePresetsResponse(presets=presets)
+
+
+@app.delete("/v1/wave/presets/{preset_id}", response_model=WavePresetsResponse)
+async def remove_wave_preset(
+    request: Request,
+    preset_id: str = Path(pattern=r"^[A-Za-z0-9_-]{1,64}$"),
+    uid: int = Depends(require_uid),
+) -> WavePresetsResponse:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    presets = await delete_wave_preset(request.app.state.pool, uid, preset_id)
+    return WavePresetsResponse(presets=presets)
 
 
 @app.post("/v1/rooms", response_model=RoomCreateResponse)

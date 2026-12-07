@@ -146,3 +146,63 @@ def test_stats_summary_ignores_next_month_clock_skew_without_index_error() -> No
 
     av = ArtistAvatarIn(artist_id=42, name="A" * 250, cover_uri="avatars.yandex.net/get-music-content/1/2/%%")
     assert len(av.name) == 160
+
+
+def test_wave_preset_validation_and_routes(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+    import types
+    if "asyncpg" not in sys.modules:
+        _mock = types.ModuleType("asyncpg")
+        _mock.Pool = object  # type: ignore[attr-defined]
+        sys.modules["asyncpg"] = _mock
+
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.models import WavePresetIn, WavePresetOut
+    from app.rate_limit import read_uid_limiter, write_ip_limiter, write_uid_limiter
+
+    preset = WavePresetIn(preset_id="chill_99", name="  Calm Vibes  ", mood_energy="calm", diversity="discover")
+    assert preset.preset_id == "chill_99"
+    assert preset.name == "Calm Vibes"
+
+    with pytest.raises(ValidationError):
+        WavePresetIn(preset_id="../bad", name="X")
+
+    monkeypatch.setenv("JWT_SECRET", "s" * 64)
+    for lim in (read_uid_limiter, write_ip_limiter, write_uid_limiter):
+        lim._hits.clear()
+
+    store: list[WavePresetOut] = []
+
+    async def _fake_pool():
+        return types.SimpleNamespace(close=lambda: __import__("asyncio").sleep(0))
+
+    async def _fake_list(pool, uid: int):
+        return list(store)
+
+    async def _fake_upsert(pool, uid: int, body: WavePresetIn):
+        store[:] = [p for p in store if p.preset_id != body.preset_id]
+        store.insert(0, WavePresetOut(preset_id=body.preset_id, name=body.name, mood_energy=body.mood_energy, diversity=body.diversity, language=body.language, updated_at_ms=100))
+        return list(store)
+
+    async def _fake_delete(pool, uid: int, pid: str):
+        store[:] = [p for p in store if p.preset_id != pid]
+        return list(store)
+
+    monkeypatch.setattr("app.main.create_db_pool", _fake_pool)
+    monkeypatch.setattr("app.main.list_wave_presets", _fake_list)
+    monkeypatch.setattr("app.main.upsert_wave_preset", _fake_upsert)
+    monkeypatch.setattr("app.main.delete_wave_preset", _fake_delete)
+
+    now_sec = int(datetime.now(timezone.utc).timestamp())
+    jwt, _ = issue_jwt(55123, secret="s" * 64, now_sec=now_sec)
+    headers = {"Authorization": f"Bearer {jwt}"}
+
+    with TestClient(app) as client:
+        assert client.get("/v1/wave/presets", headers=headers).json() == {"presets": []}
+        put_res = client.put("/v1/wave/presets", headers=headers, json={"preset_id": "night_run", "name": "Night Run", "mood_energy": "active"})
+        assert put_res.status_code == 200
+        assert put_res.json()["presets"][0]["name"] == "Night Run"
+        del_res = client.delete("/v1/wave/presets/night_run", headers=headers)
+        assert del_res.status_code == 200
+        assert del_res.json() == {"presets": []}

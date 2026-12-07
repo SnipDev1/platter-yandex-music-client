@@ -11,6 +11,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
@@ -59,7 +61,13 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -73,6 +81,7 @@ import coil3.compose.rememberAsyncImagePainter
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.platter.music.domain.PlayStatsPeriod
+import com.platter.music.domain.model.Track
 import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.PlatformFireOverlay
 import com.platter.music.platform.PlatformVinylRimFireRing
@@ -82,6 +91,7 @@ import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.hypot
 import kotlin.math.sin
 
 val LikedPink = Color(0xFFFF4D8D)
@@ -1137,4 +1147,106 @@ fun VinylTrackCover(
             }
         }
     }
+}
+
+private class CoverDragCoordsRef(var value: LayoutCoordinates? = null)
+
+/**
+ * Shared track cover gesture handler: short tap invokes [onTap] without interfering with
+ * parent scrolling, while holding (~320ms) picks up this single track for drag-to-queue.
+ */
+@Composable
+fun Modifier.trackCoverDragToQueue(
+    track: Track,
+    hapticsEnabled: Boolean,
+    enabled: Boolean = true,
+    onTap: () -> Unit,
+    onDragStart: ((Offset) -> Unit)? = null,
+    onDragMove: ((Offset) -> Unit)? = null,
+    onDragEnd: ((Offset) -> Unit)? = null,
+    onDragCancel: (() -> Unit)? = null,
+): Modifier {
+    if (!enabled) return this
+    val haptics = LocalHapticFeedback.current
+    val coordsRef = remember { CoverDragCoordsRef() }
+    val latestOnTap by rememberUpdatedState(onTap)
+    val latestHapticsEnabled by rememberUpdatedState(hapticsEnabled)
+    val latestDragStart by rememberUpdatedState(onDragStart)
+    val latestDragMove by rememberUpdatedState(onDragMove)
+    val latestDragEnd by rememberUpdatedState(onDragEnd)
+    val latestDragCancel by rememberUpdatedState(onDragCancel)
+
+    return this
+        .onGloballyPositioned { coordsRef.value = it }
+        .then(
+            if (onDragStart != null) {
+                Modifier.pointerInput(track.id) {
+                    val slopPx = viewConfiguration.touchSlop
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        var lastRoot = coordsRef.value?.localToRoot(down.position) ?: down.position
+                        var aborted = false
+                        val timedOut = withTimeoutOrNull(320L) {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                if (change == null || change.isConsumed) {
+                                    aborted = true
+                                    return@withTimeoutOrNull false
+                                }
+                                if (!change.pressed) {
+                                    change.consume()
+                                    return@withTimeoutOrNull false
+                                }
+                                val dist = hypot(
+                                    change.position.x - down.position.x,
+                                    change.position.y - down.position.y,
+                                )
+                                if (dist > slopPx) {
+                                    aborted = true
+                                    return@withTimeoutOrNull false
+                                }
+                            }
+                        } == null
+                        if (timedOut && !aborted) {
+                            if (latestHapticsEnabled) {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            }
+                            latestDragStart?.invoke(lastRoot)
+                            var finishedCleanly = false
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Main)
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    change.consume()
+                                    if (!change.pressed) {
+                                        latestDragEnd?.invoke(lastRoot)
+                                        finishedCleanly = true
+                                        break
+                                    }
+                                    lastRoot = coordsRef.value?.localToRoot(change.position) ?: lastRoot
+                                    latestDragMove?.invoke(lastRoot)
+                                }
+                            } finally {
+                                if (!finishedCleanly) {
+                                    latestDragCancel?.invoke()
+                                }
+                            }
+                        } else if (!aborted) {
+                            if (latestHapticsEnabled) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            latestOnTap()
+                        }
+                    }
+                }
+            } else {
+                Modifier.clickable {
+                    if (latestHapticsEnabled) {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    latestOnTap()
+                }
+            },
+        )
 }

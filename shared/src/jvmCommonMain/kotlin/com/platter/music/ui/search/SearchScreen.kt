@@ -32,8 +32,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,6 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -80,6 +81,7 @@ import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.VinylTrackCover
 import com.platter.music.ui.components.likedPulseBorderAndTint
 import com.platter.music.ui.components.rememberLikedPulseAlphaState
+import com.platter.music.ui.components.trackCoverDragToQueue
 import com.platter.music.ui.theme.GlassCircleButton
 import com.platter.music.ui.theme.LocalGlassBgBackdrop
 import com.platter.music.ui.theme.LocalPlatterDeckColors
@@ -112,6 +114,10 @@ fun SearchScreen(
     onStartWaveByTrack: (Track) -> Unit,
     onToggleLikeTrack: (Track) -> Unit,
     onLongPressTrack: (Track) -> Unit,
+    onDragTracksToQueueStart: ((List<Track>, Offset) -> Unit)? = null,
+    onDragTracksToQueueMove: ((Offset) -> Unit)? = null,
+    onDragTracksToQueueEnd: ((List<Track>, Offset) -> Unit)? = null,
+    onDragTracksToQueueCancel: (() -> Unit)? = null,
     bottomContentPadding: Dp = 0.dp,
     modifier: Modifier = Modifier,
 ) {
@@ -274,18 +280,6 @@ fun SearchScreen(
                                         cornerRadius = 20.dp,
                                         borderWidth = 1.2.dp,
                                         tintAlphaFactor = 0.04f,
-                                    )
-                                    .combinedClickable(
-                                        onClick = {
-                                            hideKeyboard()
-                                            onPlayTrack(track, results.tracks)
-                                        },
-                                        onLongClick = {
-                                            if (hapticsEnabled) {
-                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            }
-                                            onLongPressTrack(track)
-                                        },
                                     ),
                                 shape = RoundedCornerShape(20.dp),
                                 color = Color.White.copy(alpha = if (deckColors.isDark) 0.08f else 0.46f),
@@ -312,58 +306,88 @@ fun SearchScreen(
                                             onLongPressPlayStats = { onOpenTrackStats(track) },
                                             audioEnergyProvider = audioEnergyProvider,
                                             animateEffects = false,
+                                            modifier = Modifier.trackCoverDragToQueue(
+                                                track = track,
+                                                hapticsEnabled = hapticsEnabled,
+                                                onTap = {
+                                                    hideKeyboard()
+                                                    onPlayTrack(track, results.tracks)
+                                                },
+                                                onDragStart = onDragTracksToQueueStart?.let { cb -> { pos -> cb(listOf(track), pos) } },
+                                                onDragMove = onDragTracksToQueueMove,
+                                                onDragEnd = onDragTracksToQueueEnd?.let { cb -> { pos -> cb(listOf(track), pos) } },
+                                                onDragCancel = onDragTracksToQueueCancel,
+                                            ),
                                         )
                                         Spacer(modifier = Modifier.width(12.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = track.title,
-                                                fontSize = 14.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            val firstArtist = track.artistRefs.firstOrNull()
-                                            Text(
-                                                text = "${track.artists} · ${formatDurationMs(track.durationMs)}",
-                                                fontSize = 12.sp,
-                                                color = if (firstArtist != null) colorScheme.primary else colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.clickable(enabled = firstArtist != null) {
-                                                    firstArtist?.let {
-                                                        hideKeyboard()
-                                                        onOpenArtist(it.id, it.name)
-                                                    }
-                                                },
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.width(4.dp))
                                         Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(34.dp)
-                                                    .clip(CircleShape)
-                                                    .clickable(role = Role.Button) {
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .combinedClickable(
+                                                    onClick = {
                                                         hideKeyboard()
-                                                        onStartWaveByTrack(track)
+                                                        onPlayTrack(track, results.tracks)
                                                     },
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Icon(
-                                                    Icons.Rounded.Radio,
-                                                    contentDescription = strings.waveByTrackDesc,
-                                                    tint = colorScheme.primary,
-                                                    modifier = Modifier.size(18.dp),
+                                                    onLongClick = {
+                                                        if (hapticsEnabled) {
+                                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        }
+                                                        onLongPressTrack(track)
+                                                    },
+                                                ),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = track.title,
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                val firstArtist = track.artistRefs.firstOrNull()
+                                                Text(
+                                                    text = "${track.artists} · ${formatDurationMs(track.durationMs)}",
+                                                    fontSize = 12.sp,
+                                                    color = if (firstArtist != null) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.clickable(enabled = firstArtist != null) {
+                                                        firstArtist?.let {
+                                                            hideKeyboard()
+                                                            onOpenArtist(it.id, it.name)
+                                                        }
+                                                    },
                                                 )
                                             }
-                                            LikeHeartButton(
-                                                isLiked = isLiked,
-                                                onClick = { onToggleLikeTrack(track) },
-                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(34.dp)
+                                                        .clip(CircleShape)
+                                                        .clickable(role = Role.Button) {
+                                                            hideKeyboard()
+                                                            onStartWaveByTrack(track)
+                                                        },
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Icon(
+                                                        Icons.Rounded.GraphicEq,
+                                                        contentDescription = strings.waveByTrackDesc,
+                                                        tint = colorScheme.primary,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                }
+                                                LikeHeartButton(
+                                                    isLiked = isLiked,
+                                                    onClick = { onToggleLikeTrack(track) },
+                                                )
+                                            }
                                         }
                                     }
                                 }

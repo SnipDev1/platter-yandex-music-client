@@ -100,6 +100,8 @@ class RoomActionPayload(BaseModel):
         "move_queue",
         "remove_queue",
         "toggle_shuffle",
+        "shuffle_queue",
+        "reverse_queue",
         "cycle_repeat",
         "set_source",
     ]
@@ -832,6 +834,8 @@ class RoomManager:
         "move_queue": "edit_queue",
         "remove_queue": "edit_queue",
         "toggle_shuffle": "edit_queue",
+        "shuffle_queue": "edit_queue",
+        "reverse_queue": "edit_queue",
         "cycle_repeat": "edit_queue",
         "set_source": "change_source",
     }
@@ -1022,6 +1026,24 @@ class RoomManager:
                     room.queue = restored
                     room.current_index = next((i for i, tr in enumerate(room.queue) if tr.id == cur_tr.id), 0)
                 room.is_shuffle = False
+            room.seq += 1
+        elif action == "shuffle_queue":
+            if len(room.queue) > 1:
+                if not room.is_shuffle:
+                    room.pre_shuffle_track_ids = [tr.id for tr in room.queue]
+                cur_tr = room.queue[room.current_index]
+                rest = [tr for i, tr in enumerate(room.queue) if i != room.current_index]
+                random.shuffle(rest)
+                room.queue = [cur_tr] + rest
+                room.current_index = 0
+            room.is_shuffle = True
+            room.seq += 1
+        elif action == "reverse_queue":
+            if len(room.queue) > 1:
+                room.queue = list(reversed(room.queue))
+                room.current_index = len(room.queue) - 1 - room.current_index
+                if not room.is_shuffle and room.pre_shuffle_track_ids:
+                    room.pre_shuffle_track_ids = list(reversed(room.pre_shuffle_track_ids))
             room.seq += 1
         elif action == "cycle_repeat":
             if action_req.repeat_mode is not None:

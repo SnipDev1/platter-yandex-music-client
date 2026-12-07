@@ -57,11 +57,12 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -126,6 +127,7 @@ import com.platter.music.ui.components.FloatingHeartsOverlay
 import com.platter.music.ui.components.LikeHeartButton
 import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.VinylTrackCover
+import com.platter.music.ui.components.trackCoverDragToQueue
 import com.platter.music.ui.theme.GlassCircleButton
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
@@ -149,6 +151,7 @@ fun RecordCrateSheet(
     tracks: List<Track>,
     isLoading: Boolean,
     activeTrackId: String?,
+    activeQueueIndex: Int? = null,
     likedTrackIds: Set<String>,
     likedAlbumIds: Set<String>,
     personalTopTrackIds: Set<String> = emptySet(),
@@ -173,6 +176,7 @@ fun RecordCrateSheet(
     onStartWaveFromCrate: (Crate) -> Unit,
     onRemoveTrack: ((Int, Track) -> Unit)? = null,
     onMoveTrack: ((Int, Int) -> Unit)? = null,
+    onShuffleQueue: (() -> Unit)? = null,
     onRenamePlaylist: ((Crate, String) -> Unit)? = null,
     onChangePlaylistCover: ((Crate) -> Unit)? = null,
     onDeletePlaylist: ((Crate) -> Unit)? = null,
@@ -283,13 +287,17 @@ fun RecordCrateSheet(
         }
     }
 
-    val filteredTracks = remember(tracks, searchQuery) {
+    val filteredIndexedTracks = remember(tracks, searchQuery) {
         if (searchQuery.isBlank()) {
-            tracks
+            tracks.mapIndexed { idx, track -> idx to track }
         } else {
             val q = searchQuery.trim().lowercase()
-            tracks.filter {
-                it.title.lowercase().contains(q) || it.artists.lowercase().contains(q)
+            tracks.mapIndexedNotNull { idx, track ->
+                if (track.title.lowercase().contains(q) || track.artists.lowercase().contains(q)) {
+                    idx to track
+                } else {
+                    null
+                }
             }
         }
     }
@@ -478,22 +486,12 @@ fun RecordCrateSheet(
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            ) {
-                                                Text(
-                                                    text = headerLabel ?: strings.queueHeaderCaps,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = colorScheme.primary,
-                                                )
-                                                Text(
-                                                    text = strings.formatTrackCount(filteredTracks.size),
-                                                    fontSize = 12.sp,
-                                                    color = colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                )
-                                            }
+                                            Text(
+                                                text = strings.formatTrackCount(filteredIndexedTracks.size),
+                                                fontSize = 12.sp,
+                                                color = colorScheme.primary,
+                                                maxLines = 1,
+                                            )
                                             Text(
                                                 text = strings.crateTitle(crate),
                                                 fontSize = 19.sp,
@@ -504,6 +502,17 @@ fun RecordCrateSheet(
                                                     .fillMaxWidth()
                                                     .basicMarquee(iterations = Int.MAX_VALUE),
                                             )
+                                        }
+
+                                        if (onShuffleQueue != null && !queueEditLocked && tracks.size > 1) {
+                                            IconButton(onClick = { onShuffleQueue() }) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Shuffle,
+                                                    contentDescription = strings.shuffleListLabel,
+                                                    tint = if (deckColors.isDark) Color.White else colorScheme.onBackground,
+                                                    modifier = Modifier.size(22.dp),
+                                                )
+                                            }
                                         }
 
                                         IconButton(onClick = { isQueueSearchOpen = true }) {
@@ -550,7 +559,7 @@ fun RecordCrateSheet(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
-                                        text = strings.formatTrackCount(filteredTracks.size),
+                                        text = strings.formatTrackCount(filteredIndexedTracks.size),
                                         fontSize = 12.sp,
                                         color = colorScheme.onSurfaceVariant,
                                     )
@@ -560,33 +569,26 @@ fun RecordCrateSheet(
 
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
                                     if (crate.type == CrateType.ALBUM && crate.ownerUid != null) {
-                                        GlassCircleButton(
+                                        LikeHeartButton(
+                                            isLiked = isAlbumLiked,
                                             onClick = { onToggleLikeAlbum(crate) },
-                                            size = 36.dp,
-                                            useSurfaceFallback = true,
-                                        ) {
-                                            LikeHeartButton(
-                                                isLiked = isAlbumLiked,
-                                                onClick = { onToggleLikeAlbum(crate) },
-                                                modifier = Modifier.size(36.dp),
-                                            )
-                                        }
+                                            modifier = Modifier.size(38.dp),
+                                        )
                                     }
                                     if (crate.type == CrateType.ARTIST || crate.type == CrateType.USER_PLAYLIST || crate.type == CrateType.ALBUM) {
-                                        GlassCircleButton(
+                                        IconButton(
                                             onClick = { onStartWaveFromCrate(crate) },
                                             enabled = !playbackLocked,
-                                            size = 36.dp,
-                                            useSurfaceFallback = true,
+                                            modifier = Modifier.size(38.dp),
                                         ) {
                                             Icon(
-                                                Icons.Rounded.Radio,
+                                                Icons.Rounded.GraphicEq,
                                                 contentDescription = strings.waveFromPlaylistDesc,
                                                 tint = colorScheme.primary,
-                                                modifier = Modifier.size(18.dp),
+                                                modifier = Modifier.size(21.dp),
                                             )
                                         }
                                     }
@@ -595,16 +597,15 @@ fun RecordCrateSheet(
                                         tracks.filter { !it.id.startsWith("local_") && !offlineTrackIds.contains(it.id) }
                                     }
                                     if (crate.type != CrateType.OFFLINE && undownloadedTracks.isNotEmpty()) {
-                                        GlassCircleButton(
+                                        IconButton(
                                             onClick = { onDownloadCrate(undownloadedTracks) },
-                                            size = 36.dp,
-                                            useSurfaceFallback = true,
+                                            modifier = Modifier.size(38.dp),
                                         ) {
                                             Icon(
                                                 Icons.Rounded.Download,
                                                 contentDescription = strings.downloadAllDesc,
-                                                tint = colorScheme.onBackground,
-                                                modifier = Modifier.size(18.dp),
+                                                tint = if (deckColors.isDark) Color.White else colorScheme.onBackground,
+                                                modifier = Modifier.size(21.dp),
                                             )
                                         }
                                     }
@@ -613,16 +614,15 @@ fun RecordCrateSheet(
                                         (onRenamePlaylist != null || onChangePlaylistCover != null || onDeletePlaylist != null)
                                     if (hasPlaylistActions) {
                                         Box {
-                                            GlassCircleButton(
+                                            IconButton(
                                                 onClick = { showPlaylistMenu = true },
-                                                size = 36.dp,
-                                                useSurfaceFallback = true,
+                                                modifier = Modifier.size(38.dp),
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.MoreVert,
                                                     contentDescription = strings.playlistsSection,
-                                                    tint = colorScheme.onBackground,
-                                                    modifier = Modifier.size(18.dp),
+                                                    tint = if (deckColors.isDark) Color.White else colorScheme.onBackground,
+                                                    modifier = Modifier.size(21.dp),
                                                 )
                                             }
                                             DropdownMenu(
@@ -664,16 +664,15 @@ fun RecordCrateSheet(
                                         }
                                     }
 
-                                    GlassCircleButton(
+                                    IconButton(
                                         onClick = triggerDismiss,
-                                        size = 36.dp,
-                                        useSurfaceFallback = true,
+                                        modifier = Modifier.size(38.dp),
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Close,
                                             contentDescription = strings.close,
-                                            tint = colorScheme.onBackground,
-                                            modifier = Modifier.size(18.dp),
+                                            tint = if (deckColors.isDark) Color.White else colorScheme.onBackground,
+                                            modifier = Modifier.size(21.dp),
                                         )
                                     }
                                 }
@@ -831,24 +830,17 @@ fun RecordCrateSheet(
                             .weight(1f),
                     ) {
                         when {
-                            isLoading && filteredTracks.isEmpty() -> {
+                            isLoading && filteredIndexedTracks.isEmpty() -> {
                                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                     CircularProgressIndicator(color = colorScheme.primary)
                                 }
                             }
-                            filteredTracks.isEmpty() -> {
+                            filteredIndexedTracks.isEmpty() -> {
                                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                     Text(strings.noTracksHereYet, color = colorScheme.onSurfaceVariant)
                                 }
                             }
                             else -> {
-                                val resolveOriginalIndex: (Int, Track) -> Int = { idx, track ->
-                                    if (searchQuery.isBlank() && tracks.getOrNull(idx)?.id == track.id) {
-                                        idx
-                                    } else {
-                                        tracks.indexOfFirst { it.id == track.id }.takeIf { it >= 0 } ?: idx
-                                    }
-                                }
                                 val selectedIdSet = remember(selectedTrackIds) { selectedTrackIds.toSet() }
                                 val toggleTrackSelection: (Track) -> Unit = { tr ->
                                     selectedTrackIds = if (tr.id in selectedTrackIds) {
@@ -858,11 +850,11 @@ fun RecordCrateSheet(
                                     }
                                 }
                                 TrackCardsList(
-                                    tracks = filteredTracks,
+                                    indexedTracks = filteredIndexedTracks,
                                     activeTrackId = activeTrackId,
+                                    activeQueueIndex = if (fromTop) activeQueueIndex else null,
                                     likedTrackIds = likedTrackIds,
                                     selectedTrackIds = selectedIdSet,
-                                    selectedTracks = selectedTracks,
                                     offlineTrackIds = offlineTrackIds,
                                     personalTopTrackIds = effectivePersonalTopIds,
                                     playStatsPeriod = playStatsPeriod,
@@ -875,48 +867,36 @@ fun RecordCrateSheet(
                                     bottomContentPadding = listBottomPadding,
                                     onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                                     onOpenTrackStats = onOpenTrackStats,
-                                    onSelect = { idx ->
-                                        val target = filteredTracks.getOrNull(idx) ?: return@TrackCardsList
+                                    onSelect = { origIdx, target ->
                                         if (!fromTop && selectedTrackIds.isNotEmpty()) {
                                             if (hapticsEnabled) {
                                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             }
                                             toggleTrackSelection(target)
                                         } else {
-                                            onSelectTrack(resolveOriginalIndex(idx, target), tracks)
+                                            onSelectTrack(origIdx, tracks)
                                         }
                                     },
                                     onToggleSelect = if (!fromTop && onEnqueueTracks != null) toggleTrackSelection else null,
                                     onToggleLike = onToggleLikeTrack,
-                                    onEnqueueTracks = if (!fromTop && onEnqueueTracks != null) {
-                                        { list ->
-                                            onEnqueueTracks(list)
-                                            if (list.size > 1 || (list.size == 1 && list.first().id in selectedIdSet)) {
-                                                selectedTrackIds = emptyList()
-                                            }
-                                        }
+                                    onDragSingleTrackToQueueStart = if (!fromTop && onDragTracksToQueueStart != null) {
+                                        { tr, pos -> onDragTracksToQueueStart(listOf(tr), pos) }
                                     } else {
                                         null
                                     },
-                                    onDragTracksToQueueStart = if (!fromTop) onDragTracksToQueueStart else null,
-                                    onDragTracksToQueueMove = if (!fromTop) onDragTracksToQueueMove else null,
-                                    onDragTracksToQueueEnd = if (!fromTop && onDragTracksToQueueEnd != null) {
-                                        { list, pos ->
-                                            onDragTracksToQueueEnd(list, pos)
-                                            if (list.any { it.id in selectedIdSet }) {
-                                                selectedTrackIds = emptyList()
-                                            }
-                                        }
+                                    onDragSingleTrackToQueueMove = if (!fromTop) onDragTracksToQueueMove else null,
+                                    onDragSingleTrackToQueueEnd = if (!fromTop && onDragTracksToQueueEnd != null) {
+                                        { tr, pos -> onDragTracksToQueueEnd(listOf(tr), pos) }
                                     } else {
                                         null
                                     },
-                                    onDragTracksToQueueCancel = if (!fromTop) onDragTracksToQueueCancel else null,
-                                    onLongPress = { idx, track ->
-                                        onLongPressTrack(resolveOriginalIndex(idx, track), track)
+                                    onDragSingleTrackToQueueCancel = if (!fromTop) onDragTracksToQueueCancel else null,
+                                    onLongPress = { origIdx, track ->
+                                        onLongPressTrack(origIdx, track)
                                     },
                                     onRemove = if (!queueEditLocked && onRemoveTrack != null) {
-                                        { idx, track ->
-                                            onRemoveTrack(resolveOriginalIndex(idx, track), track)
+                                        { origIdx, track ->
+                                            onRemoveTrack(origIdx, track)
                                         }
                                     } else {
                                         null
@@ -1017,11 +997,11 @@ fun RecordCrateSheet(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TrackCardsList(
-    tracks: List<Track>,
+    indexedTracks: List<Pair<Int, Track>>,
     activeTrackId: String?,
+    activeQueueIndex: Int? = null,
     likedTrackIds: Set<String>,
     selectedTrackIds: Set<String> = emptySet(),
-    selectedTracks: List<Track> = emptyList(),
     offlineTrackIds: Set<String>,
     personalTopTrackIds: Set<String>,
     playStatsPeriod: PlayStatsPeriod,
@@ -1034,14 +1014,13 @@ private fun TrackCardsList(
     bottomContentPadding: Dp,
     onCyclePlayStatsPeriod: () -> Unit,
     onOpenTrackStats: (Track) -> Unit,
-    onSelect: (Int) -> Unit,
+    onSelect: (Int, Track) -> Unit,
     onToggleSelect: ((Track) -> Unit)? = null,
     onToggleLike: (Track) -> Unit,
-    onEnqueueTracks: ((List<Track>) -> Unit)? = null,
-    onDragTracksToQueueStart: ((List<Track>, Offset) -> Unit)? = null,
-    onDragTracksToQueueMove: ((Offset) -> Unit)? = null,
-    onDragTracksToQueueEnd: ((List<Track>, Offset) -> Unit)? = null,
-    onDragTracksToQueueCancel: (() -> Unit)? = null,
+    onDragSingleTrackToQueueStart: ((Track, Offset) -> Unit)? = null,
+    onDragSingleTrackToQueueMove: ((Offset) -> Unit)? = null,
+    onDragSingleTrackToQueueEnd: ((Track, Offset) -> Unit)? = null,
+    onDragSingleTrackToQueueCancel: (() -> Unit)? = null,
     onLongPress: (Int, Track) -> Unit,
     onRemove: ((Int, Track) -> Unit)? = null,
     onMove: ((Int, Int) -> Unit)? = null,
@@ -1050,11 +1029,16 @@ private fun TrackCardsList(
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     val initialIndex = remember {
-        if (scrollToActiveOnOpen && activeTrackId != null) {
-            val found = tracks.indexOfFirst { it.id == activeTrackId }
-            if (found > 0) found - 1 else 0
-        } else {
-            0
+        when {
+            scrollToActiveOnOpen && isQueueMode && activeQueueIndex != null -> {
+                val found = indexedTracks.indexOfFirst { it.first == activeQueueIndex }
+                if (found > 0) found - 1 else 0
+            }
+            scrollToActiveOnOpen && activeTrackId != null -> {
+                val found = indexedTracks.indexOfFirst { it.second.id == activeTrackId }
+                if (found > 0) found - 1 else 0
+            }
+            else -> 0
         }
     }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
@@ -1062,7 +1046,7 @@ private fun TrackCardsList(
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
     val isListScrolling by remember { derivedStateOf { listState.isScrollInProgress } }
-    var previewEntries by remember { mutableStateOf(buildQueueDragEntries(tracks)) }
+    var previewEntries by remember { mutableStateOf(buildIndexedQueueDragEntries(indexedTracks)) }
     var draggedKey by remember { mutableStateOf<String?>(null) }
     var dragStartIndex by remember { mutableIntStateOf(-1) }
     var dragCurrentIndex by remember { mutableIntStateOf(-1) }
@@ -1071,29 +1055,20 @@ private fun TrackCardsList(
     var dragPointerY by remember { mutableFloatStateOf(0f) }
     var draggedItemHeightPx by remember { mutableIntStateOf(0) }
     var draggedOverlaySnapshot by remember { mutableStateOf<Pair<Int, Track>?>(null) }
-    val latestTracks by rememberUpdatedState(tracks)
+    val latestIndexedTracks by rememberUpdatedState(indexedTracks)
     val latestOnMove by rememberUpdatedState(onMove)
     val latestHapticsEnabled by rememberUpdatedState(hapticsEnabled)
     val latestDraggedKey by rememberUpdatedState(draggedKey)
-    val latestSelectedTrackIds by rememberUpdatedState(selectedTrackIds)
-    val latestSelectedTracks by rememberUpdatedState(selectedTracks)
-    val resolvePayload: (Track) -> List<Track> = { track ->
-        if (latestSelectedTrackIds.contains(track.id) && latestSelectedTracks.isNotEmpty()) {
-            latestSelectedTracks
-        } else {
-            listOf(track)
-        }
-    }
 
-    LaunchedEffect(tracks) {
+    LaunchedEffect(indexedTracks) {
         if (draggedKey == null) {
-            previewEntries = buildQueueDragEntries(tracks)
+            previewEntries = buildIndexedQueueDragEntries(indexedTracks)
         } else if (
-            tracks.size == previewEntries.size &&
-            tracks.groupingBy { it.id }.eachCount() == previewEntries.groupingBy { it.track.id }.eachCount()
+            indexedTracks.size == previewEntries.size &&
+            indexedTracks.groupingBy { it.second.id }.eachCount() == previewEntries.groupingBy { it.track.id }.eachCount()
         ) {
             // Preserve active drag order if only track metadata (likes/counts) refreshed in background.
-            val byId = tracks.associateBy { it.id }
+            val byId = indexedTracks.associate { it.second.id to it.second }
             previewEntries = previewEntries.map { entry ->
                 entry.copy(track = byId[entry.track.id] ?: entry.track)
             }
@@ -1103,15 +1078,15 @@ private fun TrackCardsList(
             dragStartIndex = -1
             dragCurrentIndex = -1
             draggedOverlaySnapshot = null
-            previewEntries = buildQueueDragEntries(tracks)
+            previewEntries = buildIndexedQueueDragEntries(indexedTracks)
         }
     }
 
-    LaunchedEffect(draggedKey, tracks) {
+    LaunchedEffect(draggedKey, indexedTracks) {
         if (draggedKey == null) {
             kotlinx.coroutines.delay(250L)
-            if (draggedKey == null && previewEntries.map { it.track.id } != tracks.map { it.id }) {
-                previewEntries = buildQueueDragEntries(tracks)
+            if (draggedKey == null && previewEntries.map { it.track.id } != indexedTracks.map { it.second.id }) {
+                previewEntries = buildIndexedQueueDragEntries(indexedTracks)
             }
         }
     }
@@ -1153,7 +1128,7 @@ private fun TrackCardsList(
             listState.requestScrollToItem(oldFirstIdx, oldFirstOffset)
         }
         dragCurrentIndex = targetIdx
-        draggedOverlaySnapshot = draggedOverlaySnapshot?.let { (_, tr) -> targetIdx to tr }
+        draggedOverlaySnapshot = draggedOverlaySnapshot?.let { (_, tr) -> entryOrigIndex(targetIdx, previewEntries) to tr }
         if (latestHapticsEnabled) {
             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         }
@@ -1172,7 +1147,7 @@ private fun TrackCardsList(
         if (!externalAbort && commit && from in entries.indices && to in entries.indices && from != to) {
             latestOnMove?.invoke(from, to)
         } else {
-            previewEntries = buildQueueDragEntries(latestTracks)
+            previewEntries = buildIndexedQueueDragEntries(latestIndexedTracks)
         }
     }
 
@@ -1230,8 +1205,8 @@ private fun TrackCardsList(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     if (latestOnMove == null || draggedKey != null) return@awaitEachGesture
-                    val handleLeftX = size.width - with(density) { (if (isQueueMode) 56.dp else 74.dp).toPx() }
-                    val handleRightX = size.width - with(density) { (if (isQueueMode) 6.dp else 14.dp).toPx() }
+                    val handleLeftX = size.width - with(density) { 58.dp.toPx() }
+                    val handleRightX = size.width - with(density) { 6.dp.toPx() }
                     if (down.position.x < handleLeftX || down.position.x > handleRightX) return@awaitEachGesture
 
                     val layoutInfo = listState.layoutInfo
@@ -1250,7 +1225,7 @@ private fun TrackCardsList(
                     dragGrabOffsetInItem = contentY - hitItem.offset
                     dragPointerY = down.position.y
                     draggedItemHeightPx = hitItem.size
-                    draggedOverlaySnapshot = hitItem.index to hitEntry.track
+                    draggedOverlaySnapshot = hitEntry.origIndex to hitEntry.track
                     if (latestHapticsEnabled) {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     }
@@ -1279,12 +1254,12 @@ private fun TrackCardsList(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                start = if (isQueueMode) 14.dp else 18.dp,
-                top = if (isQueueMode) 8.dp else 14.dp,
-                end = if (isQueueMode) 14.dp else 18.dp,
-                bottom = (if (isQueueMode) 8.dp else 14.dp) + bottomContentPadding,
+                start = 14.dp,
+                top = 8.dp,
+                end = 14.dp,
+                bottom = 8.dp + bottomContentPadding,
             ),
-            verticalArrangement = Arrangement.spacedBy(if (isQueueMode) 6.dp else 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             itemsIndexed(
                 items = previewEntries,
@@ -1292,8 +1267,16 @@ private fun TrackCardsList(
                 contentType = { _, _ -> "trackRow" },
             ) { idx, entry ->
                 val track = entry.track
+                val origIdx = entry.origIndex
                 val itemKey = entry.key
                 val isDragging = draggedKey == itemKey
+                val isCurrent = isTrackRowCurrent(
+                    origIndex = origIdx,
+                    track = track,
+                    isQueueMode = isQueueMode,
+                    activeTrackId = activeTrackId,
+                    activeQueueIndex = activeQueueIndex,
+                )
                 val rowContainerModifier = if (isDragging) {
                     Modifier
                         .fillMaxWidth()
@@ -1316,17 +1299,17 @@ private fun TrackCardsList(
                         itemKey = itemKey,
                         enabled = onRemove != null,
                         swipeBlocked = draggedKey != null,
-                        excludedEndWidth = if (onMove != null) (if (isQueueMode) 48.dp else 56.dp) else 0.dp,
+                        excludedEndWidth = if (onMove != null) 48.dp else 0.dp,
                         hapticsEnabled = hapticsEnabled,
                         deleteContentDesc = strings.removeTrackDesc,
                         scope = swipeScope,
-                        onRemove = { onRemove?.invoke(idx, track) },
+                        onRemove = { onRemove?.invoke(origIdx, track) },
                     ) {
                         val isSelected = selectedTrackIds.contains(track.id)
                         QueueTrackRowCard(
-                            idx = idx,
+                            idx = origIdx,
                             track = track,
-                            isCurrent = track.id == activeTrackId,
+                            isCurrent = isCurrent,
                             isLiked = likedTrackIds.contains(track.id),
                             isSelected = isSelected,
                             isOffline = offlineTrackIds.contains(track.id),
@@ -1343,15 +1326,14 @@ private fun TrackCardsList(
                             marqueeActive = LocalPlatterAnimationsActive.current && draggedKey == null && !isListScrolling,
                             onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                             onOpenTrackStats = onOpenTrackStats,
-                            onSelect = { onSelect(idx) },
+                            onSelect = { onSelect(origIdx, track) },
                             onToggleSelect = onToggleSelect?.let { cb -> { cb(track) } },
-                            onLongPress = { onLongPress(idx, track) },
+                            onLongPress = { onLongPress(origIdx, track) },
                             onToggleLike = { onToggleLike(track) },
-                            onEnqueueTracks = onEnqueueTracks?.let { cb -> { cb(resolvePayload(track)) } },
-                            onDragToQueueStart = onDragTracksToQueueStart?.let { cb -> { pos -> cb(resolvePayload(track), pos) } },
-                            onDragToQueueMove = onDragTracksToQueueMove,
-                            onDragToQueueEnd = onDragTracksToQueueEnd?.let { cb -> { pos -> cb(resolvePayload(track), pos) } },
-                            onDragToQueueCancel = onDragTracksToQueueCancel,
+                            onDragToQueueStart = onDragSingleTrackToQueueStart?.let { cb -> { pos -> cb(track, pos) } },
+                            onDragToQueueMove = onDragSingleTrackToQueueMove,
+                            onDragToQueueEnd = onDragSingleTrackToQueueEnd?.let { cb -> { pos -> cb(track, pos) } },
+                            onDragToQueueCancel = onDragSingleTrackToQueueCancel,
                         )
                     }
                 }
@@ -1361,10 +1343,17 @@ private fun TrackCardsList(
         val activeOverlay = draggedOverlaySnapshot
         if (draggedKey != null && activeOverlay != null) {
             val (overlayIdx, overlayTrack) = activeOverlay
+            val overlayCurrent = isTrackRowCurrent(
+                origIndex = overlayIdx,
+                track = overlayTrack,
+                isQueueMode = isQueueMode,
+                activeTrackId = activeTrackId,
+                activeQueueIndex = activeQueueIndex,
+            )
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = if (isQueueMode) 14.dp else 18.dp)
+                    .padding(horizontal = 14.dp)
                     .zIndex(20f)
                     .graphicsLayer {
                         translationY = computeOverlayTopPx()
@@ -1375,7 +1364,7 @@ private fun TrackCardsList(
                 QueueTrackRowCard(
                     idx = overlayIdx,
                     track = overlayTrack,
-                    isCurrent = overlayTrack.id == activeTrackId,
+                    isCurrent = overlayCurrent,
                     isLiked = likedTrackIds.contains(overlayTrack.id),
                     isOffline = offlineTrackIds.contains(overlayTrack.id),
                     isPersonalTop = personalTopTrackIds.contains(overlayTrack.id),
@@ -1425,7 +1414,6 @@ private fun QueueTrackRowCard(
     onToggleSelect: (() -> Unit)? = null,
     onLongPress: () -> Unit,
     onToggleLike: () -> Unit,
-    onEnqueueTracks: (() -> Unit)? = null,
     onDragToQueueStart: ((Offset) -> Unit)? = null,
     onDragToQueueMove: ((Offset) -> Unit)? = null,
     onDragToQueueEnd: ((Offset) -> Unit)? = null,
@@ -1453,26 +1441,11 @@ private fun QueueTrackRowCard(
         isCurrent -> colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.22f else 0.16f)
         else -> if (deckColors.isDark) Color.White.copy(alpha = 0.05f) else Color.White.copy(alpha = 0.24f)
     }
-    val cardCorner = if (isQueueMode) 14.dp else 16.dp
+    val allTimePlays = listeningStats.countFor(track.id, PlayStatsPeriod.ALL_TIME, track.playCount)
 
     Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .combinedClickable(
-                enabled = !dragInteractionActive,
-                onClick = onSelect,
-                onLongClick = {
-                    if (!isQueueMode && onToggleSelect != null) {
-                        if (hapticsEnabled) {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        }
-                        onToggleSelect()
-                    } else {
-                        onLongPress()
-                    }
-                },
-            ),
-        shape = RoundedCornerShape(cardCorner),
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
         color = cardColor,
         border = borderStroke,
         shadowElevation = if (isDragging) 12.dp else 0.dp,
@@ -1486,34 +1459,34 @@ private fun QueueTrackRowCard(
                     beatProvider = beatPulseProvider,
                 )
             }
-            if (isQueueMode) {
-                val allTimePlays = listeningStats.countFor(track.id, PlayStatsPeriod.ALL_TIME, track.playCount)
-                Row(
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colorScheme.onSurface.copy(alpha = 0.02f))
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .background(colorScheme.onSurface.copy(alpha = 0.02f))
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .width(16.dp)
+                        .height(52.dp)
+                        .clickable(enabled = !dragInteractionActive, onClick = onSelect),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .width(16.dp)
-                            .height(52.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "${idx + 1}",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontSize = 10.sp,
-                            color = if (isCurrent) colorScheme.primary else colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.graphicsLayer { rotationZ = -90f },
-                        )
-                    }
+                    Text(
+                        text = "${idx + 1}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 10.sp,
+                        color = if (isCurrent) colorScheme.primary else colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.graphicsLayer { rotationZ = -90f },
+                    )
+                }
 
-                    Spacer(modifier = Modifier.width(4.dp))
+                Spacer(modifier = Modifier.width(4.dp))
 
+                Box(contentAlignment = Alignment.TopEnd) {
                     VinylTrackCover(
                         coverUrl = track.coverUrl(200),
                         size = 54.dp,
@@ -1527,16 +1500,57 @@ private fun QueueTrackRowCard(
                         onLongPressPlayStats = { onOpenTrackStats(track) },
                         audioEnergyProvider = audioEnergyProvider,
                         animateEffects = false,
-                        modifier = Modifier.clickable(enabled = !dragInteractionActive) {
-                            if (hapticsEnabled) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            }
-                            onLongPress()
-                        },
+                        modifier = Modifier.trackCoverDragToQueue(
+                            track = track,
+                            hapticsEnabled = hapticsEnabled,
+                            enabled = !dragInteractionActive,
+                            onTap = onLongPress,
+                            onDragStart = if (!isQueueMode) onDragToQueueStart else null,
+                            onDragMove = if (!isQueueMode) onDragToQueueMove else null,
+                            onDragEnd = if (!isQueueMode) onDragToQueueEnd else null,
+                            onDragCancel = if (!isQueueMode) onDragToQueueCancel else null,
+                        ),
                     )
+                    if (isSelected) {
+                        Box(
+                            modifier = Modifier
+                                .padding(1.dp)
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(colorScheme.surface.copy(alpha = 0.92f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                tint = colorScheme.primary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
+                    }
+                }
 
-                    Spacer(modifier = Modifier.width(10.dp))
+                Spacer(modifier = Modifier.width(10.dp))
 
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .combinedClickable(
+                            enabled = !dragInteractionActive,
+                            onClick = onSelect,
+                            onLongClick = {
+                                if (!isQueueMode && onToggleSelect != null) {
+                                    if (hapticsEnabled) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    }
+                                    onToggleSelect()
+                                } else {
+                                    onLongPress()
+                                }
+                            },
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -1563,35 +1577,17 @@ private fun QueueTrackRowCard(
                             )
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = track.title,
-                                fontSize = 14.sp,
-                                lineHeight = 16.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colorScheme.onSurface,
-                                maxLines = 1,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .basicMarquee(iterations = if (marqueeActive) Int.MAX_VALUE else 0),
-                            )
-                            if (showReorderHandle) {
-                                Box(
-                                    modifier = Modifier.size(width = 36.dp, height = 22.dp),
-                                    contentAlignment = Alignment.CenterEnd,
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.DragHandle,
-                                        contentDescription = strings.reorderTrackDesc,
-                                        tint = if (isDragging) colorScheme.primary else colorScheme.onSurfaceVariant.copy(alpha = 0.68f),
-                                        modifier = Modifier.size(19.dp),
-                                    )
-                                }
-                            }
-                        }
+                        Text(
+                            text = track.title,
+                            fontSize = 14.sp,
+                            lineHeight = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colorScheme.onSurface,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .basicMarquee(iterations = if (marqueeActive) Int.MAX_VALUE else 0),
+                        )
 
                         Text(
                             text = track.artists,
@@ -1604,217 +1600,25 @@ private fun QueueTrackRowCard(
                                 .basicMarquee(iterations = if (marqueeActive) Int.MAX_VALUE else 0),
                         )
                     }
-                }
-            } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(colorScheme.onSurface.copy(alpha = 0.02f))
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(contentAlignment = Alignment.TopEnd) {
-                        val coverCoordsRef = remember { CrateCoordsRef() }
-                        VinylTrackCover(
-                            coverUrl = track.coverUrl(200),
-                            size = 76.dp,
-                            isActive = isCurrent,
-                            isPopular = track.isPopular,
-                            isPersonalTop = isPersonalTop,
-                            playCount = listeningStats.countFor(track.id, playStatsPeriod, track.playCount),
-                            playStatsPeriod = playStatsPeriod,
-                            showCornerRibbon = false,
-                            onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
-                            onLongPressPlayStats = { onOpenTrackStats(track) },
-                            audioEnergyProvider = audioEnergyProvider,
-                            animateEffects = false,
-                            modifier = Modifier
-                                .onGloballyPositioned { coverCoordsRef.value = it }
-                                .then(
-                                    if (onDragToQueueStart != null) {
-                                        Modifier.pointerInput(track.id, isSelected) {
-                                            var lastCoverRoot = Offset.Zero
-                                            detectDragGesturesAfterLongPress(
-                                                onDragStart = { pos ->
-                                                    if (hapticsEnabled) {
-                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    }
-                                                    val rootPos = coverCoordsRef.value?.localToRoot(pos) ?: pos
-                                                    lastCoverRoot = rootPos
-                                                    onDragToQueueStart(rootPos)
-                                                },
-                                                onDrag = { change, _ ->
-                                                    change.consume()
-                                                    val rootPos = coverCoordsRef.value?.localToRoot(change.position) ?: lastCoverRoot
-                                                    lastCoverRoot = rootPos
-                                                    onDragToQueueMove?.invoke(rootPos)
-                                                },
-                                                onDragEnd = {
-                                                    onDragToQueueEnd?.invoke(lastCoverRoot)
-                                                },
-                                                onDragCancel = {
-                                                    onDragToQueueCancel?.invoke()
-                                                },
-                                            )
-                                        }
-                                    } else {
-                                        Modifier
-                                    },
-                                )
-                                .clickable(enabled = !dragInteractionActive) {
-                                    if (onToggleSelect != null && isSelected) {
-                                        onToggleSelect()
-                                    } else {
-                                        if (hapticsEnabled) {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        }
-                                        onLongPress()
-                                    }
-                                },
-                        )
-                        if (isSelected) {
-                            Box(
-                                modifier = Modifier
-                                    .padding(2.dp)
-                                    .size(22.dp)
-                                    .clip(CircleShape)
-                                    .background(colorScheme.surface.copy(alpha = 0.92f)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.CheckCircle,
-                                    contentDescription = null,
-                                    tint = colorScheme.primary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                    }
 
-                    Spacer(modifier = Modifier.width(14.dp))
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Text(
-                                text = "#${idx + 1} · ${formatDurationMs(track.durationMs)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (isCurrent) colorScheme.primary else colorScheme.onSurfaceVariant,
-                            )
-                            if (isOffline) {
-                                Icon(
-                                    imageVector = DownloadedTrayIconVector,
-                                    contentDescription = strings.downloadedBadgeDesc,
-                                    tint = colorScheme.primary,
-                                    modifier = Modifier.size(13.dp),
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = track.title,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = track.artists,
-                            fontSize = 13.sp,
-                            color = colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-
-                    if (onEnqueueTracks != null) {
-                        val btnCoordsRef = remember { CrateCoordsRef() }
-                        val latestOnEnqueue by rememberUpdatedState(onEnqueueTracks)
-                        val latestOnDragStart by rememberUpdatedState(onDragToQueueStart)
-                        val latestOnDragMove by rememberUpdatedState(onDragToQueueMove)
-                        val latestOnDragEnd by rememberUpdatedState(onDragToQueueEnd)
-                        val latestOnDragCancel by rememberUpdatedState(onDragToQueueCancel)
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .onGloballyPositioned { btnCoordsRef.value = it }
-                                .pointerInput(track.id) {
-                                    awaitEachGesture {
-                                        val down = awaitFirstDown(requireUnconsumed = false)
-                                        var dragStarted = false
-                                        var completed = false
-                                        var lastBtnRoot = Offset.Zero
-                                        val touchSlopPx = viewConfiguration.touchSlop * 0.75f
-                                        while (true) {
-                                            val event = awaitPointerEvent(PointerEventPass.Main)
-                                            val change = event.changes.firstOrNull { it.id == down.id }
-                                            if (change == null || !change.pressed) {
-                                                if (dragStarted) {
-                                                    latestOnDragEnd?.invoke(lastBtnRoot)
-                                                } else if (!down.isConsumed) {
-                                                    latestOnEnqueue()
-                                                }
-                                                completed = true
-                                                break
-                                            }
-                                            if (!dragStarted && latestOnDragStart != null) {
-                                                val dist = kotlin.math.hypot(
-                                                    change.position.x - down.position.x,
-                                                    change.position.y - down.position.y,
-                                                )
-                                                if (dist > touchSlopPx) {
-                                                    dragStarted = true
-                                                    change.consume()
-                                                    if (hapticsEnabled) {
-                                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    }
-                                                    val rootPos = btnCoordsRef.value?.localToRoot(change.position) ?: change.position
-                                                    lastBtnRoot = rootPos
-                                                    latestOnDragStart?.invoke(rootPos)
-                                                }
-                                            } else if (dragStarted) {
-                                                change.consume()
-                                                val rootPos = btnCoordsRef.value?.localToRoot(change.position) ?: lastBtnRoot
-                                                lastBtnRoot = rootPos
-                                                latestOnDragMove?.invoke(rootPos)
-                                            }
-                                        }
-                                        if (!completed && dragStarted) {
-                                            latestOnDragCancel?.invoke()
-                                        }
-                                    }
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                                contentDescription = strings.addToQueueAction,
-                                tint = colorScheme.primary,
-                                modifier = Modifier.size(21.dp),
-                            )
-                        }
-                    }
-
-                    if (!track.id.startsWith("local_")) {
-                        Spacer(modifier = Modifier.width(2.dp))
+                    if (!isQueueMode && !track.id.startsWith("local_")) {
                         LikeHeartButton(
                             isLiked = isLiked,
                             onClick = onToggleLike,
-                            modifier = Modifier.size(34.dp),
+                            modifier = Modifier.size(32.dp),
                         )
                     }
 
                     if (showReorderHandle) {
                         Box(
-                            modifier = Modifier.size(width = 40.dp, height = 48.dp),
-                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.size(width = 36.dp, height = 42.dp),
+                            contentAlignment = Alignment.CenterEnd,
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.DragHandle,
                                 contentDescription = strings.reorderTrackDesc,
-                                tint = if (isDragging) colorScheme.primary else colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                                modifier = Modifier.size(20.dp),
+                                tint = if (isDragging) colorScheme.primary else colorScheme.onSurfaceVariant.copy(alpha = 0.68f),
+                                modifier = Modifier.size(19.dp),
                             )
                         }
                     }
@@ -1824,17 +1628,36 @@ private fun QueueTrackRowCard(
     }
 }
 
+internal fun entryOrigIndex(index: Int, entries: List<QueueDragEntry>): Int =
+    entries.getOrNull(index)?.origIndex ?: index
+
+internal fun isTrackRowCurrent(
+    origIndex: Int,
+    track: Track,
+    isQueueMode: Boolean,
+    activeTrackId: String?,
+    activeQueueIndex: Int?,
+): Boolean = if (isQueueMode && activeQueueIndex != null) {
+    origIndex == activeQueueIndex
+} else {
+    activeTrackId != null && track.id == activeTrackId
+}
+
 internal data class QueueDragEntry(
     val key: String,
     val track: Track,
+    val origIndex: Int = 0,
 )
 
-internal fun buildQueueDragEntries(tracks: List<Track>): List<QueueDragEntry> {
-    val counts = HashMap<String, Int>(tracks.size)
-    return tracks.map { t ->
+internal fun buildQueueDragEntries(tracks: List<Track>): List<QueueDragEntry> =
+    buildIndexedQueueDragEntries(tracks.mapIndexed { idx, track -> idx to track })
+
+internal fun buildIndexedQueueDragEntries(indexedTracks: List<Pair<Int, Track>>): List<QueueDragEntry> {
+    val counts = HashMap<String, Int>(indexedTracks.size)
+    return indexedTracks.map { (origIdx, t) ->
         val c = counts[t.id] ?: 0
         counts[t.id] = c + 1
-        QueueDragEntry(key = "${t.id}#$c", track = t)
+        QueueDragEntry(key = "${t.id}#$c", track = t, origIndex = origIdx)
     }
 }
 

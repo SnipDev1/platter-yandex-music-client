@@ -11,8 +11,11 @@ import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
 import coil3.request.allowRgb565
 import com.platter.music.data.local.AppPreferences
+import com.platter.music.data.local.OfflineCoverCoilInterceptor
 import com.platter.music.data.local.PlatterDatabase
 import com.platter.music.data.local.createAndroidPlatterDatabase
 import com.platter.music.data.repository.MusicRepository
@@ -233,6 +236,7 @@ class PlatterApp : Application() {
             ImageLoader.Builder(context)
                 .allowRgb565(true)
                 .components {
+                    add(OfflineCoverCoilInterceptor(container.offlineManager))
                     add(OkHttpNetworkFetcherFactory(callFactory = { container.api.httpClient }))
                 }
                 .memoryCache {
@@ -247,6 +251,19 @@ class PlatterApp : Application() {
                         .build()
                 }
                 .build()
+        }
+
+        container.repository.onWarmCoverUrls = { urls ->
+            val loader = SingletonImageLoader.get(this)
+            for (url in urls) {
+                loader.enqueue(
+                    ImageRequest.Builder(this)
+                        .data(url)
+                        .memoryCachePolicy(CachePolicy.DISABLED)
+                        .diskCachePolicy(CachePolicy.ENABLED)
+                        .build(),
+                )
+            }
         }
     }
 }

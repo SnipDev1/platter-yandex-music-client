@@ -14,6 +14,8 @@ import com.platter.music.playback.buildWaveRecoveryAttempts
 import com.platter.music.playback.computeQueueWithAddToQueue
 import com.platter.music.playback.computeQueueWithMovedIndex
 import com.platter.music.playback.computeQueueWithPlayNext
+import com.platter.music.playback.computeReversedQueue
+import com.platter.music.playback.computeShuffledQueueKeepingCurrent
 import com.platter.music.playback.filterFreshWaveTracks
 import com.platter.music.playback.resolveWaveContinuationSpec
 import com.platter.music.ui.components.FireStyle
@@ -21,7 +23,9 @@ import com.platter.music.ui.components.resolveFireStyle
 import com.platter.music.ui.player.VisibleDragSlot
 import com.platter.music.ui.player.buildQueueDragEntries
 import com.platter.music.ui.player.computeEdgeAutoScrollSpeedPx
+import com.platter.music.ui.player.isTrackRowCurrent
 import com.platter.music.ui.player.resolveDragSwapTargetIndex
+import com.platter.music.ui.player.resolveUpcomingQueueMoveIndices
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -271,5 +275,72 @@ class QueueModesTest {
         val remotePaused = remotePlaying.copy(isRemotePlaying = false)
         assertFalse(remotePaused.isVisuallyPlaying)
         assertFalse(remotePaused.isVisuallyTonearmOnRecord)
+    }
+
+    @Test
+    fun `reverseQueue and shuffleQueue keep current track position valid`() {
+        val q = sampleQueue()
+        val (rev, revIdx) = computeReversedQueue(q, currentIndex = 0)
+        assertEquals(listOf("3", "2", "1"), rev.map { it.id })
+        assertEquals(2, revIdx)
+        assertEquals("1", rev[revIdx].id)
+
+        val (shuf, shufIdx) = computeShuffledQueueKeepingCurrent(q, currentIndex = 1, shuffledRest = listOf(q[2], q[0]))
+        assertEquals(0, shufIdx)
+        assertEquals(listOf("2", "3", "1"), shuf.map { it.id })
+    }
+
+    @Test
+    fun `duplicate track in queue highlights only activeQueueIndex`() {
+        val dupTrack = Track(id = "77", title = "Same", artists = "Artist")
+        assertFalse(
+            isTrackRowCurrent(
+                origIndex = 0,
+                track = dupTrack,
+                isQueueMode = true,
+                activeTrackId = "77",
+                activeQueueIndex = 2,
+            ),
+        )
+        assertTrue(
+            isTrackRowCurrent(
+                origIndex = 2,
+                track = dupTrack,
+                isQueueMode = true,
+                activeTrackId = "77",
+                activeQueueIndex = 2,
+            ),
+        )
+        assertTrue(
+            isTrackRowCurrent(
+                origIndex = 0,
+                track = dupTrack,
+                isQueueMode = false,
+                activeTrackId = "77",
+                activeQueueIndex = null,
+            ),
+        )
+    }
+
+    @Test
+    fun `resolveUpcomingQueueMoveIndices handles RepeatMode ALL wraparound cleanly`() {
+        // Queue: [A(0), B(1), C(2=cur), D(3)], upcoming = [D(3), A(0), B(1)]
+        val q = listOf(
+            Track("A", title = "A", artists = "A"),
+            Track("B", title = "B", artists = "B"),
+            Track("C", title = "C", artists = "C"),
+            Track("D", title = "D", artists = "D"),
+        )
+        val (fromWrap, toWrap) = resolveUpcomingQueueMoveIndices(
+            currentIndex = 2,
+            origFromQueueIndex = 3,
+            origDestQueueIndex = 1,
+            queueSize = 4,
+        )
+        val (movedQ, movedCur) = computeQueueWithMovedIndex(q, currentIndex = 2, fromIndex = fromWrap, toIndex = toWrap)
+        val upcomingAfter = PlayerState(queue = movedQ, currentIndex = movedCur, repeatMode = RepeatMode.ALL)
+            .upcomingTracks(4)
+            .map { it.second.id }
+        assertEquals(listOf("A", "B", "D"), upcomingAfter)
     }
 }

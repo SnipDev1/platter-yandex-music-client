@@ -18,6 +18,8 @@ from app.models import (
     PlaybackStateUpsertRequest,
     PlaybackTrackIn,
     StatsSummaryResponse,
+    WavePresetIn,
+    WavePresetOut,
 )
 from app.stats_service import (
     HiddenEntry,
@@ -86,6 +88,17 @@ CREATE TABLE IF NOT EXISTS artist_meta (
     cover_uri TEXT,
     updated_at_ms BIGINT NOT NULL,
     PRIMARY KEY (uid, artist_id)
+);
+
+CREATE TABLE IF NOT EXISTS wave_presets (
+    uid BIGINT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+    preset_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    mood_energy TEXT,
+    diversity TEXT,
+    language TEXT,
+    updated_at_ms BIGINT NOT NULL,
+    PRIMARY KEY (uid, preset_id)
 );
 """
 
@@ -492,6 +505,101 @@ async def clear_account_stats(pool: asyncpg.Pool, uid: int) -> None:
             await conn.execute("DELETE FROM track_baselines WHERE uid = $1", uid)
             await conn.execute("DELETE FROM hidden_tracks WHERE uid = $1", uid)
             await conn.execute("DELETE FROM artist_meta WHERE uid = $1", uid)
+            await conn.execute("DELETE FROM wave_presets WHERE uid = $1", uid)
+
+
+async def list_wave_presets(pool: asyncpg.Pool, uid: int) -> list[WavePresetOut]:
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT preset_id, name, mood_energy, diversity, language, updated_at_ms
+            FROM wave_presets
+            WHERE uid = $1
+            ORDER BY updated_at_ms DESC, preset_id ASC
+            LIMIT 24
+            """,
+            uid,
+        )
+    return [
+        WavePresetOut(
+            preset_id=r["preset_id"],
+            name=r["name"],
+            mood_energy=r["mood_energy"],
+            diversity=r["diversity"],
+            language=r["language"],
+            updated_at_ms=int(r["updated_at_ms"]),
+        )
+        for r in rows
+    ]
+
+
+async def upsert_wave_preset(
+    pool: asyncpg.Pool,
+    uid: int,
+    preset: WavePresetIn,
+) -> list[WavePresetOut]:
+    now_ms = int(time.time() * 1000)
+    updated_ms = preset.updated_at_ms if preset.updated_at_ms is not None else now_ms
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            await conn.execute(
+                """
+                INSERT INTO users (uid, login, created_at_ms, last_seen_at_ms)
+                VALUES ($1, '', $2, $2)
+                ON CONFLICT (uid) DO UPDATE SET last_seen_at_ms = EXCLUDED.last_seen_at_ms
+                """,
+                uid,
+                now_ms,
+            )
+            await conn.execute(
+                """
+                INSERT INTO wave_presets (
+                    uid, preset_id, name, mood_energy, diversity, language, updated_at_ms
+                )
+                VALUES ($1, $2, $3, $4, $5, $6, $7)
+                ON CONFLICT (uid, preset_id) DO UPDATE SET
+                    name = EXCLUDED.name,
+                    mood_energy = EXCLUDED.mood_energy,
+                    diversity = EXCLUDED.diversity,
+                    language = EXCLUDED.language,
+                    updated_at_ms = EXCLUDED.updated_at_ms
+                WHERE EXCLUDED.updated_at_ms >= wave_presets.updated_at_ms
+                """,
+                uid,
+                preset.preset_id,
+                preset.name,
+                preset.mood_energy,
+                preset.diversity,
+                preset.language,
+                updated_ms,
+            )
+            await conn.execute(
+                """
+                DELETE FROM wave_presets
+                WHERE uid = $1 AND preset_id NOT IN (
+                    SELECT preset_id FROM wave_presets
+                    WHERE uid = $1
+                    ORDER BY updated_at_ms DESC, preset_id ASC
+                    LIMIT 24
+                )
+                """,
+                uid,
+            )
+    return await list_wave_presets(pool, uid)
+
+
+async def delete_wave_preset(
+    pool: asyncpg.Pool,
+    uid: int,
+    preset_id: str,
+) -> list[WavePresetOut]:
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "DELETE FROM wave_presets WHERE uid = $1 AND preset_id = $2",
+            uid,
+            preset_id,
+        )
+    return await list_wave_presets(pool, uid)
 
 
 async def upsert_playback_state(

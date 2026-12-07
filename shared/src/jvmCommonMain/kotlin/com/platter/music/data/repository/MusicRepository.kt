@@ -17,6 +17,7 @@ import com.platter.music.data.api.StatsApiException
 import com.platter.music.data.api.YandexMusicApi
 import com.platter.music.data.api.YandexMusicDeepLink
 import com.platter.music.data.api.YandexMusicLinkParser
+import com.platter.music.data.api.toCloudDto
 import com.platter.music.data.api.toCloudPlaybackDto
 import com.platter.music.data.local.AppPreferences
 import com.platter.music.data.local.LocalAudioScanner
@@ -43,6 +44,7 @@ import com.platter.music.domain.model.LyricsResult
 import com.platter.music.domain.model.RepeatMode
 import com.platter.music.domain.model.StreamSource
 import com.platter.music.domain.model.Track
+import com.platter.music.domain.model.WavePreset
 import com.platter.music.domain.model.WaveTuning
 import java.io.File
 import java.time.Instant
@@ -89,6 +91,18 @@ class MusicRepository(
 
     private val _likedTrackIds = MutableStateFlow<Set<String>>(emptySet())
     val likedIdsFlow: StateFlow<Set<String>> = _likedTrackIds.asStateFlow()
+
+    private val _likedArtistIds = MutableStateFlow<Set<Long>>(emptySet())
+    val likedArtistIdsFlow: StateFlow<Set<Long>> = _likedArtistIds.asStateFlow()
+
+    private val _dislikedArtistIds = MutableStateFlow<Set<Long>>(emptySet())
+    val dislikedArtistIdsFlow: StateFlow<Set<Long>> = _dislikedArtistIds.asStateFlow()
+
+    private val _wavePresets = MutableStateFlow<List<WavePreset>>(emptyList())
+    val wavePresetsFlow: StateFlow<List<WavePreset>> = _wavePresets.asStateFlow()
+
+    @Volatile
+    var onWarmCoverUrls: ((List<String>) -> Unit)? = null
 
     private val _hasSyncedLikes = MutableStateFlow(false)
     val hasSyncedLikesFlow: StateFlow<Boolean> = _hasSyncedLikes.asStateFlow()
@@ -165,6 +179,17 @@ class MusicRepository(
                 prefs.getCachedCloudStatsJson(uid)?.let { raw ->
                     runCatching { statsApi.json.decodeFromString<CloudStatsSummaryDto>(raw) }
                         .onSuccess { dto -> cachedCloudSummary = dto }
+                }
+                _wavePresets.value = prefs.getWavePresets(uid)
+            }
+            runCatching {
+                dao.observeCrates().first()
+                    .filter { it.type == CrateType.ARTIST.name }
+                    .mapNotNull { it.ownerUid }
+                    .toSet()
+            }.onSuccess { cached ->
+                if (_likedArtistIds.value.isEmpty() && cached.isNotEmpty()) {
+                    _likedArtistIds.value = cached
                 }
             }
             runCatching { recomputePersonalTop() }
@@ -559,6 +584,9 @@ class MusicRepository(
         tokenStore.clearStatsSession()
         prefs.setAccountInfo(null)
         _likedTrackIds.value = emptySet()
+        _likedArtistIds.value = emptySet()
+        _dislikedArtistIds.value = emptySet()
+        _wavePresets.value = emptyList()
         _hasSyncedLikes.value = false
         _personalTopTrackIds.value = emptySet()
         _playScores.value = emptyMap()
@@ -575,6 +603,7 @@ class MusicRepository(
         prefs.clearCachedArtistAvatars()
         prefs.clearPlaybackResumeSnapshot()
         offlineManager.clearAll()
+        dao.clearAllTrackLyrics()
         dao.clearPlayEvents()
         dao.clearAllCrateRefs()
         dao.clearAllCrates()
@@ -599,6 +628,10 @@ class MusicRepository(
         val smartPlaylistsDeferred = async { runCatching { api.getSmartPlaylists() }.getOrNull() }
         val likedAlbumsDeferred = async { runCatching { api.getLikedAlbums(account.uid) }.getOrNull() }
         val likedArtistsDeferred = async { runCatching { api.getLikedArtists(account.uid) }.getOrNull() }
+        val dislikedArtistsDeferred = async { runCatching { api.getDislikedArtistIds(account.uid) }.getOrNull() }
+        val wavePresetsDeferred = async {
+            withStatsJwt { jwt, _ -> statsApi.getWavePresets(jwt).presets.map { it.toDomain() } }
+        }
 
         val existingCrates = runCatching { dao.observeCrates().first().map { it.toDomain() } }.getOrDefault(emptyList())
         val likedItems = likedItemsDeferred.await()
@@ -628,6 +661,17 @@ class MusicRepository(
             ?: existingCrates.filter { it.type == CrateType.ALBUM }
         val likedArtists = likedArtistsDeferred.await()
             ?: existingCrates.filter { it.type == CrateType.ARTIST }
+        _likedArtistIds.value = likedArtists.mapNotNull { it.ownerUid }.toSet()
+        dislikedArtistsDeferred.await()?.let { _dislikedArtistIds.value = it }
+        val localPresets = prefs.getWavePresets(account.uid)
+        val cloudPresets = wavePresetsDeferred.await()
+        val mergedPresets = if (cloudPresets != null) {
+            mergeWavePresetsAndPushLocalOnly(account.uid, localPresets, cloudPresets)
+        } else {
+            localPresets
+        }
+        _wavePresets.value = mergedPresets
+        prefs.saveWavePresets(account.uid, mergedPresets)
         val likedArtistAvatars = likedArtists.mapNotNull { art ->
             val aid = art.ownerUid
             val cov = art.coverUri?.takeIf { it.isNotBlank() }
@@ -1043,6 +1087,7 @@ class MusicRepository(
         val resolvedPlayId = playId.ifBlank { UUID.randomUUID().toString() }
         runCatching {
             prefs.unhideHistoryTrack(track.id)
+            warmTrackCover(track)
             val liked = _likedTrackIds.value.contains(track.id)
             val existingDisliked = dao.getTrackById(track.id)?.isDisliked ?: track.isDisliked
             val entity = track.copy(isLiked = liked, isDisliked = existingDisliked).toEntity()
@@ -1473,23 +1518,182 @@ class MusicRepository(
         return api.resolveStreamSource(track.id, prefs.settings.value.audioQuality)
     }
 
-    suspend fun fetchLyrics(trackId: String): LyricsResult = api.getTrackLyrics(trackId)
+    fun warmTrackCover(track: Track) {
+        if (track.id.startsWith("local_")) return
+        val callback = onWarmCoverUrls ?: return
+        val urls = buildList {
+            track.coverUrl(200)?.let(::add)
+            track.coverUrl(600)?.let(::add)
+        }.distinct()
+        if (urls.isEmpty()) return
+        runCatching { callback(urls) }
+    }
+
+    suspend fun fetchLyrics(trackId: String): LyricsResult = withContext(Dispatchers.IO) {
+        val cached = dao.getTrackLyrics(trackId)?.let(offlineManager::decodeCachedLyrics)
+        if (offlineManager.getLocalFileIfReady(trackId) != null && cached != null) {
+            return@withContext cached
+        }
+        val remote = runCatching { api.getTrackLyrics(trackId) }.getOrNull()
+        when (remote) {
+            is LyricsResult.Synced, is LyricsResult.Plain -> {
+                offlineManager.cacheTrackLyrics(trackId, remote)
+                remote
+            }
+            else -> cached ?: remote ?: LyricsResult.Unavailable
+        }
+    }
 
     suspend fun search(query: String, type: String = "all"): GlobalSearchResults =
         api.search(query, type)
 
     suspend fun getArtistBriefInfo(artistId: Long): ArtistPageData {
         val info = api.getArtistBriefInfo(artistId)
+        val resolvedId = info.artistId.takeIf { it > 0L } ?: artistId
         val avatar = info.coverUri?.takeIf { it.isNotBlank() }
         if (avatar != null) {
-            val resolvedId = info.artistId.takeIf { it > 0L } ?: artistId
             lastArtistAvatars = lastArtistAvatars + (resolvedId to avatar)
             prefs.settings.value.accountInfo?.uid?.let { uid ->
                 prefs.saveCachedArtistAvatars(uid, lastArtistAvatars)
             }
             _listeningStats.update { cur -> applyKnownArtistAvatars(cur, lastArtistAvatars) }
         }
-        return info
+        return info.copy(
+            isLiked = _likedArtistIds.value.contains(resolvedId),
+            isDisliked = _dislikedArtistIds.value.contains(resolvedId),
+        )
+    }
+
+    suspend fun setArtistLiked(
+        artistId: Long,
+        name: String,
+        coverUri: String?,
+        like: Boolean,
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (artistId <= 0L) return@withContext false
+        val uid = prefs.settings.value.accountInfo?.uid ?: api.getAccountStatus().uid
+        val prevLiked = _likedArtistIds.value
+        val prevDisliked = _dislikedArtistIds.value
+        _likedArtistIds.update { if (like) it + artistId else it - artistId }
+        if (like) _dislikedArtistIds.update { it - artistId }
+        runCatching {
+            if (like) {
+                api.likeArtist(uid, artistId)
+                if (prevDisliked.contains(artistId)) {
+                    runCatching { api.undislikeArtist(uid, artistId) }
+                }
+                val crate = Crate(
+                    id = "art_$artistId",
+                    type = CrateType.ARTIST,
+                    title = name.ifBlank { "Исполнитель" },
+                    subtitle = "Исполнитель",
+                    coverUri = coverUri,
+                    ownerUid = artistId,
+                    seeds = listOf("artist:$artistId"),
+                    isLiked = true,
+                )
+                upsertCratePreservingOrder(crate, defaultSortOrder = 40)
+            } else {
+                api.unlikeArtist(uid, artistId)
+                dao.deleteCrateById("art_$artistId")
+            }
+        }.onFailure {
+            _likedArtistIds.value = prevLiked
+            _dislikedArtistIds.value = prevDisliked
+        }.isSuccess
+    }
+
+    suspend fun setArtistDisliked(
+        artistId: Long,
+        dislike: Boolean,
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (artistId <= 0L) return@withContext false
+        val uid = prefs.settings.value.accountInfo?.uid ?: api.getAccountStatus().uid
+        val prevLiked = _likedArtistIds.value
+        val prevDisliked = _dislikedArtistIds.value
+        _dislikedArtistIds.update { if (dislike) it + artistId else it - artistId }
+        if (dislike) _likedArtistIds.update { it - artistId }
+        runCatching {
+            if (dislike) {
+                api.dislikeArtist(uid, artistId)
+                if (prevLiked.contains(artistId)) {
+                    runCatching {
+                        api.unlikeArtist(uid, artistId)
+                        dao.deleteCrateById("art_$artistId")
+                    }
+                }
+            } else {
+                api.undislikeArtist(uid, artistId)
+            }
+        }.onFailure {
+            _likedArtistIds.value = prevLiked
+            _dislikedArtistIds.value = prevDisliked
+        }.isSuccess
+    }
+
+    suspend fun saveWavePreset(name: String, tuning: WaveTuning): WavePreset = withContext(Dispatchers.IO) {
+        val nowMs = System.currentTimeMillis()
+        val cleanedName = name.trim().ifEmpty { "My Vibe" }.take(60)
+        val existingMatch = _wavePresets.value.firstOrNull {
+            it.tuning == tuning && it.name.equals(cleanedName, ignoreCase = true)
+        }
+        val preset = existingMatch?.copy(name = cleanedName, updatedAtMs = nowMs)
+            ?: WavePreset(
+                id = UUID.randomUUID().toString().replace("-", "").take(16),
+                name = cleanedName,
+                tuning = tuning,
+                updatedAtMs = nowMs,
+            )
+        val updatedLocal = (listOf(preset) + _wavePresets.value.filterNot { it.id == preset.id }).take(24)
+        _wavePresets.value = updatedLocal
+        prefs.settings.value.accountInfo?.uid?.let { uid -> prefs.saveWavePresets(uid, updatedLocal) }
+        val cloudResp = withStatsJwt { jwt, _ -> statsApi.putWavePreset(jwt, preset.toCloudDto()) }
+        if (cloudResp != null) {
+            val cloudList = cloudResp.presets.map { it.toDomain() }
+            _wavePresets.value = cloudList
+            prefs.settings.value.accountInfo?.uid?.let { uid -> prefs.saveWavePresets(uid, cloudList) }
+        }
+        preset
+    }
+
+    suspend fun deleteWavePreset(presetId: String) = withContext(Dispatchers.IO) {
+        val updatedLocal = _wavePresets.value.filterNot { it.id == presetId }
+        _wavePresets.value = updatedLocal
+        prefs.settings.value.accountInfo?.uid?.let { uid -> prefs.saveWavePresets(uid, updatedLocal) }
+        val cloudResp = withStatsJwt { jwt, _ -> statsApi.deleteWavePreset(jwt, presetId) }
+        if (cloudResp != null) {
+            val cloudList = cloudResp.presets.map { it.toDomain() }
+            _wavePresets.value = cloudList
+            prefs.settings.value.accountInfo?.uid?.let { uid -> prefs.saveWavePresets(uid, cloudList) }
+        }
+    }
+
+    private suspend fun mergeWavePresetsAndPushLocalOnly(
+        uid: Long,
+        local: List<WavePreset>,
+        cloud: List<WavePreset>,
+    ): List<WavePreset> {
+        val mergedById = LinkedHashMap<String, WavePreset>()
+        for (item in cloud) mergedById[item.id] = item
+        val toUpload = mutableListOf<WavePreset>()
+        for (item in local) {
+            val remote = mergedById[item.id]
+            if (remote == null || item.updatedAtMs > remote.updatedAtMs) {
+                mergedById[item.id] = item
+                toUpload += item
+            }
+        }
+        if (toUpload.isNotEmpty()) {
+            var latestCloud: List<WavePreset>? = null
+            for (preset in toUpload) {
+                val resp = withStatsJwt { jwt, _ -> statsApi.putWavePreset(jwt, preset.toCloudDto()) }
+                if (resp != null) latestCloud = resp.presets.map { it.toDomain() }
+            }
+            if (latestCloud != null) {
+                return latestCloud.sortedByDescending { it.updatedAtMs }.take(24)
+            }
+        }
+        return mergedById.values.sortedByDescending { it.updatedAtMs }.take(24)
     }
 
     suspend fun getArtistTracksPage(artistId: Long, page: Int, pageSize: Int = 50): List<Track> =

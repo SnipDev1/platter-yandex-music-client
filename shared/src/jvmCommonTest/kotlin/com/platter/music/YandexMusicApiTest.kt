@@ -609,4 +609,41 @@ class YandexMusicApiTest {
         assertTrue(coverReq.getHeader("Content-Type")?.startsWith("multipart/form-data") == true)
         assertEquals("avatars.yandex.net/custom/%%", updated?.coverUri)
     }
+
+    @Test
+    fun `getArtistBriefInfo sorts albums newest first and supports artist likes and dislikes`() = runTest {
+        val briefJson = """
+            {
+              "result": {
+                "artist": {"id": 55, "name": "Artist"},
+                "albums": [
+                  {"id": 1, "title": "Old", "year": 2018, "releaseDate": "2018-05-01T00:00:00+03:00"},
+                  {"id": 2, "title": "Newest", "year": 2025, "releaseDate": "2025-11-20T00:00:00+03:00"}
+                ],
+                "alsoAlbums": [
+                  {"id": 3, "title": "OlderInSameYear", "year": 2025, "releaseDate": "2025-02-10T00:00:00+03:00"}
+                ],
+                "popularTracks": [],
+                "similarArtists": []
+              }
+            }
+        """.trimIndent()
+        server.enqueue(MockResponse().setBody(briefJson))
+        server.enqueue(MockResponse().setBody("""{"result": true}"""))
+        server.enqueue(MockResponse().setBody("""{"result": [{"id": 99, "name": "Disliked"}]}"""))
+        server.enqueue(MockResponse().setBody("""{"result": true}"""))
+
+        val page = api.getArtistBriefInfo(55L)
+        assertEquals(listOf("alb_2", "alb_3", "alb_1"), page.albums.map { it.id })
+
+        api.likeArtist(uid = 100L, artistId = 55L)
+        val reqLike = server.takeRequest()
+        assertEquals("/artists/55/brief-info", reqLike.path)
+        val reqLikePost = server.takeRequest()
+        assertEquals("/users/100/likes/artists/add-multiple", reqLikePost.path)
+        assertEquals(setOf(99L), api.getDislikedArtistIds(100L))
+        api.dislikeArtist(uid = 100L, artistId = 88L)
+        assertEquals("/users/100/dislikes/artists", server.takeRequest().path)
+        assertEquals("/users/100/dislikes/artists/add-multiple", server.takeRequest().path)
+    }
 }

@@ -36,11 +36,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -62,6 +68,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.platter.music.domain.model.CrateType
+import com.platter.music.domain.model.WavePreset
 import com.platter.music.domain.model.WaveTuning
 import com.platter.music.ui.theme.GlassCircleButton
 import com.platter.music.ui.theme.LocalPlatterDeckColors
@@ -75,6 +82,9 @@ import kotlinx.coroutines.launch
 @Composable
 fun WaveTunerSheet(
     currentTuning: WaveTuning,
+    presets: List<WavePreset> = emptyList(),
+    onSavePreset: (name: String, tuning: WaveTuning) -> Unit = { _, _ -> },
+    onDeletePreset: (presetId: String) -> Unit = {},
     onApply: (WaveTuning) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
@@ -87,6 +97,8 @@ fun WaveTunerSheet(
     var mood by remember { mutableStateOf(currentTuning.moodEnergy) }
     var diversity by remember { mutableStateOf(currentTuning.diversity) }
     var language by remember { mutableStateOf(currentTuning.language) }
+    var showSaveInput by remember { mutableStateOf(false) }
+    var presetNameDraft by remember { mutableStateOf("") }
     var entered by remember { mutableStateOf(false) }
     var isDismissing by remember { mutableStateOf(false) }
     val dragOffsetY = remember { Animatable(0f) }
@@ -257,6 +269,163 @@ fun WaveTunerSheet(
                         )
                         langs.forEach { (value, label) ->
                             TunerPill(label = label, selected = language == value, onClick = { language = value })
+                        }
+                    }
+
+                    TunerGroupCard(title = strings.wavePresetsTitle) {
+                        val currentDraftTuning = WaveTuning(moodEnergy = mood, diversity = diversity, language = language)
+                        presets.forEach { preset ->
+                            val isSelected = preset.tuning == currentDraftTuning
+                            val fill = when {
+                                isSelected -> colorScheme.primary.copy(alpha = 0.90f)
+                                deckColors.isDark -> Color.White.copy(alpha = 0.09f)
+                                else -> Color.White.copy(alpha = 0.62f)
+                            }
+                            val strokeColor = if (isSelected) {
+                                colorScheme.primary
+                            } else {
+                                Color.White.copy(alpha = if (deckColors.isDark) 0.18f else 0.68f)
+                            }
+                            Surface(
+                                onClick = {
+                                    mood = preset.tuning.moodEnergy
+                                    diversity = preset.tuning.diversity
+                                    language = preset.tuning.language
+                                },
+                                shape = CircleShape,
+                                color = fill,
+                                border = BorderStroke(0.9.dp, strokeColor),
+                                shadowElevation = 0.dp,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(start = 13.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+                                ) {
+                                    Text(
+                                        text = preset.name,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (isSelected) colorScheme.onPrimary else colorScheme.onSurface,
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .clip(CircleShape)
+                                            .clickable { onDeletePreset(preset.id) },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = strings.delete,
+                                            tint = if (isSelected) colorScheme.onPrimary.copy(alpha = 0.85f) else colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (!showSaveInput && hasAnyFilter) {
+                            Surface(
+                                onClick = {
+                                    val defaultParts = listOfNotNull(
+                                        when (mood) {
+                                            "active" -> strings.moodActive
+                                            "fun" -> strings.moodFun
+                                            "calm" -> strings.moodCalm
+                                            "sad" -> strings.moodSad
+                                            else -> null
+                                        },
+                                        when (diversity) {
+                                            "favorite" -> strings.divFavorite
+                                            "popular" -> strings.divPopular
+                                            "discover" -> strings.divDiscover
+                                            else -> null
+                                        },
+                                        when (language) {
+                                            "russian" -> strings.vocalRussian
+                                            "not-russian" -> strings.vocalForeign
+                                            "without-words" -> strings.vocalInstrumental
+                                            else -> null
+                                        },
+                                    )
+                                    presetNameDraft = defaultParts.joinToString(" · ").ifBlank { strings.myWaveTitle }
+                                    showSaveInput = true
+                                },
+                                shape = CircleShape,
+                                color = colorScheme.primary.copy(alpha = 0.16f),
+                                border = BorderStroke(0.9.dp, colorScheme.primary.copy(alpha = 0.55f)),
+                                shadowElevation = 0.dp,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.BookmarkAdd,
+                                        contentDescription = null,
+                                        tint = colorScheme.primary,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                    Text(
+                                        text = strings.wavePresetSaveAction,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = colorScheme.primary,
+                                    )
+                                }
+                            }
+                        } else if (presets.isEmpty() && !showSaveInput) {
+                            Text(
+                                text = strings.wavePresetEmptyHint,
+                                fontSize = 12.sp,
+                                color = colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+
+                    if (showSaveInput) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = presetNameDraft,
+                                onValueChange = { if (it.length <= 60) presetNameDraft = it },
+                                placeholder = { Text(strings.wavePresetNamePlaceholder, fontSize = 13.sp) },
+                                singleLine = true,
+                                shape = CircleShape,
+                                modifier = Modifier.weight(1f),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = Color.White.copy(alpha = if (deckColors.isDark) 0.10f else 0.56f),
+                                    unfocusedContainerColor = Color.White.copy(alpha = if (deckColors.isDark) 0.07f else 0.42f),
+                                    focusedBorderColor = colorScheme.primary,
+                                    unfocusedBorderColor = Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.50f),
+                                    focusedTextColor = colorScheme.onSurface,
+                                    unfocusedTextColor = colorScheme.onSurface,
+                                ),
+                            )
+                            IconButton(
+                                onClick = {
+                                    val trimmed = presetNameDraft.trim()
+                                    if (trimmed.isNotEmpty()) {
+                                        onSavePreset(
+                                            trimmed,
+                                            WaveTuning(moodEnergy = mood, diversity = diversity, language = language),
+                                        )
+                                        showSaveInput = false
+                                    }
+                                },
+                            ) {
+                                Icon(Icons.Rounded.Check, contentDescription = strings.wavePresetSaveAction, tint = colorScheme.primary)
+                            }
+                            IconButton(onClick = { showSaveInput = false }) {
+                                Icon(Icons.Rounded.Close, contentDescription = strings.cancel, tint = colorScheme.onSurfaceVariant)
+                            }
                         }
                     }
 

@@ -4,6 +4,8 @@ import com.platter.music.domain.model.ArtistRef
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.Track
+import com.platter.music.domain.model.WavePreset
+import com.platter.music.domain.model.WaveTuning
 import com.platter.music.platform.KeyValueStore
 import java.io.File
 import java.nio.file.Files
@@ -93,6 +95,27 @@ class AppPreferencesBlobTest {
             assertFalse(File(tempDir, "cloud_stats_cache.json").exists())
             assertFalse(File(tempDir, "artist_avatars_cache.json").exists())
             assertFalse(File(tempDir, "playback_resume_cache.json").exists())
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `wave presets persist per uid and canonicalCoverKey normalizes cover sizes`() {
+        val tempDir = Files.createTempDirectory("platter-wave-presets-test").toFile()
+        try {
+            val prefs = AppPreferences(InMemoryKeyValueStore(), blobDir = tempDir)
+            val p = WavePreset("wp1", "Drive", WaveTuning(moodEnergy = "active", diversity = "popular"))
+            prefs.saveWavePresets(77L, listOf(p))
+            assertEquals(listOf(p), prefs.getWavePresets(77L))
+            assertTrue(prefs.getWavePresets(88L).isEmpty())
+
+            val key200 = OfflineDownloadManager.canonicalCoverKey("https://avatars.yandex.net/get-music-content/1/abc/200x200")
+            val key600 = OfflineDownloadManager.canonicalCoverKey("https://avatars.yandex.net/get-music-content/1/abc/600x600")
+            val keyTemplate = OfflineDownloadManager.canonicalCoverKey("avatars.yandex.net/get-music-content/1/abc/%%")
+            assertNotNull(key200)
+            assertEquals(key200, key600)
+            assertEquals(key200, keyTemplate)
         } finally {
             tempDir.deleteRecursively()
         }

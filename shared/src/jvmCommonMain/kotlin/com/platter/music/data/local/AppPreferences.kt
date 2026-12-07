@@ -237,6 +237,22 @@ class AppPreferences(
         deleteBlob(FILE_RESUME_SNAPSHOT, KEY_RESUME_JSON)
     }
 
+    fun saveWavePresets(uid: Long, presets: List<com.platter.music.domain.model.WavePreset>) {
+        if (uid <= 0L) return
+        writeBlob(fileForWavePresets(uid), legacyKeyForWavePresets(uid), json.encodeToString(presets))
+    }
+
+    fun getWavePresets(uid: Long): List<com.platter.music.domain.model.WavePreset> {
+        if (uid <= 0L) return emptyList()
+        val raw = readBlob(fileForWavePresets(uid), legacyKeyForWavePresets(uid)) ?: return emptyList()
+        return runCatching {
+            json.decodeFromString<List<com.platter.music.domain.model.WavePreset>>(raw)
+        }.getOrDefault(emptyList())
+    }
+
+    private fun fileForWavePresets(uid: Long): String = "wave_presets_$uid.json"
+    private fun legacyKeyForWavePresets(uid: Long): String = "wave_presets_json_$uid"
+
     private fun writeBlob(fileName: String, legacyKey: String, payload: String) {
         val dir = blobDir
         if (dir == null) {

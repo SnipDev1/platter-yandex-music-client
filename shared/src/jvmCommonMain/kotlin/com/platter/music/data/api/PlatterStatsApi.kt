@@ -264,6 +264,43 @@ data class CloudPlaybackStateResponseDto(
     val queue: List<CloudPlaybackTrackDto> = emptyList(),
 )
 
+@Serializable
+data class CloudWavePresetDto(
+    @SerialName("preset_id") val presetId: String,
+    val name: String,
+    @SerialName("mood_energy") val moodEnergy: String? = null,
+    val diversity: String? = null,
+    val language: String? = null,
+    @SerialName("updated_at_ms") val updatedAtMs: Long = 0L,
+) {
+    fun toDomain(): com.platter.music.domain.model.WavePreset =
+        com.platter.music.domain.model.WavePreset(
+            id = presetId,
+            name = name,
+            tuning = com.platter.music.domain.model.WaveTuning(
+                moodEnergy = moodEnergy,
+                diversity = diversity,
+                language = language,
+            ),
+            updatedAtMs = updatedAtMs,
+        )
+}
+
+@Serializable
+data class CloudWavePresetsResponseDto(
+    val presets: List<CloudWavePresetDto> = emptyList(),
+)
+
+fun com.platter.music.domain.model.WavePreset.toCloudDto(): CloudWavePresetDto =
+    CloudWavePresetDto(
+        presetId = id.take(64),
+        name = name.trim().ifEmpty { "Preset" }.take(60),
+        moodEnergy = tuning.moodEnergy?.take(32),
+        diversity = tuning.diversity?.take(32),
+        language = tuning.language?.take(32),
+        updatedAtMs = updatedAtMs,
+    )
+
 fun Crate.toCloudPlaybackDto(): CloudPlaybackCrateDto = CloudPlaybackCrateDto(
     id = id.take(120),
     type = type.name,
@@ -411,6 +448,46 @@ class PlatterStatsApi(
             .url("$normalizedBaseUrl/v1/playback/state")
             .header("Authorization", "Bearer $jwt")
             .put(json.encodeToString(payload).toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        executeAndDecode(req)
+    }
+
+    suspend fun getWavePresets(jwt: String): CloudWavePresetsResponseDto =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url("$normalizedBaseUrl/v1/wave/presets")
+                .header("Authorization", "Bearer $jwt")
+                .get()
+                .build()
+            executeAndDecode(req)
+        }
+
+    suspend fun putWavePreset(
+        jwt: String,
+        payload: CloudWavePresetDto,
+    ): CloudWavePresetsResponseDto = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url("$normalizedBaseUrl/v1/wave/presets")
+            .header("Authorization", "Bearer $jwt")
+            .put(json.encodeToString(payload).toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        executeAndDecode(req)
+    }
+
+    suspend fun deleteWavePreset(
+        jwt: String,
+        presetId: String,
+    ): CloudWavePresetsResponseDto = withContext(Dispatchers.IO) {
+        val url = normalizedBaseUrl.toHttpUrl().newBuilder()
+            .addPathSegment("v1")
+            .addPathSegment("wave")
+            .addPathSegment("presets")
+            .addPathSegment(presetId)
+            .build()
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $jwt")
+            .delete()
             .build()
         executeAndDecode(req)
     }

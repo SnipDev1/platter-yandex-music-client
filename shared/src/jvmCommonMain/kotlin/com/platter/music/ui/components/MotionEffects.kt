@@ -220,44 +220,52 @@ private class PrecomputedFireworkSpark(
 fun FireworkBurstOverlay(
     burstEpoch: Int,
     burstColor: Color = LikedPink,
+    originPxProvider: (() -> Offset)? = null,
     modifier: Modifier = Modifier,
 ) {
-    if (burstEpoch <= 0) return
     val animationsActive = LocalPlatterAnimationsActive.current
-    val sparks = remember(burstColor) {
-        val warmPink = Color(0xFFFF66B8)
-        val hotMagenta = Color(0xFFFF147A)
-        val brightTint = lerp(burstColor, Color.White, 0.55f)
-        Array(48) { i ->
-            val angle = (i.toFloat() / 48f) * (2f * PI.toFloat()) + ((i % 5) - 2) * 0.045f
-            val ringLayer = when {
-                i % 3 == 0 -> 1.0f
-                i % 3 == 1 -> 0.72f
-                else -> 0.44f
+    val sparks = remember(burstEpoch, burstColor) {
+        if (burstEpoch <= 0) {
+            emptyArray()
+        } else {
+            val warmPink = Color(0xFFFF66B8)
+            val hotMagenta = Color(0xFFFF147A)
+            val brightTint = lerp(burstColor, Color.White, 0.55f)
+            Array(48) { i ->
+                val angle = (i.toFloat() / 48f) * (2f * PI.toFloat()) + ((i % 5) - 2) * 0.045f
+                val ringLayer = when {
+                    i % 3 == 0 -> 1.0f
+                    i % 3 == 1 -> 0.72f
+                    else -> 0.44f
+                }
+                val mix = ((i * 29) % 10) / 9f
+                PrecomputedFireworkSpark(
+                    cosA = cos(angle),
+                    sinA = sin(angle),
+                    speedFrac = ringLayer * (0.82f + ((i * 37) % 10) * 0.03f),
+                    sizeDp = if (i % 4 == 0) 13.0f else 8.5f,
+                    gravityFrac = 0.06f + ((i * 19) % 7) * 0.015f,
+                    phaseLag = ((i * 13) % 6) * 0.025f,
+                    color = when {
+                        mix < 0.34f -> brightTint
+                        mix < 0.68f -> warmPink
+                        else -> hotMagenta
+                    },
+                )
             }
-            val mix = ((i * 29) % 10) / 9f
-            PrecomputedFireworkSpark(
-                cosA = cos(angle),
-                sinA = sin(angle),
-                speedFrac = ringLayer * (0.82f + ((i * 37) % 10) * 0.03f),
-                sizeDp = if (i % 4 == 0) 13.0f else 8.5f,
-                gravityFrac = 0.06f + ((i * 19) % 7) * 0.015f,
-                phaseLag = ((i * 13) % 6) * 0.025f,
-                color = when {
-                    mix < 0.34f -> brightTint
-                    mix < 0.68f -> warmPink
-                    else -> hotMagenta
-                },
-            )
         }
     }
 
+    var lastHandledEpoch by remember { mutableIntStateOf(burstEpoch) }
     var progress by remember { mutableFloatStateOf(1f) }
     var isBursting by remember { mutableStateOf(false) }
 
-    LaunchedEffect(burstEpoch, animationsActive) {
-        if (burstEpoch <= 0 || !animationsActive) {
+    LaunchedEffect(burstEpoch) {
+        if (burstEpoch <= lastHandledEpoch) return@LaunchedEffect
+        lastHandledEpoch = burstEpoch
+        if (!animationsActive) {
             isBursting = false
+            progress = 1f
             return@LaunchedEffect
         }
         progress = 0f
@@ -280,7 +288,14 @@ fun FireworkBurstOverlay(
         }
     }
 
-    if (!isBursting) return
+    LaunchedEffect(animationsActive) {
+        if (!animationsActive) {
+            isBursting = false
+            progress = 1f
+        }
+    }
+
+    if (!isBursting || !animationsActive) return
 
     Canvas(
         modifier = modifier
@@ -289,7 +304,7 @@ fun FireworkBurstOverlay(
     ) {
         val t = progress
         if (t <= 0.001f || t >= 1f) return@Canvas
-        val center = Offset(size.width * 0.5f, size.height * 0.46f)
+        val center = originPxProvider?.invoke() ?: Offset(size.width * 0.5f, size.height * 0.46f)
         val maxR = maxOf(size.width, size.height) * 0.62f
 
         // Shockwave bloom behind blur

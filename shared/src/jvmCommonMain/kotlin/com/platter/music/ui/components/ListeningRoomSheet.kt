@@ -1,19 +1,28 @@
 package com.platter.music.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -21,6 +30,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,19 +56,16 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -70,8 +77,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -90,19 +102,20 @@ import com.platter.music.playback.RoomPermissions
 import com.platter.music.playback.RoomPlaybackStatus
 import com.platter.music.playback.RoomSyncRules
 import com.platter.music.platform.LocalPlatformUiActions
-import com.platter.music.ui.theme.LocalModerateGlass
+import com.platter.music.platform.PlatformBackHandler
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.glassSheetScrimColor
-import com.platter.music.ui.theme.modalGlassContainerColor
+import com.platter.music.ui.theme.liquidGlass
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ListeningRoomSheet(
     roomState: ListeningRoomState,
     prefilledJoinCode: String? = null,
+    glassTint: Color = Color.Transparent,
     onCreateRoom: suspend (guestPermissions: RoomPermissions) -> Result<ListeningRoomState>,
     onJoinRoom: suspend (codeOrLink: String) -> Result<ListeningRoomState>,
     onLeaveOrCloseRoom: () -> Unit,
@@ -111,6 +124,7 @@ fun ListeningRoomSheet(
     onUpdateParticipantPermissions: (targetDeviceId: String, overrides: ParticipantPermissionOverrides) -> Unit,
     onUpdateNickname: (nickname: String) -> Unit,
     onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
@@ -173,31 +187,149 @@ fun ListeningRoomSheet(
     }
 
     val cardBg = if (deckColors.isDark) {
-        Color.White.copy(alpha = 0.06f)
+        Color.White.copy(alpha = 0.07f)
     } else {
-        Color.Black.copy(alpha = 0.04f)
+        Color.White.copy(alpha = 0.44f)
     }
     val cardBorder = if (deckColors.isDark) {
-        Color.White.copy(alpha = 0.12f)
+        Color.White.copy(alpha = 0.14f)
     } else {
-        Color.Black.copy(alpha = 0.09f)
+        Color.White.copy(alpha = 0.56f)
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = modalGlassContainerColor(deckColors.isDark, LocalModerateGlass.current),
-        scrimColor = glassSheetScrimColor(deckColors.isDark),
-        contentColor = colorScheme.onSurface,
-    ) {
-        Column(
+    val dragOffsetY = remember { Animatable(0f) }
+    val sheetProgress = remember { Animatable(0f) }
+    var isDismissing by remember { mutableStateOf(false) }
+    val triggerDismiss: () -> Unit = {
+        if (!isDismissing) {
+            isDismissing = true
+            scope.launch {
+                sheetProgress.animateTo(0f, tween(200, easing = FastOutSlowInEasing))
+                onDismiss()
+            }
+        }
+    }
+    LaunchedEffect(Unit) {
+        sheetProgress.animateTo(1f, spring(dampingRatio = 0.86f, stiffness = 360f))
+    }
+    PlatformBackHandler(onBack = triggerDismiss)
+
+    val effectiveTint = if (glassTint != Color.Transparent) {
+        glassTint
+    } else {
+        colorScheme.primary.copy(alpha = 0.25f)
+    }
+    val islandShape = RoundedCornerShape(30.dp)
+    val baseScrim = glassSheetScrimColor(deckColors.isDark)
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val maxSheetH = (maxHeight * 0.86f).coerceAtLeast(320.dp)
+        val slideHeightPx = with(LocalDensity.current) { maxSheetH.toPx().coerceAtLeast(1f) }
+        val openFraction = {
+            val dragFrac = (dragOffsetY.value / slideHeightPx).coerceIn(0f, 1f)
+            (sheetProgress.value * (1f - dragFrac)).coerceIn(0f, 1f)
+        }
+
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
+                .drawBehind {
+                    drawRect(baseScrim.copy(alpha = baseScrim.alpha * openFraction()))
+                }
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = triggerDismiss,
+                ),
+        )
+
+        Surface(
+            shape = islandShape,
+            color = Color.Transparent,
+            contentColor = colorScheme.onSurface,
+            shadowElevation = 0.dp,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .displayCutoutPadding()
+                .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
+                .fillMaxWidth()
+                .widthIn(max = 560.dp)
+                .heightIn(max = maxSheetH)
+                .graphicsLayer {
+                    val f = sheetProgress.value.coerceIn(0f, 1f)
+                    translationY = (1f - f) * slideHeightPx + dragOffsetY.value.coerceAtLeast(0f)
+                    alpha = f
+                }
+                .liquidGlass(
+                    cornerRadius = 30.dp,
+                    isDark = deckColors.isDark,
+                    tint = effectiveTint,
+                    strong = true,
+                    useContentBackdrop = true,
+                    blurRadius = 18.dp,
+                    refractionThickness = 18.dp,
+                    dispersion = 4.4f,
+                    glareFactor = 0.16f,
+                    fresnelFactor = 0.06f,
+                    shapeOverride = islandShape,
+                )
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                ),
         ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .pointerInput(slideHeightPx) {
+                            val velTracker = VelocityTracker()
+                            detectVerticalDragGestures(
+                                onDragStart = { velTracker.resetTracking() },
+                                onDragEnd = {
+                                    val vy = velTracker.calculateVelocity().y
+                                    if (dragOffsetY.value > 110f || (vy > 750f && dragOffsetY.value > 20f)) {
+                                        triggerDismiss()
+                                    } else {
+                                        scope.launch {
+                                            dragOffsetY.animateTo(
+                                                0f,
+                                                spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                                            )
+                                        }
+                                    }
+                                },
+                                onDragCancel = {
+                                    scope.launch {
+                                        dragOffsetY.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow))
+                                    }
+                                },
+                            ) { change, dragAmount ->
+                                velTracker.addPosition(change.uptimeMillis, change.position)
+                                scope.launch { dragOffsetY.snapTo((dragOffsetY.value + dragAmount).coerceAtLeast(0f)) }
+                            }
+                        }
+                        .padding(top = 10.dp, bottom = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(36.dp)
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(colorScheme.outline.copy(alpha = 0.6f)),
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 18.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
             // Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -769,6 +901,8 @@ fun ListeningRoomSheet(
             }
 
             Spacer(Modifier.height(10.dp))
+                }
+            }
         }
     }
 

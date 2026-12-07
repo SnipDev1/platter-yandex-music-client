@@ -87,6 +87,8 @@ data class CrateEntity(
     val sortOrder: Int,
     val isPopular: Boolean = false,
     val isLiked: Boolean = false,
+    val year: Int? = null,
+    val releaseDate: String? = null,
 ) {
     fun toDomain(): Crate = Crate(
         id = id,
@@ -101,6 +103,8 @@ data class CrateEntity(
         seeds = seedsCsv.split("|").filter { it.isNotBlank() },
         isPopular = isPopular,
         isLiked = isLiked,
+        year = year,
+        releaseDate = releaseDate,
     )
 }
 
@@ -118,6 +122,8 @@ fun Crate.toEntity(sortOrder: Int = 0): CrateEntity = CrateEntity(
     sortOrder = sortOrder,
     isPopular = isPopular,
     isLiked = isLiked,
+    year = year,
+    releaseDate = releaseDate,
 )
 
 @Entity(
@@ -137,6 +143,17 @@ data class OfflineFileEntity(
     val codec: String,
     val sizeBytes: Long,
     val downloadedAtMs: Long,
+    val coverPath: String? = null,
+)
+
+@Entity(tableName = "track_lyrics")
+data class TrackLyricsEntity(
+    @PrimaryKey val trackId: String,
+    val isSynced: Boolean,
+    val linesJson: String,
+    val fullText: String,
+    val source: String? = null,
+    val updatedAtMs: Long,
 )
 
 @Entity(

@@ -15,8 +15,9 @@ import androidx.sqlite.execSQL
         CrateTrackCrossRef::class,
         OfflineFileEntity::class,
         PlayEventEntity::class,
+        TrackLyricsEntity::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = false,
 )
 @ConstructedBy(PlatterDatabaseConstructor::class)
@@ -82,6 +83,26 @@ abstract class PlatterDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("ALTER TABLE crates ADD COLUMN year INTEGER")
+                connection.execSQL("ALTER TABLE crates ADD COLUMN releaseDate TEXT")
+                connection.execSQL("ALTER TABLE offline_files ADD COLUMN coverPath TEXT")
+                connection.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS track_lyrics (
+                        trackId TEXT NOT NULL PRIMARY KEY,
+                        isSynced INTEGER NOT NULL,
+                        linesJson TEXT NOT NULL,
+                        fullText TEXT NOT NULL,
+                        source TEXT,
+                        updatedAtMs INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
         fun allMigrations(): Array<Migration> = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -89,6 +110,7 @@ abstract class PlatterDatabase : RoomDatabase() {
             MIGRATION_4_5,
             MIGRATION_5_6,
             MIGRATION_6_7,
+            MIGRATION_7_8,
         )
     }
 }

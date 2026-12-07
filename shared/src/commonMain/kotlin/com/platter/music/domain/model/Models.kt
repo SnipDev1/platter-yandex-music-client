@@ -86,6 +86,8 @@ data class Crate(
     val seeds: List<String> = emptyList(),
     val isPopular: Boolean = false,
     val isLiked: Boolean = false,
+    val year: Int? = null,
+    val releaseDate: String? = null,
 ) {
     fun coverUrl(size: Int = 600): String? = formatYandexCoverUrl(coverUri, size)
 }
@@ -105,6 +107,15 @@ data class WaveTuning(
         return result
     }
 }
+
+@Immutable
+@Serializable
+data class WavePreset(
+    val id: String,
+    val name: String,
+    val tuning: WaveTuning,
+    val updatedAtMs: Long = 0L,
+)
 
 enum class ThemeMode(val label: String) {
     SYSTEM("Системная"),

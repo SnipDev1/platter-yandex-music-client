@@ -156,6 +156,9 @@ interface PlatterDao {
     @Query("SELECT * FROM offline_files WHERE trackId = :trackId")
     suspend fun getOfflineFile(trackId: String): OfflineFileEntity?
 
+    @Query("SELECT * FROM offline_files")
+    suspend fun getAllOfflineFiles(): List<OfflineFileEntity>
+
     @Query("SELECT trackId FROM offline_files")
     fun observeOfflineTrackIds(): Flow<List<String>>
 
@@ -176,6 +179,18 @@ interface PlatterDao {
 
     @Query("DELETE FROM offline_files")
     suspend fun clearOfflineFiles()
+
+    @Query("SELECT * FROM track_lyrics WHERE trackId = :trackId")
+    suspend fun getTrackLyrics(trackId: String): TrackLyricsEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTrackLyrics(entity: TrackLyricsEntity)
+
+    @Query("DELETE FROM track_lyrics WHERE trackId = :trackId")
+    suspend fun deleteTrackLyrics(trackId: String)
+
+    @Query("DELETE FROM track_lyrics")
+    suspend fun clearAllTrackLyrics()
 
     @Query("DELETE FROM crate_tracks")
     suspend fun clearAllCrateRefs()

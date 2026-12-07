@@ -1,6 +1,8 @@
 package com.platter.music.data.api
 
 import com.platter.music.domain.PlayStatsPeriod
+import com.platter.music.domain.model.WavePreset
+import com.platter.music.domain.model.WaveTuning
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -160,6 +162,39 @@ class PlatterStatsApiTest {
             assertEquals("Blank Space", remote.queue[1].title)
             assertEquals("PUT", server.takeRequest().method)
             assertEquals("/v1/playback/state", server.takeRequest().path)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `wave presets roundtrip through cloud API cleanly`() = runTest {
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse().setBody(
+                """{"presets":[{"preset_id":"p1","name":"Night","mood_energy":"calm","diversity":"discover","language":"russian","updated_at_ms":1700000000000}]}""",
+            ),
+        )
+        server.enqueue(MockResponse().setBody("""{"presets":[]}"""))
+        server.start()
+        try {
+            val api = PlatterStatsApi(OkHttpClient(), baseUrl = server.url("/").toString())
+            val preset = WavePreset(
+                id = "p1",
+                name = "Night",
+                tuning = WaveTuning(moodEnergy = "calm", diversity = "discover", language = "russian"),
+                updatedAtMs = 1700000000000L,
+            )
+            val saved = api.putWavePreset("jwt.abc", preset.toCloudDto())
+            assertEquals(1, saved.presets.size)
+            assertEquals(preset, saved.presets.first().toDomain())
+            assertEquals("PUT", server.takeRequest().method)
+
+            val deleted = api.deleteWavePreset("jwt.abc", "p1")
+            assertTrue(deleted.presets.isEmpty())
+            val delReq = server.takeRequest()
+            assertEquals("DELETE", delReq.method)
+            assertEquals("/v1/wave/presets/p1", delReq.path)
         } finally {
             server.shutdown()
         }

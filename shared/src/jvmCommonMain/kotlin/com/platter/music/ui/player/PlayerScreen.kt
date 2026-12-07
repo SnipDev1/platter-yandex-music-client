@@ -35,6 +35,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -70,12 +72,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
@@ -86,6 +91,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -94,6 +100,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -101,6 +108,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.platter.music.domain.ListeningStatsSnapshot
@@ -181,6 +189,9 @@ fun PlayerScreen(
     onToggleLyrics: () -> Unit = {},
     artistAvatarUrl: String? = null,
     onCycleRepeat: () -> Unit = {},
+    onSetRepeatMode: (RepeatMode) -> Unit = {},
+    onShuffleQueue: () -> Unit = {},
+    onReverseQueue: () -> Unit = {},
     onFireworkBurst: (isLike: Boolean) -> Unit = {},
     roomState: ListeningRoomState = ListeningRoomState(),
     onOpenRoom: () -> Unit = {},
@@ -200,6 +211,7 @@ fun PlayerScreen(
     onToggleLike: () -> Unit,
     onToggleDislike: () -> Unit,
     onSelectQueueIndex: (Int) -> Unit,
+    onMoveQueueTrack: (Int, Int) -> Unit = { _, _ -> },
     onOpenQueue: () -> Unit = {},
     onStartWave: (List<String>, String, WaveTuning) -> Unit,
     onOpenArtist: (Long, String) -> Unit,
@@ -223,6 +235,7 @@ fun PlayerScreen(
     val playbackLocked = !roomState.canControlPlayback
     val skipLocked = !roomState.canSkipTracks
     val sourceLocked = !roomState.canChangeSource
+    val queueEditLocked = !roomState.canEditQueue
     val isGuestLocked = playbackLocked && skipLocked && sourceLocked && !roomState.canEnqueueTracks && !roomState.canEditQueue
     val track = playerState.currentTrack
     val activeCrate = playerState.activeCrate
@@ -439,14 +452,17 @@ fun PlayerScreen(
                             personalTopTrackIds = effectivePersonalTopIds,
                             playStatsPeriod = playStatsPeriod,
                             listeningStats = listeningStats,
+                            hapticsEnabled = hapticsEnabled,
                             audioEnergyProvider = audioEnergyProvider,
                             onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                             onOpenTrackStats = onOpenTrackStats,
                             onOpenRoom = onOpenRoom,
                             roomState = roomState,
                             upcomingLocked = skipLocked,
+                            queueEditLocked = queueEditLocked,
                             onOpenSearch = onOpenSearch,
                             onSelectUpcomingIndex = onSelectQueueIndex,
+                            onMoveQueueTrack = onMoveQueueTrack,
                             onExpand = expandQueueOrWave,
                             coverTint = colorScheme.primary,
                             compact = compactLandscape,
@@ -522,10 +538,16 @@ fun PlayerScreen(
                                 track = track,
                                 showLyrics = showLyrics,
                                 repeatMode = playerState.repeatMode,
+                                isShuffleEnabled = playerState.isShuffleEnabled,
+                                controlsLocked = queueEditLocked,
+                                hapticsEnabled = hapticsEnabled,
                                 compact = compactLandscape,
                                 onOpenActions = { track?.let(onOpenTrackMenu) },
                                 onToggleLyrics = onToggleLyrics,
                                 onCycleRepeat = onCycleRepeat,
+                                onSetRepeatMode = onSetRepeatMode,
+                                onShuffleQueue = onShuffleQueue,
+                                onReverseQueue = onReverseQueue,
                             )
                         }
                     }
@@ -549,14 +571,17 @@ fun PlayerScreen(
                     personalTopTrackIds = effectivePersonalTopIds,
                     playStatsPeriod = playStatsPeriod,
                     listeningStats = listeningStats,
+                    hapticsEnabled = hapticsEnabled,
                     audioEnergyProvider = audioEnergyProvider,
                     onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                     onOpenTrackStats = onOpenTrackStats,
                     onOpenRoom = onOpenRoom,
                     roomState = roomState,
                     upcomingLocked = skipLocked,
+                    queueEditLocked = queueEditLocked,
                     onOpenSearch = onOpenSearch,
                     onSelectUpcomingIndex = onSelectQueueIndex,
+                    onMoveQueueTrack = onMoveQueueTrack,
                     onExpand = expandQueueOrWave,
                     coverTint = colorScheme.primary,
                     compact = false,
@@ -1068,6 +1093,8 @@ private fun PlayerTransportRow(
     val colorScheme = MaterialTheme.colorScheme
     val strings = LocalPlatterStrings.current
     val sideBtnSize = if (compact) 42.dp else 48.dp
+    val reactionBtnSize = if (compact) 48.dp else 56.dp
+    val reactionIconSize = if (compact) 25.dp else 29.dp
     val playSize = if (compact) 56.dp else 66.dp
     val playIconSize = if (compact) 28.dp else 34.dp
     val skipIconSize = if (compact) 26.dp else 32.dp
@@ -1087,7 +1114,7 @@ private fun PlayerTransportRow(
             hapticsEnabled = hapticsEnabled,
             activeColor = colorScheme.error,
             inactiveColor = colorScheme.onSurfaceVariant,
-            size = sideBtnSize,
+            size = reactionBtnSize,
             celebrateOnComplete = false,
             onTriggered = onToggleDislike,
             onBurst = {},
@@ -1095,7 +1122,7 @@ private fun PlayerTransportRow(
             CrossedHeartIcon(
                 isDisliked = isDisliked,
                 tint = tint,
-                modifier = Modifier.size(if (compact) 21.dp else 24.dp),
+                modifier = Modifier.size(reactionIconSize),
             )
         }
 
@@ -1175,7 +1202,7 @@ private fun PlayerTransportRow(
             hapticsEnabled = hapticsEnabled,
             activeColor = LikedPink,
             inactiveColor = colorScheme.onBackground,
-            size = sideBtnSize,
+            size = reactionBtnSize,
             celebrateOnComplete = !isTrackLiked,
             onTriggered = onToggleLike,
             onBurst = { onFireworkBurst(true) },
@@ -1184,7 +1211,7 @@ private fun PlayerTransportRow(
                 imageVector = if (isTrackLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                 contentDescription = strings.likeDesc,
                 tint = tint,
-                modifier = Modifier.size(if (compact) 21.dp else 24.dp),
+                modifier = Modifier.size(reactionIconSize),
             )
         }
     }
@@ -1195,10 +1222,16 @@ private fun LandscapeUtilityRow(
     track: Track?,
     showLyrics: Boolean,
     repeatMode: RepeatMode,
+    isShuffleEnabled: Boolean,
+    controlsLocked: Boolean,
+    hapticsEnabled: Boolean,
     compact: Boolean,
     onOpenActions: () -> Unit,
     onToggleLyrics: () -> Unit,
     onCycleRepeat: () -> Unit,
+    onSetRepeatMode: (RepeatMode) -> Unit,
+    onShuffleQueue: () -> Unit,
+    onReverseQueue: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val strings = LocalPlatterStrings.current
@@ -1235,18 +1268,31 @@ private fun LandscapeUtilityRow(
                 modifier = Modifier.size(iconSize),
             )
         }
-        GlassCircleButton(
-            onClick = onCycleRepeat,
-            size = btnSize,
-            tint = if (repeatMode != RepeatMode.OFF) colorScheme.primary else Color.Transparent,
-            useContentBackdrop = false,
+        RepeatHoldContainer(
+            repeatMode = repeatMode,
+            isShuffleEnabled = isShuffleEnabled,
+            enabled = !controlsLocked,
+            hapticsEnabled = hapticsEnabled,
+            onCycleRepeat = onCycleRepeat,
+            onSetRepeatMode = onSetRepeatMode,
+            onShuffleQueue = onShuffleQueue,
+            onReverseQueue = onReverseQueue,
+            popupAbove = true,
         ) {
-            Icon(
-                imageVector = if (repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                contentDescription = strings.repeatOnDesc,
-                tint = if (repeatMode != RepeatMode.OFF) colorScheme.primary else colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(iconSize),
-            )
+            GlassCircleButton(
+                onClick = {},
+                enabled = !controlsLocked,
+                size = btnSize,
+                tint = if (repeatMode != RepeatMode.OFF) colorScheme.primary else Color.Transparent,
+                useContentBackdrop = false,
+            ) {
+                Icon(
+                    imageVector = if (repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                    contentDescription = strings.repeatOnDesc,
+                    tint = if (repeatMode != RepeatMode.OFF) colorScheme.primary else colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(iconSize),
+                )
+            }
         }
     }
 }
@@ -1262,14 +1308,17 @@ private fun TopQueueBar(
     personalTopTrackIds: Set<String>,
     playStatsPeriod: PlayStatsPeriod,
     listeningStats: ListeningStatsSnapshot,
+    hapticsEnabled: Boolean,
     audioEnergyProvider: () -> Float,
     onCyclePlayStatsPeriod: () -> Unit,
     onOpenTrackStats: (Track) -> Unit,
     onOpenRoom: () -> Unit,
     roomState: ListeningRoomState,
     upcomingLocked: Boolean,
+    queueEditLocked: Boolean,
     onOpenSearch: () -> Unit,
     onSelectUpcomingIndex: (Int) -> Unit,
+    onMoveQueueTrack: (Int, Int) -> Unit,
     onExpand: () -> Unit,
     coverTint: Color = Color.Transparent,
     compact: Boolean = false,
@@ -1279,6 +1328,8 @@ private fun TopQueueBar(
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
+    val animationsActive = LocalPlatterAnimationsActive.current
+    val haptics = LocalHapticFeedback.current
     val barHeight = if (compact) 38.dp else 44.dp
     Column(
         modifier = Modifier
@@ -1362,8 +1413,9 @@ private fun TopQueueBar(
                             color = colorScheme.onSurface,
                             textAlign = TextAlign.Center,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .basicMarquee(iterations = if (animationsActive) Int.MAX_VALUE else 0),
                         )
                         Text(
                             text = if (crate != null && totalCount > 0) {
@@ -1400,75 +1452,230 @@ private fun TopQueueBar(
 
         if (upcoming.isNotEmpty()) {
             Spacer(modifier = Modifier.height(if (compact) 4.dp else 7.dp))
-            LazyRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp),
-                contentPadding = PaddingValues(horizontal = if (edgeToEdgeStrip) 10.dp else 4.dp),
-                userScrollEnabled = true,
+            val rowState = rememberLazyListState()
+            var previewUpcoming by remember { mutableStateOf(upcoming) }
+            var draggedKey by remember { mutableStateOf<String?>(null) }
+            var dragStartVisIdx by remember { mutableIntStateOf(-1) }
+            var dragCurrentVisIdx by remember { mutableIntStateOf(-1) }
+            var dragStartQueueIdx by remember { mutableIntStateOf(-1) }
+            var dragInitialUpcoming by remember { mutableStateOf(upcoming) }
+            val latestUpcoming by rememberUpdatedState(upcoming)
+            val latestCurrentIndex by rememberUpdatedState(currentIndex)
+            val latestTotalCount by rememberUpdatedState(totalCount)
+            val latestQueueEditLocked by rememberUpdatedState(queueEditLocked)
+            val latestHapticsEnabled by rememberUpdatedState(hapticsEnabled)
+            val latestOnMoveQueueTrack by rememberUpdatedState(onMoveQueueTrack)
+
+            LaunchedEffect(upcoming) {
+                if (draggedKey == null) {
+                    previewUpcoming = upcoming
+                }
+            }
+
+            fun upcomingKey(pair: Pair<Int, Track>): String = "${pair.first}_${pair.second.id}"
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(Unit) {
+                        val slopPx = viewConfiguration.touchSlop
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                            if (latestQueueEditLocked || previewUpcoming.size <= 1 || draggedKey != null) {
+                                return@awaitEachGesture
+                            }
+                            var movedEarly = false
+                            val timedOut = withTimeoutOrNull(260L) {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                    if (change == null || !change.pressed || change.isConsumed) {
+                                        return@withTimeoutOrNull false
+                                    }
+                                    val dist = hypot(change.position.x - down.position.x, change.position.y - down.position.y)
+                                    if (dist > slopPx) {
+                                        movedEarly = true
+                                        return@withTimeoutOrNull false
+                                    }
+                                }
+                            } == null
+                            if (!timedOut || movedEarly) return@awaitEachGesture
+
+                            val layoutInfo = rowState.layoutInfo
+                            val contentX = down.position.x - layoutInfo.beforeContentPadding
+                            val hitItem = layoutInfo.visibleItemsInfo.firstOrNull { info ->
+                                contentX >= info.offset && contentX <= info.offset + info.size
+                            } ?: return@awaitEachGesture
+                            val hitPair = previewUpcoming.getOrNull(hitItem.index) ?: return@awaitEachGesture
+                            val activeKey = upcomingKey(hitPair)
+
+                            draggedKey = activeKey
+                            dragStartVisIdx = hitItem.index
+                            dragCurrentVisIdx = hitItem.index
+                            dragStartQueueIdx = hitPair.first
+                            dragInitialUpcoming = previewUpcoming
+                            if (latestHapticsEnabled) {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            }
+
+                            var committed = false
+                            try {
+                                while (draggedKey == activeKey) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    change.consume()
+                                    if (!change.pressed) {
+                                        committed = true
+                                        break
+                                    }
+                                    val curLayout = rowState.layoutInfo
+                                    val visible = curLayout.visibleItemsInfo
+                                    val curInfo = visible.firstOrNull { it.key == activeKey }
+                                    if (curInfo == null || curInfo.index == dragCurrentVisIdx) {
+                                        val pointerContentX = change.position.x - curLayout.beforeContentPadding
+                                        val slots = visible.map { VisibleDragSlot(index = it.index, offset = it.offset, size = it.size) }
+                                        val targetVis = resolveDragSwapTargetIndex(
+                                            currentIndex = dragCurrentVisIdx,
+                                            draggedMidY = pointerContentX,
+                                            itemCount = previewUpcoming.size,
+                                            visibleSlots = slots,
+                                        )
+                                        if (targetVis != null && targetVis in previewUpcoming.indices && targetVis != dragCurrentVisIdx) {
+                                            previewUpcoming = previewUpcoming.toMutableList().apply {
+                                                val moved = removeAt(dragCurrentVisIdx)
+                                                add(targetVis, moved)
+                                            }
+                                            dragCurrentVisIdx = targetVis
+                                            if (latestHapticsEnabled) {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                        }
+                                    }
+                                }
+                            } finally {
+                                val startQ = dragStartQueueIdx
+                                val endVis = dragCurrentVisIdx
+                                val initialSnap = dragInitialUpcoming
+                                draggedKey = null
+                                dragStartVisIdx = -1
+                                dragCurrentVisIdx = -1
+                                dragStartQueueIdx = -1
+                                if (committed && endVis in initialSnap.indices && startQ != initialSnap[endVis].first) {
+                                    val (fromQ, toQ) = resolveUpcomingQueueMoveIndices(
+                                        currentIndex = latestCurrentIndex,
+                                        origFromQueueIndex = startQ,
+                                        origDestQueueIndex = initialSnap[endVis].first,
+                                        queueSize = latestTotalCount,
+                                    )
+                                    latestOnMoveQueueTrack(fromQ, toQ)
+                                } else {
+                                    previewUpcoming = latestUpcoming
+                                }
+                            }
+                        }
+                    },
             ) {
-                items(
-                    items = upcoming,
-                    key = { (idx, track) -> "${idx}_${track.id}" },
-                    contentType = { "upcomingThumb" },
-                ) { (idx, nextTrack) ->
-                    Column(
-                        modifier = Modifier
-                            .width(if (compact) 68.dp else 86.dp)
-                            .animateItem(
-                                fadeInSpec = tween(240),
-                                fadeOutSpec = tween(200),
-                                placementSpec = spring(
-                                    dampingRatio = 0.84f,
-                                    stiffness = Spring.StiffnessMediumLow,
-                                ),
-                            )
-                            .clickable(enabled = !upcomingLocked) { onSelectUpcomingIndex(idx) },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Box(
+                LazyRow(
+                    state = rowState,
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp),
+                    contentPadding = PaddingValues(horizontal = if (edgeToEdgeStrip) 10.dp else 4.dp),
+                    userScrollEnabled = draggedKey == null,
+                ) {
+                    items(
+                        items = previewUpcoming,
+                        key = { pair -> upcomingKey(pair) },
+                        contentType = { "upcomingThumb" },
+                    ) { (idx, nextTrack) ->
+                        val isItemDragging = draggedKey == upcomingKey(idx to nextTrack)
+                        Column(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(
-                                    if (deckColors.isDark) {
-                                        Color.Black.copy(alpha = 0.48f)
-                                    } else {
-                                        Color.White.copy(alpha = 0.72f)
-                                    },
+                                .width(if (compact) 68.dp else 86.dp)
+                                .zIndex(if (isItemDragging) 6f else 0f)
+                                .graphicsLayer {
+                                    val sc = if (isItemDragging) 1.07f else 1f
+                                    scaleX = sc
+                                    scaleY = sc
+                                }
+                                .animateItem(
+                                    fadeInSpec = tween(240),
+                                    fadeOutSpec = tween(200),
+                                    placementSpec = spring(
+                                        dampingRatio = 0.84f,
+                                        stiffness = Spring.StiffnessMediumLow,
+                                    ),
                                 )
-                                .padding(horizontal = 5.dp, vertical = if (compact) 2.dp else 2.5.dp),
+                                .clickable(enabled = !upcomingLocked && draggedKey == null) {
+                                    onSelectUpcomingIndex(idx)
+                                },
+                            horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Text(
-                                text = nextTrack.title,
-                                fontSize = if (compact) 8.5.sp else 9.5.sp,
-                                lineHeight = if (compact) 10.5.sp else 11.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = colorScheme.onSurface,
-                                maxLines = 1,
-                                modifier = Modifier.basicMarquee(
-                                    iterations = if (LocalPlatterAnimationsActive.current) Int.MAX_VALUE else 0,
-                                ),
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(
+                                        if (deckColors.isDark) {
+                                            Color.Black.copy(alpha = 0.48f)
+                                        } else {
+                                            Color.White.copy(alpha = 0.72f)
+                                        },
+                                    )
+                                    .padding(horizontal = 5.dp, vertical = if (compact) 2.dp else 2.5.dp),
+                            ) {
+                                Text(
+                                    text = nextTrack.title,
+                                    fontSize = if (compact) 8.5.sp else 9.5.sp,
+                                    lineHeight = if (compact) 10.5.sp else 11.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = colorScheme.onSurface,
+                                    maxLines = 1,
+                                    modifier = Modifier.basicMarquee(
+                                        iterations = if (animationsActive && draggedKey == null) Int.MAX_VALUE else 0,
+                                    ),
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(if (compact) 3.dp else 4.dp))
+                            VinylTrackCover(
+                                coverUrl = nextTrack.coverUrl(200),
+                                size = if (compact) 46.dp else 62.dp,
+                                isPopular = nextTrack.isPopular,
+                                isPersonalTop = personalTopTrackIds.contains(nextTrack.id),
+                                playCount = listeningStats.countFor(nextTrack.id, playStatsPeriod, nextTrack.playCount),
+                                playStatsPeriod = playStatsPeriod,
+                                showCornerRibbon = false,
+                                onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
+                                onLongPressPlayStats = { onOpenTrackStats(nextTrack) },
+                                audioEnergyProvider = audioEnergyProvider,
+                                animateEffects = false,
                             )
                         }
-                        Spacer(modifier = Modifier.height(if (compact) 3.dp else 4.dp))
-                        VinylTrackCover(
-                            coverUrl = nextTrack.coverUrl(200),
-                            size = if (compact) 46.dp else 62.dp,
-                            isPopular = nextTrack.isPopular,
-                            isPersonalTop = personalTopTrackIds.contains(nextTrack.id),
-                            playCount = listeningStats.countFor(nextTrack.id, playStatsPeriod, nextTrack.playCount),
-                            playStatsPeriod = playStatsPeriod,
-                            showCornerRibbon = false,
-                            onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
-                            onLongPressPlayStats = { onOpenTrackStats(nextTrack) },
-                            audioEnergyProvider = audioEnergyProvider,
-                            animateEffects = false,
-                        )
                     }
                 }
             }
         }
     }
+}
+
+internal fun resolveUpcomingQueueMoveIndices(
+    currentIndex: Int,
+    origFromQueueIndex: Int,
+    origDestQueueIndex: Int,
+    queueSize: Int,
+): Pair<Int, Int> {
+    if (queueSize <= 1 || origFromQueueIndex !in 0 until queueSize || origDestQueueIndex !in 0 until queueSize) {
+        return origFromQueueIndex to origDestQueueIndex
+    }
+    val toIndex = when {
+        origFromQueueIndex > currentIndex && origDestQueueIndex < currentIndex -> {
+            (origDestQueueIndex + 1).coerceIn(0, queueSize - 1)
+        }
+        origFromQueueIndex < currentIndex && origDestQueueIndex > currentIndex -> {
+            (origDestQueueIndex - 1).coerceIn(0, queueSize - 1)
+        }
+        else -> origDestQueueIndex
+    }
+    return origFromQueueIndex to toIndex
 }
 
 @Composable

@@ -30,8 +30,11 @@ import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
 import com.platter.music.PlatterContainer
 import com.platter.music.data.local.AppPreferences
+import com.platter.music.data.local.OfflineCoverCoilInterceptor
 import com.platter.music.data.local.createDesktopPlatterDatabase
 import com.platter.music.playback.DesktopPlaybackBackend
 import com.platter.music.playback.DesktopTrackMetadata
@@ -111,22 +114,6 @@ fun main(args: Array<String>) {
     }
     val singleInstance = (singleInstanceResult as? DesktopSingleInstance.AcquireResult.Acquired)?.instance
 
-    SingletonImageLoader.setSafe { _ ->
-        ImageLoader.Builder(PlatformContext.INSTANCE)
-            .memoryCache {
-                MemoryCache.Builder()
-                    .maxSizeBytes(24L * 1024L * 1024L)
-                    .build()
-            }
-            .diskCache {
-                DiskCache.Builder()
-                    .directory(paths.imageCacheDir.toOkioPath())
-                    .maxSizeBytes(64L * 1024L * 1024L)
-                    .build()
-            }
-            .build()
-    }
-
     val keyValueStore = DesktopKeyValueStore(File(paths.configDir, "preferences.json"))
     val tokenStore = DesktopSecureTokenStore(paths.configDir)
     val database = createDesktopPlatterDatabase(paths.databaseFile)
@@ -174,6 +161,38 @@ fun main(args: Array<String>) {
         preferences = prePrefs,
     )
     containerRef = container
+
+    SingletonImageLoader.setSafe { _ ->
+        ImageLoader.Builder(PlatformContext.INSTANCE)
+            .components {
+                add(OfflineCoverCoilInterceptor(container.offlineManager))
+            }
+            .memoryCache {
+                MemoryCache.Builder()
+                    .maxSizeBytes(24L * 1024L * 1024L)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(paths.imageCacheDir.toOkioPath())
+                    .maxSizeBytes(128L * 1024L * 1024L)
+                    .build()
+            }
+            .build()
+    }
+
+    container.repository.onWarmCoverUrls = { urls ->
+        val loader = SingletonImageLoader.get(PlatformContext.INSTANCE)
+        for (url in urls) {
+            loader.enqueue(
+                ImageRequest.Builder(PlatformContext.INSTANCE)
+                    .data(url)
+                    .memoryCachePolicy(CachePolicy.DISABLED)
+                    .diskCachePolicy(CachePolicy.ENABLED)
+                    .build(),
+            )
+        }
+    }
 
     DesktopSingleInstance.extractDeepLinkArg(args)?.let { initialLink ->
         container.playbackController.queuePendingExternalLink(initialLink)
