@@ -13,6 +13,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.util.concurrent.CopyOnWriteArrayList
 
 class YandexMusicApiTest {
     private lateinit var server: MockWebServer
@@ -153,23 +154,31 @@ class YandexMusicApiTest {
 
     @Test
     fun `getArtistBriefInfo parses popular tracks, albums, and similar artists`() = runTest {
-        server.enqueue(
-            MockResponse().setBody(
-                """
-                {
-                  "result": {
-                    "artist": {"id": 42, "name": "Тестовый Артист"},
-                    "albums": [{"id": 900, "title": "Дебют", "year": 2024, "trackCount": 10}],
-                    "popularTracks": [{"id": "77", "title": "Хит", "durationMs": 180000, "artists": [{"id": 42, "name": "Тестовый Артист"}]}],
-                    "similarArtists": [{"id": 43, "name": "Похожий"}]
-                  }
+        val recordedPaths = CopyOnWriteArrayList<String>()
+        val briefJson = """
+            {
+              "result": {
+                "artist": {"id": 42, "name": "Тестовый Артист"},
+                "albums": [{"id": 900, "title": "Дебют", "year": 2024, "trackCount": 10}],
+                "popularTracks": [{"id": "77", "title": "Хит", "durationMs": 180000, "artists": [{"id": 42, "name": "Тестовый Артист"}]}],
+                "similarArtists": [{"id": 43, "name": "Похожий"}]
+              }
+            }
+        """.trimIndent()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                recordedPaths.add(path)
+                return when {
+                    path == "/artists/42/brief-info" -> MockResponse().setBody(briefJson)
+                    path.startsWith("/artists/42/direct-albums") -> MockResponse().setBody("""{"result": {"albums": []}}""")
+                    else -> MockResponse().setResponseCode(404)
                 }
-                """.trimIndent(),
-            ),
-        )
+            }
+        }
 
         val info = api.getArtistBriefInfo(42L)
-        assertEquals("/artists/42/brief-info", server.takeRequest().path)
+        assertTrue(recordedPaths.contains("/artists/42/brief-info"))
         assertEquals("Тестовый Артист", info.name)
         assertEquals(1, info.albums.size)
         assertEquals(1, info.popularTracks.size)
@@ -640,7 +649,7 @@ class YandexMusicApiTest {
               }
             }
         """.trimIndent()
-        val recordedPaths = mutableListOf<String>()
+        val recordedPaths = CopyOnWriteArrayList<String>()
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.path.orEmpty()
