@@ -83,6 +83,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -197,12 +199,17 @@ fun ListeningRoomSheet(
         Color.White.copy(alpha = 0.56f)
     }
 
-    val dragOffsetY = remember { Animatable(0f) }
+    val scrollState = rememberScrollState()
     val sheetProgress = remember { Animatable(0f) }
-    var isDismissing by remember { mutableStateOf(false) }
+    var isExiting by remember { mutableStateOf(false) }
+    val swipeState = rememberVerticalSheetSwipeState(
+        isAtTop = { scrollState.value == 0 },
+        isScrollInProgress = scrollState.isScrollInProgress,
+        onDismiss = onDismiss,
+    )
     val triggerDismiss: () -> Unit = {
-        if (!isDismissing) {
-            isDismissing = true
+        if (!isExiting && !swipeState.isDismissing) {
+            isExiting = true
             scope.launch {
                 sheetProgress.animateTo(0f, tween(200, easing = FastOutSlowInEasing))
                 onDismiss()
@@ -226,7 +233,7 @@ fun ListeningRoomSheet(
         val maxSheetH = (maxHeight * 0.86f).coerceAtLeast(320.dp)
         val slideHeightPx = with(LocalDensity.current) { maxSheetH.toPx().coerceAtLeast(1f) }
         val openFraction = {
-            val dragFrac = (dragOffsetY.value / slideHeightPx).coerceIn(0f, 1f)
+            val dragFrac = (swipeState.dragOffsetY.value / slideHeightPx).coerceIn(0f, 1f)
             (sheetProgress.value * (1f - dragFrac)).coerceIn(0f, 1f)
         }
 
@@ -243,11 +250,7 @@ fun ListeningRoomSheet(
                 ),
         )
 
-        Surface(
-            shape = islandShape,
-            color = Color.Transparent,
-            contentColor = colorScheme.onSurface,
-            shadowElevation = 0.dp,
+        Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
@@ -256,80 +259,64 @@ fun ListeningRoomSheet(
                 .fillMaxWidth()
                 .widthIn(max = 560.dp)
                 .heightIn(max = maxSheetH)
-                .graphicsLayer {
-                    val f = sheetProgress.value.coerceIn(0f, 1f)
-                    translationY = (1f - f) * slideHeightPx + dragOffsetY.value.coerceAtLeast(0f)
-                    alpha = f
-                }
-                .liquidGlass(
-                    cornerRadius = 30.dp,
-                    isDark = deckColors.isDark,
-                    tint = effectiveTint,
-                    strong = true,
-                    useContentBackdrop = true,
-                    blurRadius = 18.dp,
-                    refractionThickness = 18.dp,
-                    dispersion = 4.4f,
-                    glareFactor = 0.16f,
-                    fresnelFactor = 0.06f,
-                    shapeOverride = islandShape,
-                )
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {},
-                ),
+                .nestedScroll(swipeState.nestedScrollConnection)
+                .onSizeChanged { swipeState.sheetHeightPx = it.height.toFloat() },
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .pointerInput(slideHeightPx) {
-                            val velTracker = VelocityTracker()
-                            detectVerticalDragGestures(
-                                onDragStart = { velTracker.resetTracking() },
-                                onDragEnd = {
-                                    val vy = velTracker.calculateVelocity().y
-                                    if (dragOffsetY.value > 110f || (vy > 750f && dragOffsetY.value > 20f)) {
-                                        triggerDismiss()
-                                    } else {
-                                        scope.launch {
-                                            dragOffsetY.animateTo(
-                                                0f,
-                                                spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
-                                            )
-                                        }
-                                    }
-                                },
-                                onDragCancel = {
-                                    scope.launch {
-                                        dragOffsetY.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow))
-                                    }
-                                },
-                            ) { change, dragAmount ->
-                                velTracker.addPosition(change.uptimeMillis, change.position)
-                                scope.launch { dragOffsetY.snapTo((dragOffsetY.value + dragAmount).coerceAtLeast(0f)) }
-                            }
-                        }
-                        .padding(top = 10.dp, bottom = 6.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
+            Surface(
+                shape = islandShape,
+                color = Color.Transparent,
+                contentColor = colorScheme.onSurface,
+                shadowElevation = 0.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        val f = sheetProgress.value.coerceIn(0f, 1f)
+                        translationY = (1f - f) * slideHeightPx + swipeState.dragOffsetY.value.coerceAtLeast(0f)
+                        alpha = f
+                    }
+                    .liquidGlass(
+                        cornerRadius = 30.dp,
+                        isDark = deckColors.isDark,
+                        tint = effectiveTint,
+                        strong = true,
+                        useContentBackdrop = true,
+                        blurRadius = 18.dp,
+                        refractionThickness = 18.dp,
+                        dispersion = 4.4f,
+                        glareFactor = 0.16f,
+                        fresnelFactor = 0.06f,
+                        shapeOverride = islandShape,
+                    )
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    ),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Box(
                         modifier = Modifier
-                            .width(36.dp)
-                            .height(4.dp)
-                            .clip(CircleShape)
-                            .background(colorScheme.outline.copy(alpha = 0.6f)),
-                    )
-                }
+                            .fillMaxWidth()
+                            .then(swipeState.handleDragModifier)
+                            .padding(top = 10.dp, bottom = 6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(36.dp)
+                                .height(4.dp)
+                                .clip(CircleShape)
+                                .background(colorScheme.outline.copy(alpha = 0.6f)),
+                        )
+                    }
 
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 18.dp, vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(scrollState)
+                            .padding(horizontal = 18.dp, vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
             // Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -369,9 +356,6 @@ fun ListeningRoomSheet(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                }
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, contentDescription = null)
                 }
             }
 
@@ -902,6 +886,7 @@ fun ListeningRoomSheet(
 
             Spacer(Modifier.height(10.dp))
                 }
+            }
             }
         }
     }

@@ -1051,13 +1051,6 @@ private fun PlayerSeekSection(
                     cornerRadius = corner,
                 )
             }
-            val thumbR = if (isDragging) 7.5.dp.toPx() else 4.2.dp.toPx()
-            val thumbX = fillW.coerceIn(thumbR, (size.width - thumbR).coerceAtLeast(thumbR))
-            drawCircle(
-                color = colorScheme.primary,
-                radius = thumbR,
-                center = Offset(thumbX, size.height * 0.5f),
-            )
         }
     }
 }
@@ -1702,7 +1695,7 @@ private fun TopQueueBar(
                                 audioEnergyProvider = audioEnergyProvider,
                                 isDragging = false,
                                 marqueeActive = animationsActive && draggedKey == null && !isRowScrolling,
-                                animateFire = animationsActive && !isRowScrolling && draggedKey == null,
+                                animateFire = animationsActive && draggedKey == null,
                                 onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                                 onLongPressPlayStats = { onOpenTrackStats(nextTrack) },
                                 onClick = {

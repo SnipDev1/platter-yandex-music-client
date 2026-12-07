@@ -629,7 +629,7 @@ fun TurntableDeck(
                     }
                 },
         ) {
-            // 1. Subtle Ambient Cover Glow + Static Platter Rim
+            // 1. Subtle Ambient Cover Glow + Liquid Glass Turntable Plinth Backing
             val primaryColorFallback = colorScheme.primary
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val glowColor = if (coverUrl != null) animatedAccentState.value else primaryColorFallback
@@ -646,13 +646,27 @@ fun TurntableDeck(
                     radius = glowRadius,
                     center = platterCenter,
                 )
-
-                drawCircle(
-                    color = deckColors.platterRim,
-                    radius = platterRadius * 1.035f,
-                    center = platterCenter,
-                )
             }
+
+            val plinthDiameterDp = with(density) { (platterRadius * 2.09f).toDp() }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(plinthDiameterDp)
+                    .liquidGlass(
+                        cornerRadius = plinthDiameterDp / 2f,
+                        isDark = deckColors.isDark,
+                        tint = if (coverUrl != null) animatedAccentState.value.copy(alpha = 0.16f) else Color.Transparent,
+                        strong = false,
+                        useContentBackdrop = false,
+                        blurRadius = 14.dp,
+                        refractionThickness = 16.dp,
+                        dispersion = 4.2f,
+                        glareFactor = 0.24f,
+                        fresnelFactor = 0.10f,
+                        shapeOverride = CircleShape,
+                    ),
+            )
 
             // Hardware-rotated cached 60 strobe ticks (0 trig / 0 draw calls per spin frame)
             val strobeTicksCacheMod = remember(platterCenter, platterRadius, deckColors.strobeTicks) {

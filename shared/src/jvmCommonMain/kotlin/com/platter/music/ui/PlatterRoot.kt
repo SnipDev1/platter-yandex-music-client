@@ -116,6 +116,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -178,7 +179,10 @@ import com.platter.music.platform.platformAmbientBlur
 import com.platter.music.platform.supportsAmbientImageBlur
 import com.platter.music.ui.artist.ArtistScreen
 import com.platter.music.ui.auth.AuthScreen
+import com.platter.music.ui.collection.AllAlbumsSheet
+import com.platter.music.ui.collection.AllAlbumsSheetRequest
 import com.platter.music.ui.collection.CollectionScreen
+import com.platter.music.ui.collection.LocalOpenAllAlbumsSheet
 import com.platter.music.ui.components.AddToPlaylistDialog
 import com.platter.music.ui.components.BeatWaterRipplesBackground
 import com.platter.music.ui.components.CrossedHeartIcon
@@ -192,9 +196,12 @@ import com.platter.music.ui.components.TrackMenuSheet
 import com.platter.music.ui.components.TrackStatsSheet
 import com.platter.music.ui.components.VinylTrackCover
 import com.platter.music.ui.components.rememberSharedLikedPulseAlphaState
+import com.platter.music.ui.player.LocalOpenRepeatHoldMenu
 import com.platter.music.ui.player.PlayerScreen
 import com.platter.music.ui.player.RecordCrateSheet
 import com.platter.music.ui.player.RepeatHoldContainer
+import com.platter.music.ui.player.RepeatHoldMenuRequest
+import com.platter.music.ui.player.RepeatHoldOverlayHost
 import com.platter.music.ui.player.VerticalQueueReorderContainer
 import com.platter.music.ui.player.WaveTunerSheet
 import com.platter.music.ui.search.SearchScreen
@@ -318,6 +325,8 @@ fun PlatterRoot(
     var isRecapLoading by remember { mutableStateOf(false) }
     var activeMenuTrack by remember { mutableStateOf<Track?>(null) }
     var activeMenuRemoveAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    var activeAllAlbumsRequest by remember { mutableStateOf<AllAlbumsSheetRequest?>(null) }
+    var activeRepeatMenuRequest by remember { mutableStateOf<RepeatHoldMenuRequest?>(null) }
     var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
     var statsTrack by remember { mutableStateOf<Track?>(null) }
     var playStatsPeriod by remember { mutableStateOf(PlayStatsPeriod.MONTH) }
@@ -1069,6 +1078,8 @@ fun PlatterRoot(
             LocalGlassContentBackdrop provides contentBackdrop,
             LocalModerateGlass provides settings.moderateGlassEnabled,
             LocalLikedPulseAlpha provides sharedLikedPulseAlpha,
+            LocalOpenAllAlbumsSheet provides { req -> activeAllAlbumsRequest = req },
+            LocalOpenRepeatHoldMenu provides { req -> activeRepeatMenuRequest = req },
         ) {
             BoxWithConstraints(
                 modifier = Modifier
@@ -1137,6 +1148,8 @@ fun PlatterRoot(
                     showWaveTuner,
                     showListeningRoom,
                     activeMenuTrack,
+                    activeAllAlbumsRequest,
+                    activeRepeatMenuRequest,
                     bottomNavBaseEligible,
                     showingQueueSheet,
                 ) {
@@ -1148,6 +1161,8 @@ fun PlatterRoot(
                                 showWaveTuner ||
                                 showListeningRoom ||
                                 activeMenuTrack != null ||
+                                activeAllAlbumsRequest != null ||
+                                activeRepeatMenuRequest != null ||
                                 (bottomNavBaseEligible && (!showingQueueSheet || queueOpenFractionState.floatValue < 0.99f)))
                     }
                 }
@@ -2297,6 +2312,29 @@ fun PlatterRoot(
             )
         }
 
+        activeAllAlbumsRequest?.let { req ->
+            AllAlbumsSheet(
+                albums = req.albums,
+                likedAlbumIds = req.likedAlbumIds,
+                title = req.title,
+                audioEnergyProvider = energyProvider,
+                onSelectAlbum = { album ->
+                    activeAllAlbumsRequest = null
+                    req.onSelectAlbum(album)
+                },
+                onDismiss = { activeAllAlbumsRequest = null },
+                modifier = Modifier.zIndex(30f),
+            )
+        }
+
+        activeRepeatMenuRequest?.let { req ->
+            RepeatHoldOverlayHost(
+                request = req,
+                onDismiss = { activeRepeatMenuRequest = null },
+                modifier = Modifier.zIndex(38f),
+            )
+        }
+
         activeMenuTrack?.let { menuTrack ->
             val artistAvatar by produceState<String?>(
                 initialValue = null,
@@ -2800,26 +2838,22 @@ private fun MiniPlayerProgressTrack(
             val displayedFraction = if (isDragging) dragFraction else progress
             val trackH = if (isDragging) 4.dp.toPx() else 2.5.dp.toPx()
             val yCenter = trackH / 2f + 1.dp.toPx()
-            drawRect(
+            val corner = CornerRadius(trackH * 0.5f, trackH * 0.5f)
+            drawRoundRect(
                 color = colorScheme.onSurface.copy(alpha = 0.16f),
                 topLeft = Offset(0f, yCenter - trackH / 2f),
                 size = Size(size.width, trackH),
+                cornerRadius = corner,
             )
             val fillW = (size.width * displayedFraction).coerceIn(0f, size.width)
             if (fillW > 0f) {
-                drawRect(
+                drawRoundRect(
                     color = colorScheme.primary,
                     topLeft = Offset(0f, yCenter - trackH / 2f),
                     size = Size(fillW, trackH),
+                    cornerRadius = corner,
                 )
             }
-            val thumbRadius = if (isDragging) 6.dp.toPx() else 3.2.dp.toPx()
-            val thumbX = fillW.coerceIn(thumbRadius, (size.width - thumbRadius).coerceAtLeast(thumbRadius))
-            drawCircle(
-                color = colorScheme.primary,
-                radius = thumbRadius,
-                center = Offset(thumbX, yCenter),
-            )
         }
     }
 }
@@ -3072,7 +3106,7 @@ private fun CollectionMiniPlayerBar(
                                             isCurrent = entry.origIndex == playerState.currentIndex,
                                             isDragging = false,
                                             canReorder = !queueEditLocked && playerState.queue.size > 1,
-                                            animateFire = animationsActive && draggedKey == null && !isQueueScrolling,
+                                            animateFire = animationsActive && draggedKey == null,
                                             personalTopTrackIds = personalTopTrackIds,
                                             playStatsPeriod = playStatsPeriod,
                                             listeningStats = listeningStats,

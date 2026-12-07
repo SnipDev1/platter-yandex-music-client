@@ -174,26 +174,17 @@ fun TrackMenuSheet(
     var fetchedLyrics by remember { mutableStateOf<LyricsResult>(LyricsResult.Unavailable) }
 
     var entered by remember { mutableStateOf(false) }
-    var isDismissing by remember { mutableStateOf(false) }
-    val dragOffsetY = remember { Animatable(0f) }
-    var sheetHeightPx by remember { mutableFloatStateOf(0f) }
+    var isExiting by remember { mutableStateOf(false) }
     val scrollState = rememberScrollState()
-    val dismissThresholdPx = with(density) { 88.dp.toPx() }
-
-    val dismissFromDrag: () -> Unit = {
-        if (!isDismissing) {
-            isDismissing = true
-            scope.launch {
-                val targetY = sheetHeightPx.takeIf { it > 0f } ?: with(density) { 460.dp.toPx() }
-                dragOffsetY.animateTo(targetValue = targetY, animationSpec = tween(165))
-                onDismiss()
-            }
-        }
-    }
+    val swipeState = rememberVerticalSheetSwipeState(
+        isAtTop = { scrollState.value == 0 },
+        isScrollInProgress = scrollState.isScrollInProgress,
+        onDismiss = onDismiss,
+    )
 
     val triggerDismiss: () -> Unit = {
-        if (!isDismissing) {
-            isDismissing = true
+        if (!isExiting && !swipeState.isDismissing) {
+            isExiting = true
             entered = false
             scope.launch {
                 delay(175L)
@@ -203,58 +194,6 @@ fun TrackMenuSheet(
     }
     PlatformBackHandler(onBack = triggerDismiss)
     LaunchedEffect(Unit) { entered = true }
-
-    val sheetNestedScroll = remember(dismissThresholdPx) {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && dragOffsetY.value > 0f && available.y < 0f) {
-                    val consumedY = maxOf(available.y, -dragOffsetY.value)
-                    val next = (dragOffsetY.value + consumedY).coerceAtLeast(0f)
-                    scope.launch { dragOffsetY.snapTo(next) }
-                    return Offset(0f, consumedY)
-                }
-                return Offset.Zero
-            }
-
-            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput &&
-                    available.y > 0f &&
-                    scrollState.value == 0
-                ) {
-                    val next = (dragOffsetY.value + available.y).coerceAtLeast(0f)
-                    scope.launch { dragOffsetY.snapTo(next) }
-                    return Offset(0f, available.y)
-                }
-                return Offset.Zero
-            }
-
-            override suspend fun onPreFling(available: Velocity): Velocity {
-                if (dragOffsetY.value > 0f) {
-                    if (dragOffsetY.value >= dismissThresholdPx || (available.y > 500f && dragOffsetY.value > 18f)) {
-                        dismissFromDrag()
-                    } else {
-                        dragOffsetY.animateTo(
-                            targetValue = 0f,
-                            animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow),
-                            initialVelocity = available.y.coerceAtLeast(0f),
-                        )
-                    }
-                    return available
-                }
-                return Velocity.Zero
-            }
-        }
-    }
-
-    LaunchedEffect(scrollState.isScrollInProgress) {
-        if (!scrollState.isScrollInProgress && !isDismissing && dragOffsetY.value > 0f) {
-            if (dragOffsetY.value >= dismissThresholdPx) {
-                dismissFromDrag()
-            } else {
-                dragOffsetY.animateTo(0f, spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow))
-            }
-        }
-    }
 
     LaunchedEffect(showLyricsModal, track.id) {
         if (showLyricsModal && !track.id.startsWith("local_")) {
@@ -305,13 +244,13 @@ fun TrackMenuSheet(
                     .navigationBarsPadding()
                     .displayCutoutPadding()
                     .padding(horizontal = 12.dp, vertical = 10.dp)
-                    .nestedScroll(sheetNestedScroll)
-                    .onSizeChanged { sheetHeightPx = it.height.toFloat() },
+                    .nestedScroll(swipeState.nestedScrollConnection)
+                    .onSizeChanged { swipeState.sheetHeightPx = it.height.toFloat() },
             ) {
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .graphicsLayer { translationY = dragOffsetY.value.coerceAtLeast(0f) }
+                        .graphicsLayer { translationY = swipeState.dragOffsetY.value.coerceAtLeast(0f) }
                         .liquidGlass(
                             cornerRadius = 28.dp,
                             isDark = deckColors.isDark,
@@ -342,36 +281,7 @@ fun TrackMenuSheet(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .pointerInput(dismissThresholdPx) {
-                                    val velTracker = VelocityTracker()
-                                    detectVerticalDragGestures(
-                                        onDragStart = { velTracker.resetTracking() },
-                                        onDragEnd = {
-                                            val vy = velTracker.calculateVelocity().y
-                                            if (dragOffsetY.value >= dismissThresholdPx || (vy > 500f && dragOffsetY.value > 18f)) {
-                                                dismissFromDrag()
-                                            } else {
-                                                scope.launch {
-                                                    dragOffsetY.animateTo(
-                                                        targetValue = 0f,
-                                                        animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow),
-                                                        initialVelocity = vy.coerceAtLeast(0f),
-                                                    )
-                                                }
-                                            }
-                                        },
-                                        onDragCancel = {
-                                            scope.launch {
-                                                dragOffsetY.animateTo(0f, spring(dampingRatio = 0.84f))
-                                            }
-                                        },
-                                    ) { change, dragAmount ->
-                                        change.consume()
-                                        velTracker.addPosition(change.uptimeMillis, change.position)
-                                        val clamped = (dragOffsetY.value + dragAmount).coerceAtLeast(0f)
-                                        scope.launch { dragOffsetY.snapTo(clamped) }
-                                    }
-                                }
+                                .then(swipeState.handleDragModifier)
                                 .padding(top = 12.dp, bottom = 6.dp),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -979,9 +889,6 @@ private fun TrackLyricsModal(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(track.title, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(track.artists, fontSize = 12.5.sp, color = colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, contentDescription = strings.close, tint = colorScheme.onSurfaceVariant)
                 }
             }
             Spacer(modifier = Modifier.height(10.dp))

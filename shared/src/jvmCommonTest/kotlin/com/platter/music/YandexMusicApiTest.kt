@@ -611,7 +611,7 @@ class YandexMusicApiTest {
     }
 
     @Test
-    fun `getArtistBriefInfo excludes alsoAlbums and uncredited compilations and sorts official releases newest first`() = runTest {
+    fun `getArtistBriefInfo merges direct-albums singles excludes alsoAlbums and uncredited compilations and sorts newest first`() = runTest {
         val briefJson = """
             {
               "result": {
@@ -630,22 +630,41 @@ class YandexMusicApiTest {
               }
             }
         """.trimIndent()
-        server.enqueue(MockResponse().setBody(briefJson))
-        server.enqueue(MockResponse().setBody("""{"result": true}"""))
-        server.enqueue(MockResponse().setBody("""{"result": [{"id": 99, "name": "Disliked"}]}"""))
-        server.enqueue(MockResponse().setBody("""{"result": true}"""))
+        val directAlbumsJson = """
+            {
+              "result": {
+                "albums": [
+                  {"id": 6, "title": "FreshSingle", "type": "single", "year": 2026, "releaseDate": "2026-03-01T00:00:00+03:00"},
+                  {"id": 2, "title": "Newest", "year": 2025, "releaseDate": "2025-11-20T00:00:00+03:00"}
+                ]
+              }
+            }
+        """.trimIndent()
+        val recordedPaths = mutableListOf<String>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                recordedPaths.add(path)
+                return when {
+                    path == "/artists/55/brief-info" -> MockResponse().setBody(briefJson)
+                    path.startsWith("/artists/55/direct-albums") -> MockResponse().setBody(directAlbumsJson)
+                    path == "/users/100/likes/artists/add-multiple" -> MockResponse().setBody("""{"result": true}""")
+                    path == "/users/100/dislikes/artists" -> MockResponse().setBody("""{"result": [{"id": 99, "name": "Disliked"}]}""")
+                    path == "/users/100/dislikes/artists/add-multiple" -> MockResponse().setBody("""{"result": true}""")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
 
         val page = api.getArtistBriefInfo(55L)
-        assertEquals(listOf("alb_2", "alb_3", "alb_1"), page.albums.map { it.id })
+        assertEquals(listOf("alb_6", "alb_2", "alb_3", "alb_1"), page.albums.map { it.id })
+        assertTrue(recordedPaths.any { it.startsWith("/artists/55/direct-albums") })
 
         api.likeArtist(uid = 100L, artistId = 55L)
-        val reqLike = server.takeRequest()
-        assertEquals("/artists/55/brief-info", reqLike.path)
-        val reqLikePost = server.takeRequest()
-        assertEquals("/users/100/likes/artists/add-multiple", reqLikePost.path)
+        assertTrue(recordedPaths.contains("/users/100/likes/artists/add-multiple"))
         assertEquals(setOf(99L), api.getDislikedArtistIds(100L))
         api.dislikeArtist(uid = 100L, artistId = 88L)
-        assertEquals("/users/100/dislikes/artists", server.takeRequest().path)
-        assertEquals("/users/100/dislikes/artists/add-multiple", server.takeRequest().path)
+        assertTrue(recordedPaths.contains("/users/100/dislikes/artists"))
+        assertTrue(recordedPaths.contains("/users/100/dislikes/artists/add-multiple"))
     }
 }

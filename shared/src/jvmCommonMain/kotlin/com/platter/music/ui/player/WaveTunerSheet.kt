@@ -13,10 +13,10 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -61,8 +62,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -70,6 +71,7 @@ import androidx.compose.ui.unit.sp
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.WavePreset
 import com.platter.music.domain.model.WaveTuning
+import com.platter.music.ui.components.rememberVerticalSheetSwipeState
 import com.platter.music.ui.theme.GlassCircleButton
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
@@ -100,12 +102,17 @@ fun WaveTunerSheet(
     var showSaveInput by remember { mutableStateOf(false) }
     var presetNameDraft by remember { mutableStateOf("") }
     var entered by remember { mutableStateOf(false) }
-    var isDismissing by remember { mutableStateOf(false) }
-    val dragOffsetY = remember { Animatable(0f) }
+    var isExiting by remember { mutableStateOf(false) }
+    val scrollState = rememberScrollState()
+    val swipeState = rememberVerticalSheetSwipeState(
+        isAtTop = { scrollState.value == 0 },
+        isScrollInProgress = scrollState.isScrollInProgress,
+        onDismiss = onDismiss,
+    )
 
     val triggerDismiss: () -> Unit = {
-        if (!isDismissing) {
-            isDismissing = true
+        if (!isExiting && !swipeState.isDismissing) {
+            isExiting = true
             entered = false
             scope.launch {
                 delay(175L)
@@ -118,10 +125,11 @@ fun WaveTunerSheet(
 
     val hasAnyFilter = mood != null || diversity != null || language != null
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.BottomCenter,
     ) {
+        val maxSheetH = (maxHeight * 0.88f).coerceAtLeast(320.dp)
         AnimatedVisibility(
             visible = entered,
             enter = fadeIn(tween(180)),
@@ -145,95 +153,85 @@ fun WaveTunerSheet(
             enter = slideInVertically(tween(240)) { it / 2 } + fadeIn(tween(180)),
             exit = slideOutVertically(tween(170)) { it / 2 } + fadeOut(tween(150)),
         ) {
-            Surface(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 520.dp)
                     .navigationBarsPadding()
                     .displayCutoutPadding()
                     .padding(horizontal = 12.dp, vertical = 10.dp)
-                    .graphicsLayer { translationY = dragOffsetY.value.coerceAtLeast(0f) }
-                    .pointerInput(Unit) {
-                        val velTracker = VelocityTracker()
-                        detectVerticalDragGestures(
-                            onDragStart = { velTracker.resetTracking() },
-                            onDragEnd = {
-                                val vy = velTracker.calculateVelocity().y
-                                if (dragOffsetY.value > 110f || (vy > 700f && dragOffsetY.value > 20f)) {
-                                    triggerDismiss()
-                                } else {
-                                    scope.launch {
-                                        dragOffsetY.animateTo(
-                                            targetValue = 0f,
-                                            animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow),
-                                            initialVelocity = vy,
-                                        )
-                                    }
-                                }
-                            },
-                            onDragCancel = {
-                                scope.launch { dragOffsetY.animateTo(0f, spring(dampingRatio = 0.84f)) }
-                            },
-                        ) { change, dragAmount ->
-                            velTracker.addPosition(change.uptimeMillis, change.position)
-                            val clamped = (dragOffsetY.value + dragAmount).coerceAtLeast(0f)
-                            scope.launch { dragOffsetY.snapTo(clamped) }
-                        }
-                    }
-                    .liquidGlass(
-                        cornerRadius = 28.dp,
-                        isDark = deckColors.isDark,
-                        tint = colorScheme.primary,
-                        strong = true,
-                        useContentBackdrop = true,
-                        blurRadius = 16.dp,
-                        refractionThickness = 18.dp,
-                        dispersion = 4.4f,
-                    )
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    ),
-                shape = RoundedCornerShape(28.dp),
-                color = Color.Transparent,
-                contentColor = colorScheme.onBackground,
-                shadowElevation = 0.dp,
+                    .nestedScroll(swipeState.nestedScrollConnection)
+                    .onSizeChanged { swipeState.sheetHeightPx = it.height.toFloat() },
             ) {
-                Column(
+                Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                        .heightIn(max = maxSheetH)
+                        .graphicsLayer { translationY = swipeState.dragOffsetY.value.coerceAtLeast(0f) }
+                        .liquidGlass(
+                            cornerRadius = 28.dp,
+                            isDark = deckColors.isDark,
+                            tint = colorScheme.primary,
+                            strong = true,
+                            useContentBackdrop = true,
+                            blurRadius = 16.dp,
+                            refractionThickness = 18.dp,
+                            dispersion = 4.4f,
+                        )
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        ),
+                    shape = RoundedCornerShape(28.dp),
+                    color = Color.Transparent,
+                    contentColor = colorScheme.onBackground,
+                    shadowElevation = 0.dp,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .width(36.dp)
-                            .height(4.dp)
-                            .clip(CircleShape)
-                            .background(colorScheme.outline.copy(alpha = 0.7f)),
-                    )
-
                     Column(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 14.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Text(
-                            text = strings.crateTypeLabel(CrateType.MY_WAVE),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colorScheme.primary,
-                            textAlign = TextAlign.Center,
-                        )
-                        Text(
-                            text = strings.waveTunerRecSettings,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colorScheme.onBackground,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(swipeState.handleDragModifier)
+                                .padding(bottom = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(36.dp)
+                                    .height(4.dp)
+                                    .clip(CircleShape)
+                                    .background(colorScheme.outline.copy(alpha = 0.7f)),
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = strings.crateTypeLabel(CrateType.MY_WAVE),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colorScheme.primary,
+                                textAlign = TextAlign.Center,
+                            )
+                            Text(
+                                text = strings.waveTunerRecSettings,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colorScheme.onBackground,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f, fill = false)
+                                .verticalScroll(scrollState),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
 
                     TunerGroupCard(title = strings.waveTunerMood) {
                         val moods = listOf(
@@ -469,6 +467,8 @@ fun WaveTunerSheet(
                             Text(strings.apply, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
+                    }
+                }
                 }
             }
         }

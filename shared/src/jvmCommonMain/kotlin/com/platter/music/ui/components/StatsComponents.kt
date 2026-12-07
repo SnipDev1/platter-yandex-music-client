@@ -598,9 +598,6 @@ fun TrackStatsSheet(
                         )
                     }
                 }
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, contentDescription = strings.close, tint = colorScheme.onSurfaceVariant)
-                }
             }
 
             if (!audioStreamBadge.isNullOrBlank()) {
@@ -966,9 +963,6 @@ fun AllTopArtistsSheet(
                             color = colorScheme.onSurfaceVariant,
                         )
                     }
-                }
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, contentDescription = strings.close, tint = colorScheme.onSurfaceVariant)
                 }
             }
             Spacer(modifier = Modifier.height(10.dp))

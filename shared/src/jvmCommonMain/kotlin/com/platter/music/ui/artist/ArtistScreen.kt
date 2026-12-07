@@ -88,7 +88,9 @@ import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.Track
 import com.platter.music.ui.collection.AllAlbumsSheet
+import com.platter.music.ui.collection.AllAlbumsSheetRequest
 import com.platter.music.ui.collection.CollectionCard
+import com.platter.music.ui.collection.LocalOpenAllAlbumsSheet
 import com.platter.music.ui.components.DownloadedTrayIconVector
 import com.platter.music.ui.components.FloatingHeartsOverlay
 import com.platter.music.ui.components.LikeHeartButton
@@ -350,8 +352,22 @@ fun ArtistScreen(
                             fontWeight = FontWeight.SemiBold,
                             color = colorScheme.onBackground,
                         )
+                        val openAllAlbums = LocalOpenAllAlbumsSheet.current
                         Surface(
-                            onClick = { showAllAlbumsSheet = true },
+                            onClick = {
+                                if (openAllAlbums != null) {
+                                    openAllAlbums(
+                                        AllAlbumsSheetRequest(
+                                            title = strings.albumsAndSinglesTitle,
+                                            albums = albums,
+                                            likedAlbumIds = likedAlbumIds,
+                                            onSelectAlbum = onOpenAlbum,
+                                        ),
+                                    )
+                                } else {
+                                    showAllAlbumsSheet = true
+                                }
+                            },
                             shape = CircleShape,
                             color = Color.Transparent,
                             shadowElevation = 0.dp,
@@ -475,7 +491,7 @@ fun ArtistScreen(
                                     onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                                     onLongPressPlayStats = { onOpenTrackStats(track) },
                                     audioEnergyProvider = audioEnergyProvider,
-                                    animateEffects = animationsActive && !isListScrolling,
+                                    animateEffects = animationsActive,
                                     modifier = Modifier.trackCoverDragToQueue(
                                         track = track,
                                         hapticsEnabled = hapticsEnabled,
@@ -715,6 +731,8 @@ fun ArtistScreen(
         AllAlbumsSheet(
             albums = pageData?.albums.orEmpty(),
             likedAlbumIds = likedAlbumIds,
+            title = strings.albumsAndSinglesTitle,
+            audioEnergyProvider = audioEnergyProvider,
             onSelectAlbum = { album ->
                 showAllAlbumsSheet = false
                 onOpenAlbum(album)

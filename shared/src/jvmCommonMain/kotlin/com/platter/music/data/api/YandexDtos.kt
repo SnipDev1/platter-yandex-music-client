@@ -280,6 +280,11 @@ data class ArtistBriefInfoDto(
 )
 
 @Serializable
+data class ArtistDirectAlbumsDto(
+    val albums: List<AlbumDto> = emptyList(),
+)
+
+@Serializable
 data class SearchResultDto(
     val tracks: SearchSectionDto<TrackDto>? = null,
     val albums: SearchSectionDto<AlbumDto>? = null,

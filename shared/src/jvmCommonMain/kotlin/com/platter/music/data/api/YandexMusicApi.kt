@@ -747,25 +747,42 @@ class YandexMusicApi(
         }
 
     suspend fun getArtistBriefInfo(artistId: Long): ArtistPageData = withContext(Dispatchers.IO) {
-        val dto = getJson<ArtistBriefInfoDto>("/artists/$artistId/brief-info")
-        val resolvedArtistId = dto.artist?.id ?: artistId
-        // Exclude `alsoAlbums` ("Appears on") and uncredited compilations so only official artist releases appear.
-        val officialAlbums = dto.albums
-            .filter { alb ->
-                !alb.type.equals("compilation", ignoreCase = true) ||
-                    alb.artists.any { it.id == resolvedArtistId }
+        coroutineScope {
+            val briefDeferred = async { getJson<ArtistBriefInfoDto>("/artists/$artistId/brief-info") }
+            val directDeferred = async {
+                try {
+                    getJson<ArtistDirectAlbumsDto>(
+                        path = "/artists/$artistId/direct-albums",
+                        query = mapOf("page" to "0", "page-size" to "100", "sort-by" to "year"),
+                    )
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    null
+                }
             }
-            .distinctBy { it.id }
-            .map { it.toCrate() }
-            .sortedWith(::compareAlbumsNewestFirst)
-        ArtistPageData(
-            artistId = resolvedArtistId,
-            name = dto.artist?.name?.takeIf { it.isNotBlank() } ?: "Исполнитель",
-            coverUri = dto.artist?.resolvedAvatarUri(),
-            popularTracks = dto.popularTracks.map { it.toDomain() },
-            albums = officialAlbums,
-            similarArtists = dto.similarArtists.map { it.toCrate() },
-        )
+            val dto = briefDeferred.await()
+            val directAlbums = directDeferred.await()
+            val resolvedArtistId = dto.artist?.id ?: artistId
+            // Yandex `brief-info` omits or truncates singles; merge `direct-albums` while still
+            // excluding `alsoAlbums` ("Appears on") and uncredited compilations.
+            val officialAlbums = (directAlbums?.albums.orEmpty() + dto.albums)
+                .distinctBy { it.id }
+                .filter { alb ->
+                    !alb.type.equals("compilation", ignoreCase = true) ||
+                        alb.artists.any { it.id == resolvedArtistId }
+                }
+                .map { it.toCrate() }
+                .sortedWith(::compareAlbumsNewestFirst)
+            ArtistPageData(
+                artistId = resolvedArtistId,
+                name = dto.artist?.name?.takeIf { it.isNotBlank() } ?: "Исполнитель",
+                coverUri = dto.artist?.resolvedAvatarUri(),
+                popularTracks = dto.popularTracks.map { it.toDomain() },
+                albums = officialAlbums,
+                similarArtists = dto.similarArtists.map { it.toCrate() },
+            )
+        }
     }
 
     /**

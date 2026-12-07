@@ -526,17 +526,6 @@ fun RecordCrateSheet(
                                                 modifier = Modifier.size(22.dp),
                                             )
                                         }
-
-                                        if (uiActions.isDesktop) {
-                                            IconButton(onClick = triggerDismiss) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Close,
-                                                    contentDescription = strings.close,
-                                                    tint = if (deckColors.isDark) Color.White else colorScheme.onBackground,
-                                                    modifier = Modifier.size(22.dp),
-                                                )
-                                            }
-                                        }
                                     }
                                 }
                             }
@@ -672,18 +661,6 @@ fun RecordCrateSheet(
                                                 }
                                             }
                                         }
-                                    }
-
-                                    IconButton(
-                                        onClick = triggerDismiss,
-                                        modifier = Modifier.size(38.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Close,
-                                            contentDescription = strings.close,
-                                            tint = if (deckColors.isDark) Color.White else colorScheme.onBackground,
-                                            modifier = Modifier.size(21.dp),
-                                        )
                                     }
                                 }
                             }
@@ -1195,7 +1172,7 @@ private fun TrackCardsList(
                             showReorderHandle = onMove != null,
                             dragInteractionActive = draggedKey != null,
                             marqueeActive = animationsActive && draggedKey == null && !isListScrolling,
-                            animateFire = animationsActive && draggedKey == null && !isListScrolling,
+                            animateFire = animationsActive && draggedKey == null,
                             onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                             onOpenTrackStats = onOpenTrackStats,
                             onSelect = { onSelect(origIdx, track) },

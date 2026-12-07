@@ -312,7 +312,7 @@ fun SearchScreen(
                                             onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                                             onLongPressPlayStats = { onOpenTrackStats(track) },
                                             audioEnergyProvider = audioEnergyProvider,
-                                            animateEffects = LocalPlatterAnimationsActive.current && !isListScrolling,
+                                            animateEffects = LocalPlatterAnimationsActive.current,
                                             modifier = Modifier.trackCoverDragToQueue(
                                                 track = track,
                                                 hapticsEnabled = hapticsEnabled,
