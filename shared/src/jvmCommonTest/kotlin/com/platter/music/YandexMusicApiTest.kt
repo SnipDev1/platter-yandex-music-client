@@ -676,4 +676,27 @@ class YandexMusicApiTest {
         assertTrue(recordedPaths.contains("/users/100/dislikes/artists"))
         assertTrue(recordedPaths.contains("/users/100/dislikes/artists/add-multiple"))
     }
+
+    @Test
+    fun `getLikedArtists handles library object, nested artist objects, and flat artist arrays`() = runTest {
+        server.enqueue(
+            MockResponse().setBody(
+                """{"result": {"library": {"uid": 100, "artists": [{"artist": {"id": 11, "name": "Wrapped"}}, {"id": 22, "name": "Flat"}]}}}""",
+            ),
+        )
+        val firstBatch = api.getLikedArtists(100L)
+        val req = server.takeRequest()
+        assertEquals("/users/100/likes/artists?rich=true", req.path)
+        assertEquals(listOf(11L, 22L), firstBatch.mapNotNull { it.ownerUid })
+        assertTrue(firstBatch.all { it.isLiked })
+        assertEquals(listOf("Wrapped", "Flat"), firstBatch.map { it.title })
+
+        server.enqueue(
+            MockResponse().setBody(
+                """{"result": [{"artist": {"id": 33, "name": "RichArray"}}, {"id": 44, "name": "FlatInArray"}]}""",
+            ),
+        )
+        val secondBatch = api.getLikedArtists(100L)
+        assertEquals(listOf(33L, 44L), secondBatch.mapNotNull { it.ownerUid })
+    }
 }

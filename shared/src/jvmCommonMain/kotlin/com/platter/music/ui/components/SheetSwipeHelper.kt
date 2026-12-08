@@ -44,6 +44,11 @@ class VerticalSheetSwipeState(
     var isDismissing by mutableStateOf(false)
         internal set
 
+    fun reset() {
+        isDismissing = false
+        scope.launch { dragOffsetY.snapTo(0f) }
+    }
+
     fun dismissFromDrag() {
         if (isDismissing) return
         isDismissing = true

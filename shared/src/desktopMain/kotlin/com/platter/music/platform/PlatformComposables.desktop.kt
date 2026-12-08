@@ -399,7 +399,7 @@ actual fun PlatformFireOverlay(
     }
     val intensityVal = if (subtle) 0.48f else 1.0f
     val featherBottomVal = if (featherBottom) 1f else 0f
-    val edgeFeatherVal = if (edgeToEdge) 0.14f else 0.18f
+    val edgeFeatherVal = if (edgeToEdge) 0.06f else 0.18f
     val circularVal = if (circularOverflow) 1f else 0f
 
     Canvas(modifier = modifier) {

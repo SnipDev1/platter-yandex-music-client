@@ -543,6 +543,7 @@ fun PlayerScreen(
                                 showLyrics = showLyrics,
                                 repeatMode = playerState.repeatMode,
                                 isShuffleEnabled = playerState.isShuffleEnabled,
+                                isReverseOrderEnabled = playerState.isReverseOrderEnabled,
                                 controlsLocked = queueEditLocked,
                                 hapticsEnabled = hapticsEnabled,
                                 compact = compactLandscape,
@@ -1221,6 +1222,7 @@ private fun LandscapeUtilityRow(
     showLyrics: Boolean,
     repeatMode: RepeatMode,
     isShuffleEnabled: Boolean,
+    isReverseOrderEnabled: Boolean,
     controlsLocked: Boolean,
     hapticsEnabled: Boolean,
     compact: Boolean,
@@ -1269,6 +1271,7 @@ private fun LandscapeUtilityRow(
         RepeatHoldContainer(
             repeatMode = repeatMode,
             isShuffleEnabled = isShuffleEnabled,
+            isReverseOrderEnabled = isReverseOrderEnabled,
             enabled = !controlsLocked,
             hapticsEnabled = hapticsEnabled,
             onCycleRepeat = onCycleRepeat,
@@ -1510,7 +1513,7 @@ private fun TopQueueBar(
                 val visible = curLayout.visibleItemsInfo
                 val curInfo = visible.firstOrNull { it.key == activeKey }
                 if (curInfo != null && curInfo.index != dragCurrentVisIdx) return
-                val overlayMidX = (computeOverlayLeftPx(curLayout) - curLayout.beforeContentPadding) +
+                val overlayMidX = ((dragPointerX - dragGrabOffsetInItemX) - curLayout.beforeContentPadding) +
                     draggedItemWidthPx * 0.5f
                 val slots = visible.map { VisibleDragSlot(index = it.index, offset = it.offset, size = it.size) }
                 val targetVis = resolveDragSwapTargetIndex(
@@ -1695,7 +1698,7 @@ private fun TopQueueBar(
                                 audioEnergyProvider = audioEnergyProvider,
                                 isDragging = false,
                                 marqueeActive = animationsActive && draggedKey == null && !isRowScrolling,
-                                animateFire = animationsActive && draggedKey == null,
+                                animateFire = animationsActive,
                                 onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                                 onLongPressPlayStats = { onOpenTrackStats(nextTrack) },
                                 onClick = {

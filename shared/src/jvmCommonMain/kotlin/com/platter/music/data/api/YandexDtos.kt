@@ -135,6 +135,7 @@ data class PlaylistDto(
     val tracks: List<PlaylistTrackItemDto> = emptyList(),
     val owner: PlaylistOwnerDto? = null,
     val generatedPlaylistType: String? = null,
+    val likesCount: Int = 0,
 )
 
 @Serializable

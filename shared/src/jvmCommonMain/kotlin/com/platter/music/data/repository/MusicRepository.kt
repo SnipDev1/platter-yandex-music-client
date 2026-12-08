@@ -1411,6 +1411,7 @@ class MusicRepository(
         positionMs: Long,
         repeatMode: RepeatMode,
         isShuffle: Boolean,
+        isReverseOrder: Boolean = false,
         pushRemote: Boolean,
     ) = withContext(Dispatchers.IO) {
         val uid = prefs.settings.value.accountInfo?.uid ?: return@withContext
@@ -1430,6 +1431,7 @@ class MusicRepository(
             currentIndex = windowIdx,
             repeatMode = repeatMode,
             isShuffle = isShuffle,
+            isReverseOrder = isReverseOrder,
             crate = crate,
             queue = windowQueue,
         )
@@ -1563,18 +1565,26 @@ class MusicRepository(
     suspend fun search(query: String, type: String = "all"): GlobalSearchResults =
         api.search(query, type)
 
-    suspend fun getArtistBriefInfo(artistId: Long): ArtistPageData {
-        val info = api.getArtistBriefInfo(artistId)
+    suspend fun getArtistBriefInfo(artistId: Long): ArtistPageData = coroutineScope {
+        val uid = prefs.settings.value.accountInfo?.uid
+        val infoDeferred = async { api.getArtistBriefInfo(artistId) }
+        val likedArtistsDeferred = uid?.let { u ->
+            async { runCatching { api.getLikedArtists(u) }.getOrNull() }
+        }
+        val info = infoDeferred.await()
+        likedArtistsDeferred?.await()?.let { syncedArtists ->
+            _likedArtistIds.value = syncedArtists.mapNotNull { it.ownerUid }.toSet()
+        }
         val resolvedId = info.artistId.takeIf { it > 0L } ?: artistId
         val avatar = info.coverUri?.takeIf { it.isNotBlank() }
         if (avatar != null) {
             lastArtistAvatars = lastArtistAvatars + (resolvedId to avatar)
-            prefs.settings.value.accountInfo?.uid?.let { uid ->
-                prefs.saveCachedArtistAvatars(uid, lastArtistAvatars)
+            prefs.settings.value.accountInfo?.uid?.let { cachedUid ->
+                prefs.saveCachedArtistAvatars(cachedUid, lastArtistAvatars)
             }
             _listeningStats.update { cur -> applyKnownArtistAvatars(cur, lastArtistAvatars) }
         }
-        return info.copy(
+        info.copy(
             isLiked = _likedArtistIds.value.contains(resolvedId),
             isDisliked = _dislikedArtistIds.value.contains(resolvedId),
         )

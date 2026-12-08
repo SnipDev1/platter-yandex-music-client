@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -122,11 +123,13 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
@@ -196,6 +199,7 @@ import com.platter.music.ui.components.TrackMenuSheet
 import com.platter.music.ui.components.TrackStatsSheet
 import com.platter.music.ui.components.VinylTrackCover
 import com.platter.music.ui.components.rememberSharedLikedPulseAlphaState
+import com.platter.music.ui.components.rememberVerticalSheetSwipeState
 import com.platter.music.ui.player.LocalOpenRepeatHoldMenu
 import com.platter.music.ui.player.PlayerScreen
 import com.platter.music.ui.player.RecordCrateSheet
@@ -225,6 +229,7 @@ import kotlin.math.roundToLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -604,31 +609,67 @@ fun PlatterRoot(
         artistPageData = null
         artistTracks = emptyList()
         artistTracksPage = 0
-        artistHasMore = true
+        artistHasMore = false
         isArtistLoading = true
+        isArtistLoadingMore = false
         artistLoadJob?.cancel()
         var job: Job? = null
         job = scope.launch {
+            val pageSize = 100
             try {
-                runUiCatching {
-                    val brief = app.repository.getArtistBriefInfo(artistId)
-                    val page0 = app.repository.getArtistTracksPage(artistId, page = 0, pageSize = 50)
-                    brief to page0
-                }.onSuccess { (brief, page0) ->
+                val briefDeferred = async {
+                    runUiCatching { app.repository.getArtistBriefInfo(artistId) }
+                }
+                val page0Deferred = async {
+                    runUiCatching { app.repository.getArtistTracksPage(artistId, page = 0, pageSize = pageSize) }
+                }
+                val briefRes = briefDeferred.await()
+                val page0Res = page0Deferred.await()
+                val brief = briefRes.getOrNull()
+                if (brief == null && page0Res.isFailure) {
+                    val err = briefRes.exceptionOrNull() ?: page0Res.exceptionOrNull()
                     if (openedArtistId == artistId) {
-                        artistPageData = brief
-                        val merged = if (page0.isNotEmpty()) page0 else brief.popularTracks
-                        artistTracks = merged
-                        artistHasMore = page0.size >= 50
+                        snackbarHostState.showSnackbar(err?.localizedMessage ?: strings.artistLoadFailedMsg)
                     }
-                }.onFailure { err ->
-                    if (openedArtistId == artistId) {
-                        snackbarHostState.showSnackbar(err.localizedMessage ?: strings.artistLoadFailedMsg)
+                    return@launch
+                }
+                val page0 = page0Res.getOrDefault(emptyList())
+                if (openedArtistId != artistId) return@launch
+                if (brief != null) artistPageData = brief
+                val initialMerged = if (page0.isNotEmpty()) page0 else brief?.popularTracks.orEmpty()
+                artistTracks = initialMerged
+                artistTracksPage = 0
+                isArtistLoading = false
+
+                // Load remaining catalog pages automatically so every artist track is available in-list.
+                var currentPage = 0
+                var hasMore = page0.size >= pageSize
+                artistHasMore = hasMore
+                val seenIds = initialMerged.mapTo(HashSet()) { it.id }
+                while (hasMore && currentPage < 49 && openedArtistId == artistId) {
+                    val nextPage = currentPage + 1
+                    isArtistLoadingMore = true
+                    val more = runUiCatching {
+                        app.repository.getArtistTracksPage(artistId, page = nextPage, pageSize = pageSize)
+                    }.getOrNull()
+                    if (openedArtistId != artistId) break
+                    if (more == null) {
+                        artistHasMore = true
+                        break
                     }
+                    val fresh = more.filter { seenIds.add(it.id) }
+                    if (fresh.isNotEmpty()) {
+                        artistTracks = artistTracks + fresh
+                    }
+                    currentPage = nextPage
+                    artistTracksPage = nextPage
+                    hasMore = more.size >= pageSize && fresh.isNotEmpty()
+                    artistHasMore = hasMore
                 }
             } finally {
                 if (artistLoadJob === job && openedArtistId == artistId) {
                     isArtistLoading = false
+                    isArtistLoadingMore = false
                 }
             }
         }
@@ -639,10 +680,11 @@ fun PlatterRoot(
         val aid = openedArtistId ?: return
         if (isArtistLoadingMore || !artistHasMore) return
         isArtistLoadingMore = true
+        val pageSize = 100
         val nextPage = artistTracksPage + 1
         scope.launch {
             try {
-                runUiCatching { app.repository.getArtistTracksPage(aid, page = nextPage, pageSize = 50) }
+                runUiCatching { app.repository.getArtistTracksPage(aid, page = nextPage, pageSize = pageSize) }
                     .onSuccess { more ->
                         if (openedArtistId == aid) {
                             if (more.isNotEmpty()) {
@@ -650,7 +692,7 @@ fun PlatterRoot(
                                 artistTracks = artistTracks + more.filter { existing.add(it.id) }
                                 artistTracksPage = nextPage
                             }
-                            artistHasMore = more.size >= 50
+                            artistHasMore = more.size >= pageSize
                         }
                     }
             } finally {
@@ -1527,6 +1569,7 @@ fun PlatterRoot(
                             showLyrics = showLyrics,
                             repeatMode = playerState.repeatMode,
                             isShuffleEnabled = playerState.isShuffleEnabled,
+                            isReverseOrderEnabled = playerState.isReverseOrderEnabled,
                             hasCurrentTrack = playerState.currentTrack != null,
                             controlsLocked = playbackLocked,
                             hapticsEnabled = settings.hapticsEnabled,
@@ -1832,7 +1875,10 @@ fun PlatterRoot(
                             val cov = artistPageData?.coverUri
                             val nextLiked = !likedArtistIds.contains(aid)
                             scope.launch {
-                                app.repository.setArtistLiked(aid, name, cov, nextLiked)
+                                val ok = app.repository.setArtistLiked(aid, name, cov, nextLiked)
+                                if (!ok) {
+                                    snackbarHostState.showSnackbar(strings.syncFailedMsg)
+                                }
                             }
                         },
                         onToggleDislikeArtist = {
@@ -2069,6 +2115,7 @@ fun PlatterRoot(
                 },
                 playbackLocked = changeSourceLocked,
                 queueEditLocked = showingQueueSheet && editQueueLocked,
+                isShuffleEnabled = playerState.isShuffleEnabled,
                 onShuffleQueue = if (showingQueueSheet) ({ app.playbackController.shuffleQueue() }) else null,
                 onDragTracksToQueueStart = if (!showingQueueSheet && !editQueueLocked) handleDragTracksToQueueStart else null,
                 onDragTracksToQueueMove = if (!showingQueueSheet && !editQueueLocked) handleDragTracksToQueueMove else null,
@@ -2106,6 +2153,7 @@ fun PlatterRoot(
                 showLyrics = showLyrics,
                 repeatMode = playerState.repeatMode,
                 isShuffleEnabled = playerState.isShuffleEnabled,
+                isReverseOrderEnabled = playerState.isReverseOrderEnabled,
                 playbackLocked = playbackLocked,
                 hapticsEnabled = settings.hapticsEnabled,
                 glassTint = navGlassTint,
@@ -2221,6 +2269,7 @@ fun PlatterRoot(
                     onSelectQueueIndex = { idx -> app.playbackController.selectQueueIndex(idx) },
                     onRemoveQueueIndex = { idx -> app.playbackController.removeQueueIndex(idx) },
                     onMoveQueueTrack = { from, to -> app.playbackController.moveQueueTrack(from, to) },
+                    onOpenTrackMenu = ::handleLongPressTrack,
                     onOpenPlayer = {
                         isMiniQueueExpanded = false
                         openedCrate = null
@@ -2577,6 +2626,7 @@ private fun LandscapeNavRail(
     showLyrics: Boolean = false,
     repeatMode: RepeatMode = RepeatMode.OFF,
     isShuffleEnabled: Boolean = false,
+    isReverseOrderEnabled: Boolean = false,
     hasCurrentTrack: Boolean = false,
     controlsLocked: Boolean = false,
     hapticsEnabled: Boolean = true,
@@ -2739,6 +2789,7 @@ private fun LandscapeNavRail(
                 RepeatHoldContainer(
                     repeatMode = repeatMode,
                     isShuffleEnabled = isShuffleEnabled,
+                    isReverseOrderEnabled = isReverseOrderEnabled,
                     enabled = !controlsLocked,
                     hapticsEnabled = hapticsEnabled,
                     onCycleRepeat = onCycleRepeat,
@@ -2882,6 +2933,7 @@ private fun CollectionMiniPlayerBar(
     onSelectQueueIndex: (Int) -> Unit,
     onRemoveQueueIndex: (Int) -> Unit,
     onMoveQueueTrack: (Int, Int) -> Unit = { _, _ -> },
+    onOpenTrackMenu: (Track) -> Unit = {},
     onOpenPlayer: () -> Unit,
     onToggleLike: () -> Unit,
     onToggleDislike: () -> Unit,
@@ -2918,8 +2970,16 @@ private fun CollectionMiniPlayerBar(
         animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
         label = "miniDropScale",
     )
+    val latestIsExpanded by rememberUpdatedState(isExpanded)
+    val queueSwipeState = rememberVerticalSheetSwipeState(
+        dismissThreshold = 58.dp,
+        isAtTop = { !queueListState.canScrollBackward },
+        isScrollInProgress = queueListState.isScrollInProgress,
+        onDismiss = { if (latestIsExpanded) onToggleExpandQueue() },
+    )
 
     LaunchedEffect(isExpanded) {
+        queueSwipeState.reset()
         if (isExpanded && playerState.currentIndex in playerState.queue.indices) {
             queueListState.animateScrollToItem((playerState.currentIndex - 1).coerceAtLeast(0))
         }
@@ -2930,6 +2990,13 @@ private fun CollectionMiniPlayerBar(
             .fillMaxWidth()
             .widthIn(max = 560.dp)
             .padding(horizontal = 14.dp)
+            .then(
+                if (isExpanded) {
+                    Modifier.nestedScroll(queueSwipeState.nestedScrollConnection)
+                } else {
+                    Modifier
+                },
+            )
             .onGloballyPositioned { barCoords = it },
     ) {
         Surface(
@@ -2938,6 +3005,9 @@ private fun CollectionMiniPlayerBar(
                 .graphicsLayer {
                     val activePx = if (isDraggingSwipe) activeDragPx else swipeAnim.value
                     translationX = (activePx * 0.44f).coerceIn(-68f, 68f)
+                    if (isExpanded) {
+                        translationY = (queueSwipeState.dragOffsetY.value * 0.35f).coerceAtLeast(0f)
+                    }
                     val ds = dropScaleState.value
                     scaleX = ds
                     scaleY = ds
@@ -2996,48 +3066,25 @@ private fun CollectionMiniPlayerBar(
                 }
                 if (isExpanded && playerState.queue.isNotEmpty()) {
                     val animationsActive = LocalPlatterAnimationsActive.current
-                    val isQueueScrolling by remember { derivedStateOf { queueListState.isScrollInProgress } }
                     val indexedQueue = remember(playerState.queue) {
                         playerState.queue.mapIndexed { idx, qTrack -> idx to qTrack }
                     }
 
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 16.dp, end = 10.dp, top = 12.dp, bottom = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                                .then(queueSwipeState.handleDragModifier)
+                                .padding(top = 10.dp, bottom = 8.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    text = strings.queueHeaderCaps,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colorScheme.primary,
-                                )
-                                Text(
-                                    text = "${playerState.queue.size}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colorScheme.onSurfaceVariant,
-                                )
-                            }
                             Box(
                                 modifier = Modifier
-                                    .size(28.dp)
+                                    .width(38.dp)
+                                    .height(4.dp)
                                     .clip(CircleShape)
-                                    .clickable(onClick = onToggleExpandQueue),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = strings.close,
-                                    tint = colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
+                                    .background(colorScheme.onSurfaceVariant.copy(alpha = 0.42f)),
+                            )
                         }
 
                         Box(
@@ -3052,8 +3099,8 @@ private fun CollectionMiniPlayerBar(
                             listState = queueListState,
                             canReorder = !queueEditLocked && playerState.queue.size > 1,
                             hapticsEnabled = hapticsEnabled,
-                            handleStartOffsetFromRight = 78.dp,
-                            handleEndOffsetFromRight = 36.dp,
+                            handleStartOffsetFromRight = 84.dp,
+                            handleEndOffsetFromRight = 38.dp,
                             overlayHorizontalPadding = 0.dp,
                             onMove = onMoveQueueTrack,
                             modifier = Modifier
@@ -3071,6 +3118,7 @@ private fun CollectionMiniPlayerBar(
                                     playStatsPeriod = playStatsPeriod,
                                     listeningStats = listeningStats,
                                     audioEnergyProvider = audioEnergyProvider,
+                                    onOpenTrackMenu = {},
                                     onSelect = {},
                                     onRemove = {},
                                 )
@@ -3079,6 +3127,7 @@ private fun CollectionMiniPlayerBar(
                             LazyColumn(
                                 state = queueListState,
                                 modifier = Modifier.fillMaxWidth(),
+                                contentPadding = PaddingValues(vertical = 4.dp),
                                 userScrollEnabled = draggedKey == null,
                             ) {
                                 itemsIndexed(
@@ -3106,11 +3155,14 @@ private fun CollectionMiniPlayerBar(
                                             isCurrent = entry.origIndex == playerState.currentIndex,
                                             isDragging = false,
                                             canReorder = !queueEditLocked && playerState.queue.size > 1,
-                                            animateFire = animationsActive && draggedKey == null,
+                                            animateFire = animationsActive,
                                             personalTopTrackIds = personalTopTrackIds,
                                             playStatsPeriod = playStatsPeriod,
                                             listeningStats = listeningStats,
                                             audioEnergyProvider = audioEnergyProvider,
+                                            onOpenTrackMenu = {
+                                                if (draggedKey == null) onOpenTrackMenu(entry.track)
+                                            },
                                             onSelect = {
                                                 if (draggedKey == null) onSelectQueueIndex(entry.origIndex)
                                             },
@@ -3412,6 +3464,7 @@ private fun MiniQueueTrackRow(
     playStatsPeriod: PlayStatsPeriod,
     listeningStats: ListeningStatsSnapshot,
     audioEnergyProvider: () -> Float,
+    onOpenTrackMenu: () -> Unit,
     onSelect: () -> Unit,
     onRemove: () -> Unit,
 ) {
@@ -3424,13 +3477,16 @@ private fun MiniQueueTrackRow(
             .then(if (!isDragging) Modifier.clickable(onClick = onSelect) else Modifier),
         shape = RoundedCornerShape(if (isDragging) 14.dp else 0.dp),
         color = when {
-            isDragging && deckColors.isDark -> Color(0xFF171C28).copy(alpha = 0.94f)
-            isDragging -> Color.White.copy(alpha = 0.94f)
+            isDragging -> colorScheme.primary
+                .copy(alpha = if (deckColors.isDark) 0.24f else 0.18f)
+                .compositeOver(
+                    if (deckColors.isDark) Color(0xFF0E131D).copy(alpha = 0.36f) else Color.White.copy(alpha = 0.44f),
+                )
             isCurrent -> colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.16f else 0.10f)
             else -> Color.Transparent
         },
         border = if (isDragging) BorderStroke(1.5.dp, colorScheme.primary) else null,
-        shadowElevation = if (isDragging) 10.dp else 0.dp,
+        shadowElevation = 0.dp,
     ) {
         Row(
             modifier = Modifier
@@ -3464,6 +3520,11 @@ private fun MiniQueueTrackRow(
                 showCornerRibbon = false,
                 audioEnergyProvider = audioEnergyProvider,
                 animateEffects = animateFire,
+                modifier = if (!isDragging) {
+                    Modifier.clickable(onClick = onOpenTrackMenu)
+                } else {
+                    Modifier
+                },
             )
             Column(
                 modifier = Modifier.weight(1f),
@@ -3528,6 +3589,7 @@ private fun PortraitBottomNavIsland(
     showLyrics: Boolean,
     repeatMode: RepeatMode,
     isShuffleEnabled: Boolean,
+    isReverseOrderEnabled: Boolean = false,
     playbackLocked: Boolean,
     hapticsEnabled: Boolean,
     glassTint: Color,
@@ -3707,6 +3769,7 @@ private fun PortraitBottomNavIsland(
             RepeatHoldContainer(
                 repeatMode = repeatMode,
                 isShuffleEnabled = isShuffleEnabled,
+                isReverseOrderEnabled = isReverseOrderEnabled,
                 enabled = navInteractive && !playbackLocked,
                 hapticsEnabled = hapticsEnabled,
                 onCycleRepeat = { if (navInteractive) onCycleRepeat() },

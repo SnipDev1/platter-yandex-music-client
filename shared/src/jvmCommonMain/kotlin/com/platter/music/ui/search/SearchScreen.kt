@@ -33,6 +33,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
@@ -79,7 +81,6 @@ import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.Track
 import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.ui.collection.CollectionCard
-import com.platter.music.ui.components.LikeHeartButton
 import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.VinylTrackCover
 import com.platter.music.ui.components.likedPulseBorderAndTint
@@ -371,17 +372,16 @@ fun SearchScreen(
                                             Spacer(modifier = Modifier.width(4.dp))
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(34.dp)
-                                                        .clip(CircleShape)
-                                                        .clickable(role = Role.Button) {
-                                                            hideKeyboard()
-                                                            onStartWaveByTrack(track)
-                                                        },
-                                                    contentAlignment = Alignment.Center,
+                                                GlassCircleButton(
+                                                    onClick = {
+                                                        hideKeyboard()
+                                                        onStartWaveByTrack(track)
+                                                    },
+                                                    size = 38.dp,
+                                                    tint = colorScheme.primary,
+                                                    strong = true,
                                                 ) {
                                                     Icon(
                                                         Icons.Rounded.GraphicEq,
@@ -390,10 +390,19 @@ fun SearchScreen(
                                                         modifier = Modifier.size(18.dp),
                                                     )
                                                 }
-                                                LikeHeartButton(
-                                                    isLiked = isLiked,
+                                                GlassCircleButton(
                                                     onClick = { onToggleLikeTrack(track) },
-                                                )
+                                                    size = 38.dp,
+                                                    tint = if (isLiked) LikedPink else Color.Transparent,
+                                                    strong = true,
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                                        contentDescription = if (isLiked) strings.unlikeDesc else strings.likeDesc,
+                                                        tint = if (isLiked) LikedPink else colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -416,6 +425,7 @@ fun SearchScreen(
                                         crate = album,
                                         isLiked = album.isLiked || likedAlbumIds.contains(album.id),
                                         isPopular = album.isPopular,
+                                        audioEnergyProvider = audioEnergyProvider,
                                         onClick = {
                                             hideKeyboard()
                                             onOpenCrate(album)
@@ -440,7 +450,8 @@ fun SearchScreen(
                                     CollectionCard(
                                         crate = pl,
                                         isLiked = false,
-                                        isPopular = false,
+                                        isPopular = pl.isPopular,
+                                        audioEnergyProvider = audioEnergyProvider,
                                         onClick = {
                                             hideKeyboard()
                                             onOpenCrate(pl)

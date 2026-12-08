@@ -82,6 +82,7 @@ data class PlayerState(
     val recordSwapDirection: Int = 1,
     val repeatMode: RepeatMode = RepeatMode.OFF,
     val isShuffleEnabled: Boolean = false,
+    val isReverseOrderEnabled: Boolean = false,
     val isRemoteMirror: Boolean = false,
     val isRemotePlaying: Boolean = false,
     val remoteDeviceName: String? = null,
@@ -253,6 +254,110 @@ fun computeReversedQueue(
         return queue to currentIndex.coerceIn(0, (queue.size - 1).coerceAtLeast(0))
     }
     return queue.asReversed() to (queue.lastIndex - currentIndex)
+}
+
+internal enum class QueueOrderAction {
+    TOGGLE_SHUFFLE,
+    TOGGLE_REVERSE,
+}
+
+internal data class QueueOrderTransition(
+    val queue: List<Track>,
+    val currentIndex: Int,
+    val originalQueue: List<Track>,
+    val isShuffleEnabled: Boolean,
+    val isReverseOrderEnabled: Boolean,
+)
+
+internal fun computeQueueOrderTransition(
+    queue: List<Track>,
+    originalQueue: List<Track>,
+    currentIndex: Int,
+    isShuffleEnabled: Boolean,
+    isReverseOrderEnabled: Boolean,
+    action: QueueOrderAction,
+    shuffledRest: List<Track>? = null,
+): QueueOrderTransition {
+    val activeUnique = queue.distinctBy { it.id }
+    val safeActiveIdx = currentIndex.coerceIn(0, (queue.size - 1).coerceAtLeast(0))
+    val currentTrack = queue.getOrNull(safeActiveIdx)
+    val activeById = activeUnique.associateBy { it.id }
+
+    // Canonical baseline keeps pre-shuffle / pre-reverse order while preserving reaction updates.
+    val baseOriginal = when {
+        originalQueue.isNotEmpty() && (isShuffleEnabled || isReverseOrderEnabled) -> {
+            val base = originalQueue.distinctBy { it.id }.map { activeById[it.id] ?: it }
+            val seenIds = base.mapTo(HashSet()) { it.id }
+            base + activeUnique.filter { seenIds.add(it.id) }
+        }
+        isReverseOrderEnabled -> activeUnique.asReversed()
+        else -> activeUnique
+    }
+
+    if (baseOriginal.size <= 1) {
+        return QueueOrderTransition(
+            queue = baseOriginal,
+            currentIndex = if (baseOriginal.isEmpty()) -1 else 0,
+            originalQueue = baseOriginal,
+            isShuffleEnabled = action == QueueOrderAction.TOGGLE_SHUFFLE && !isShuffleEnabled,
+            isReverseOrderEnabled = action == QueueOrderAction.TOGGLE_REVERSE && !isReverseOrderEnabled,
+        )
+    }
+
+    fun indexOfCurrent(list: List<Track>): Int {
+        val id = currentTrack?.id ?: return 0
+        return list.indexOfFirst { it.id == id }.takeIf { it >= 0 } ?: 0
+    }
+
+    return when (action) {
+        QueueOrderAction.TOGGLE_SHUFFLE -> {
+            if (isShuffleEnabled) {
+                QueueOrderTransition(
+                    queue = baseOriginal,
+                    currentIndex = indexOfCurrent(baseOriginal),
+                    originalQueue = baseOriginal,
+                    isShuffleEnabled = false,
+                    isReverseOrderEnabled = false,
+                )
+            } else {
+                val (shuffled, nextIdx) = computeShuffledQueueKeepingCurrent(
+                    queue = baseOriginal,
+                    currentIndex = indexOfCurrent(baseOriginal),
+                    shuffledRest = shuffledRest,
+                )
+                QueueOrderTransition(
+                    queue = shuffled,
+                    currentIndex = nextIdx,
+                    originalQueue = baseOriginal,
+                    isShuffleEnabled = true,
+                    isReverseOrderEnabled = false,
+                )
+            }
+        }
+        QueueOrderAction.TOGGLE_REVERSE -> {
+            if (isReverseOrderEnabled) {
+                QueueOrderTransition(
+                    queue = baseOriginal,
+                    currentIndex = indexOfCurrent(baseOriginal),
+                    originalQueue = baseOriginal,
+                    isShuffleEnabled = false,
+                    isReverseOrderEnabled = false,
+                )
+            } else {
+                val (reversed, nextIdx) = computeReversedQueue(
+                    queue = baseOriginal,
+                    currentIndex = indexOfCurrent(baseOriginal),
+                )
+                QueueOrderTransition(
+                    queue = reversed,
+                    currentIndex = nextIdx,
+                    originalQueue = baseOriginal,
+                    isShuffleEnabled = false,
+                    isReverseOrderEnabled = true,
+                )
+            }
+        }
+    }
 }
 
 internal fun isWaveCrate(crate: Crate?): Boolean =
@@ -628,7 +733,7 @@ class PlaybackController(
         val dur = targetTrack.durationMs.takeIf { it > 0L } ?: 0L
         val pos = snap.positionMs.coerceIn(0L, dur.coerceAtLeast(snap.positionMs))
         latestKnownSnapshotAtMs = maxOf(latestKnownSnapshotAtMs, snap.updatedAtMs)
-        originalQueue = snap.queue
+        originalQueue = if (snap.isReverseOrder && !snap.isShuffle) snap.queue.asReversed() else snap.queue
         _positionMs.value = pos
         _state.update { s ->
             s.copy(
@@ -650,6 +755,7 @@ class PlaybackController(
                 errorMessage = null,
                 repeatMode = snap.repeatMode,
                 isShuffleEnabled = snap.isShuffle,
+                isReverseOrderEnabled = snap.isReverseOrder && !snap.isShuffle,
             )
         }
         syncServiceTrackState()
@@ -690,6 +796,7 @@ class PlaybackController(
                     positionMs = livePositionMs().takeIf { latestQueue === latest.queue } ?: pos,
                     repeatMode = latest.repeatMode,
                     isShuffle = latest.isShuffleEnabled,
+                    isReverseOrder = latest.isReverseOrderEnabled,
                     pushRemote = effectivePushRemote,
                 )
             }
@@ -992,6 +1099,8 @@ class PlaybackController(
                     remoteDeviceType = null,
                     previousCoverUrl = null,
                     errorMessage = null,
+                    isShuffleEnabled = false,
+                    isReverseOrderEnabled = false,
                 )
             }
             syncServiceTrackState()
@@ -1124,6 +1233,8 @@ class PlaybackController(
                 positionMs = anchorPos,
                 durationMs = dur,
                 repeatMode = remote.repeatMode,
+                isShuffleEnabled = if (!sameTrack) false else s.isShuffleEnabled,
+                isReverseOrderEnabled = if (!sameTrack) false else s.isReverseOrderEnabled,
                 isPlaying = false,
                 isTonearmOnRecord = false,
                 isBuffering = false,
@@ -1359,26 +1470,21 @@ class PlaybackController(
         markLocalTakeoverAndClearMirror()
         originalQueue = uniqueTracks
         excludedWaveIds.clear()
-        val activeList = if (_state.value.isShuffleEnabled && uniqueTracks.size > 1) {
-            val picked = uniqueTracks[uniqueSafeIdx]
-            listOf(picked) + uniqueTracks.filterIndexed { idx, _ -> idx != uniqueSafeIdx }.shuffled()
-        } else {
-            uniqueTracks
-        }
-        val effectiveIdx = if (_state.value.isShuffleEnabled && uniqueTracks.size > 1) 0 else uniqueSafeIdx
         _state.update {
             it.copy(
                 activeCrate = crate,
-                queue = activeList,
-                currentIndex = effectiveIdx,
+                queue = uniqueTracks,
+                currentIndex = uniqueSafeIdx,
+                isShuffleEnabled = false,
+                isReverseOrderEnabled = false,
                 waveSessionId = null,
                 waveBatchId = null,
                 errorMessage = null,
             )
         }
-        loadAndPlayIndex(effectiveIdx, playNeedleDrop = true)
+        loadAndPlayIndex(uniqueSafeIdx, playNeedleDrop = true)
         scope.launch {
-            cloudQueueId = repository.syncQueue(crate, activeList, effectiveIdx)
+            cloudQueueId = repository.syncQueue(crate, uniqueTracks, uniqueSafeIdx)
         }
     }
 
@@ -1454,6 +1560,7 @@ class PlaybackController(
                         queue = originalQueue,
                         currentIndex = 0,
                         isShuffleEnabled = false,
+                        isReverseOrderEnabled = false,
                         waveSessionId = batch.sessionId,
                         waveBatchId = batch.batchId,
                     )
@@ -2003,7 +2110,7 @@ class PlaybackController(
             fromIndex = fromIndex,
             toIndex = toIndex,
         )
-        if (!s.isShuffleEnabled) {
+        if (!s.isShuffleEnabled && !s.isReverseOrderEnabled) {
             originalQueue = updatedQueue
         }
         _state.update { cur ->
@@ -2067,59 +2174,7 @@ class PlaybackController(
     }
 
     fun toggleShuffle() {
-        if (!guardRoomPermission(RoomPermission.EDIT_QUEUE)) return
-        if (isRoomParticipant) {
-            roomClient.sendRoomAction(RoomActionWireRequest(action = "toggle_shuffle"))
-            return
-        }
-        val s = _state.value
-        if (s.queue.size <= 1) {
-            _state.update { it.copy(isShuffleEnabled = !it.isShuffleEnabled) }
-            persistPlaybackSnapshot(pushRemote = true)
-            broadcastHostRoomUpdate(includeQueue = true)
-            return
-        }
-        val targetShuffle = !s.isShuffleEnabled
-        val current = s.currentTrack
-        if (targetShuffle) {
-            val baseQueue = s.queue.distinctBy { it.id }
-            originalQueue = baseQueue
-            val curId = current?.id
-            val rest = baseQueue.filter { it.id != curId }.shuffled()
-            val shuffled = if (current != null) listOf(current) + rest else baseQueue.shuffled()
-            _state.update {
-                it.copy(
-                    isShuffleEnabled = true,
-                    queue = shuffled,
-                    currentIndex = 0,
-                )
-            }
-        } else {
-            val byId = s.queue.associateBy { it.id }
-            val restored = (if (originalQueue.isNotEmpty()) originalQueue else s.queue)
-                .distinctBy { it.id }
-                .map { t -> byId[t.id] ?: t }
-            val newIdx = current?.let { cur -> restored.indexOfFirst { it.id == cur.id } }
-                ?.takeIf { it >= 0 } ?: 0
-            _state.update {
-                it.copy(
-                    isShuffleEnabled = false,
-                    queue = restored,
-                    currentIndex = newIdx,
-                )
-            }
-        }
-        syncServiceTrackState()
-        maybePrefetchWave(_state.value.currentIndex)
-        syncUpcomingExoPlayerItem()
-        val updatedState = _state.value
-        persistPlaybackSnapshot(pushRemote = true)
-        broadcastHostRoomUpdate(includeQueue = true)
-        updatedState.activeCrate?.let { crate ->
-            scope.launch {
-                cloudQueueId = repository.syncQueue(crate, updatedState.queue, updatedState.currentIndex)
-            }
-        }
+        applyQueueOrderAction(QueueOrderAction.TOGGLE_SHUFFLE, roomAction = "toggle_shuffle")
     }
 
     fun cycleRepeatMode() {
@@ -2155,70 +2210,52 @@ class PlaybackController(
     }
 
     fun shuffleQueue() {
-        if (!guardRoomPermission(RoomPermission.EDIT_QUEUE)) return
-        if (isRoomParticipant) {
-            roomClient.sendRoomAction(RoomActionWireRequest(action = "shuffle_queue"))
-            return
-        }
-        val s = _state.value
-        if (s.queue.size <= 1) {
-            _state.update { it.copy(isShuffleEnabled = true) }
-            persistPlaybackSnapshot(pushRemote = true)
-            broadcastHostRoomUpdate(includeQueue = true)
-            return
-        }
-        if (!s.isShuffleEnabled) {
-            originalQueue = s.queue
-        }
-        val (shuffled, newIdx) = computeShuffledQueueKeepingCurrent(s.queue, s.currentIndex)
-        _state.update {
-            it.copy(
-                isShuffleEnabled = true,
-                queue = shuffled,
-                currentIndex = newIdx,
-            )
-        }
-        syncServiceTrackState()
-        maybePrefetchWave(newIdx)
-        syncUpcomingExoPlayerItem()
-        val updatedState = _state.value
-        persistPlaybackSnapshot(pushRemote = true)
-        broadcastHostRoomUpdate(includeQueue = true)
-        updatedState.activeCrate?.let { crate ->
-            scope.launch {
-                cloudQueueId = repository.syncQueue(crate, updatedState.queue, updatedState.currentIndex)
-            }
-        }
+        applyQueueOrderAction(QueueOrderAction.TOGGLE_SHUFFLE, roomAction = "shuffle_queue")
     }
 
     fun reverseQueue() {
+        applyQueueOrderAction(QueueOrderAction.TOGGLE_REVERSE, roomAction = "reverse_queue")
+    }
+
+    private fun applyQueueOrderAction(action: QueueOrderAction, roomAction: String) {
         if (!guardRoomPermission(RoomPermission.EDIT_QUEUE)) return
         if (isRoomParticipant) {
-            roomClient.sendRoomAction(RoomActionWireRequest(action = "reverse_queue"))
+            roomClient.sendRoomAction(RoomActionWireRequest(action = roomAction))
             return
         }
         val s = _state.value
-        if (s.queue.size <= 1 || s.currentIndex !in s.queue.indices) return
-        val (reversed, newIdx) = computeReversedQueue(s.queue, s.currentIndex)
-        if (!s.isShuffleEnabled && originalQueue.isNotEmpty()) {
-            originalQueue = originalQueue.asReversed()
-        }
+        val transition = computeQueueOrderTransition(
+            queue = s.queue,
+            originalQueue = originalQueue,
+            currentIndex = s.currentIndex,
+            isShuffleEnabled = s.isShuffleEnabled,
+            isReverseOrderEnabled = s.isReverseOrderEnabled,
+            action = action,
+        )
+        originalQueue = transition.originalQueue
         _state.update {
             it.copy(
-                queue = reversed,
-                currentIndex = newIdx,
+                isShuffleEnabled = transition.isShuffleEnabled,
+                isReverseOrderEnabled = transition.isReverseOrderEnabled,
+                queue = transition.queue,
+                currentIndex = transition.currentIndex,
             )
         }
-        syncServiceTrackState()
-        maybePrefetchWave(newIdx)
-        syncUpcomingExoPlayerItem()
-        val updatedState = _state.value
-        persistPlaybackSnapshot(pushRemote = true)
-        broadcastHostRoomUpdate(includeQueue = true)
-        updatedState.activeCrate?.let { crate ->
-            scope.launch {
-                cloudQueueId = repository.syncQueue(crate, updatedState.queue, updatedState.currentIndex)
+        if (transition.queue.isNotEmpty() && transition.currentIndex in transition.queue.indices) {
+            syncServiceTrackState()
+            maybePrefetchWave(transition.currentIndex)
+            syncUpcomingExoPlayerItem()
+            val updatedState = _state.value
+            persistPlaybackSnapshot(pushRemote = true)
+            broadcastHostRoomUpdate(includeQueue = true)
+            updatedState.activeCrate?.let { crate ->
+                scope.launch {
+                    cloudQueueId = repository.syncQueue(crate, updatedState.queue, updatedState.currentIndex)
+                }
             }
+        } else {
+            persistPlaybackSnapshot(pushRemote = true)
+            broadcastHostRoomUpdate(includeQueue = true)
         }
     }
 
@@ -3503,6 +3540,7 @@ class PlaybackController(
                 currentIndex = remoteIdx,
                 repeatMode = remoteRepeat,
                 isShuffleEnabled = wire.isShuffle,
+                isReverseOrderEnabled = false,
             )
         }
         if (isRoomHost && remoteIdx >= 0) {

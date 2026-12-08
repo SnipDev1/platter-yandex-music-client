@@ -93,6 +93,8 @@ data class RepeatHoldMenuRequest(
     val anchorBounds: Rect,
     val popupAbove: Boolean,
     val repeatMode: RepeatMode,
+    val isShuffleEnabled: Boolean = false,
+    val isReverseOrderEnabled: Boolean = false,
     val onSetRepeatMode: (RepeatMode) -> Unit,
     val onShuffleQueue: () -> Unit,
     val onReverseQueue: () -> Unit,
@@ -138,6 +140,7 @@ private class RepeatMenuPositionProvider(
 fun RepeatHoldContainer(
     repeatMode: RepeatMode,
     isShuffleEnabled: Boolean,
+    isReverseOrderEnabled: Boolean = false,
     enabled: Boolean,
     hapticsEnabled: Boolean,
     onCycleRepeat: () -> Unit,
@@ -164,6 +167,8 @@ fun RepeatHoldContainer(
     val latestOnCycleRepeat by rememberUpdatedState(onCycleRepeat)
     val latestOpenHost by rememberUpdatedState(openInWindowMenu)
     val latestRepeatMode by rememberUpdatedState(repeatMode)
+    val latestIsShuffleEnabled by rememberUpdatedState(isShuffleEnabled)
+    val latestIsReverseOrderEnabled by rememberUpdatedState(isReverseOrderEnabled)
     val latestOnSetRepeatMode by rememberUpdatedState(onSetRepeatMode)
     val latestOnShuffleQueue by rememberUpdatedState(onShuffleQueue)
     val latestOnReverseQueue by rememberUpdatedState(onReverseQueue)
@@ -226,6 +231,8 @@ fun RepeatHoldContainer(
                                         anchorBounds = bounds,
                                         popupAbove = popupAbove,
                                         repeatMode = latestRepeatMode,
+                                        isShuffleEnabled = latestIsShuffleEnabled,
+                                        isReverseOrderEnabled = latestIsReverseOrderEnabled,
                                         onSetRepeatMode = latestOnSetRepeatMode,
                                         onShuffleQueue = latestOnShuffleQueue,
                                         onReverseQueue = latestOnReverseQueue,
@@ -285,6 +292,8 @@ fun RepeatHoldContainer(
                 ) {
                     RepeatHoldMenuCard(
                         repeatMode = repeatMode,
+                        isShuffleEnabled = isShuffleEnabled,
+                        isReverseOrderEnabled = isReverseOrderEnabled,
                         useContentBackdrop = false,
                         onSetRepeatMode = { mode ->
                             menuExpanded = false
@@ -389,6 +398,8 @@ fun RepeatHoldOverlayHost(
             ) {
                 RepeatHoldMenuCard(
                     repeatMode = request.repeatMode,
+                    isShuffleEnabled = request.isShuffleEnabled,
+                    isReverseOrderEnabled = request.isReverseOrderEnabled,
                     useContentBackdrop = true,
                     onSetRepeatMode = { mode ->
                         triggerDismiss()
@@ -411,6 +422,8 @@ fun RepeatHoldOverlayHost(
 @Composable
 private fun RepeatHoldMenuCard(
     repeatMode: RepeatMode,
+    isShuffleEnabled: Boolean,
+    isReverseOrderEnabled: Boolean,
     useContentBackdrop: Boolean,
     onSetRepeatMode: (RepeatMode) -> Unit,
     onShuffleQueue: () -> Unit,
@@ -477,14 +490,14 @@ private fun RepeatHoldMenuCard(
             RepeatHoldMenuItem(
                 icon = Icons.Rounded.Shuffle,
                 label = strings.shuffleListLabel,
-                active = false,
+                active = isShuffleEnabled,
                 isDark = deckColors.isDark,
                 onClick = onShuffleQueue,
             )
             RepeatHoldMenuItem(
                 icon = Icons.Rounded.SwapVert,
                 label = strings.reverseOrderLabel,
-                active = false,
+                active = isReverseOrderEnabled,
                 isDark = deckColors.isDark,
                 onClick = onReverseQueue,
             )

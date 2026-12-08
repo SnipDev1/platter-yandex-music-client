@@ -279,59 +279,34 @@ fun ArtistScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Surface(
+                        GlassCircleButton(
                             onClick = { onStartWaveByArtist(artistId, displayTitle) },
                             enabled = artistId > 0L,
-                            shape = CircleShape,
-                            color = Color.Transparent,
-                            shadowElevation = 0.dp,
-                            modifier = Modifier
-                                .size(44.dp)
-                                .liquidGlass(
-                                    cornerRadius = 22.dp,
-                                    isDark = deckColors.isDark,
-                                    tint = colorScheme.primary,
-                                    strong = true,
-                                    useContentBackdrop = false,
-                                    refractionThickness = 14.dp,
-                                    shapeOverride = CircleShape,
-                                ),
+                            size = 44.dp,
+                            tint = colorScheme.primary,
+                            strong = true,
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.Rounded.GraphicEq,
-                                    contentDescription = strings.waveByArtistCta,
-                                    tint = colorScheme.primary,
-                                    modifier = Modifier.size(21.dp),
-                                )
-                            }
+                            Icon(
+                                Icons.Rounded.GraphicEq,
+                                contentDescription = strings.waveByArtistCta,
+                                tint = colorScheme.primary,
+                                modifier = Modifier.size(21.dp),
+                            )
                         }
 
-                        Surface(
+                        GlassCircleButton(
                             onClick = onToggleLikeArtist,
                             enabled = artistId > 0L,
-                            shape = CircleShape,
-                            color = Color.Transparent,
-                            shadowElevation = 0.dp,
-                            modifier = Modifier
-                                .size(44.dp)
-                                .liquidGlass(
-                                    cornerRadius = 22.dp,
-                                    isDark = deckColors.isDark,
-                                    tint = if (isArtistLiked) LikedPink else Color.Transparent,
-                                    useContentBackdrop = false,
-                                    refractionThickness = 12.dp,
-                                    shapeOverride = CircleShape,
-                                ),
+                            size = 44.dp,
+                            tint = if (isArtistLiked) LikedPink else Color.Transparent,
+                            strong = true,
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = if (isArtistLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                    contentDescription = strings.artistLikeDesc,
-                                    tint = if (isArtistLiked) LikedPink else colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(21.dp),
-                                )
-                            }
+                            Icon(
+                                imageVector = if (isArtistLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                contentDescription = strings.artistLikeDesc,
+                                tint = if (isArtistLiked) LikedPink else colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(21.dp),
+                            )
                         }
                     }
                 }
@@ -341,16 +316,18 @@ fun ArtistScreen(
             val albums = pageData?.albums.orEmpty()
             if (albums.isNotEmpty()) {
                 item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
+                    Box(modifier = Modifier.fillMaxWidth()) {
                         Text(
-                            text = "${strings.albumsAndSinglesTitle} (${albums.size})",
+                            text = strings.albumsAndSinglesTitle,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = colorScheme.onBackground,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(horizontal = 96.dp),
                         )
                         val openAllAlbums = LocalOpenAllAlbumsSheet.current
                         Surface(
@@ -371,16 +348,20 @@ fun ArtistScreen(
                             shape = CircleShape,
                             color = Color.Transparent,
                             shadowElevation = 0.dp,
-                            modifier = Modifier.liquidGlass(
-                                cornerRadius = 50.dp,
-                                isDark = deckColors.isDark,
-                                useContentBackdrop = false,
-                                refractionThickness = 12.dp,
-                                shapeOverride = CircleShape,
-                            ),
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .liquidGlass(
+                                    cornerRadius = 50.dp,
+                                    isDark = deckColors.isDark,
+                                    tint = colorScheme.primary.copy(alpha = 0.14f),
+                                    strong = true,
+                                    useContentBackdrop = false,
+                                    refractionThickness = 14.dp,
+                                    shapeOverride = CircleShape,
+                                ),
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Icon(
@@ -389,8 +370,13 @@ fun ArtistScreen(
                                     tint = colorScheme.primary,
                                     modifier = Modifier.size(16.dp),
                                 )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(strings.listLabel, fontSize = 12.sp, color = colorScheme.onSurface)
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = strings.listLabel,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = colorScheme.onSurface,
+                                )
                             }
                         }
                     }
@@ -401,6 +387,7 @@ fun ArtistScreen(
                                 crate = album,
                                 isLiked = album.isLiked || likedAlbumIds.contains(album.id),
                                 isPopular = album.isPopular,
+                                audioEnergyProvider = audioEnergyProvider,
                                 onClick = { onOpenAlbum(album) },
                                 modifier = Modifier.width(150.dp),
                             )
@@ -413,10 +400,12 @@ fun ArtistScreen(
             if (tracks.isNotEmpty()) {
                 item(contentType = "tracksHeader") {
                     Text(
-                        text = "${strings.tracksTitle} (${tracks.size})",
+                        text = strings.tracksTitle,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = colorScheme.onBackground,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
 

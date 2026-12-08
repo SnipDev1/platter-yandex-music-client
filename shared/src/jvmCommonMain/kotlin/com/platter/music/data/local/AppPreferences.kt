@@ -27,6 +27,7 @@ data class PlaybackResumeSnapshot(
     val currentIndex: Int,
     val repeatMode: RepeatMode = RepeatMode.OFF,
     val isShuffle: Boolean = false,
+    val isReverseOrder: Boolean = false,
     val crate: Crate,
     val queue: List<Track>,
 )

@@ -100,6 +100,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -167,6 +168,7 @@ fun RecordCrateSheet(
     bottomContentPadding: Dp = 0.dp,
     fromTop: Boolean = false,
     headerLabel: String? = null,
+    isShuffleEnabled: Boolean = false,
     onCyclePlayStatsPeriod: () -> Unit = {},
     onOpenTrackStats: (Track) -> Unit = {},
     onSelectTrack: (Int, List<Track>) -> Unit,
@@ -197,7 +199,7 @@ fun RecordCrateSheet(
     val uiActions = LocalPlatformUiActions.current
     val haptics = LocalHapticFeedback.current
     var searchQuery by remember { mutableStateOf("") }
-    var isQueueSearchOpen by remember { mutableStateOf(false) }
+    var isSearchOpen by remember(crate.id) { mutableStateOf(false) }
     var selectedTrackIds by remember(crate.id) { mutableStateOf<List<String>>(emptyList()) }
     val selectedTracks = remember(tracks, selectedTrackIds) {
         if (selectedTrackIds.isEmpty()) emptyList()
@@ -227,8 +229,8 @@ fun RecordCrateSheet(
     PlatformBackHandler(onBack = {
         when {
             selectedTrackIds.isNotEmpty() -> selectedTrackIds = emptyList()
-            isQueueSearchOpen -> {
-                isQueueSearchOpen = false
+            isSearchOpen -> {
+                isSearchOpen = false
                 searchQuery = ""
             }
             else -> triggerDismiss()
@@ -432,232 +434,244 @@ fun RecordCrateSheet(
                             Spacer(modifier = Modifier.height(6.dp))
                         }
 
-                        if (fromTop) {
-                            AnimatedContent(
-                                targetState = isQueueSearchOpen,
-                                label = "queueHeaderSearch",
-                            ) { searching ->
-                                if (searching) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 14.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        AnimatedContent(
+                            targetState = isSearchOpen,
+                            label = "crateHeaderSearch",
+                        ) { searching ->
+                            if (searching) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    OutlinedTextField(
+                                        value = searchQuery,
+                                        onValueChange = { searchQuery = it },
+                                        placeholder = { Text(strings.searchTracksPlaceholder, fontSize = 13.sp) },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Rounded.Search,
+                                                contentDescription = null,
+                                                tint = colorScheme.onSurfaceVariant,
+                                            )
+                                        },
+                                        singleLine = true,
+                                        shape = CircleShape,
+                                        modifier = Modifier.weight(1f),
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedContainerColor = Color.White.copy(alpha = if (deckColors.isDark) 0.10f else 0.56f),
+                                            unfocusedContainerColor = Color.White.copy(alpha = if (deckColors.isDark) 0.07f else 0.42f),
+                                            focusedBorderColor = colorScheme.primary.copy(alpha = 0.72f),
+                                            unfocusedBorderColor = Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.50f),
+                                            focusedTextColor = colorScheme.onSurface,
+                                            unfocusedTextColor = colorScheme.onSurface,
+                                        ),
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            searchQuery = ""
+                                            isSearchOpen = false
+                                        },
                                     ) {
-                                        OutlinedTextField(
-                                            value = searchQuery,
-                                            onValueChange = { searchQuery = it },
-                                            placeholder = { Text(strings.searchTracksPlaceholder, fontSize = 13.sp) },
-                                            leadingIcon = {
-                                                Icon(
-                                                    Icons.Rounded.Search,
-                                                    contentDescription = null,
-                                                    tint = colorScheme.onSurfaceVariant,
-                                                )
-                                            },
-                                            singleLine = true,
-                                            shape = CircleShape,
-                                            modifier = Modifier.weight(1f),
-                                            colors = OutlinedTextFieldDefaults.colors(
-                                                focusedContainerColor = Color.White.copy(alpha = if (deckColors.isDark) 0.10f else 0.56f),
-                                                unfocusedContainerColor = Color.White.copy(alpha = if (deckColors.isDark) 0.07f else 0.42f),
-                                                focusedBorderColor = colorScheme.primary.copy(alpha = 0.72f),
-                                                unfocusedBorderColor = Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.50f),
-                                                focusedTextColor = colorScheme.onSurface,
-                                                unfocusedTextColor = colorScheme.onSurface,
-                                            ),
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = strings.close,
+                                            tint = if (deckColors.isDark) Color.White else colorScheme.onBackground,
                                         )
-                                        IconButton(
-                                            onClick = {
-                                                searchQuery = ""
-                                                isQueueSearchOpen = false
-                                            },
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Close,
-                                                contentDescription = strings.close,
-                                                tint = if (deckColors.isDark) Color.White else colorScheme.onBackground,
-                                            )
-                                        }
                                     }
-                                } else {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(start = 16.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = strings.formatTrackCount(filteredIndexedTracks.size),
-                                                fontSize = 12.sp,
-                                                color = colorScheme.primary,
-                                                maxLines = 1,
-                                            )
-                                            Text(
-                                                text = strings.crateTitle(crate),
-                                                fontSize = 19.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = colorScheme.onBackground,
-                                                maxLines = 1,
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .basicMarquee(iterations = Int.MAX_VALUE),
-                                            )
-                                        }
+                                }
+                            } else if (fromTop) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 16.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = strings.formatTrackCount(filteredIndexedTracks.size),
+                                            fontSize = 12.sp,
+                                            color = colorScheme.primary,
+                                            maxLines = 1,
+                                        )
+                                        Text(
+                                            text = strings.crateTitle(crate),
+                                            fontSize = 19.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = colorScheme.onBackground,
+                                            maxLines = 1,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .basicMarquee(iterations = Int.MAX_VALUE),
+                                        )
+                                    }
 
-                                        if (onShuffleQueue != null && !queueEditLocked && tracks.size > 1) {
-                                            IconButton(onClick = { onShuffleQueue() }) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Shuffle,
-                                                    contentDescription = strings.shuffleListLabel,
-                                                    tint = if (deckColors.isDark) Color.White else colorScheme.onBackground,
-                                                    modifier = Modifier.size(22.dp),
-                                                )
-                                            }
-                                        }
-
-                                        IconButton(onClick = { isQueueSearchOpen = true }) {
+                                    if (onShuffleQueue != null && !queueEditLocked && tracks.size > 1) {
+                                        IconButton(onClick = { onShuffleQueue() }) {
                                             Icon(
-                                                imageVector = Icons.Rounded.Search,
-                                                contentDescription = strings.searchDesc,
-                                                tint = if (deckColors.isDark) Color.White else colorScheme.onBackground,
+                                                imageVector = Icons.Rounded.Shuffle,
+                                                contentDescription = strings.shuffleListLabel,
+                                                tint = if (isShuffleEnabled) {
+                                                    colorScheme.primary
+                                                } else if (deckColors.isDark) {
+                                                    Color.White
+                                                } else {
+                                                    colorScheme.onBackground
+                                                },
                                                 modifier = Modifier.size(22.dp),
                                             )
                                         }
                                     }
-                                }
-                            }
-                        } else {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 18.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = headerLabel ?: strings.crateTypeLabel(crate.type),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colorScheme.primary,
-                                    )
-                                    Text(
-                                        text = strings.crateTitle(crate),
-                                        fontSize = 20.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = colorScheme.onBackground,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    val subMeta = if (crate.type == CrateType.ALBUM && crate.subtitle.isNotBlank()) {
-                                        "${crate.subtitle} · ${strings.formatTrackCount(filteredIndexedTracks.size)}"
-                                    } else {
-                                        strings.formatTrackCount(filteredIndexedTracks.size)
-                                    }
-                                    Text(
-                                        text = subMeta,
-                                        fontSize = 12.sp,
-                                        color = colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
 
-                                Spacer(modifier = Modifier.width(8.dp))
-
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    if (crate.type == CrateType.ALBUM && crate.ownerUid != null) {
-                                        LikeHeartButton(
-                                            isLiked = isAlbumLiked,
-                                            onClick = { onToggleLikeAlbum(crate) },
-                                            modifier = Modifier.size(38.dp),
+                                    IconButton(onClick = { isSearchOpen = true }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Search,
+                                            contentDescription = strings.searchDesc,
+                                            tint = if (deckColors.isDark) Color.White else colorScheme.onBackground,
+                                            modifier = Modifier.size(22.dp),
                                         )
                                     }
-                                    if (crate.type == CrateType.ARTIST || crate.type == CrateType.USER_PLAYLIST || crate.type == CrateType.ALBUM) {
-                                        IconButton(
-                                            onClick = { onStartWaveFromCrate(crate) },
-                                            enabled = !playbackLocked,
-                                            modifier = Modifier.size(38.dp),
-                                        ) {
-                                            Icon(
-                                                Icons.Rounded.GraphicEq,
-                                                contentDescription = strings.waveFromPlaylistDesc,
-                                                tint = colorScheme.primary,
-                                                modifier = Modifier.size(21.dp),
-                                            )
-                                        }
+                                }
+                            } else {
+                                val subMeta = if (crate.type == CrateType.ALBUM && crate.subtitle.isNotBlank()) {
+                                    "${crate.subtitle} · ${strings.formatTrackCount(filteredIndexedTracks.size)}"
+                                } else {
+                                    strings.formatTrackCount(filteredIndexedTracks.size)
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 18.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = subMeta,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colorScheme.primary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = strings.crateTitle(crate),
+                                            fontSize = 20.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = colorScheme.onBackground,
+                                            maxLines = 1,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .basicMarquee(iterations = Int.MAX_VALUE),
+                                        )
                                     }
 
-                                    val undownloadedTracks = remember(tracks, offlineTrackIds) {
-                                        tracks.filter { !it.id.startsWith("local_") && !offlineTrackIds.contains(it.id) }
-                                    }
-                                    if (crate.type != CrateType.OFFLINE && undownloadedTracks.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.width(8.dp))
+
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
                                         IconButton(
-                                            onClick = { onDownloadCrate(undownloadedTracks) },
+                                            onClick = { isSearchOpen = true },
                                             modifier = Modifier.size(38.dp),
                                         ) {
                                             Icon(
-                                                Icons.Rounded.Download,
-                                                contentDescription = strings.downloadAllDesc,
+                                                imageVector = Icons.Rounded.Search,
+                                                contentDescription = strings.searchDesc,
                                                 tint = if (deckColors.isDark) Color.White else colorScheme.onBackground,
                                                 modifier = Modifier.size(21.dp),
                                             )
                                         }
-                                    }
-
-                                    val hasPlaylistActions = crate.type == CrateType.USER_PLAYLIST &&
-                                        (onRenamePlaylist != null || onChangePlaylistCover != null || onDeletePlaylist != null)
-                                    if (hasPlaylistActions) {
-                                        Box {
+                                        if (crate.type == CrateType.ALBUM && crate.ownerUid != null) {
+                                            LikeHeartButton(
+                                                isLiked = isAlbumLiked,
+                                                onClick = { onToggleLikeAlbum(crate) },
+                                                modifier = Modifier.size(38.dp),
+                                            )
+                                        }
+                                        if (crate.type == CrateType.ARTIST || crate.type == CrateType.USER_PLAYLIST || crate.type == CrateType.ALBUM) {
                                             IconButton(
-                                                onClick = { showPlaylistMenu = true },
+                                                onClick = { onStartWaveFromCrate(crate) },
+                                                enabled = !playbackLocked,
                                                 modifier = Modifier.size(38.dp),
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.MoreVert,
-                                                    contentDescription = strings.playlistsSection,
+                                                    Icons.Rounded.GraphicEq,
+                                                    contentDescription = strings.waveFromPlaylistDesc,
+                                                    tint = colorScheme.primary,
+                                                    modifier = Modifier.size(21.dp),
+                                                )
+                                            }
+                                        }
+
+                                        val undownloadedTracks = remember(tracks, offlineTrackIds) {
+                                            tracks.filter { !it.id.startsWith("local_") && !offlineTrackIds.contains(it.id) }
+                                        }
+                                        if (crate.type != CrateType.OFFLINE && undownloadedTracks.isNotEmpty()) {
+                                            IconButton(
+                                                onClick = { onDownloadCrate(undownloadedTracks) },
+                                                modifier = Modifier.size(38.dp),
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.Download,
+                                                    contentDescription = strings.downloadAllDesc,
                                                     tint = if (deckColors.isDark) Color.White else colorScheme.onBackground,
                                                     modifier = Modifier.size(21.dp),
                                                 )
                                             }
-                                            DropdownMenu(
-                                                expanded = showPlaylistMenu,
-                                                onDismissRequest = { showPlaylistMenu = false },
-                                            ) {
-                                                if (onRenamePlaylist != null) {
-                                                    DropdownMenuItem(
-                                                        text = { Text(strings.renameAction) },
-                                                        leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
-                                                        onClick = {
-                                                            showPlaylistMenu = false
-                                                            renameDraft = crate.title
-                                                            showRenameDialog = true
-                                                        },
+                                        }
+
+                                        val hasPlaylistActions = crate.type == CrateType.USER_PLAYLIST &&
+                                            (onRenamePlaylist != null || onChangePlaylistCover != null || onDeletePlaylist != null)
+                                        if (hasPlaylistActions) {
+                                            Box {
+                                                IconButton(
+                                                    onClick = { showPlaylistMenu = true },
+                                                    modifier = Modifier.size(38.dp),
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.MoreVert,
+                                                        contentDescription = strings.playlistsSection,
+                                                        tint = if (deckColors.isDark) Color.White else colorScheme.onBackground,
+                                                        modifier = Modifier.size(21.dp),
                                                     )
                                                 }
-                                                if (onChangePlaylistCover != null) {
-                                                    DropdownMenuItem(
-                                                        text = { Text(strings.changeCoverAction) },
-                                                        leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null) },
-                                                        onClick = {
-                                                            showPlaylistMenu = false
-                                                            onChangePlaylistCover(crate)
-                                                        },
-                                                    )
-                                                }
-                                                if (onDeletePlaylist != null) {
-                                                    DropdownMenuItem(
-                                                        text = { Text(strings.deletePlaylistAction, color = colorScheme.error) },
-                                                        leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = colorScheme.error) },
-                                                        onClick = {
-                                                            showPlaylistMenu = false
-                                                            confirmDeletePlaylist = true
-                                                        },
-                                                    )
+                                                DropdownMenu(
+                                                    expanded = showPlaylistMenu,
+                                                    onDismissRequest = { showPlaylistMenu = false },
+                                                ) {
+                                                    if (onRenamePlaylist != null) {
+                                                        DropdownMenuItem(
+                                                            text = { Text(strings.renameAction) },
+                                                            leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                                                            onClick = {
+                                                                showPlaylistMenu = false
+                                                                renameDraft = crate.title
+                                                                showRenameDialog = true
+                                                            },
+                                                        )
+                                                    }
+                                                    if (onChangePlaylistCover != null) {
+                                                        DropdownMenuItem(
+                                                            text = { Text(strings.changeCoverAction) },
+                                                            leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null) },
+                                                            onClick = {
+                                                                showPlaylistMenu = false
+                                                                onChangePlaylistCover(crate)
+                                                            },
+                                                        )
+                                                    }
+                                                    if (onDeletePlaylist != null) {
+                                                        DropdownMenuItem(
+                                                            text = { Text(strings.deletePlaylistAction, color = colorScheme.error) },
+                                                            leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = colorScheme.error) },
+                                                            onClick = {
+                                                                showPlaylistMenu = false
+                                                                confirmDeletePlaylist = true
+                                                            },
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -668,34 +682,6 @@ fun RecordCrateSheet(
                     }
 
                     if (!fromTop) {
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            placeholder = { Text(strings.searchTracksPlaceholder, fontSize = 13.sp) },
-                            leadingIcon = {
-                                Icon(Icons.Rounded.Search, contentDescription = null, tint = colorScheme.onSurfaceVariant)
-                            },
-                            trailingIcon = {
-                                if (searchQuery.isNotEmpty()) {
-                                    IconButton(onClick = { searchQuery = "" }) {
-                                        Icon(Icons.Rounded.Close, contentDescription = strings.clear, tint = colorScheme.onSurfaceVariant)
-                                    }
-                                }
-                            },
-                            singleLine = true,
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 18.dp, vertical = 8.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = Color.White.copy(alpha = if (deckColors.isDark) 0.10f else 0.56f),
-                                unfocusedContainerColor = Color.White.copy(alpha = if (deckColors.isDark) 0.07f else 0.42f),
-                                focusedBorderColor = colorScheme.primary.copy(alpha = 0.72f),
-                                unfocusedBorderColor = Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.50f),
-                                focusedTextColor = colorScheme.onSurface,
-                                unfocusedTextColor = colorScheme.onSurface,
-                            ),
-                        )
 
                         if (selectedTracks.isNotEmpty()) {
                             val barCoordsRef = remember { CrateCoordsRef() }
@@ -1172,7 +1158,7 @@ private fun TrackCardsList(
                             showReorderHandle = onMove != null,
                             dragInteractionActive = draggedKey != null,
                             marqueeActive = animationsActive && draggedKey == null && !isListScrolling,
-                            animateFire = animationsActive && draggedKey == null,
+                            animateFire = animationsActive,
                             onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                             onOpenTrackStats = onOpenTrackStats,
                             onSelect = { onSelect(origIdx, track) },
@@ -1270,7 +1256,7 @@ internal fun VerticalQueueReorderContainer(
         val curInfo = visible.firstOrNull { it.key == activeKey }
         if (curInfo != null && curInfo.index != dragCurrentIndex) return
 
-        val overlayContentTop = computeOverlayTopPx(layoutInfo) - layoutInfo.beforeContentPadding
+        val overlayContentTop = (dragPointerY - dragGrabOffsetInItem) - layoutInfo.beforeContentPadding
         val draggedMidY = overlayContentTop + draggedItemHeightPx * 0.5f
         val slots = visible.map { VisibleDragSlot(index = it.index, offset = it.offset, size = it.size) }
         val targetIdx = resolveDragSwapTargetIndex(
@@ -1460,11 +1446,11 @@ private fun QueueTrackRowCard(
         else -> BorderStroke(1.dp, cardTintBorder)
     }
     val cardColor = when {
-        isDragging -> if (deckColors.isDark) {
-            Color(0xFF171C28).copy(alpha = 0.94f)
-        } else {
-            Color.White.copy(alpha = 0.94f)
-        }
+        isDragging -> colorScheme.primary
+            .copy(alpha = if (deckColors.isDark) 0.24f else 0.18f)
+            .compositeOver(
+                if (deckColors.isDark) Color(0xFF0E131D).copy(alpha = 0.36f) else Color.White.copy(alpha = 0.44f),
+            )
         isSelected -> colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.24f else 0.18f)
         isCurrent -> colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.22f else 0.16f)
         else -> if (deckColors.isDark) Color.White.copy(alpha = 0.05f) else Color.White.copy(alpha = 0.24f)
@@ -1476,7 +1462,7 @@ private fun QueueTrackRowCard(
         shape = RoundedCornerShape(14.dp),
         color = cardColor,
         border = borderStroke,
-        shadowElevation = if (isDragging) 12.dp else 0.dp,
+        shadowElevation = 0.dp,
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
             if (isLiked && isCurrent && !isDragging) {

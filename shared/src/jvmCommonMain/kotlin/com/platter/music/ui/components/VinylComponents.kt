@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
@@ -568,7 +569,7 @@ float fbm(float2 p) {
 half4 main(float2 fragCoord) {
     float2 uv = fragCoord / max(iResolution, float2(1.0, 1.0));
     float fromBottom = clamp(uv.y, 0.0, 1.0);
-    float ef = clamp(max(iEdgeFeather, 0.14), 0.05, 0.28);
+    float ef = clamp(iEdgeFeather, 0.04, 0.28);
     float hFeather = smoothstep(0.0, ef, uv.x) * smoothstep(1.0, 1.0 - ef, uv.x);
     float bFeather = mix(1.0, smoothstep(1.0, 0.965, uv.y), clamp(iFeatherBottom, 0.0, 1.0));
     float centerWeight = smoothstep(1.0, 0.60, abs(uv.x - 0.5) * 2.0);
@@ -630,7 +631,8 @@ half4 main(float2 fragCoord) {
         return half4(0.0);
     }
 
-    float2 q = float2(uv.x * 5.2, (1.0 - uv.y) * 4.5 - iTime * 1.60);
+    float aspect = clamp(iResolution.x / max(iResolution.y, 1.0), 0.8, 3.2);
+    float2 q = float2(uv.x * 2.85 * aspect, (1.0 - uv.y) * 4.5 - iTime * 1.60);
     float n1 = fbm(q);
     float n2 = fbm(q * 1.90 + float2(n1 * 1.15, -iTime * 1.15));
     float flame = riseBase * (0.64 + 1.04 * n1 * (0.72 + 0.48 * n2)) * energyBoost * mix(0.84, 1.0, inten);
@@ -638,7 +640,7 @@ half4 main(float2 fragCoord) {
 
     // Palette 0 = Vivid Crimson/Orange/Gold; Palette 1 = Vivid Cobalt/Cyan/Ice; Palette 2 = Swirling Mix
     float dualMix = iPalette > 1.5
-        ? smoothstep(0.26, 0.74, 0.5 + 0.5 * sin(uv.x * 7.5 - iTime * 1.4 + n1 * 2.6))
+        ? smoothstep(0.26, 0.74, 0.5 + 0.5 * sin(uv.x * 4.1 * aspect - iTime * 1.4 + n1 * 2.6))
         : clamp(iPalette, 0.0, 1.0);
     float3 lowCol = mix(float3(0.96, 0.14, 0.03), float3(0.10, 0.34, 1.00), dualMix);
     float3 midCol = mix(float3(1.00, 0.46, 0.08), float3(0.22, 0.72, 1.00), dualMix);
@@ -1129,24 +1131,48 @@ fun VinylTrackCover(
 
         // Unclipped expressive flame overflowing beyond side bounds while sitting flush along bottom edge
         if (resolvedFire != null) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .offset(x = (-6).dp, y = 2.dp)
-                    .size(width = size + 12.dp, height = (size * 0.68f).coerceAtLeast(24.dp))
-                    .graphicsLayer { clip = false },
-            ) {
-                RealisticFireOverlay(
-                    modifier = Modifier.fillMaxSize(),
-                    style = resolvedFire,
-                    energyProvider = if (isActive) audioEnergyProvider else { { 0f } },
-                    subtle = true,
-                    featherBottom = true,
-                    edgeToEdge = true,
-                    animate = animateEffects,
-                )
-            }
+            CoverBottomFireOverlay(
+                coverWidth = size,
+                coverHeight = size,
+                style = resolvedFire,
+                energyProvider = if (isActive) audioEnergyProvider else { { 0f } },
+                animate = animateEffects,
+            )
         }
+    }
+}
+
+/**
+ * Shared bottom-edge fire glow overlay used on both track covers and collection/album cards
+ * so width scaling, edge overflow (-6.dp), and height stay visually consistent across surfaces.
+ */
+@Composable
+fun BoxScope.CoverBottomFireOverlay(
+    coverWidth: Dp,
+    coverHeight: Dp = coverWidth,
+    style: FireStyle = FireStyle.POPULAR_RED,
+    energyProvider: () -> Float = { 0f },
+    animate: Boolean = true,
+) {
+    val fireHeight = (coverWidth * 0.68f)
+        .coerceAtMost(coverHeight * 0.72f)
+        .coerceAtLeast(24.dp)
+    Box(
+        modifier = Modifier
+            .align(Alignment.BottomStart)
+            .offset(x = (-6).dp, y = 2.dp)
+            .size(width = coverWidth + 12.dp, height = fireHeight)
+            .graphicsLayer { clip = false },
+    ) {
+        RealisticFireOverlay(
+            modifier = Modifier.fillMaxSize(),
+            style = style,
+            energyProvider = energyProvider,
+            subtle = true,
+            featherBottom = true,
+            edgeToEdge = true,
+            animate = animate,
+        )
     }
 }
 

@@ -27,6 +27,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
@@ -603,8 +604,11 @@ class YandexMusicApi(
     }
 
     suspend fun getLikedArtists(uid: Long): List<Crate> = withContext(Dispatchers.IO) {
-        val items = getJson<List<LikedArtistItemDto>>("/users/$uid/likes/artists")
-        items.mapNotNull { it.artist?.toCrate() }
+        val root = getJson<JsonElement>(
+            path = "/users/$uid/likes/artists",
+            query = mapOf("rich" to "true"),
+        )
+        extractLikedArtistCrates(root)
     }
 
     suspend fun likeArtist(uid: Long, artistId: Long) = withContext(Dispatchers.IO) {
@@ -632,12 +636,62 @@ class YandexMusicApi(
         postFormRaw("/users/$uid/dislikes/artists/remove", form)
     }
 
-    private fun extractArtistIds(root: JsonElement): Set<Long> {
-        val arr = when (root) {
-            is JsonArray -> root
-            is JsonObject -> (root["artists"] as? JsonArray) ?: JsonArray(emptyList())
-            else -> return emptySet()
+    private fun extractArtistArray(root: JsonElement): JsonArray = when (root) {
+        is JsonArray -> root
+        is JsonObject -> {
+            (root["artists"] as? JsonArray)
+                ?: ((root["library"] as? JsonObject)?.get("artists") as? JsonArray)
+                ?: JsonArray(emptyList())
         }
+        else -> JsonArray(emptyList())
+    }
+
+    private fun extractLikedArtistCrates(root: JsonElement): List<Crate> {
+        val arr = extractArtistArray(root)
+        val out = ArrayList<Crate>(arr.size)
+        val seenIds = HashSet<Long>()
+        for (el in arr) {
+            val crate: Crate? = when (el) {
+                is JsonPrimitive -> el.longOrNull?.takeIf { it > 0L }?.let { id ->
+                    Crate(
+                        id = "art_$id",
+                        type = CrateType.ARTIST,
+                        title = "Исполнитель",
+                        subtitle = "Исполнитель",
+                        ownerUid = id,
+                        seeds = listOf("artist:$id"),
+                        isLiked = true,
+                    )
+                }
+                is JsonObject -> {
+                    val artistEl = (el["artist"] as? JsonObject) ?: el
+                    val dto = runCatching { json.decodeFromJsonElement<ArtistDto>(artistEl) }.getOrNull()
+                    val resolvedId = dto?.id ?: (el["id"] as? JsonPrimitive)?.longOrNull
+                    if (resolvedId != null && resolvedId > 0L) {
+                        (dto?.copy(id = resolvedId)?.toCrate() ?: Crate(
+                            id = "art_$resolvedId",
+                            type = CrateType.ARTIST,
+                            title = "Исполнитель",
+                            subtitle = "Исполнитель",
+                            ownerUid = resolvedId,
+                            seeds = listOf("artist:$resolvedId"),
+                        )).copy(isLiked = true)
+                    } else {
+                        null
+                    }
+                }
+                else -> null
+            }
+            val ownerId = crate?.ownerUid
+            if (crate != null && ownerId != null && ownerId > 0L && seenIds.add(ownerId)) {
+                out += crate
+            }
+        }
+        return out
+    }
+
+    private fun extractArtistIds(root: JsonElement): Set<Long> {
+        val arr = extractArtistArray(root)
         val out = LinkedHashSet<Long>()
         for (el in arr) {
             when (el) {
@@ -1376,6 +1430,7 @@ class YandexMusicApi(
             ownerUid = resolvedOwnerUid ?: uid.takeIf { it > 0L },
             kind = kind,
             revision = revision,
+            isPopular = likesCount >= 5_000,
             seeds = extraSeeds,
         )
     }

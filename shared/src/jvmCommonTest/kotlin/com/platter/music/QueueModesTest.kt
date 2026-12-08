@@ -9,8 +9,10 @@ import com.platter.music.domain.model.WaveTuning
 import com.platter.music.domain.model.formatYandexCoverUrl
 import com.platter.music.domain.model.normalizeYandexCoverSize
 import com.platter.music.playback.PlayerState
+import com.platter.music.playback.QueueOrderAction
 import com.platter.music.playback.buildWavePlayedIds
 import com.platter.music.playback.buildWaveRecoveryAttempts
+import com.platter.music.playback.computeQueueOrderTransition
 import com.platter.music.playback.computeQueueWithAddToQueue
 import com.platter.music.playback.computeQueueWithMovedIndex
 import com.platter.music.playback.computeQueueWithPlayNext
@@ -288,6 +290,82 @@ class QueueModesTest {
         val (shuf, shufIdx) = computeShuffledQueueKeepingCurrent(q, currentIndex = 1, shuffledRest = listOf(q[2], q[0]))
         assertEquals(0, shufIdx)
         assertEquals(listOf("2", "3", "1"), shuf.map { it.id })
+    }
+
+    @Test
+    fun `queue shuffle and reverse are toggleable, reversible, and mutually exclusive`() {
+        val orig = sampleQueue()
+
+        // Turn on Shuffle -> Turn off Shuffle restores original order
+        val shuffled = computeQueueOrderTransition(
+            queue = orig,
+            originalQueue = orig,
+            currentIndex = 1,
+            isShuffleEnabled = false,
+            isReverseOrderEnabled = false,
+            action = QueueOrderAction.TOGGLE_SHUFFLE,
+            shuffledRest = listOf(orig[2], orig[0]),
+        )
+        assertTrue(shuffled.isShuffleEnabled)
+        assertFalse(shuffled.isReverseOrderEnabled)
+        assertEquals(listOf("2", "3", "1"), shuffled.queue.map { it.id })
+        assertEquals(0, shuffled.currentIndex)
+
+        val restoredFromShuffle = computeQueueOrderTransition(
+            queue = shuffled.queue,
+            originalQueue = shuffled.originalQueue,
+            currentIndex = shuffled.currentIndex,
+            isShuffleEnabled = shuffled.isShuffleEnabled,
+            isReverseOrderEnabled = shuffled.isReverseOrderEnabled,
+            action = QueueOrderAction.TOGGLE_SHUFFLE,
+        )
+        assertFalse(restoredFromShuffle.isShuffleEnabled)
+        assertFalse(restoredFromShuffle.isReverseOrderEnabled)
+        assertEquals(listOf("1", "2", "3"), restoredFromShuffle.queue.map { it.id })
+        assertEquals(1, restoredFromShuffle.currentIndex)
+
+        // With Shuffle ON, selecting Reverse switches strictly to Reverse (of original order)
+        val switchedToReverse = computeQueueOrderTransition(
+            queue = shuffled.queue,
+            originalQueue = shuffled.originalQueue,
+            currentIndex = shuffled.currentIndex,
+            isShuffleEnabled = shuffled.isShuffleEnabled,
+            isReverseOrderEnabled = shuffled.isReverseOrderEnabled,
+            action = QueueOrderAction.TOGGLE_REVERSE,
+        )
+        assertFalse(switchedToReverse.isShuffleEnabled)
+        assertTrue(switchedToReverse.isReverseOrderEnabled)
+        assertEquals(listOf("3", "2", "1"), switchedToReverse.queue.map { it.id })
+        assertEquals(1, switchedToReverse.currentIndex)
+
+        // Turning Reverse OFF restores original order
+        val restoredFromReverse = computeQueueOrderTransition(
+            queue = switchedToReverse.queue,
+            originalQueue = switchedToReverse.originalQueue,
+            currentIndex = switchedToReverse.currentIndex,
+            isShuffleEnabled = switchedToReverse.isShuffleEnabled,
+            isReverseOrderEnabled = switchedToReverse.isReverseOrderEnabled,
+            action = QueueOrderAction.TOGGLE_REVERSE,
+        )
+        assertFalse(restoredFromReverse.isShuffleEnabled)
+        assertFalse(restoredFromReverse.isReverseOrderEnabled)
+        assertEquals(listOf("1", "2", "3"), restoredFromReverse.queue.map { it.id })
+        assertEquals(1, restoredFromReverse.currentIndex)
+
+        // With Reverse ON, selecting Shuffle switches strictly to Shuffle
+        val switchedToShuffle = computeQueueOrderTransition(
+            queue = switchedToReverse.queue,
+            originalQueue = switchedToReverse.originalQueue,
+            currentIndex = switchedToReverse.currentIndex,
+            isShuffleEnabled = switchedToReverse.isShuffleEnabled,
+            isReverseOrderEnabled = switchedToReverse.isReverseOrderEnabled,
+            action = QueueOrderAction.TOGGLE_SHUFFLE,
+            shuffledRest = listOf(orig[0], orig[2]),
+        )
+        assertTrue(switchedToShuffle.isShuffleEnabled)
+        assertFalse(switchedToShuffle.isReverseOrderEnabled)
+        assertEquals(listOf("2", "1", "3"), switchedToShuffle.queue.map { it.id })
+        assertEquals(0, switchedToShuffle.currentIndex)
     }
 
     @Test

@@ -114,10 +114,10 @@ import com.platter.music.domain.model.WaveTuning
 import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.PlatformBackHandler
 import com.platter.music.ui.components.AllTopArtistsSheet
+import com.platter.music.ui.components.CoverBottomFireOverlay
 import com.platter.music.ui.components.DownloadedTrayIconVector
 import com.platter.music.ui.components.FireStyle
 import com.platter.music.ui.components.LikedPink
-import com.platter.music.ui.components.RealisticFireOverlay
 import com.platter.music.ui.components.TopArtistsSection
 import com.platter.music.ui.components.VinylTrackCover
 import com.platter.music.ui.components.likedPulseBorderAndTint
@@ -436,6 +436,7 @@ fun CollectionScreen(
                         items(smartPlaylists, key = { it.id }, contentType = { "collectionCard" }) { crate ->
                             CollectionCard(
                                 crate = crate,
+                                audioEnergyProvider = audioEnergyProvider,
                                 onClick = { onOpenCrate(crate) },
                                 modifier = Modifier.width(156.dp),
                             )
@@ -452,6 +453,7 @@ fun CollectionScreen(
                     CrateGridRow(
                         rowItems = rowItems,
                         columns = playlistCols,
+                        audioEnergyProvider = audioEnergyProvider,
                         onOpenCrate = onOpenCrate,
                     )
                 }
@@ -506,6 +508,7 @@ fun CollectionScreen(
                 CrateGridRow(
                     rowItems = rowItems,
                     columns = playlistCols,
+                    audioEnergyProvider = audioEnergyProvider,
                     onOpenCrate = onOpenCrate,
                     onLongClickCrate = { crate ->
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -1466,11 +1469,13 @@ fun CollectionCard(
             onLongClick = onLongClick,
         ),
     ) {
-        Box(modifier = Modifier.fillMaxWidth().graphicsLayer { clip = false }) {
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth().graphicsLayer { clip = false }) {
+            val coverWidth = maxWidth
+            val coverHeight = 132.dp
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(132.dp)
+                    .height(coverHeight)
                     .likedPulseBorderAndTint(
                         enabled = isPulsingLiked,
                         alphaState = pulseAlphaState,
@@ -1481,81 +1486,55 @@ fun CollectionCard(
                 color = if (deckColors.isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.32f),
                 border = cardBorder,
             ) {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    val coverUrl = crate.coverUrl(400)
-                    if (coverUrl != null) {
-                        AsyncImage(
-                            model = coverUrl,
-                            contentDescription = crateDisplayTitle,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(colorScheme.surfaceVariant),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                Icons.Rounded.Album,
-                                contentDescription = null,
-                                tint = colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(38.dp),
-                            )
-                        }
-                    }
-
-                    Surface(
-                        shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.54f),
-                        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.20f)),
+                val coverUrl = crate.coverUrl(400)
+                if (coverUrl != null) {
+                    AsyncImage(
+                        model = coverUrl,
+                        contentDescription = crateDisplayTitle,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Box(
                         modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(8.dp),
+                            .fillMaxSize()
+                            .background(colorScheme.surfaceVariant),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            text = strings.formatTrackCount(crate.trackCount),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontSize = 10.5.sp,
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        Icon(
+                            Icons.Rounded.Album,
+                            contentDescription = null,
+                            tint = colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(38.dp),
                         )
                     }
                 }
             }
 
-            if (crate.type == CrateType.ALBUM && isPopular) {
-                RealisticFireOverlay(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .layout { measurable, constraints ->
-                            val extra = 14.dp.roundToPx()
-                            val boundedMax = if (constraints.hasBoundedWidth) {
-                                constraints.maxWidth + extra
-                            } else {
-                                constraints.maxWidth
-                            }
-                            val placeable = measurable.measure(
-                                constraints.copy(
-                                    minWidth = (constraints.minWidth + extra).coerceAtLeast(0),
-                                    maxWidth = boundedMax,
-                                ),
-                            )
-                            layout((placeable.width - extra).coerceAtLeast(0), placeable.height) {
-                                placeable.place(-extra / 2, 0)
-                            }
-                        }
-                        .fillMaxWidth()
-                        .offset(y = 2.dp)
-                        .height(72.dp)
-                        .graphicsLayer { clip = false },
+            if (isPopular) {
+                CoverBottomFireOverlay(
+                    coverWidth = coverWidth,
+                    coverHeight = coverHeight,
                     style = FireStyle.POPULAR_RED,
                     energyProvider = audioEnergyProvider,
-                    subtle = true,
-                    featherBottom = true,
-                    edgeToEdge = true,
-                    animate = true,
+                    animate = LocalPlatterAnimationsActive.current,
+                )
+            }
+
+            Surface(
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.54f),
+                border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.20f)),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(8.dp),
+            ) {
+                Text(
+                    text = strings.formatTrackCount(crate.trackCount),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 10.5.sp,
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                 )
             }
         }
@@ -1642,6 +1621,7 @@ private fun CrateGridRow(
     rowItems: List<Crate>,
     columns: Int,
     onOpenCrate: (Crate) -> Unit,
+    audioEnergyProvider: () -> Float = { 0f },
     onLongClickCrate: ((Crate) -> Unit)? = null,
 ) {
     Row(
@@ -1651,6 +1631,7 @@ private fun CrateGridRow(
         rowItems.forEach { crate ->
             CollectionCard(
                 crate = crate,
+                audioEnergyProvider = audioEnergyProvider,
                 onClick = { onOpenCrate(crate) },
                 onLongClick = onLongClickCrate?.let { callback -> { callback(crate) } },
                 modifier = Modifier.weight(1f),
