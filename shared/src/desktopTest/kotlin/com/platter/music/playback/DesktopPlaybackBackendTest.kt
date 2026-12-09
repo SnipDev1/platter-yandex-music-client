@@ -298,11 +298,11 @@ class DesktopPlaybackBackendTest {
 
                 assertTrue("Expected auto-transition to gap-2 (errors=$errors)", transitionLatch.await(15, TimeUnit.SECONDS))
                 assertEquals(listOf("gap-2"), transitions.toList())
+                assertTrue("Expected queue to finish cleanly after gap-2 (errors=$errors)", endedLatch.await(15, TimeUnit.SECONDS))
                 assertTrue(
                     "Expected gap-2 to consume pre-opened FFmpeg decoder (count=${backend.preopenedTransitionsCount.get()})",
                     backend.preopenedTransitionsCount.get() >= 1,
                 )
-                assertTrue("Expected queue to finish cleanly after gap-2 (errors=$errors)", endedLatch.await(15, TimeUnit.SECONDS))
                 assertTrue("No FFmpeg errors expected: $errors", errors.isEmpty())
             } finally {
                 backend.release()
