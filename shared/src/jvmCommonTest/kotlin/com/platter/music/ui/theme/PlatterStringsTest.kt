@@ -29,16 +29,24 @@ class PlatterStringsTest {
         assertEquals("1 track", EnglishStrings.formatTrackCount(1))
         assertEquals("5 tracks", EnglishStrings.formatTrackCount(5))
         assertEquals("mo", EnglishStrings.statsPeriodShort(PlayStatsPeriod.MONTH))
+        assertEquals("wk", EnglishStrings.statsPeriodShort(PlayStatsPeriod.WEEK))
 
         assertEquals("1 трек", RussianStrings.formatTrackCount(1))
         assertEquals("2 трека", RussianStrings.formatTrackCount(2))
         assertEquals("5 треков", RussianStrings.formatTrackCount(5))
         assertEquals("мес", RussianStrings.statsPeriodShort(PlayStatsPeriod.MONTH))
+        assertEquals("нед", RussianStrings.statsPeriodShort(PlayStatsPeriod.WEEK))
 
         assertEquals("1 трек", UkrainianStrings.formatTrackCount(1))
         assertEquals("2 треки", UkrainianStrings.formatTrackCount(2))
         assertEquals("5 треків", UkrainianStrings.formatTrackCount(5))
         assertEquals("міс", UkrainianStrings.statsPeriodShort(PlayStatsPeriod.MONTH))
+        assertEquals("тиж", UkrainianStrings.statsPeriodShort(PlayStatsPeriod.WEEK))
+
+        assertEquals(6, EnglishStrings.recapSlideTitles.size)
+        assertEquals(6, RussianStrings.recapSlideTitles.size)
+        assertEquals(6, UkrainianStrings.recapSlideTitles.size)
+        assertEquals(7, RussianStrings.weekdayNamesShort.size)
 
         assertEquals("Morning Rhythm", EnglishStrings.vibeTitle(TimeOfDayVibe.MORNING))
         assertEquals("Вечерний винил", RussianStrings.vibeTitle(TimeOfDayVibe.EVENING))

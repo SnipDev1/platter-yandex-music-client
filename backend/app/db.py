@@ -479,6 +479,8 @@ def _build_summary_sync(
                 source=r["source"],
                 artists=refs,
                 cover_uri=r["cover_uri"],
+                album_id=r.get("album_id"),
+                listened_ms=int(r.get("listened_ms") or 0),
             )
         )
 
@@ -514,7 +516,7 @@ async def load_user_summary(
 
     async with _acquire_conn(pool) as conn:
         event_rows = await conn.fetch(
-            "SELECT track_id, played_at_ms, source, artists_json::text, cover_uri FROM play_events WHERE uid = $1",
+            "SELECT track_id, album_id, played_at_ms, listened_ms, source, artists_json::text, cover_uri FROM play_events WHERE uid = $1",
             uid,
         )
         baseline_rows = await conn.fetch(

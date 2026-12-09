@@ -56,6 +56,7 @@ import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -98,6 +99,7 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.platter.music.data.api.RztLookupState
 import com.platter.music.domain.model.ArtistRef
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.LyricsResult
@@ -157,6 +159,8 @@ fun TrackMenuSheet(
     canEditQueue: Boolean = true,
     playbackLocked: Boolean = false,
     onOpenDetails: () -> Unit,
+    rztState: RztLookupState = RztLookupState.Idle,
+    onOpenRzt: () -> Unit = {},
     onToggleDislike: () -> Unit,
     onFetchLyrics: suspend (String) -> LyricsResult,
     removeActionLabel: String? = null,
@@ -645,6 +649,25 @@ fun TrackMenuSheet(
                                 onClick = {
                                     onDismiss()
                                     onOpenDetails()
+                                },
+                            )
+                            val rztAvailable = rztState is RztLookupState.Found
+                            val rztNeedsVerify = rztState is RztLookupState.CaptchaRequired
+                            val rztEnabled = rztAvailable || rztNeedsVerify
+                            val rztTitle = if (rztNeedsVerify) {
+                                "${strings.rztMenuAction} · ${strings.rztMenuVerifySub}"
+                            } else {
+                                strings.rztMenuAction
+                            }
+                            HorizontalDivider(color = hairlineColor)
+                            MenuSheetRow(
+                                icon = Icons.Rounded.Star,
+                                title = rztTitle,
+                                accent = rztAvailable,
+                                enabled = rztEnabled,
+                                onClick = {
+                                    onDismiss()
+                                    onOpenRzt()
                                 },
                             )
                             if (removeActionLabel != null && onRemoveAction != null) {

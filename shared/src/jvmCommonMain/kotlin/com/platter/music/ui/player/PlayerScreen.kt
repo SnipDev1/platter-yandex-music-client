@@ -63,6 +63,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -106,7 +107,10 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -115,6 +119,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.platter.music.data.api.RztLookupState
 import com.platter.music.domain.ListeningStatsSnapshot
 import com.platter.music.domain.PersonalTopCalculator
 import com.platter.music.domain.PlayStatsPeriod
@@ -190,6 +195,8 @@ fun PlayerScreen(
     onSwapEpochAnimated: (Int) -> Unit,
     onCyclePlayStatsPeriod: () -> Unit = {},
     onOpenTrackStats: (Track) -> Unit = {},
+    rztState: RztLookupState = RztLookupState.Idle,
+    onOpenRzt: () -> Unit = {},
     showLyrics: Boolean = false,
     onToggleLyrics: () -> Unit = {},
     artistAvatarUrl: String? = null,
@@ -244,6 +251,7 @@ fun PlayerScreen(
     val isGuestLocked = playbackLocked && skipLocked && sourceLocked && !roomState.canEnqueueTracks && !roomState.canEditQueue
     val track = playerState.currentTrack
     val activeCrate = playerState.activeCrate
+    var seekPreviewMs by remember(track?.id) { mutableStateOf<Long?>(null) }
     val isTrackLiked = track != null && likedTrackIds.contains(track.id)
     val effectivePersonalTopIds = remember(activeCrate?.id, activeCrate?.type, playerState.queue, personalTopTrackIds, playScores) {
         if (activeCrate?.type == CrateType.ALBUM) {
@@ -500,7 +508,10 @@ fun PlayerScreen(
                                     listeningStats.countFor(it.id, PlayStatsPeriod.ALL_TIME, it.playCount)
                                 } ?: 0,
                                 durationMs = playerState.durationMs,
+                                seekPreviewMs = seekPreviewMs,
                                 showRoomLockBadge = isGuestLocked,
+                                rztState = rztState,
+                                onOpenRzt = onOpenRzt,
                                 compact = compactLandscape,
                                 onOpenTrackStats = { track?.let(onOpenTrackStats) },
                                 onOpenAlbum = { track?.let(onOpenAlbum) },
@@ -513,6 +524,7 @@ fun PlayerScreen(
                                 positionMsFlow = positionMsFlow,
                                 controlsLocked = playbackLocked,
                                 hapticsEnabled = hapticsEnabled,
+                                onSeekPreviewMsChanged = { seekPreviewMs = it },
                                 onSeekToMs = onSeekToMs,
                             )
 
@@ -663,7 +675,10 @@ fun PlayerScreen(
                             listeningStats.countFor(it.id, PlayStatsPeriod.ALL_TIME, it.playCount)
                         } ?: 0,
                         durationMs = playerState.durationMs,
+                        seekPreviewMs = seekPreviewMs,
                         showRoomLockBadge = isGuestLocked,
+                        rztState = rztState,
+                        onOpenRzt = onOpenRzt,
                         compact = false,
                         onOpenTrackStats = { track?.let(onOpenTrackStats) },
                         onOpenAlbum = { track?.let(onOpenAlbum) },
@@ -678,6 +693,7 @@ fun PlayerScreen(
                         positionMsFlow = positionMsFlow,
                         controlsLocked = playbackLocked,
                         hapticsEnabled = hapticsEnabled,
+                        onSeekPreviewMsChanged = { seekPreviewMs = it },
                         onSeekToMs = onSeekToMs,
                     )
 
@@ -840,7 +856,10 @@ private fun PlayerTrackMetaAboveSeekbar(
     artistAvatarUrl: String?,
     totalAllTimePlays: Int,
     durationMs: Long,
+    seekPreviewMs: Long? = null,
     showRoomLockBadge: Boolean,
+    rztState: RztLookupState = RztLookupState.Idle,
+    onOpenRzt: () -> Unit = {},
     compact: Boolean,
     onOpenTrackStats: () -> Unit,
     onOpenAlbum: () -> Unit,
@@ -861,25 +880,57 @@ private fun PlayerTrackMetaAboveSeekbar(
                 if (track != null) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(onClick = onOpenTrackStats)
-                            .padding(vertical = 1.dp, horizontal = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MusicNote,
-                            contentDescription = null,
-                            tint = colorScheme.primary,
-                            modifier = Modifier.size(if (compact) 11.dp else 13.dp),
-                        )
-                        Text(
-                            text = totalAllTimePlays.toString(),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(onClick = onOpenTrackStats)
+                                .padding(vertical = 1.dp, horizontal = 2.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MusicNote,
+                                contentDescription = null,
+                                tint = colorScheme.primary,
+                                modifier = Modifier.size(if (compact) 11.dp else 13.dp),
+                            )
+                            Text(
+                                text = totalAllTimePlays.toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+
+                        if (rztState is RztLookupState.Found) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(colorScheme.primary.copy(alpha = 0.14f))
+                                    .clickable(onClick = onOpenRzt)
+                                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Star,
+                                    contentDescription = null,
+                                    tint = colorScheme.primary,
+                                    modifier = Modifier.size(if (compact) 10.dp else 11.dp),
+                                )
+                                Text(
+                                    text = strings.rztAvailableBadge,
+                                    fontSize = if (compact) 10.sp else 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
                 }
                 Text(
@@ -956,11 +1007,28 @@ private fun PlayerTrackMetaAboveSeekbar(
                 )
                 Spacer(modifier = Modifier.width(4.dp))
             }
-            Text(
-                text = formatDurationMs(durationMs),
-                style = MaterialTheme.typography.labelSmall,
-                color = colorScheme.onSurfaceVariant,
-            )
+            val activePreviewMs = seekPreviewMs
+            if (activePreviewMs != null && durationMs > 0L) {
+                Text(
+                    text = buildAnnotatedString {
+                        withStyle(SpanStyle(color = colorScheme.primary, fontWeight = FontWeight.SemiBold)) {
+                            append(formatDurationMs(activePreviewMs))
+                        }
+                        append(" / ")
+                        append(formatDurationMs(durationMs))
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            } else {
+                Text(
+                    text = formatDurationMs(durationMs),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
@@ -972,6 +1040,7 @@ private fun PlayerSeekSection(
     positionMsFlow: StateFlow<Long>,
     controlsLocked: Boolean,
     hapticsEnabled: Boolean,
+    onSeekPreviewMsChanged: (Long?) -> Unit = {},
     onSeekToMs: (Long) -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -984,6 +1053,7 @@ private fun PlayerSeekSection(
     var dragFraction by remember { mutableFloatStateOf(0f) }
     val latestDurationMs by rememberUpdatedState(durationMs)
     val latestOnSeek by rememberUpdatedState(onSeekToMs)
+    val latestOnPreview by rememberUpdatedState(onSeekPreviewMsChanged)
     val latestHaptics by rememberUpdatedState(hapticsEnabled)
 
     Box(
@@ -996,6 +1066,7 @@ private fun PlayerSeekSection(
                     val down = awaitFirstDown(requireUnconsumed = false)
                     var frac = (down.position.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
                     isDragging = true
+                    latestOnPreview((frac * durationMs).roundToLong())
                     if (latestHaptics) {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     }
@@ -1011,6 +1082,10 @@ private fun PlayerSeekSection(
                             }
                             frac = (change.position.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
                             dragFraction = frac
+                            val curDur = latestDurationMs
+                            if (curDur > 0L) {
+                                latestOnPreview((frac * curDur).roundToLong())
+                            }
                             change.consume()
                         }
                         val dur = latestDurationMs
@@ -1019,6 +1094,7 @@ private fun PlayerSeekSection(
                         }
                     } finally {
                         isDragging = false
+                        latestOnPreview(null)
                     }
                 }
             },

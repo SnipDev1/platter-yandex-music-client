@@ -90,4 +90,14 @@ expect fun PlatformOAuthWebView(
     onClose: () -> Unit,
 )
 
+expect fun readPlatformRztCookies(): String?
+
+@Composable
+expect fun PlatformRztWebView(
+    url: String,
+    onCookiesUpdated: (String) -> Unit,
+    onPageUrlChanged: (String) -> Unit = {},
+    modifier: Modifier = Modifier,
+)
+
 expect fun tracksKeyboardShortcutFocus(): Boolean

@@ -164,6 +164,7 @@ import coil3.request.crossfade
 import com.platter.music.PlatterContainer
 import com.platter.music.data.api.ArtistPageData
 import com.platter.music.data.api.GlobalSearchResults
+import com.platter.music.data.api.RztLookupState
 import com.platter.music.data.api.YandexMusicDeepLink
 import com.platter.music.data.api.YandexMusicLinkParser
 import com.platter.music.data.repository.MusicRepository
@@ -172,6 +173,7 @@ import com.platter.music.domain.ListeningRecap
 import com.platter.music.domain.ListeningRecapCalculator
 import com.platter.music.domain.ListeningStatsSnapshot
 import com.platter.music.domain.PlayStatsPeriod
+import com.platter.music.domain.TrackDetailedAnalytics
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.RepeatMode
@@ -203,6 +205,7 @@ import com.platter.music.ui.components.ListeningRecapOverlay
 import com.platter.music.ui.components.ListeningRoomSheet
 import com.platter.music.ui.components.LocalLikedPulseAlpha
 import com.platter.music.ui.components.LocalSharedFireClock
+import com.platter.music.ui.components.RztReleaseScreen
 import com.platter.music.ui.components.TrackMenuSheet
 import com.platter.music.ui.components.TrackStatsSheet
 import com.platter.music.ui.components.VinylTrackCover
@@ -341,6 +344,8 @@ fun PlatterRoot(
     var activeRepeatMenuRequest by remember { mutableStateOf<RepeatHoldMenuRequest?>(null) }
     var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
     var statsTrack by remember { mutableStateOf<Track?>(null) }
+    var activeRztTrack by remember { mutableStateOf<Track?>(null) }
+    var rztRefreshEpoch by remember { mutableIntStateOf(0) }
     var playStatsPeriod by remember { mutableStateOf(PlayStatsPeriod.MONTH) }
     var isSyncing by remember { mutableStateOf(false) }
     var lastAnimatedSwapEpoch by remember { mutableIntStateOf(0) }
@@ -1079,7 +1084,20 @@ fun PlatterRoot(
         animationSpec = tween(700),
         label = "playerBgMid",
     )
-    val hasTrackBackdrop = !showRecap && playerState.currentTrack != null
+    val hasTrackBackdrop = !showRecap && activeRztTrack == null && playerState.currentTrack != null
+    val currentTrackRztState by produceState<RztLookupState>(
+        initialValue = RztLookupState.Idle,
+        key1 = playerState.currentTrack?.id,
+        key2 = rztRefreshEpoch,
+    ) {
+        val tr = playerState.currentTrack
+        if (tr == null) {
+            value = RztLookupState.Idle
+            return@produceState
+        }
+        value = RztLookupState.Loading
+        value = app.rztClient.lookupTrack(tr)
+    }
     val bgIntensityState = animateFloatAsState(
         targetValue = if (hasTrackBackdrop) 1f else 0f,
         animationSpec = tween(450),
@@ -1148,6 +1166,7 @@ fun PlatterRoot(
     val activeSheetCrate = openedCrate ?: if (showQueueSheet) playerState.activeCrate else null
     val showingQueueSheet = openedCrate == null && showQueueSheet && playerState.activeCrate != null
     val showFloatingMiniPlayer = !showRecap &&
+        activeRztTrack == null &&
         !showSettings &&
         !showingQueueSheet &&
         playerState.currentTrack != null &&
@@ -1167,6 +1186,7 @@ fun PlatterRoot(
 
     val likedPulseNeeded = !showSettings &&
         !showRecap &&
+        activeRztTrack == null &&
         (pagerState.currentPage == PlatterTab.COLLECTION.ordinal || showSearch || openedArtistId != null)
     val sharedLikedPulseAlpha = rememberSharedLikedPulseAlphaState(enabled = likedPulseNeeded)
     val sharedFireClock = rememberSharedFireClock(enabled = true, energyProvider = energyProvider)
@@ -1203,7 +1223,8 @@ fun PlatterRoot(
                     openedArtistId == null &&
                     openedCrate == null &&
                     !showSettings &&
-                    !showRecap
+                    !showRecap &&
+                    activeRztTrack == null
                 val isBottomNavVisible = bottomNavBaseEligible && !showingQueueSheet
                 val dropHoverRadiusPx = with(LocalDensity.current) { 64.dp.toPx() }
                 val visualChipProbeOffsetPx = with(LocalDensity.current) { 26.dp.toPx() }
@@ -1256,6 +1277,7 @@ fun PlatterRoot(
                 val needsContentBackdrop by remember(
                     showSettings,
                     showRecap,
+                    activeRztTrack,
                     showFloatingMiniPlayer,
                     showDragDropDock,
                     activeSheetCrate,
@@ -1270,6 +1292,7 @@ fun PlatterRoot(
                     derivedStateOf {
                         !showSettings &&
                             !showRecap &&
+                            activeRztTrack == null &&
                             (showFloatingMiniPlayer ||
                                 showDragDropDock ||
                                 activeSheetCrate != null ||
@@ -1308,6 +1331,7 @@ fun PlatterRoot(
                         !showSearch &&
                         !showSettings &&
                         !showRecap &&
+                        activeRztTrack == null &&
                         openedArtistId == null &&
                         activeSheetCrate == null &&
                         !showWaveTuner &&
@@ -1323,6 +1347,7 @@ fun PlatterRoot(
                     enabled = !showSearch &&
                         !showSettings &&
                         !showRecap &&
+                        activeRztTrack == null &&
                         openedArtistId == null &&
                         activeSheetCrate == null &&
                         !showLyrics &&
@@ -1337,19 +1362,13 @@ fun PlatterRoot(
                 modifier = areaModifier.onGloballyPositioned { mainPagerSizeRef.value = it.size },
             ) {
                 val pagerContent: @Composable PagerScope.(Int) -> Unit = { page ->
+                    // Keep turntable spinning behind translucent Liquid Glass sheets/menus; pause only behind opaque fullscreen routes.
                     val isPageVisible = pagerState.currentPage == page &&
                         !showSearch &&
                         openedArtistId == null &&
                         !showSettings &&
                         !showRecap &&
-                        activeSheetCrate == null &&
-                        !showWaveTuner &&
-                        !showListeningRoom &&
-                        activeMenuTrack == null &&
-                        activeAllAlbumsRequest == null &&
-                        statsTrack == null &&
-                        addToPlaylistTrack == null &&
-                        availableUpdate == null
+                        activeRztTrack == null
                     CompositionLocalProvider(
                         LocalPlatterAnimationsActive provides (parentAnimationsActive && isPageVisible),
                     ) {
@@ -1370,6 +1389,8 @@ fun PlatterRoot(
                                     onSwapEpochAnimated = { lastAnimatedSwapEpoch = it },
                                     onCyclePlayStatsPeriod = cycleStatsPeriod,
                                     onOpenTrackStats = { statsTrack = it },
+                                    rztState = currentTrackRztState,
+                                    onOpenRzt = { playerState.currentTrack?.let { activeRztTrack = it } },
                                     showLyrics = showLyrics,
                                     onToggleLyrics = { showLyrics = !showLyrics },
                                     artistAvatarUrl = currentArtistAvatarUrl,
@@ -1520,13 +1541,13 @@ fun PlatterRoot(
                 .fillMaxSize()
                 .liquidGlassBackdropSource(contentBackdrop, enabled = needsContentBackdrop),
         ) {
-            val mainAreaOccluded = showSearch || openedArtistId != null || showSettings || showRecap
+            val mainAreaOccluded = showSearch || openedArtistId != null || showSettings || showRecap || activeRztTrack != null
             // Live full-bleed ambient artwork & cover palette gradient recorded into bgBackdrop
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {}
-                    .liquidGlassBackdropSource(bgBackdrop, enabled = !showRecap)
+                    .liquidGlassBackdropSource(bgBackdrop, enabled = !showRecap && activeRztTrack == null)
                     .background(colorScheme.background),
             ) {
                 if (hasTrackBackdrop && ambientCoverRequest != null) {
@@ -1632,7 +1653,7 @@ fun PlatterRoot(
                 originPxProvider = discOriginPxProvider,
                 modifier = Modifier.fillMaxSize(),
             )
-            if (hasTrackBackdrop && !mainAreaOccluded && !showRecap) {
+            if (hasTrackBackdrop && !mainAreaOccluded && !showRecap && activeRztTrack == null) {
                 BeatWaterRipplesBackground(
                     isPlaying = playerState.isPlaying,
                     beatProvider = beatProvider,
@@ -1939,7 +1960,6 @@ fun PlatterRoot(
                         likedAlbumIds = likedAlbumIds,
                         offlineTrackIds = offlineIds,
                         isArtistLiked = openedArtistId?.let { likedArtistIds.contains(it) } ?: false,
-                        isArtistDisliked = openedArtistId?.let { dislikedArtistIds.contains(it) } ?: false,
                         personalTopTrackIds = personalTopTrackIds,
                         playStatsPeriod = playStatsPeriod,
                         listeningStats = listeningStats,
@@ -1978,13 +1998,6 @@ fun PlatterRoot(
                                 if (!ok) {
                                     snackbarHostState.showSnackbar(strings.syncFailedMsg)
                                 }
-                            }
-                        },
-                        onToggleDislikeArtist = {
-                            val aid = artistPageData?.artistId ?: openedArtistId ?: return@ArtistScreen
-                            val nextDisliked = !dislikedArtistIds.contains(aid)
-                            scope.launch {
-                                app.repository.setArtistDisliked(aid, nextDisliked)
                             }
                         },
                         onOpenAlbum = { album -> openCrate(album) },
@@ -2042,6 +2055,33 @@ fun PlatterRoot(
                 onStartMyWave = {
                     app.playbackController.playWave()
                     scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
+                },
+                onOpenAlbum = { rawAlbumId ->
+                    val albId = rawAlbumId.toLongOrNull() ?: return@ListeningRecapOverlay
+                    val placeholder = Crate(
+                        id = "alb_$albId",
+                        type = CrateType.ALBUM,
+                        title = "…",
+                        ownerUid = albId,
+                        isLiked = likedAlbumIds.contains("alb_$albId"),
+                    )
+                    openedCrate = placeholder
+                    openedCrateTracks = emptyList()
+                    isCrateLoading = true
+                    scope.launch {
+                        runUiCatching { app.repository.loadExternalAlbum(albId) }
+                            .onSuccess { (crate, tracks) ->
+                                if (openedCrate?.id == placeholder.id) {
+                                    openedCrate = crate
+                                    openedCrateTracks = tracks
+                                }
+                            }
+                            .onFailure { err ->
+                                if (openedCrate?.id == placeholder.id) openedCrate = null
+                                snackbarHostState.showSnackbar(err.localizedMessage ?: strings.playlistOpenFailedMsg)
+                            }
+                        isCrateLoading = false
+                    }
                 },
                 onDismiss = { showRecap = false },
                 modifier = Modifier.zIndex(35f),
@@ -2541,6 +2581,21 @@ fun PlatterRoot(
                 }
             }
             val showModePills = playerState.currentTrack?.id == liveMenuTrack.id
+            val menuTrackRztState by produceState<RztLookupState>(
+                initialValue = if (liveMenuTrack.id == playerState.currentTrack?.id) currentTrackRztState else RztLookupState.Loading,
+                key1 = liveMenuTrack.id,
+                key2 = currentTrackRztState,
+                key3 = rztRefreshEpoch,
+            ) {
+                if (liveMenuTrack.id == playerState.currentTrack?.id &&
+                    currentTrackRztState !is RztLookupState.Idle
+                ) {
+                    value = currentTrackRztState
+                } else {
+                    value = RztLookupState.Loading
+                    value = app.rztClient.lookupTrack(liveMenuTrack)
+                }
+            }
             TrackMenuSheet(
                 track = liveMenuTrack,
                 isLiked = likedTrackIds.contains(liveMenuTrack.id) || liveMenuTrack.isLiked,
@@ -2617,6 +2672,8 @@ fun PlatterRoot(
                 ),
                 playbackLocked = changeSourceLocked,
                 onOpenDetails = { statsTrack = liveMenuTrack },
+                rztState = menuTrackRztState,
+                onOpenRzt = { activeRztTrack = liveMenuTrack },
                 onToggleDislike = {
                     if (playerState.currentTrack?.id == liveMenuTrack.id) {
                         app.playbackController.toggleDislikeCurrent()
@@ -2736,13 +2793,42 @@ fun PlatterRoot(
     }
 
     statsTrack?.let { t ->
+        val detailedAnalytics by produceState<TrackDetailedAnalytics?>(
+            initialValue = ListeningRecapCalculator.computeTrackDetails(t, listeningStats, emptyList()),
+            key1 = t.id,
+            key2 = listeningStats,
+        ) {
+            val evs = app.repository.loadPlayEventsForTrack(t.id)
+            value = ListeningRecapCalculator.computeTrackDetails(t, listeningStats, evs)
+        }
         TrackStatsSheet(
             track = t,
             stats = listeningStats.trackStats[t.id],
             fallbackAllTimeCount = t.playCount,
+            detailed = detailedAnalytics,
             audioStreamBadge = if (t.id == playerState.currentTrack?.id) playerState.streamBadge else null,
             onOpenRecap = { openRecap() },
             onDismiss = { statsTrack = null },
+        )
+    }
+
+    activeRztTrack?.let { rztTarget ->
+        val rztOverlayState by produceState<RztLookupState>(
+            initialValue = if (rztTarget.id == playerState.currentTrack?.id) currentTrackRztState else RztLookupState.Loading,
+            key1 = rztTarget.id,
+            key2 = rztRefreshEpoch,
+        ) {
+            value = app.rztClient.lookupTrack(rztTarget)
+        }
+        RztReleaseScreen(
+            track = rztTarget,
+            lookupState = rztOverlayState,
+            onRetryLookup = {
+                app.rztClient.clearCache()
+                rztRefreshEpoch++
+            },
+            onDismiss = { activeRztTrack = null },
+            modifier = Modifier.zIndex(39f),
         )
     }
         }

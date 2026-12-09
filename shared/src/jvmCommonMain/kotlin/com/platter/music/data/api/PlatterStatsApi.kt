@@ -1,9 +1,12 @@
 package com.platter.music.data.api
 
 import com.platter.music.platform.AppConfig
+import com.platter.music.domain.AlbumListeningStats
 import com.platter.music.domain.ArtistListeningStats
 import com.platter.music.domain.ListeningStatsSnapshot
 import com.platter.music.domain.MonthlyBucket
+import com.platter.music.domain.PeriodCloudAnalytics
+import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.domain.TrackListeningStats
 import com.platter.music.domain.model.ArtistRef
 import com.platter.music.domain.model.Crate
@@ -127,17 +130,67 @@ data class CloudMonthlyBucketDto(
 @Serializable
 data class CloudTrackStatsDto(
     @SerialName("track_id") val trackId: String,
+    @SerialName("week_count") val weekCount: Int = 0,
     @SerialName("month_count") val monthCount: Int,
     @SerialName("year_count") val yearCount: Int,
     @SerialName("all_time_count") val allTimeCount: Int,
     @SerialName("monthly_buckets") val monthlyBuckets: List<CloudMonthlyBucketDto> = emptyList(),
+    @SerialName("total_listened_ms") val totalListenedMs: Long = 0L,
+    @SerialName("first_played_at_ms") val firstPlayedAtMs: Long = 0L,
+    @SerialName("last_played_at_ms") val lastPlayedAtMs: Long = 0L,
 ) {
     fun toDomain(): TrackListeningStats = TrackListeningStats(
         trackId = trackId,
+        weekCount = weekCount,
         monthCount = monthCount,
         yearCount = yearCount,
         allTimeCount = allTimeCount,
         monthlyBuckets = monthlyBuckets.map { it.toDomain() },
+        totalListenedMs = totalListenedMs,
+        firstPlayedAtMs = firstPlayedAtMs,
+        lastPlayedAtMs = lastPlayedAtMs,
+    )
+}
+
+@Serializable
+data class CloudAlbumStatsDto(
+    @SerialName("album_id") val albumId: String,
+    @SerialName("cover_uri") val coverUri: String? = null,
+    val plays: Int = 0,
+) {
+    fun toDomain(): AlbumListeningStats = AlbumListeningStats(
+        albumId = albumId,
+        coverUri = coverUri,
+        plays = plays,
+    )
+}
+
+@Serializable
+data class CloudPeriodAnalyticsDto(
+    @SerialName("total_listened_ms") val totalListenedMs: Long = 0L,
+    @SerialName("current_streak_days") val currentStreakDays: Int = 0,
+    @SerialName("longest_streak_days") val longestStreakDays: Int = 0,
+    @SerialName("active_days") val activeDays: Int = 0,
+    @SerialName("hourly_counts") val hourlyCounts: List<Int> = emptyList(),
+    @SerialName("weekday_counts") val weekdayCounts: List<Int> = emptyList(),
+    @SerialName("skip_count") val skipCount: Int = 0,
+    @SerialName("session_count") val sessionCount: Int = 0,
+    @SerialName("longest_session_ms") val longestSessionMs: Long = 0L,
+    @SerialName("prev_period_plays") val prevPeriodPlays: Int = 0,
+    @SerialName("top_albums") val topAlbums: List<CloudAlbumStatsDto> = emptyList(),
+) {
+    fun toDomain(): PeriodCloudAnalytics = PeriodCloudAnalytics(
+        totalListenedMs = totalListenedMs,
+        currentStreakDays = currentStreakDays,
+        longestStreakDays = longestStreakDays,
+        activeDays = activeDays,
+        hourlyCounts = hourlyCounts,
+        weekdayCounts = weekdayCounts,
+        skipCount = skipCount,
+        sessionCount = sessionCount,
+        longestSessionMs = longestSessionMs,
+        prevPeriodPlays = prevPeriodPlays,
+        topAlbums = topAlbums.map { it.toDomain() },
     )
 }
 
@@ -168,11 +221,16 @@ data class CloudStatsSummaryDto(
     @SerialName("play_scores") val playScores: Map<String, Int> = emptyMap(),
     @SerialName("personal_top_track_ids") val personalTopTrackIds: List<String> = emptyList(),
     @SerialName("recent_track_ids") val recentTrackIds: List<String> = emptyList(),
+    @SerialName("period_analytics") val periodAnalytics: Map<String, CloudPeriodAnalyticsDto> = emptyMap(),
 ) {
     fun toListeningStatsSnapshot(): ListeningStatsSnapshot = ListeningStatsSnapshot(
         periodRangeLabel = periodRangeLabel,
         trackStats = trackStats.mapValues { it.value.toDomain() },
         topArtists = topArtists.map { it.toDomain() },
+        periodAnalytics = periodAnalytics.entries.mapNotNull { (k, v) ->
+            val p = PlayStatsPeriod.entries.firstOrNull { it.name == k } ?: return@mapNotNull null
+            p to v.toDomain()
+        }.toMap(),
     )
 }
 

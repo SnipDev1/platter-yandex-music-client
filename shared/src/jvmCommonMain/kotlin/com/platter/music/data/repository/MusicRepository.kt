@@ -466,12 +466,17 @@ class MusicRepository(
                 mergedTrackStats[tid] = if (prev == null) {
                     dStats
                 } else {
+                    val firstMs = listOf(prev.firstPlayedAtMs, dStats.firstPlayedAtMs).filter { it > 0L }.minOrNull() ?: 0L
                     TrackListeningStats(
                         trackId = tid,
+                        weekCount = prev.weekCount + dStats.weekCount,
                         monthCount = prev.monthCount + dStats.monthCount,
                         yearCount = prev.yearCount + dStats.yearCount,
                         allTimeCount = prev.allTimeCount + dStats.allTimeCount,
                         monthlyBuckets = mergeMonthlyBuckets(prev.monthlyBuckets, dStats.monthlyBuckets),
+                        totalListenedMs = prev.totalListenedMs + dStats.totalListenedMs,
+                        firstPlayedAtMs = firstMs,
+                        lastPlayedAtMs = maxOf(prev.lastPlayedAtMs, dStats.lastPlayedAtMs),
                     )
                 }
                 mergedScores[tid] = (mergedScores[tid] ?: 0) + dStats.yearCount.coerceAtLeast(dStats.allTimeCount)
@@ -498,6 +503,7 @@ class MusicRepository(
                 topArtists = artistMap.values
                     .sortedWith(compareByDescending<ArtistListeningStats> { it.weightedStreams }.thenBy { it.name })
                     .take(50),
+                periodAnalytics = baseSnap.periodAnalytics,
             )
             _listeningStats.value = applyKnownArtistAvatars(combinedSnap, lastArtistAvatars)
             scheduleMissingArtistAvatarHydration()
@@ -1264,13 +1270,18 @@ class MusicRepository(
                 enriched.forEach { resultMap[it.id] = it }
             }
         }
-        val sinceMs = if (period == PlayStatsPeriod.ALL_TIME) {
-            0L
-        } else {
-            System.currentTimeMillis() - 366L * 24L * 60L * 60L * 1000L
+        val sinceMs = when (period) {
+            PlayStatsPeriod.ALL_TIME -> 0L
+            PlayStatsPeriod.YEAR -> System.currentTimeMillis() - 735L * 24L * 60L * 60L * 1000L
+            PlayStatsPeriod.MONTH, PlayStatsPeriod.WEEK -> System.currentTimeMillis() - 366L * 24L * 60L * 60L * 1000L
         }
         val events = runCatching { dao.getPlayEventsSince(sinceMs) }.getOrDefault(emptyList())
         resultMap to events
+    }
+
+    suspend fun loadPlayEventsForTrack(trackId: String): List<PlayEventEntity> = withContext(Dispatchers.IO) {
+        if (trackId.isBlank()) return@withContext emptyList()
+        runCatching { dao.getPlayEventsForTrack(trackId) }.getOrDefault(emptyList())
     }
 
     suspend fun clearCloudStats(): Unit = withContext(Dispatchers.IO) {

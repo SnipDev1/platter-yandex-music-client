@@ -75,6 +75,9 @@ interface PlatterDao {
     @Query("SELECT * FROM play_events WHERE playedAtMs >= :sinceMs ORDER BY playedAtMs DESC")
     suspend fun getPlayEventsSince(sinceMs: Long): List<PlayEventEntity>
 
+    @Query("SELECT * FROM play_events WHERE trackId = :trackId ORDER BY playedAtMs DESC")
+    suspend fun getPlayEventsForTrack(trackId: String): List<PlayEventEntity>
+
     @Query("SELECT * FROM play_events WHERE syncedToCloud = 0 ORDER BY playedAtMs ASC LIMIT :limit")
     suspend fun getUnsyncedPlayEvents(limit: Int = 200): List<PlayEventEntity>
 

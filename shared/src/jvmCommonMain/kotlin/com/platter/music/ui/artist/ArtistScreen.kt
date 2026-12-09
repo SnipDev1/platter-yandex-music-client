@@ -91,7 +91,6 @@ import com.platter.music.ui.collection.AllAlbumsSheet
 import com.platter.music.ui.collection.AllAlbumsSheetRequest
 import com.platter.music.ui.collection.CollectionCard
 import com.platter.music.ui.collection.LocalOpenAllAlbumsSheet
-import com.platter.music.ui.components.CrossedHeartIcon
 import com.platter.music.ui.components.DownloadedTrayIconVector
 import com.platter.music.ui.components.FloatingHeartsOverlay
 import com.platter.music.ui.components.LikeHeartButton
@@ -123,7 +122,6 @@ fun ArtistScreen(
     likedAlbumIds: Set<String>,
     offlineTrackIds: Set<String> = emptySet(),
     isArtistLiked: Boolean = pageData?.isLiked == true,
-    isArtistDisliked: Boolean = pageData?.isDisliked == true,
     personalTopTrackIds: Set<String> = emptySet(),
     playStatsPeriod: PlayStatsPeriod = PlayStatsPeriod.MONTH,
     listeningStats: ListeningStatsSnapshot = ListeningStatsSnapshot.EMPTY,
@@ -136,7 +134,6 @@ fun ArtistScreen(
     onPlayTrack: (Int, List<Track>) -> Unit,
     onStartWaveByArtist: (Long, String) -> Unit,
     onToggleLikeArtist: () -> Unit = {},
-    onToggleDislikeArtist: () -> Unit = {},
     onOpenAlbum: (Crate) -> Unit,
     onOpenArtist: (Long, String) -> Unit,
     onToggleLikeTrack: (Track) -> Unit,
@@ -320,27 +317,13 @@ fun ArtistScreen(
                             onClick = onToggleLikeArtist,
                             enabled = artistId > 0L,
                             size = 44.dp,
-                            tint = if (isArtistLiked) LikedPink else Color.Transparent,
+                            tint = if (isArtistLiked) LikedPink else colorScheme.primary,
                             strong = true,
                         ) {
                             Icon(
                                 imageVector = if (isArtistLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                                 contentDescription = strings.artistLikeDesc,
-                                tint = if (isArtistLiked) LikedPink else colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(21.dp),
-                            )
-                        }
-
-                        GlassCircleButton(
-                            onClick = onToggleDislikeArtist,
-                            enabled = artistId > 0L,
-                            size = 44.dp,
-                            tint = if (isArtistDisliked) colorScheme.error else Color.Transparent,
-                            strong = true,
-                        ) {
-                            CrossedHeartIcon(
-                                isDisliked = isArtistDisliked,
-                                tint = if (isArtistDisliked) colorScheme.error else colorScheme.onSurfaceVariant,
+                                tint = if (isArtistLiked) LikedPink else colorScheme.primary,
                                 modifier = Modifier.size(21.dp),
                             )
                         }

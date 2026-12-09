@@ -218,10 +218,14 @@ class MonthlyBucketOut(BaseModel):
 
 class TrackStatsOut(BaseModel):
     track_id: str
+    week_count: int = 0
     month_count: int
     year_count: int
     all_time_count: int
     monthly_buckets: list[MonthlyBucketOut]
+    total_listened_ms: int = 0
+    first_played_at_ms: int = 0
+    last_played_at_ms: int = 0
 
 
 class ArtistStatsOut(BaseModel):
@@ -230,6 +234,26 @@ class ArtistStatsOut(BaseModel):
     cover_uri: str | None = None
     weighted_streams: float
     monthly_buckets: list[MonthlyBucketOut]
+
+
+class AlbumStatsOut(BaseModel):
+    album_id: str
+    cover_uri: str | None = None
+    plays: int = 0
+
+
+class PeriodAnalyticsOut(BaseModel):
+    total_listened_ms: int = 0
+    current_streak_days: int = 0
+    longest_streak_days: int = 0
+    active_days: int = 0
+    hourly_counts: list[int] = Field(default_factory=list)
+    weekday_counts: list[int] = Field(default_factory=list)
+    skip_count: int = 0
+    session_count: int = 0
+    longest_session_ms: int = 0
+    prev_period_plays: int = 0
+    top_albums: list[AlbumStatsOut] = Field(default_factory=list)
 
 
 class StatsSummaryResponse(BaseModel):
@@ -241,6 +265,7 @@ class StatsSummaryResponse(BaseModel):
     play_scores: dict[str, int]
     personal_top_track_ids: list[str]
     recent_track_ids: list[str]
+    period_analytics: dict[str, PeriodAnalyticsOut] = Field(default_factory=dict)
 
 
 class PlaybackCrateIn(BaseModel):

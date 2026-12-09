@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -51,6 +52,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -74,6 +76,7 @@ import com.platter.music.domain.ListeningRecap
 import com.platter.music.domain.ListeningRecapCalculator
 import com.platter.music.domain.ListeningStatsCalculator
 import com.platter.music.domain.PlayStatsPeriod
+import com.platter.music.domain.RecapAlbumEntry
 import com.platter.music.domain.RecapArtistEntry
 import com.platter.music.domain.RecapTrackEntry
 import com.platter.music.domain.model.Track
@@ -99,6 +102,7 @@ fun ListeningRecapOverlay(
     onOpenArtist: (Long, String) -> Unit,
     onStartWaveByArtist: (Long, String) -> Unit,
     onStartMyWave: () -> Unit,
+    onOpenAlbum: (String) -> Unit = {},
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -322,7 +326,12 @@ fun ListeningRecapOverlay(
                                                 isLandscape = isLandscape,
                                                 modifier = contentModifier,
                                             )
-                                            1 -> RecapTopArtistSlide(
+                                            1 -> RecapHabitsSlide(
+                                                recap = recap,
+                                                isLandscape = isLandscape,
+                                                modifier = contentModifier,
+                                            )
+                                            2 -> RecapTopArtistSlide(
                                                 recap = recap,
                                                 isLandscape = isLandscape,
                                                 onOpenArtist = { aid, name ->
@@ -335,7 +344,7 @@ fun ListeningRecapOverlay(
                                                 },
                                                 modifier = contentModifier,
                                             )
-                                            2 -> RecapTopTracksSlide(
+                                            3 -> RecapTopTracksSlide(
                                                 recap = recap,
                                                 isLandscape = isLandscape,
                                                 personalTopTrackIds = personalTopTrackIds,
@@ -345,6 +354,21 @@ fun ListeningRecapOverlay(
                                                     val target = entry.track ?: return@RecapTopTracksSlide
                                                     onDismiss()
                                                     onPlayTrack(target, playable.ifEmpty { listOf(target) })
+                                                },
+                                                modifier = contentModifier,
+                                            )
+                                            4 -> RecapDiscoveryTasteSlide(
+                                                recap = recap,
+                                                isLandscape = isLandscape,
+                                                personalTopTrackIds = personalTopTrackIds,
+                                                audioEnergyProvider = audioEnergyProvider,
+                                                onOpenAlbum = { albumId ->
+                                                    onDismiss()
+                                                    onOpenAlbum(albumId)
+                                                },
+                                                onPlayTrack = { target, list ->
+                                                    onDismiss()
+                                                    onPlayTrack(target, list)
                                                 },
                                                 modifier = contentModifier,
                                             )
@@ -512,10 +536,11 @@ private fun RecapPeriodSwitcher(
                 ) {
                     Text(
                         text = strings.statsPeriodFull(period),
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                         color = if (selected) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -601,11 +626,37 @@ private fun RecapOverviewSlide(
                     .padding(18.dp),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = strings.localizedPeriodRange(recap.period, recap.periodRangeLabel).uppercase(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colorScheme.primary,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = strings.localizedPeriodRange(recap.period, recap.periodRangeLabel).uppercase(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        recap.periodDeltaPercent?.let { delta ->
+                            val sign = if (delta >= 0) "+" else ""
+                            val deltaColor = if (delta >= 0) colorScheme.primary else colorScheme.error
+                            Surface(
+                                shape = CircleShape,
+                                color = deltaColor.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, deltaColor.copy(alpha = 0.35f)),
+                            ) {
+                                Text(
+                                    text = "$sign$delta%",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = deltaColor,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
                     Text(
                         text = strings.formatPlaysCount(recap.totalPlays),
                         fontSize = if (isLandscape) 26.sp else 30.sp,
@@ -614,8 +665,13 @@ private fun RecapOverviewSlide(
                     )
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Icon(Icons.Rounded.Schedule, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(16.dp))
+                        val timeText = if (recap.actualListenedMinutes > 0) {
+                            strings.formatListeningTime(recap.estimatedMinutes)
+                        } else {
+                            strings.formatRecapTimePhrase(recap.estimatedMinutes)
+                        }
                         Text(
-                            text = strings.formatRecapTimePhrase(recap.estimatedMinutes),
+                            text = timeText,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Medium,
                             color = colorScheme.onSurfaceVariant,
@@ -646,6 +702,11 @@ private fun RecapOverviewSlide(
                 val thirdLabel = if (recap.peakMonth != null) strings.recapMetricsPeak else strings.recapMetricsDays
                 val thirdValue = recap.peakMonth?.let { strings.monthFull(it.monthIndex) } ?: recap.activeDays.coerceAtLeast(1).toString()
                 RecapMetricTile(thirdLabel, thirdValue, Modifier.weight(1f))
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                RecapMetricTile(strings.recapMetricsDays, recap.activeDays.coerceAtLeast(1).toString(), Modifier.weight(1f))
+                RecapMetricTile(strings.recapAvgPerDayLabel, strings.formatListeningTime(recap.avgMinutesPerActiveDay), Modifier.weight(1f))
+                RecapMetricTile(strings.recapDiversityLabel, "${recap.diversityPercent}%", Modifier.weight(1f))
             }
             if (recap.monthlyActivity.any { it.count > 0.0 }) {
                 Surface(
@@ -726,7 +787,448 @@ private fun RecapMetricTile(
                 fontSize = 11.sp,
                 color = colorScheme.onSurfaceVariant,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
+        }
+    }
+}
+
+@Composable
+private fun RecapHabitsSlide(
+    recap: ListeningRecap,
+    isLandscape: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
+
+    val rhythmCard: @Composable (Modifier) -> Unit = { m ->
+        Column(modifier = m, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                RecapMetricTile(strings.recapStreakLabel, "${recap.currentStreakDays}", Modifier.weight(1f))
+                RecapMetricTile(strings.recapBestStreakLabel, "${recap.longestStreakDays}", Modifier.weight(1f))
+                val peakHrStr = recap.peakHour?.let { h -> "${h.toString().padStart(2, '0')}:00" } ?: "—"
+                RecapMetricTile(strings.recapPeakHourLabel, peakHrStr, Modifier.weight(1f))
+            }
+            if (recap.hourlyCounts.any { it > 0 }) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = colorScheme.surface,
+                    border = BorderStroke(1.dp, colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(strings.recapHoursHeaderCaps, style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
+                        HourlyRhythmBarChart(counts = recap.hourlyCounts, peakHour = recap.peakHour)
+                    }
+                }
+            }
+            if (recap.weekdayCounts.any { it > 0 }) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = colorScheme.surface,
+                    border = BorderStroke(1.dp, colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(strings.recapWeekdaysHeaderCaps, style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
+                            recap.peakWeekdayIndex?.let { idx ->
+                                Text(
+                                    text = "${strings.recapPeakDayLabel}: ${strings.weekdayNamesShort.getOrElse(idx) { "" }}",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        WeekdayRhythmBarChart(
+                            counts = recap.weekdayCounts,
+                            labels = strings.weekdayNamesShort,
+                            peakIndex = recap.peakWeekdayIndex,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    val depthCard: @Composable (Modifier) -> Unit = { m ->
+        Surface(
+            modifier = m,
+            shape = RoundedCornerShape(18.dp),
+            color = colorScheme.surface,
+            border = BorderStroke(1.dp, colorScheme.outline),
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(strings.recapDepthHeaderCaps, style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    RecapMetricTile(
+                        strings.recapCompletionLabel,
+                        recap.avgCompletionPercent?.let { "$it%" } ?: "—",
+                        Modifier.weight(1f),
+                    )
+                    RecapMetricTile(
+                        strings.recapSkipsLabel,
+                        recap.skipRatePercent?.let { "${recap.skipCount} ($it%)" } ?: recap.skipCount.toString(),
+                        Modifier.weight(1f),
+                    )
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    RecapMetricTile(
+                        strings.recapSessionsLabel,
+                        recap.sessionCount.toString(),
+                        Modifier.weight(1f),
+                    )
+                    RecapMetricTile(
+                        strings.recapMarathonLabel,
+                        if (recap.longestSessionMinutes > 0) strings.formatListeningTime(recap.longestSessionMinutes) else "—",
+                        Modifier.weight(1f),
+                    )
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    RecapMetricTile(
+                        strings.recapAvgDurationLabel,
+                        if (recap.avgTrackDurationSec > 0) strings.formatDurationSecLabel(recap.avgTrackDurationSec) else "—",
+                        Modifier.weight(1f),
+                    )
+                    RecapMetricTile(
+                        strings.recapAvgPerDayLabel,
+                        "${recap.avgPlaysPerActiveDay} tr",
+                        Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+
+    if (isLandscape) {
+        Row(
+            modifier = modifier.fillMaxSize(),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Box(modifier = Modifier.weight(1.1f).verticalScroll(rememberScrollState())) { rhythmCard(Modifier.fillMaxWidth()) }
+            Box(modifier = Modifier.weight(0.9f).verticalScroll(rememberScrollState())) { depthCard(Modifier.fillMaxWidth()) }
+        }
+    } else {
+        Column(
+            modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            rhythmCard(Modifier.fillMaxWidth())
+            depthCard(Modifier.fillMaxWidth())
+        }
+    }
+}
+
+@Composable
+private fun HourlyRhythmBarChart(
+    counts: List<Int>,
+    peakHour: Int?,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    var selectedHour by remember(counts) { mutableIntStateOf(peakHour ?: 18) }
+    val maxCount = (counts.maxOrNull() ?: 1).coerceAtLeast(1)
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().height(72.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            for (h in 0 until 24) {
+                val c = counts.getOrElse(h) { 0 }
+                val frac = (c.toFloat() / maxCount.toFloat()).coerceIn(0f, 1f)
+                val isSelected = selectedHour == h
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable { selectedHour = h },
+                    contentAlignment = Alignment.BottomCenter,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.76f)
+                            .fillMaxHeight(if (c > 0) 0.14f + 0.86f * frac else 0.08f)
+                            .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
+                            .background(
+                                when {
+                                    isSelected -> colorScheme.primary
+                                    c > 0 -> colorScheme.primary.copy(alpha = 0.42f)
+                                    else -> colorScheme.outline.copy(alpha = 0.35f)
+                                },
+                            ),
+                    )
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            listOf("00", "06", "12", "18", "23").forEach { lbl ->
+                Text(lbl, fontSize = 10.sp, color = colorScheme.onSurfaceVariant)
+            }
+        }
+        val selCount = counts.getOrElse(selectedHour) { 0 }
+        Text(
+            text = "${selectedHour.toString().padStart(2, '0')}:00 · $selCount",
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = colorScheme.primary,
+        )
+    }
+}
+
+@Composable
+private fun WeekdayRhythmBarChart(
+    counts: List<Int>,
+    labels: List<String>,
+    peakIndex: Int?,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val maxCount = (counts.maxOrNull() ?: 1).coerceAtLeast(1)
+    Row(
+        modifier = Modifier.fillMaxWidth().height(84.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        for (i in 0 until 7) {
+            val c = counts.getOrElse(i) { 0 }
+            val frac = (c.toFloat() / maxCount.toFloat()).coerceIn(0f, 1f)
+            val isPeak = i == peakIndex
+            Column(
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Bottom,
+            ) {
+                if (c > 0) {
+                    Text(
+                        text = c.toString(),
+                        fontSize = 10.sp,
+                        fontWeight = if (isPeak) FontWeight.Bold else FontWeight.Normal,
+                        color = if (isPeak) colorScheme.primary else colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(modifier = Modifier.height(3.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.65f)
+                        .height((10f + 38f * frac).dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(
+                            if (isPeak) colorScheme.primary else colorScheme.primary.copy(alpha = if (c > 0) 0.42f else 0.14f),
+                        ),
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = labels.getOrElse(i) { "" },
+                    fontSize = 11.sp,
+                    fontWeight = if (isPeak) FontWeight.Bold else FontWeight.Medium,
+                    color = if (isPeak) colorScheme.primary else colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecapDiscoveryTasteSlide(
+    recap: ListeningRecap,
+    isLandscape: Boolean,
+    personalTopTrackIds: Set<String>,
+    audioEnergyProvider: () -> Float,
+    onOpenAlbum: (String) -> Unit,
+    onPlayTrack: (Track, List<Track>) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
+
+    val discoveryAndRepeat: @Composable (Modifier) -> Unit = { m ->
+        Column(modifier = m, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = colorScheme.surface,
+                border = BorderStroke(1.dp, colorScheme.outline),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(strings.recapDiscoveryCaps, style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        RecapMetricTile(
+                            strings.recapNewTracksLabel,
+                            "${recap.newTracksDiscovered} (${recap.newTracksPercent}%)",
+                            Modifier.weight(1f),
+                        )
+                        RecapMetricTile(
+                            strings.recapNewArtistsLabel,
+                            recap.newArtistsDiscovered.toString(),
+                            Modifier.weight(1f),
+                        )
+                        RecapMetricTile(
+                            strings.recapDiversityLabel,
+                            "${recap.diversityPercent}%",
+                            Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+
+            recap.repeatChampion?.let { rep ->
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = colorScheme.surface,
+                    border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.42f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = rep.track != null) {
+                                rep.track?.let { tr -> onPlayTrack(tr, listOf(tr)) }
+                            }
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(colorScheme.surfaceVariant),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.Star, contentDescription = null, tint = colorScheme.primary.copy(alpha = 0.45f))
+                            if (!rep.coverUrl.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = rep.coverUrl,
+                                    contentDescription = rep.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(strings.recapRepeatCaps, style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
+                            Text(rep.title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(rep.artists, fontSize = 12.sp, color = colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text("${rep.maxDayPlays}x", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = colorScheme.primary)
+                            Text("${rep.totalPlays} total", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val albumsAndForgotten: @Composable (Modifier) -> Unit = { m ->
+        Column(modifier = m, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (recap.topAlbums.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = colorScheme.surface,
+                    border = BorderStroke(1.dp, colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(strings.recapTopAlbumsCaps, style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
+                        recap.topAlbums.forEach { album ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onOpenAlbum(album.albumId) }
+                                    .padding(vertical = 4.dp, horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text("${album.rank}", fontWeight = FontWeight.Bold, color = colorScheme.primary, modifier = Modifier.width(18.dp))
+                                Box(
+                                    modifier = Modifier.size(38.dp).clip(RoundedCornerShape(8.dp)).background(colorScheme.surfaceVariant),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.Rounded.Album, contentDescription = null, tint = colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                                    if (!album.coverUrl.isNullOrBlank()) {
+                                        AsyncImage(model = album.coverUrl, contentDescription = album.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(album.title, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(album.artists, fontSize = 11.5.sp, color = colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                Text("${album.plays}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = colorScheme.primary)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (recap.forgottenFavorites.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = colorScheme.surface,
+                    border = BorderStroke(1.dp, colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(strings.recapForgottenCaps, style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
+                        val playable = recap.forgottenFavorites.mapNotNull { it.track }
+                        recap.forgottenFavorites.forEach { entry ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable(enabled = entry.track != null) {
+                                        entry.track?.let { tr -> onPlayTrack(tr, playable.ifEmpty { listOf(tr) }) }
+                                    }
+                                    .padding(vertical = 4.dp, horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                VinylTrackCover(
+                                    coverUrl = entry.coverUrl,
+                                    size = 38.dp,
+                                    isPersonalTop = personalTopTrackIds.contains(entry.trackId),
+                                    playCount = entry.plays,
+                                    audioEnergyProvider = audioEnergyProvider,
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(entry.title, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(entry.artists, fontSize = 11.5.sp, color = colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                Text("${entry.plays}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = colorScheme.primary)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (isLandscape) {
+        Row(
+            modifier = modifier.fillMaxSize(),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Box(modifier = Modifier.weight(0.95f).verticalScroll(rememberScrollState())) { discoveryAndRepeat(Modifier.fillMaxWidth()) }
+            Box(modifier = Modifier.weight(1.05f).verticalScroll(rememberScrollState())) { albumsAndForgotten(Modifier.fillMaxWidth()) }
+        }
+    } else {
+        Column(
+            modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            discoveryAndRepeat(Modifier.fillMaxWidth())
+            albumsAndForgotten(Modifier.fillMaxWidth())
         }
     }
 }

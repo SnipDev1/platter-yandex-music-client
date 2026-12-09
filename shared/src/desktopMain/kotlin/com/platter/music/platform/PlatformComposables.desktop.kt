@@ -925,4 +925,40 @@ actual fun PlatformOAuthWebView(
     }
 }
 
+actual fun readPlatformRztCookies(): String? = null
+
+@Composable
+actual fun PlatformRztWebView(
+    url: String,
+    onCookiesUpdated: (String) -> Unit,
+    onPageUrlChanged: (String) -> Unit,
+    modifier: Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
+    val uiActions = LocalPlatformUiActions.current
+    Box(
+        modifier = modifier.fillMaxSize().background(colorScheme.background),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier.widthIn(max = 420.dp).padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = strings.rztCaptchaHint,
+                color = colorScheme.onSurfaceVariant,
+                fontSize = 13.5.sp,
+                textAlign = TextAlign.Center,
+            )
+            Button(onClick = { uiActions.openExternalUrl(url) }) {
+                Icon(Icons.Rounded.OpenInBrowser, contentDescription = null)
+                Spacer(Modifier.padding(horizontal = 4.dp))
+                Text(strings.rztOpenOnSite)
+            }
+        }
+    }
+}
+
 actual fun tracksKeyboardShortcutFocus(): Boolean = true

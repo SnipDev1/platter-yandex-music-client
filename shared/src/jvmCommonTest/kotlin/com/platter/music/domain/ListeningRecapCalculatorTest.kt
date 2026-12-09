@@ -176,4 +176,90 @@ class ListeningRecapCalculatorTest {
         assertEquals(0, yearRecap.activeDays)
         assertEquals(3.0, yearRecap.monthlyActivity.sumOf { it.count }, 0.001)
     }
+
+    @Test
+    fun `week recap and expanded analytics compute streaks, depth, albums, discoveries, forgotten, and track details`() {
+        val artistA = ArtistRef(10L, "Lana Del Rey")
+        val artistB = ArtistRef(20L, "The Weeknd")
+        val tRecent = Track(
+            id = "t_new",
+            albumId = "alb_1",
+            title = "Say Yes To Heaven",
+            artists = "Lana Del Rey",
+            artistRefs = listOf(artistA),
+            albumTitle = "Born To Die",
+            durationMs = 200_000L,
+            playCount = 3,
+        )
+        val tForgotten = Track(
+            id = "t_old",
+            albumId = "alb_2",
+            title = "Starboy",
+            artists = "The Weeknd",
+            artistRefs = listOf(artistB),
+            albumTitle = "Starboy",
+            durationMs = 230_000L,
+            playCount = 9,
+        )
+        val snapshot = ListeningStatsSnapshot(
+            periodRangeLabel = "1 января — 3 декабря",
+            trackStats = mapOf(
+                "t_new" to TrackListeningStats(
+                    trackId = "t_new",
+                    weekCount = 3,
+                    monthCount = 3,
+                    yearCount = 3,
+                    allTimeCount = 3,
+                    monthlyBuckets = listOf(MonthlyBucket(12, "Декабрь", 3.0)),
+                    firstPlayedAtMs = msOn(2026, 12, 1, 20),
+                ),
+                "t_old" to TrackListeningStats(
+                    trackId = "t_old",
+                    weekCount = 0,
+                    monthCount = 0,
+                    yearCount = 9,
+                    allTimeCount = 9,
+                    monthlyBuckets = listOf(MonthlyBucket(5, "Май", 9.0)),
+                    firstPlayedAtMs = msOn(2026, 5, 10, 14),
+                ),
+            ),
+            topArtists = emptyList(),
+        )
+        val events = listOf(
+            PlayEventEntity(trackId = "t_new", albumId = "alb_1", playedAtMs = msOn(2026, 12, 1, 20), listenedMs = 180_000L),
+            PlayEventEntity(trackId = "t_new", albumId = "alb_1", playedAtMs = msOn(2026, 12, 2, 20), listenedMs = 15_000L), // quick skip
+            PlayEventEntity(trackId = "t_new", albumId = "alb_1", playedAtMs = msOn(2026, 12, 3, 20), listenedMs = 200_000L),
+            PlayEventEntity(trackId = "t_new", albumId = "alb_1", playedAtMs = msOn(2026, 11, 24, 18), listenedMs = 120_000L), // prev week
+        )
+        val weekRecap = ListeningRecapCalculator.compute(
+            period = PlayStatsPeriod.WEEK,
+            snapshot = snapshot,
+            tracksById = mapOf("t_new" to tRecent, "t_old" to tForgotten),
+            playEvents = events,
+            today = today,
+            zoneId = zone,
+        )
+
+        assertEquals(3, weekRecap.totalPlays)
+        assertEquals(3, weekRecap.currentStreakDays)
+        assertEquals(3, weekRecap.longestStreakDays)
+        assertEquals(20, weekRecap.peakHour)
+        assertEquals(1, weekRecap.skipCount)
+        assertEquals(3, weekRecap.sessionCount)
+        assertEquals(33, weekRecap.diversityPercent)
+        assertEquals(listOf("t_old"), weekRecap.forgottenFavorites.map { it.trackId })
+        assertEquals("alb_1", weekRecap.topAlbums.firstOrNull()?.albumId)
+        assertEquals(200, weekRecap.periodDeltaPercent) // 3 vs 1 prev-week play = +200%
+
+        val trackDetails = ListeningRecapCalculator.computeTrackDetails(
+            track = tRecent,
+            snapshot = snapshot,
+            trackEvents = events,
+            zoneId = zone,
+        )
+        assertEquals(3, trackDetails.weekCount)
+        assertEquals(1, trackDetails.skipCount)
+        assertEquals(2, trackDetails.libraryRank)
+        assertEquals(25.0, trackDetails.librarySharePercent, 0.1)
+    }
 }

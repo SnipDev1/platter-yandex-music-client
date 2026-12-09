@@ -59,6 +59,7 @@ from app.rate_limit import (
 )
 from app.playback_sync import UserPlaybackSyncHub
 from app.rooms import RoomManager, render_room_landing_html
+from app.rzt_service import RztLookupResponse, lookup_rzt
 
 
 def _get_rooms(app_obj: FastAPI) -> RoomManager:
@@ -208,6 +209,18 @@ async def delete_account_stats(
     write_uid_limiter.check(str(uid))
     await clear_account_stats(request.app.state.pool, uid)
     return {"status": "cleared"}
+
+
+@app.get("/v1/rzt/lookup", response_model=RztLookupResponse)
+async def rzt_lookup(
+    request: Request,
+    artist: str = Query(default="", max_length=200),
+    title: str = Query(default="", max_length=200),
+    album: str | None = Query(default=None, max_length=200),
+    uid: int = Depends(require_uid),
+) -> RztLookupResponse:
+    read_uid_limiter.check(str(uid))
+    return await lookup_rzt(request.app.state.http, artist=artist, title=title, album=album)
 
 
 @app.get("/v1/playback/state", response_model=PlaybackStateResponse)

@@ -85,8 +85,13 @@ import com.platter.music.domain.ListeningStatsCalculator
 import com.platter.music.domain.ListeningStatsSnapshot
 import com.platter.music.domain.MonthlyBucket
 import com.platter.music.domain.PlayStatsPeriod
+import com.platter.music.domain.TrackDetailedAnalytics
 import com.platter.music.domain.TrackListeningStats
 import com.platter.music.domain.model.Track
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import com.platter.music.ui.theme.LocalModerateGlass
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
@@ -524,6 +529,7 @@ fun TrackStatsSheet(
     track: Track,
     stats: TrackListeningStats?,
     fallbackAllTimeCount: Int,
+    detailed: TrackDetailedAnalytics? = null,
     audioStreamBadge: String? = null,
     onOpenRecap: () -> Unit = {},
     onDismiss: () -> Unit,
@@ -532,10 +538,11 @@ fun TrackStatsSheet(
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val monthCount = stats?.monthCount ?: 0
-    val yearCount = stats?.yearCount ?: 0
-    val allTimeCount = maxOf(stats?.allTimeCount ?: 0, fallbackAllTimeCount)
-    val buckets = stats?.monthlyBuckets.orEmpty()
+    val weekCount = detailed?.weekCount ?: stats?.weekCount ?: 0
+    val monthCount = detailed?.monthCount ?: stats?.monthCount ?: 0
+    val yearCount = detailed?.yearCount ?: stats?.yearCount ?: 0
+    val allTimeCount = maxOf(detailed?.allTimeCount ?: stats?.allTimeCount ?: 0, fallbackAllTimeCount)
+    val buckets = (detailed?.monthlyBuckets ?: stats?.monthlyBuckets).orEmpty()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -627,11 +634,55 @@ fun TrackStatsSheet(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                StatPeriodTile(label = strings.statsWeekFull, count = weekCount, modifier = Modifier.weight(1f))
                 StatPeriodTile(label = strings.statsMonthFull, count = monthCount, modifier = Modifier.weight(1f))
                 StatPeriodTile(label = strings.statsYearFull, count = yearCount, modifier = Modifier.weight(1f))
                 StatPeriodTile(label = strings.statsAllTimeFull, count = allTimeCount, modifier = Modifier.weight(1f))
+            }
+
+            if (detailed != null && allTimeCount > 0) {
+                Spacer(modifier = Modifier.height(10.dp))
+                val dateFormatter = remember { DateTimeFormatter.ofPattern("dd.MM.yyyy") }
+                val zone = remember { ZoneId.systemDefault() }
+                val timeStr = (if (detailed.isEstimatedTime) "${strings.recapTimePrefix} " else "") +
+                    strings.formatListeningTime(detailed.totalListenedMinutes)
+                val rankStr = detailed.libraryRank?.let { "#$it" } ?: "—"
+                val shareStr = "${detailed.librarySharePercent}%"
+                val firstStr = detailed.firstPlayedAtMs.takeIf { it > 0L }?.let {
+                    Instant.ofEpochMilli(it).atZone(zone).toLocalDate().format(dateFormatter)
+                } ?: "—"
+                val lastStr = detailed.lastPlayedAtMs.takeIf { it > 0L }?.let {
+                    Instant.ofEpochMilli(it).atZone(zone).toLocalDate().format(dateFormatter)
+                } ?: "—"
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TrackDetailPill(strings.trackTotalTimeLabel, timeStr, Modifier.weight(1f))
+                        TrackDetailPill(strings.trackRankLabel, "$rankStr · $shareStr", Modifier.weight(1f))
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TrackDetailPill(
+                            strings.trackCompletionLabel,
+                            detailed.avgCompletionPercent?.let { "$it%" } ?: "—",
+                            Modifier.weight(1f),
+                        )
+                        TrackDetailPill(strings.trackSkipsLabel, detailed.skipCount.toString(), Modifier.weight(1f))
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TrackDetailPill(strings.trackFirstPlayLabel, firstStr, Modifier.weight(1f))
+                        TrackDetailPill(strings.trackLastPlayLabel, lastStr, Modifier.weight(1f))
+                    }
+                    if (detailed.peakDayEpochDay != null && detailed.peakDayPlays > 1) {
+                        val peakDate = LocalDate.ofEpochDay(detailed.peakDayEpochDay).format(dateFormatter)
+                        TrackDetailPill(
+                            strings.trackPeakDayLabel,
+                            "$peakDate · ${detailed.peakDayPlays}x",
+                            Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -696,8 +747,48 @@ private fun StatPeriodTile(
             Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = label,
-                fontSize = 11.sp,
+                fontSize = 10.sp,
                 color = colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TrackDetailPill(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
+    Surface(
+        modifier = modifier.liquidGlassSurface(
+            shape = RoundedCornerShape(12.dp),
+            isDark = deckColors.isDark,
+        ),
+        shape = RoundedCornerShape(12.dp),
+        color = Color.Transparent,
+        shadowElevation = 0.dp,
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+            Text(
+                text = label,
+                fontSize = 10.sp,
+                color = colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(modifier = Modifier.height(1.dp))
+            Text(
+                text = value,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }

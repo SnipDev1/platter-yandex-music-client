@@ -201,10 +201,26 @@ fun TurntableDeck(
         }
     }
 
+    // Clear any leftover inertial velocity whenever off-screen and paused so returning later won't replay spin-down.
+    LaunchedEffect(animationsActive, isPlaying) {
+        if (!animationsActive && !isPlaying) {
+            angularVelocityRef.value = 0f
+            displayEnergy = 0f
+            isCoastingScrub = false
+            coastVelocityDegPerSec = 0f
+        }
+    }
+
     // Frame-rate-independent inertial spin, coast, and audio-reactive smoothing.
     // Suspends cleanly via snapshotFlow whenever paused and settled so idle windows consume 0 FPS.
     LaunchedEffect(animationsActive) {
         if (!animationsActive) return@LaunchedEffect
+        if (!latestIsPlaying) {
+            angularVelocityRef.value = 0f
+            displayEnergy = 0f
+        } else if (abs(angularVelocityRef.value) < 0.2f) {
+            angularVelocityRef.value = TonearmGeometry.RPM_33_DEG_PER_SEC
+        }
         fun shouldTickFrame(): Boolean {
             if (latestIsPlaying || isCoastingScrub || dragMode != DragMode.NONE) return true
             if (abs(angularVelocityRef.value) > 0.2f) return true

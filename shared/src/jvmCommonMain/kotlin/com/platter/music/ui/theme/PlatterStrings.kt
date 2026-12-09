@@ -273,13 +273,62 @@ interface PlatterStrings {
     val streamsColumn: String
     val monthlyPlaysCaps: String
     val noMonthlyStatsHint: String
+    val statsWeekFull: String
     val statsMonthFull: String
     val statsYearFull: String
     val statsAllTimeFull: String
+    val statsWeekShort: String
     val statsMonthShort: String
     val statsYearShort: String
     val statsAllTimeShort: String
     val recapSlideTitles: List<String>
+    val weekdayNamesShort: List<String>
+    val recapStreakLabel: String
+    val recapBestStreakLabel: String
+    val recapAvgPerDayLabel: String
+    val recapHoursHeaderCaps: String
+    val recapWeekdaysHeaderCaps: String
+    val recapPeakHourLabel: String
+    val recapPeakDayLabel: String
+    val recapDepthHeaderCaps: String
+    val recapCompletionLabel: String
+    val recapSkipsLabel: String
+    val recapSessionsLabel: String
+    val recapMarathonLabel: String
+    val recapAvgDurationLabel: String
+    val recapTopAlbumsCaps: String
+    val recapDiscoveryCaps: String
+    val recapNewTracksLabel: String
+    val recapNewArtistsLabel: String
+    val recapDiversityLabel: String
+    val recapRepeatCaps: String
+    val recapForgottenCaps: String
+    val trackTotalTimeLabel: String
+    val trackCompletionLabel: String
+    val trackSkipsLabel: String
+    val trackRankLabel: String
+    val trackShareLabel: String
+    val trackFirstPlayLabel: String
+    val trackLastPlayLabel: String
+    val trackPeakDayLabel: String
+    val rztAvailableBadge: String
+    val rztMenuAction: String
+    val rztMenuVerifySub: String
+    val rztTitle: String
+    val rztScoreOutOf90: String
+    val rztFlomasterScore: String
+    val rztCommunityScore: String
+    val rztCriteriaTitle: String
+    val rztReviewsTitle: String
+    val rztNoReviews: String
+    val rztOpenOnSite: String
+    val rztNativeTab: String
+    val rztWebTab: String
+    val rztAlbumMatchBadge: String
+    val rztCaptchaHint: String
+    val rztVerifyAction: String
+    val rztNotFoundHint: String
+    val rztLoadingHint: String
     val recapHeaderCaps: String
     val recapYourStats: String
     val recapEmptyTitle: String
@@ -419,15 +468,23 @@ interface PlatterStrings {
     }
 
     fun statsPeriodShort(period: PlayStatsPeriod): String = when (period) {
+        PlayStatsPeriod.WEEK -> statsWeekShort
         PlayStatsPeriod.MONTH -> statsMonthShort
         PlayStatsPeriod.YEAR -> statsYearShort
         PlayStatsPeriod.ALL_TIME -> statsAllTimeShort
     }
 
     fun statsPeriodFull(period: PlayStatsPeriod): String = when (period) {
+        PlayStatsPeriod.WEEK -> statsWeekFull
         PlayStatsPeriod.MONTH -> statsMonthFull
         PlayStatsPeriod.YEAR -> statsYearFull
         PlayStatsPeriod.ALL_TIME -> statsAllTimeFull
+    }
+
+    fun formatDurationSecLabel(totalSec: Int): String {
+        val m = totalSec / 60
+        val s = totalSec % 60
+        return "$m:${s.toString().padStart(2, '0')}"
     }
 
     fun themeLabel(mode: ThemeMode): String = when (mode) {
@@ -1624,13 +1681,62 @@ object EnglishStrings : PlatterStrings {
     override val streamsColumn = "Plays"
     override val monthlyPlaysCaps = "MONTHLY PLAYS"
     override val noMonthlyStatsHint = "Play this track in Platter or Yandex Music to see monthly history"
+    override val statsWeekFull = "This Week"
     override val statsMonthFull = "This Month"
     override val statsYearFull = "This Year"
     override val statsAllTimeFull = "All Time"
+    override val statsWeekShort = "wk"
     override val statsMonthShort = "mo"
     override val statsYearShort = "yr"
     override val statsAllTimeShort = "all"
-    override val recapSlideTitles = listOf("Rhythm", "Artist", "Tracks", "Poster")
+    override val recapSlideTitles = listOf("Rhythm", "Habits", "Artists", "Tracks", "Taste", "Poster")
+    override val weekdayNamesShort = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+    override val recapStreakLabel = "Current streak"
+    override val recapBestStreakLabel = "Best streak"
+    override val recapAvgPerDayLabel = "Avg / active day"
+    override val recapHoursHeaderCaps = "HOURLY RHYTHM (24H)"
+    override val recapWeekdaysHeaderCaps = "BY WEEKDAY"
+    override val recapPeakHourLabel = "Peak hour"
+    override val recapPeakDayLabel = "Favorite day"
+    override val recapDepthHeaderCaps = "LISTENING DEPTH"
+    override val recapCompletionLabel = "Avg completion"
+    override val recapSkipsLabel = "Quick skips"
+    override val recapSessionsLabel = "Sessions"
+    override val recapMarathonLabel = "Longest marathon"
+    override val recapAvgDurationLabel = "Avg track length"
+    override val recapTopAlbumsCaps = "TOP ALBUMS"
+    override val recapDiscoveryCaps = "DISCOVERY & TASTE"
+    override val recapNewTracksLabel = "New tracks"
+    override val recapNewArtistsLabel = "New artists"
+    override val recapDiversityLabel = "Diversity"
+    override val recapRepeatCaps = "ON REPEAT"
+    override val recapForgottenCaps = "FORGOTTEN FAVORITES"
+    override val trackTotalTimeLabel = "Listened time"
+    override val trackCompletionLabel = "Completion"
+    override val trackSkipsLabel = "Quick skips"
+    override val trackRankLabel = "Library rank"
+    override val trackShareLabel = "Share of plays"
+    override val trackFirstPlayLabel = "First heard"
+    override val trackLastPlayLabel = "Last heard"
+    override val trackPeakDayLabel = "Peak day"
+    override val rztAvailableBadge = "Available on RZT"
+    override val rztMenuAction = "RZT Rating"
+    override val rztMenuVerifySub = "Open to verify"
+    override val rztTitle = "RZT"
+    override val rztScoreOutOf90 = "RZT Score / 90"
+    override val rztFlomasterScore = "Flomaster"
+    override val rztCommunityScore = "Community"
+    override val rztCriteriaTitle = "CRITERIA BREAKDOWN"
+    override val rztReviewsTitle = "REVIEWS"
+    override val rztNoReviews = "No reviews loaded yet — open on site to read full threads."
+    override val rztOpenOnSite = "Open site"
+    override val rztNativeTab = "Review"
+    override val rztWebTab = "Web"
+    override val rztAlbumMatchBadge = "Matched by album release"
+    override val rztCaptchaHint = "RZT requested SmartCaptcha verification. Pass the check below and Platter will refresh the rating automatically."
+    override val rztVerifyAction = "Verify on RZT"
+    override val rztNotFoundHint = "Release not found on risazatvorchestvo.com"
+    override val rztLoadingHint = "Checking RZT…"
     override val recapHeaderCaps = "PLATTER RECAP"
     override val recapYourStats = "Your Listening"
     override val recapEmptyTitle = "Not enough listening data yet"
@@ -1916,13 +2022,62 @@ object RussianStrings : PlatterStrings {
     override val streamsColumn = "Прослушивания"
     override val monthlyPlaysCaps = "ПРОСЛУШИВАНИЯ ПО МЕСЯЦАМ"
     override val noMonthlyStatsHint = "Послушайте трек в Platter или ЯМ, чтобы появилась помесячная статистика"
+    override val statsWeekFull = "За неделю"
     override val statsMonthFull = "За месяц"
     override val statsYearFull = "За год"
     override val statsAllTimeFull = "За всё время"
+    override val statsWeekShort = "нед"
     override val statsMonthShort = "мес"
     override val statsYearShort = "год"
     override val statsAllTimeShort = "всё"
-    override val recapSlideTitles = listOf("Ритм", "Исполнитель", "Треки", "Постер")
+    override val recapSlideTitles = listOf("Ритм", "Привычки", "Артисты", "Треки", "Вкус", "Постер")
+    override val weekdayNamesShort = listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
+    override val recapStreakLabel = "Текущая серия"
+    override val recapBestStreakLabel = "Рекорд серии"
+    override val recapAvgPerDayLabel = "В среднем в день"
+    override val recapHoursHeaderCaps = "АКТИВНОСТЬ ПО ЧАСАМ"
+    override val recapWeekdaysHeaderCaps = "ПО ДНЯМ НЕДЕЛИ"
+    override val recapPeakHourLabel = "Пиковый час"
+    override val recapPeakDayLabel = "Любимый день"
+    override val recapDepthHeaderCaps = "ГЛУБИНА ПРОСЛУШИВАНИЯ"
+    override val recapCompletionLabel = "Дослушивание"
+    override val recapSkipsLabel = "Быстрые пропуски"
+    override val recapSessionsLabel = "Сессий"
+    override val recapMarathonLabel = "Макс. марафон"
+    override val recapAvgDurationLabel = "Ср. длина трека"
+    override val recapTopAlbumsCaps = "ТОП АЛЬБОМОВ"
+    override val recapDiscoveryCaps = "ОТКРЫТИЯ И ВКУС"
+    override val recapNewTracksLabel = "Новых треков"
+    override val recapNewArtistsLabel = "Новых артистов"
+    override val recapDiversityLabel = "Разнообразие"
+    override val recapRepeatCaps = "НА РЕПИТЕ"
+    override val recapForgottenCaps = "ЗАБЫТЫЕ ФАВОРИТЫ"
+    override val trackTotalTimeLabel = "Всего времени"
+    override val trackCompletionLabel = "Дослушивание"
+    override val trackSkipsLabel = "Пропусков"
+    override val trackRankLabel = "Место в медиатеке"
+    override val trackShareLabel = "Доля прослушиваний"
+    override val trackFirstPlayLabel = "Первое прослуш."
+    override val trackLastPlayLabel = "Последнее"
+    override val trackPeakDayLabel = "Рекорд за день"
+    override val rztAvailableBadge = "Доступен на РЗТ"
+    override val rztMenuAction = "Оценка на РЗТ"
+    override val rztMenuVerifySub = "Открыть для проверки"
+    override val rztTitle = "РЗТ"
+    override val rztScoreOutOf90 = "Оценка РЗТ / 90"
+    override val rztFlomasterScore = "Фломастер"
+    override val rztCommunityScore = "Комьюнити"
+    override val rztCriteriaTitle = "РАЗБОР КРИТЕРИЕВ"
+    override val rztReviewsTitle = "РЕЦЕНЗИИ"
+    override val rztNoReviews = "Тексты рецензий не загружены — переключитесь на вкладку «Сайт»."
+    override val rztOpenOnSite = "На сайт"
+    override val rztNativeTab = "Обзор"
+    override val rztWebTab = "Сайт"
+    override val rztAlbumMatchBadge = "Совпадение по альбому"
+    override val rztCaptchaHint = "РЗТ запросил проверку SmartCaptcha. Пройдите проверку ниже — Platter автоматически обновит оценку."
+    override val rztVerifyAction = "Пройти проверку"
+    override val rztNotFoundHint = "Релиз не найден на risazatvorchestvo.com"
+    override val rztLoadingHint = "Проверяем на РЗТ…"
     override val recapHeaderCaps = "ИТОГИ PLATTER"
     override val recapYourStats = "Ваша статистика"
     override val recapEmptyTitle = "Пока недостаточно прослушиваний"
@@ -2208,13 +2363,62 @@ object UkrainianStrings : PlatterStrings {
     override val streamsColumn = "Прослуховування"
     override val monthlyPlaysCaps = "ПРОСЛУХОВУВАННЯ ЗА МІСЯЦЯМИ"
     override val noMonthlyStatsHint = "Послухайте трек у Platter або ЯМ, щоб з'явилася щомісячна статистика"
+    override val statsWeekFull = "За тиждень"
     override val statsMonthFull = "За місяць"
     override val statsYearFull = "За рік"
     override val statsAllTimeFull = "За весь час"
+    override val statsWeekShort = "тиж"
     override val statsMonthShort = "міс"
     override val statsYearShort = "рік"
     override val statsAllTimeShort = "усе"
-    override val recapSlideTitles = listOf("Ритм", "Виконавець", "Треки", "Постер")
+    override val recapSlideTitles = listOf("Ритм", "Звички", "Артисти", "Треки", "Смак", "Постер")
+    override val weekdayNamesShort = listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Нд")
+    override val recapStreakLabel = "Поточна серія"
+    override val recapBestStreakLabel = "Рекорд серії"
+    override val recapAvgPerDayLabel = "У середньому за день"
+    override val recapHoursHeaderCaps = "АКТИВНІСТЬ ЗА ГОДИНАМИ"
+    override val recapWeekdaysHeaderCaps = "ЗА ДНЯМИ ТИЖНЯ"
+    override val recapPeakHourLabel = "Пікова година"
+    override val recapPeakDayLabel = "Улюблений день"
+    override val recapDepthHeaderCaps = "ГЛИБИНА ПРОСЛУХОВУВАННЯ"
+    override val recapCompletionLabel = "Дослуховування"
+    override val recapSkipsLabel = "Швидкі пропуски"
+    override val recapSessionsLabel = "Сесій"
+    override val recapMarathonLabel = "Макс. марафон"
+    override val recapAvgDurationLabel = "Сер. тривалість"
+    override val recapTopAlbumsCaps = "ТОП АЛЬБОМІВ"
+    override val recapDiscoveryCaps = "ВІДКРИТТЯ ТА СМАК"
+    override val recapNewTracksLabel = "Нових треків"
+    override val recapNewArtistsLabel = "Нових артистів"
+    override val recapDiversityLabel = "Різноманіття"
+    override val recapRepeatCaps = "НА РЕПІТІ"
+    override val recapForgottenCaps = "ЗАБУТІ ФАВОРИТИ"
+    override val trackTotalTimeLabel = "Загальний час"
+    override val trackCompletionLabel = "Дослуховування"
+    override val trackSkipsLabel = "Пропусків"
+    override val trackRankLabel = "Місце в медіатеці"
+    override val trackShareLabel = "Частка прослуховувань"
+    override val trackFirstPlayLabel = "Перше прослух."
+    override val trackLastPlayLabel = "Останнє"
+    override val trackPeakDayLabel = "Рекорд за день"
+    override val rztAvailableBadge = "Доступний на РЗТ"
+    override val rztMenuAction = "Оцінка на РЗТ"
+    override val rztMenuVerifySub = "Відкрити для перевірки"
+    override val rztTitle = "РЗТ"
+    override val rztScoreOutOf90 = "Оцінка РЗТ / 90"
+    override val rztFlomasterScore = "Фломастер"
+    override val rztCommunityScore = "Комʼюніті"
+    override val rztCriteriaTitle = "РОЗБІР КРИТЕРІЇВ"
+    override val rztReviewsTitle = "РЕЦЕНЗІЇ"
+    override val rztNoReviews = "Тексти рецензій не завантажені — перейдіть на вкладку «Сайт»."
+    override val rztOpenOnSite = "На сайт"
+    override val rztNativeTab = "Огляд"
+    override val rztWebTab = "Сайт"
+    override val rztAlbumMatchBadge = "Збіг за альбомом"
+    override val rztCaptchaHint = "РЗТ запросив перевірку SmartCaptcha. Пройдіть перевірку нижче — Platter автоматично оновить оцінку."
+    override val rztVerifyAction = "Пройти перевірку"
+    override val rztNotFoundHint = "Реліз не знайдено на risazatvorchestvo.com"
+    override val rztLoadingHint = "Перевіряємо на РЗТ…"
     override val recapHeaderCaps = "ПІДСУМКИ PLATTER"
     override val recapYourStats = "Ваша статистика"
     override val recapEmptyTitle = "Поки недостатньо прослуховувань"

@@ -137,6 +137,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -232,6 +233,7 @@ import com.platter.music.ui.theme.rememberLiquidGlassBackdrop
 import com.platter.music.ui.theme.resolveEffectiveDarkTheme
 import kotlin.math.roundToLong
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -391,17 +393,47 @@ internal fun CollectionMiniPlayerBar(
         label = "miniDropScale",
     )
     val latestIsExpanded by rememberUpdatedState(isExpanded)
+    val hasExpandedQueue = isExpanded && playerState.queue.isNotEmpty()
+    var fullQueueHeightPx by remember { mutableFloatStateOf(1f) }
+    val drawerExpandAnim = remember { Animatable(if (hasExpandedQueue) 1f else 0f) }
     val queueSwipeState = rememberVerticalSheetSwipeState(
         dismissThreshold = 58.dp,
         isAtTop = { !queueListState.canScrollBackward },
         isScrollInProgress = { queueListState.isScrollInProgress },
-        onDismiss = { if (latestIsExpanded) onToggleExpandQueue() },
+        onDismiss = {
+            if (latestIsExpanded) {
+                scope.launch(start = CoroutineStart.UNDISPATCHED) { drawerExpandAnim.snapTo(0f) }
+                onToggleExpandQueue()
+            }
+        },
     )
 
-    LaunchedEffect(isExpanded) {
-        queueSwipeState.reset()
-        if (isExpanded && playerState.currentIndex in playerState.queue.indices) {
-            queueListState.animateScrollToItem((playerState.currentIndex - 1).coerceAtLeast(0))
+    LaunchedEffect(hasExpandedQueue) {
+        if (hasExpandedQueue) {
+            queueSwipeState.reset()
+            if (playerState.currentIndex in playerState.queue.indices) {
+                queueListState.animateScrollToItem((playerState.currentIndex - 1).coerceAtLeast(0))
+            }
+            drawerExpandAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = 0.86f,
+                    stiffness = 380f,
+                ),
+            )
+        } else {
+            val dragFrac = (queueSwipeState.dragOffsetY.value.coerceAtLeast(0f) / fullQueueHeightPx.coerceAtLeast(1f))
+                .coerceIn(0f, 1f)
+            val startFrac = (drawerExpandAnim.value * (1f - dragFrac)).coerceIn(0f, 1f)
+            drawerExpandAnim.snapTo(startFrac)
+            queueSwipeState.reset()
+            drawerExpandAnim.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(
+                    dampingRatio = 0.92f,
+                    stiffness = 420f,
+                ),
+            )
         }
     }
 
@@ -419,7 +451,6 @@ internal fun CollectionMiniPlayerBar(
             )
             .onGloballyPositioned {
                 barCoords = it
-                queueSwipeState.sheetHeightPx = it.size.height.toFloat()
             },
     ) {
         Surface(
@@ -428,9 +459,6 @@ internal fun CollectionMiniPlayerBar(
                 .graphicsLayer {
                     val activePx = if (isDraggingSwipe) activeDragPx else swipeAnim.value
                     translationX = (activePx * 0.44f).coerceIn(-68f, 68f)
-                    if (isExpanded) {
-                        translationY = (queueSwipeState.dragOffsetY.value * 0.35f).coerceAtLeast(0f)
-                    }
                     val ds = dropScaleState.value
                     scaleX = ds
                     scaleY = ds
@@ -449,7 +477,7 @@ internal fun CollectionMiniPlayerBar(
                         val activePx = if (isDraggingSwipe) activeDragPx else swipeAnim.value
                         Offset(
                             x = (activePx * 0.44f).coerceIn(-68f, 68f),
-                            y = if (isExpanded) (queueSwipeState.dragOffsetY.value * 0.35f).coerceAtLeast(0f) else 0f,
+                            y = 0f,
                         )
                     },
                 ),
@@ -462,16 +490,7 @@ internal fun CollectionMiniPlayerBar(
             color = Color.Transparent,
             shadowElevation = 0.dp,
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .animateContentSize(
-                        animationSpec = spring(
-                            dampingRatio = 0.84f,
-                            stiffness = Spring.StiffnessMediumLow,
-                        ),
-                    ),
-            ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 if (isDropTarget) {
                     Box(
                         modifier = Modifier
@@ -494,13 +513,36 @@ internal fun CollectionMiniPlayerBar(
                         )
                     }
                 }
-                if (isExpanded && playerState.queue.isNotEmpty()) {
+                if ((hasExpandedQueue || drawerExpandAnim.value > 0.002f) && playerState.queue.isNotEmpty()) {
                     val animationsActive = LocalPlatterAnimationsActive.current
                     val indexedQueue = remember(playerState.queue) {
                         playerState.queue.mapIndexed { idx, qTrack -> idx to qTrack }
                     }
+                    val dragShrinkFrac = if (hasExpandedQueue && fullQueueHeightPx > 1f) {
+                        (queueSwipeState.dragOffsetY.value.coerceAtLeast(0f) / fullQueueHeightPx).coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
+                    val visibleFrac = (drawerExpandAnim.value * (1f - dragShrinkFrac)).coerceIn(0f, 1f)
 
-                    Column(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clipToBounds()
+                            .layout { measurable, constraints ->
+                                val placeable = measurable.measure(constraints)
+                                val naturalH = placeable.height.coerceAtLeast(1)
+                                fullQueueHeightPx = naturalH.toFloat()
+                                queueSwipeState.sheetHeightPx = naturalH.toFloat()
+                                val clippedH = (naturalH * visibleFrac).roundToInt().coerceIn(0, naturalH)
+                                layout(placeable.width, clippedH) {
+                                    placeable.place(0, 0)
+                                }
+                            }
+                            .graphicsLayer {
+                                alpha = (visibleFrac * 1.4f).coerceIn(0f, 1f)
+                            },
+                    ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()

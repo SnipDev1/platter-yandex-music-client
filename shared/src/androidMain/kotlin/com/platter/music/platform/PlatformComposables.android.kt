@@ -865,4 +865,96 @@ actual fun PlatformOAuthWebView(
     }
 }
 
+actual fun readPlatformRztCookies(): String? = runCatching {
+    CookieManager.getInstance().getCookie("https://risazatvorchestvo.com")?.takeIf { it.isNotBlank() }
+}.getOrNull()
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+actual fun PlatformRztWebView(
+    url: String,
+    onCookiesUpdated: (String) -> Unit,
+    onPageUrlChanged: (String) -> Unit,
+    modifier: Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
+    var loadError by remember(url) { mutableStateOf<String?>(null) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    val latestOnCookies by rememberUpdatedState(onCookiesUpdated)
+    val latestOnUrl by rememberUpdatedState(onPageUrlChanged)
+
+    Box(modifier = modifier.fillMaxSize()) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                WebView(ctx).apply {
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.useWideViewPort = true
+                    settings.loadWithOverviewMode = true
+                    runCatching {
+                        val cm = CookieManager.getInstance()
+                        cm.setAcceptCookie(true)
+                        cm.setAcceptThirdPartyCookies(this, true)
+                    }
+                    webViewClient = object : WebViewClient() {
+                        override fun onPageFinished(view: WebView?, pageUrl: String?) {
+                            val resolved = pageUrl.orEmpty()
+                            if (resolved.isNotBlank()) latestOnUrl(resolved)
+                            if (resolved.contains("risazatvorchestvo.com", ignoreCase = true) &&
+                                !resolved.contains("showcaptcha", ignoreCase = true)
+                            ) {
+                                runCatching { CookieManager.getInstance().flush() }
+                                readPlatformRztCookies()?.let(latestOnCookies)
+                            }
+                        }
+
+                        override fun onReceivedError(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                            error: WebResourceError?,
+                        ) {
+                            if (request?.isForMainFrame == true) {
+                                loadError = error?.description?.toString()?.takeIf { it.isNotBlank() }
+                                    ?: strings.retryAction
+                            }
+                        }
+                    }
+                    webViewRef = this
+                    loadUrl(url)
+                }
+            },
+            onRelease = { view ->
+                if (webViewRef === view) webViewRef = null
+                view.stopLoading()
+                view.webViewClient = WebViewClient()
+                view.destroy()
+            },
+        )
+
+        if (loadError != null) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(colorScheme.background)
+                    .padding(24.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(text = loadError.orEmpty(), color = colorScheme.onSurfaceVariant, fontSize = 14.sp)
+                Spacer(modifier = Modifier.height(14.dp))
+                Button(
+                    onClick = {
+                        loadError = null
+                        webViewRef?.loadUrl(url)
+                    },
+                ) {
+                    Text(strings.retryAction)
+                }
+            }
+        }
+    }
+}
+
 actual fun tracksKeyboardShortcutFocus(): Boolean = false

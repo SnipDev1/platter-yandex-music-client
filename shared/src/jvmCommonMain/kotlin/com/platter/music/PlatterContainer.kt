@@ -3,6 +3,7 @@ package com.platter.music
 import com.platter.music.data.api.CloudPlaybackSyncClient
 import com.platter.music.data.api.PlatterStatsApi
 import com.platter.music.data.api.RoomSyncClient
+import com.platter.music.data.api.RztClient
 import com.platter.music.data.api.YandexMusicApi
 import com.platter.music.data.api.YnisonSyncClient
 import com.platter.music.data.local.AppPreferences
@@ -41,6 +42,10 @@ class PlatterContainer(
         client = httpClient,
     )
     val statsApi = PlatterStatsApi(httpClient = api.httpClient)
+    val rztClient = RztClient(
+        httpClient = api.httpClient,
+        jwtProvider = { force -> repository.getOrRefreshStatsJwt(force) },
+    )
     val ynisonClient = YnisonSyncClient(
         httpClient = api.httpClient,
         tokenProvider = { tokenStore.getToken() },

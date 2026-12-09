@@ -15,14 +15,16 @@ enum class PlayStatsPeriod(
     val shortLabel: String,
     val fullLabel: String,
 ) {
+    WEEK("нед", "За неделю"),
     MONTH("мес", "За месяц"),
     YEAR("год", "За год"),
     ALL_TIME("всё", "За всё время");
 
     fun next(): PlayStatsPeriod = when (this) {
+        WEEK -> MONTH
         MONTH -> YEAR
         YEAR -> ALL_TIME
-        ALL_TIME -> MONTH
+        ALL_TIME -> WEEK
     }
 }
 
@@ -43,12 +45,17 @@ data class MonthlyBucket(
 @Immutable
 data class TrackListeningStats(
     val trackId: String,
+    val weekCount: Int = 0,
     val monthCount: Int,
     val yearCount: Int,
     val allTimeCount: Int,
     val monthlyBuckets: List<MonthlyBucket>,
+    val totalListenedMs: Long = 0L,
+    val firstPlayedAtMs: Long = 0L,
+    val lastPlayedAtMs: Long = 0L,
 ) {
     fun countFor(period: PlayStatsPeriod): Int = when (period) {
+        PlayStatsPeriod.WEEK -> weekCount
         PlayStatsPeriod.MONTH -> monthCount
         PlayStatsPeriod.YEAR -> yearCount
         PlayStatsPeriod.ALL_TIME -> allTimeCount
@@ -65,10 +72,34 @@ data class ArtistListeningStats(
 )
 
 @Immutable
+data class AlbumListeningStats(
+    val albumId: String,
+    val title: String? = null,
+    val coverUri: String? = null,
+    val plays: Int,
+)
+
+@Immutable
+data class PeriodCloudAnalytics(
+    val totalListenedMs: Long = 0L,
+    val currentStreakDays: Int = 0,
+    val longestStreakDays: Int = 0,
+    val activeDays: Int = 0,
+    val hourlyCounts: List<Int> = emptyList(),
+    val weekdayCounts: List<Int> = emptyList(),
+    val skipCount: Int = 0,
+    val sessionCount: Int = 0,
+    val longestSessionMs: Long = 0L,
+    val prevPeriodPlays: Int = 0,
+    val topAlbums: List<AlbumListeningStats> = emptyList(),
+)
+
+@Immutable
 data class ListeningStatsSnapshot(
     val periodRangeLabel: String,
     val trackStats: Map<String, TrackListeningStats>,
     val topArtists: List<ArtistListeningStats>,
+    val periodAnalytics: Map<PlayStatsPeriod, PeriodCloudAnalytics> = emptyMap(),
 ) {
     fun countFor(
         trackId: String,
@@ -88,6 +119,7 @@ data class ListeningStatsSnapshot(
             periodRangeLabel = "",
             trackStats = emptyMap(),
             topArtists = emptyList(),
+            periodAnalytics = emptyMap(),
         )
     }
 }
@@ -174,13 +206,29 @@ object ListeningStatsCalculator {
     ): ListeningStatsSnapshot {
         val year = today.year
         val visibleMonthCount = today.monthValue.coerceIn(1, 12)
+        val weekCutoff = today.minusDays(6)
         val monthCutoff = today.minusDays(30)
 
         fun toDate(ms: Long): LocalDate = Instant.ofEpochMilli(ms).atZone(zoneId).toLocalDate()
 
+        val trackListenedMs = HashMap<String, Long>()
+        val trackFirstMs = HashMap<String, Long>()
+        val trackLastMs = HashMap<String, Long>()
+        fun noteEventTimestamps(trackId: String, ms: Long, listenedMs: Long) {
+            if (ms <= 0L) return
+            val prevFirst = trackFirstMs[trackId]
+            if (prevFirst == null || ms < prevFirst) trackFirstMs[trackId] = ms
+            val prevLast = trackLastMs[trackId]
+            if (prevLast == null || ms > prevLast) trackLastMs[trackId] = ms
+            if (listenedMs > 0L) {
+                trackListenedMs[trackId] = (trackListenedMs[trackId] ?: 0L) + listenedMs
+            }
+        }
+
         val localByDay = HashMap<TrackDayKey, DayAggregate>()
         val jsonCache = HashMap<String, List<ArtistRef>>()
         for (ev in localEvents) {
+            noteEventTimestamps(ev.trackId, ev.playedAtMs, ev.listenedMs)
             val date = toDate(ev.playedAtMs)
             val key = TrackDayKey(ev.trackId, date)
             val prev = localByDay[key]
@@ -207,6 +255,7 @@ object ListeningStatsCalculator {
 
         val remoteByDay = HashMap<TrackDayKey, DayAggregate>()
         for (rec in remoteRecords) {
+            noteEventTimestamps(rec.trackId, rec.playedAtMs, 0L)
             val date = toDate(rec.playedAtMs)
             val refs = rec.artists.ifEmpty { trackArtistLookup[rec.trackId].orEmpty() }
             val key = TrackDayKey(rec.trackId, date)
@@ -222,6 +271,7 @@ object ListeningStatsCalculator {
             addAll(remoteByDay.keys)
         }
 
+        val trackWeekCounts = HashMap<String, Int>()
         val trackMonthCounts = HashMap<String, Int>()
         val trackYearCounts = HashMap<String, Int>()
         val trackAllDatedCounts = HashMap<String, Int>()
@@ -243,6 +293,9 @@ object ListeningStatsCalculator {
                 ?: trackArtistLookup[key.trackId].orEmpty()
 
             trackAllDatedCounts[key.trackId] = (trackAllDatedCounts[key.trackId] ?: 0) + dayCount
+            if (!key.date.isBefore(weekCutoff)) {
+                trackWeekCounts[key.trackId] = (trackWeekCounts[key.trackId] ?: 0) + dayCount
+            }
             if (!key.date.isBefore(monthCutoff)) {
                 trackMonthCounts[key.trackId] = (trackMonthCounts[key.trackId] ?: 0) + dayCount
             }
@@ -291,10 +344,14 @@ object ListeningStatsCalculator {
             val likeAll = likesPlayCounts[tid] ?: 0
             trackStatsMap[tid] = TrackListeningStats(
                 trackId = tid,
+                weekCount = trackWeekCounts[tid] ?: 0,
                 monthCount = trackMonthCounts[tid] ?: 0,
                 yearCount = trackYearCounts[tid] ?: 0,
                 allTimeCount = maxOf(datedAll, likeAll),
                 monthlyBuckets = buckets,
+                totalListenedMs = trackListenedMs[tid] ?: 0L,
+                firstPlayedAtMs = trackFirstMs[tid] ?: 0L,
+                lastPlayedAtMs = trackLastMs[tid] ?: 0L,
             )
         }
 
