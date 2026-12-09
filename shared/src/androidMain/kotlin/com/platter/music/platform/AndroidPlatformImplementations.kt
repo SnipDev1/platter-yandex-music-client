@@ -27,14 +27,24 @@ import android.provider.MediaStore
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import android.util.Size as AndroidSize
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.palette.graphics.Palette
+import coil3.ImageLoader
 import coil3.SingletonImageLoader
+import coil3.Uri as CoilUri
+import coil3.asImage
+import coil3.decode.DataSource
+import coil3.fetch.FetchResult
+import coil3.fetch.Fetcher
+import coil3.fetch.ImageFetchResult
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
+import coil3.request.Options
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
+import coil3.size.pxOrElse
 import coil3.toBitmap
 import com.platter.music.domain.ListeningRecap
 import com.platter.music.domain.model.Track
@@ -283,7 +293,11 @@ class AndroidLocalAudioProvider(context: Context) : LocalAudioProvider {
                         MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                         mediaId,
                     )
-                    val artUri = ContentUris.withAppendedId(albumArtBase, albumId).toString()
+                    val artUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        contentUri.toString()
+                    } else {
+                        ContentUris.withAppendedId(albumArtBase, albumId).toString()
+                    }
 
                     tracks += Track(
                         id = "local_$mediaId",
@@ -306,6 +320,48 @@ class AndroidLocalAudioProvider(context: Context) : LocalAudioProvider {
             Manifest.permission.READ_MEDIA_AUDIO
         } else {
             Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+    }
+}
+
+/**
+ * Loads embedded artwork for MediaStore audio URIs via [ContentResolver.loadThumbnail] on Android 10+
+ * instead of the deprecated `content://media/external/audio/albumart` table.
+ */
+class AndroidLocalAudioCoverFetcher(
+    private val appContext: Context,
+    private val contentUri: Uri,
+    private val options: Options,
+) : Fetcher {
+    override suspend fun fetch(): FetchResult {
+        val w = options.size.width.pxOrElse { 400 }.coerceIn(64, 600)
+        val h = options.size.height.pxOrElse { 400 }.coerceIn(64, 600)
+        val bitmap = withContext(Dispatchers.IO) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                appContext.contentResolver.loadThumbnail(contentUri, AndroidSize(w, h), null)
+            } else {
+                error("loadThumbnail requires API 29+")
+            }
+        }
+        return ImageFetchResult(
+            image = bitmap.asImage(),
+            isSampled = true,
+            dataSource = DataSource.DISK,
+        )
+    }
+
+    class Factory(context: Context) : Fetcher.Factory<CoilUri> {
+        private val appContext = context.applicationContext
+
+        override fun create(data: CoilUri, options: Options, imageLoader: ImageLoader): Fetcher? {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+            val raw = data.toString()
+            if (!raw.startsWith("content://media/external/audio/media/") &&
+                !raw.startsWith("content://media/external_primary/audio/media/")
+            ) {
+                return null
+            }
+            return AndroidLocalAudioCoverFetcher(appContext, Uri.parse(raw), options)
         }
     }
 }

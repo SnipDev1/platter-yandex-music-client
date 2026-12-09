@@ -73,11 +73,16 @@ import androidx.compose.ui.viewinterop.AndroidView
 import coil3.request.ImageRequest
 import coil3.request.allowRgb565
 import com.platter.music.ui.auth.extractTokenFromOAuthRedirect
+import com.platter.music.ui.components.BEAT_RIPPLES_AGSL_SHADER
 import com.platter.music.ui.components.DISC_RIM_FIRE_AGSL_SHADER
 import com.platter.music.ui.components.FIRE_AGSL_SHADER
+import com.platter.music.ui.components.FallbackBeatWaterRipplesCanvas
 import com.platter.music.ui.components.FallbackCanvasFireOverlay
 import com.platter.music.ui.components.FallbackVinylRimFireRing
 import com.platter.music.ui.components.FireStyle
+import com.platter.music.ui.components.LocalSharedFireClock
+import com.platter.music.ui.components.MAX_WATER_RIPPLES
+import com.platter.music.ui.components.computeWaterRippleParams
 import com.platter.music.ui.components.smoothExp
 import com.platter.music.ui.theme.LIQUID_GLASS_AGSL_SHADER
 import com.platter.music.ui.theme.LiquidGlassBackdrop
@@ -354,23 +359,35 @@ private fun AgslFireOverlay(
     edgeToEdge: Boolean,
 ) {
     val animationsActive = LocalPlatterAnimationsActive.current
+    val sharedClock = LocalSharedFireClock.current
     val shader = remember { RuntimeShader(FIRE_AGSL_SHADER) }
     val nativePaint = remember { Paint() }
     val anim = remember { AndroidFireShaderState() }
-    var frameTick by remember { mutableIntStateOf(0) }
+    var localFrameTick by remember { mutableIntStateOf(0) }
     val latestEnergyProvider by rememberUpdatedState(energyProvider)
 
-    LaunchedEffect(animationsActive) {
-        if (!animationsActive) return@LaunchedEffect
-        var lastNanos = 0L
-        while (true) {
-            withFrameNanos { nanos ->
-                val dt = if (lastNanos == 0L) 0.016f else ((nanos - lastNanos) / 1_000_000_000.0f).coerceIn(0.001f, 0.05f)
-                lastNanos = nanos
-                anim.timeSec = (anim.timeSec + dt) % 3600f
-                val raw = latestEnergyProvider().coerceIn(0f, 1f)
-                anim.smoothedEnergy = smoothExp(anim.smoothedEnergy, raw, ratePerSec = 9.0f, dtSec = dt)
-                frameTick++
+    if (sharedClock != null) {
+        DisposableEffect(sharedClock, animationsActive) {
+            if (animationsActive) {
+                sharedClock.acquire()
+                onDispose { sharedClock.release() }
+            } else {
+                onDispose { }
+            }
+        }
+    } else {
+        LaunchedEffect(animationsActive) {
+            if (!animationsActive) return@LaunchedEffect
+            var lastNanos = 0L
+            while (true) {
+                withFrameNanos { nanos ->
+                    val dt = if (lastNanos == 0L) 0.016f else ((nanos - lastNanos) / 1_000_000_000.0f).coerceIn(0.001f, 0.05f)
+                    lastNanos = nanos
+                    anim.timeSec = (anim.timeSec + dt) % 3600f
+                    val raw = latestEnergyProvider().coerceIn(0f, 1f)
+                    anim.smoothedEnergy = smoothExp(anim.smoothedEnergy, raw, ratePerSec = 9.0f, dtSec = dt)
+                    localFrameTick++
+                }
             }
         }
     }
@@ -384,8 +401,21 @@ private fun AgslFireOverlay(
     val featherBottomVal = if (featherBottom) 1f else 0f
     val edgeFeatherVal = if (edgeToEdge) 0.06f else 0.18f
     Canvas(modifier = modifier) {
-        @Suppress("UNUSED_VARIABLE")
-        val tick = frameTick
+        val timeSec: Float
+        val smoothedEnergy: Float
+        if (sharedClock != null) {
+            if (animationsActive) {
+                @Suppress("UNUSED_VARIABLE")
+                val tick = sharedClock.frameTick
+            }
+            timeSec = sharedClock.timeSec
+            smoothedEnergy = sharedClock.smoothedEnergy
+        } else {
+            @Suppress("UNUSED_VARIABLE")
+            val tick = localFrameTick
+            timeSec = anim.timeSec
+            smoothedEnergy = anim.smoothedEnergy
+        }
         if (size.width <= 1f || size.height <= 1f) return@Canvas
         if (anim.lastResW != size.width || anim.lastResH != size.height) {
             shader.setFloatUniform("iResolution", size.width, size.height)
@@ -408,8 +438,8 @@ private fun AgslFireOverlay(
             shader.setFloatUniform("iEdgeFeather", edgeFeatherVal)
             anim.lastEdgeFeather = edgeFeatherVal
         }
-        shader.setFloatUniform("iTime", anim.timeSec)
-        shader.setFloatUniform("iEnergy", anim.smoothedEnergy)
+        shader.setFloatUniform("iTime", timeSec)
+        shader.setFloatUniform("iEnergy", smoothedEnergy)
         nativePaint.shader = null
         nativePaint.shader = shader
         drawIntoCanvas { canvas ->
@@ -548,6 +578,87 @@ private fun AgslVinylRimFireRing(
                 // Draw as an annular ring over the rim band so GPU skips disc interior & square corners (~80% fewer fragments).
                 canvas.nativeCanvas.drawCircle(cx, cy, platterRadius * 1.08f, nativePaint)
             }
+        }
+    }
+}
+
+private val RIPPLE_UNIFORM_NAMES = arrayOf(
+    "u_ring0", "u_ring1", "u_ring2", "u_ring3", "u_ring4", "u_ring5", "u_ring6",
+)
+
+@Composable
+actual fun PlatformBeatWaterRipplesCanvas(
+    ringDataProvider: () -> FloatArray,
+    ringCountProvider: () -> Int,
+    frameTickProvider: () -> Int,
+    originPxProvider: () -> Offset,
+    rippleColor: Color,
+    isDark: Boolean,
+    modifier: Modifier,
+) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        AgslBeatWaterRipplesCanvas(
+            ringDataProvider = ringDataProvider,
+            ringCountProvider = ringCountProvider,
+            frameTickProvider = frameTickProvider,
+            originPxProvider = originPxProvider,
+            rippleColor = rippleColor,
+            isDark = isDark,
+            modifier = modifier,
+        )
+    } else {
+        FallbackBeatWaterRipplesCanvas(
+            ringDataProvider = ringDataProvider,
+            ringCountProvider = ringCountProvider,
+            frameTickProvider = frameTickProvider,
+            originPxProvider = originPxProvider,
+            rippleColor = rippleColor,
+            isDark = isDark,
+            modifier = modifier,
+        )
+    }
+}
+
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+@Composable
+private fun AgslBeatWaterRipplesCanvas(
+    ringDataProvider: () -> FloatArray,
+    ringCountProvider: () -> Int,
+    frameTickProvider: () -> Int,
+    originPxProvider: () -> Offset,
+    rippleColor: Color,
+    isDark: Boolean,
+    modifier: Modifier,
+) {
+    val shader = remember { RuntimeShader(BEAT_RIPPLES_AGSL_SHADER) }
+    val nativePaint = remember { Paint() }
+    val ringParams = remember { FloatArray(MAX_WATER_RIPPLES * 4) }
+
+    Canvas(modifier = modifier) {
+        @Suppress("UNUSED_VARIABLE")
+        val tick = frameTickProvider()
+        val count = ringCountProvider().coerceIn(0, MAX_WATER_RIPPLES)
+        if (count <= 0 || size.width <= 1f || size.height <= 1f) return@Canvas
+        val center = originPxProvider()
+        computeWaterRippleParams(ringDataProvider(), count, size.width, size.height, ringParams)
+
+        shader.setFloatUniform("u_center", center.x, center.y)
+        shader.setFloatUniform("u_rippleColor", rippleColor.red, rippleColor.green, rippleColor.blue)
+        shader.setFloatUniform("u_isDark", if (isDark) 1f else 0f)
+        for (i in 0 until MAX_WATER_RIPPLES) {
+            val p = i * 4
+            shader.setFloatUniform(
+                RIPPLE_UNIFORM_NAMES[i],
+                ringParams[p],
+                ringParams[p + 1],
+                ringParams[p + 2],
+                ringParams[p + 3],
+            )
+        }
+        nativePaint.shader = null
+        nativePaint.shader = shader
+        drawIntoCanvas { canvas ->
+            canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, nativePaint)
         }
     }
 }

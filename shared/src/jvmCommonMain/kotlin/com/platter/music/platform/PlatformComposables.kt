@@ -73,6 +73,17 @@ expect fun PlatformVinylRimFireRing(
 )
 
 @Composable
+expect fun PlatformBeatWaterRipplesCanvas(
+    ringDataProvider: () -> FloatArray,
+    ringCountProvider: () -> Int,
+    frameTickProvider: () -> Int,
+    originPxProvider: () -> Offset,
+    rippleColor: Color,
+    isDark: Boolean,
+    modifier: Modifier,
+)
+
+@Composable
 expect fun PlatformOAuthWebView(
     oauthUrl: String,
     onTokenCaptured: (String) -> Unit,

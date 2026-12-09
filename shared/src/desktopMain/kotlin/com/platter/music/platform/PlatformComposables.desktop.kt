@@ -65,11 +65,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.request.ImageRequest
 import com.platter.music.ui.auth.extractTokenFromOAuthRedirect
+import com.platter.music.ui.components.BEAT_RIPPLES_AGSL_SHADER
 import com.platter.music.ui.components.DISC_RIM_FIRE_AGSL_SHADER
 import com.platter.music.ui.components.FIRE_AGSL_SHADER
+import com.platter.music.ui.components.FallbackBeatWaterRipplesCanvas
 import com.platter.music.ui.components.FallbackCanvasFireOverlay
 import com.platter.music.ui.components.FallbackVinylRimFireRing
 import com.platter.music.ui.components.FireStyle
+import com.platter.music.ui.components.LocalSharedFireClock
+import com.platter.music.ui.components.MAX_WATER_RIPPLES
+import com.platter.music.ui.components.computeWaterRippleParams
 import com.platter.music.ui.components.smoothExp
 import com.platter.music.ui.theme.LIQUID_GLASS_AGSL_SHADER
 import com.platter.music.ui.theme.LiquidGlassBackdrop
@@ -87,6 +92,7 @@ import org.cef.browser.CefBrowser
 import org.cef.browser.CefFrame
 import org.cef.handler.CefDisplayHandlerAdapter
 import org.cef.handler.CefRequestHandlerAdapter
+import org.cef.network.CefCookieManager
 import org.cef.network.CefRequest
 import org.jetbrains.skia.FilterTileMode
 import org.jetbrains.skia.ImageFilter
@@ -185,6 +191,7 @@ internal object DesktopShaderCache {
     val liquidGlassEffect: RuntimeEffect? by lazy { compileShader("liquid_glass", LIQUID_GLASS_AGSL_SHADER) }
     val fireEffect: RuntimeEffect? by lazy { compileShader("fire", FIRE_AGSL_SHADER) }
     val discRimFireEffect: RuntimeEffect? by lazy { compileShader("disc_rim_fire", DISC_RIM_FIRE_AGSL_SHADER) }
+    val beatRipplesEffect: RuntimeEffect? by lazy { compileShader("beat_ripples", BEAT_RIPPLES_AGSL_SHADER) }
 
     private fun compileShader(name: String, sksl: String): RuntimeEffect? = runCatching {
         RuntimeEffect.makeForShader(sksl)
@@ -407,22 +414,34 @@ actual fun PlatformFireOverlay(
     }
 
     val animationsActive = LocalPlatterAnimationsActive.current
+    val sharedClock = LocalSharedFireClock.current
     val builder = remember(effect) { RuntimeShaderBuilder(effect) }
     val skiaPaint = remember { SkiaPaint().apply { isAntiAlias = true } }
-    var timeSec by remember { mutableFloatStateOf(0f) }
-    var smoothedEnergy by remember { mutableFloatStateOf(0f) }
+    var localTimeSec by remember { mutableFloatStateOf(0f) }
+    var localSmoothedEnergy by remember { mutableFloatStateOf(0f) }
     val latestEnergyProvider by rememberUpdatedState(energyProvider)
 
-    LaunchedEffect(animationsActive) {
-        if (!animationsActive) return@LaunchedEffect
-        var lastNanos = 0L
-        while (true) {
-            withFrameNanos { nanos ->
-                val dt = if (lastNanos == 0L) 0.016f else ((nanos - lastNanos) / 1_000_000_000.0f).coerceIn(0.001f, 0.05f)
-                lastNanos = nanos
-                timeSec = (timeSec + dt) % 3600f
-                val raw = latestEnergyProvider().coerceIn(0f, 1f)
-                smoothedEnergy = smoothExp(smoothedEnergy, raw, ratePerSec = 9.0f, dtSec = dt)
+    if (sharedClock != null) {
+        DisposableEffect(sharedClock, animationsActive) {
+            if (animationsActive) {
+                sharedClock.acquire()
+                onDispose { sharedClock.release() }
+            } else {
+                onDispose { }
+            }
+        }
+    } else {
+        LaunchedEffect(animationsActive) {
+            if (!animationsActive) return@LaunchedEffect
+            var lastNanos = 0L
+            while (true) {
+                withFrameNanos { nanos ->
+                    val dt = if (lastNanos == 0L) 0.016f else ((nanos - lastNanos) / 1_000_000_000.0f).coerceIn(0.001f, 0.05f)
+                    lastNanos = nanos
+                    localTimeSec = (localTimeSec + dt) % 3600f
+                    val raw = latestEnergyProvider().coerceIn(0f, 1f)
+                    localSmoothedEnergy = smoothExp(localSmoothedEnergy, raw, ratePerSec = 9.0f, dtSec = dt)
+                }
             }
         }
     }
@@ -444,6 +463,19 @@ actual fun PlatformFireOverlay(
     val edgeFeatherVal = if (edgeToEdge) 0.06f else 0.18f
 
     Canvas(modifier = modifier) {
+        val timeSec: Float
+        val smoothedEnergy: Float
+        if (sharedClock != null) {
+            if (animationsActive) {
+                @Suppress("UNUSED_VARIABLE")
+                val tick = sharedClock.frameTick
+            }
+            timeSec = sharedClock.timeSec
+            smoothedEnergy = sharedClock.smoothedEnergy
+        } else {
+            timeSec = localTimeSec
+            smoothedEnergy = localSmoothedEnergy
+        }
         if (size.width <= 1f || size.height <= 1f) return@Canvas
         builder.uniform("iResolution", size.width, size.height)
         builder.uniform("iTime", timeSec)
@@ -565,6 +597,79 @@ actual fun PlatformVinylRimFireRing(
     }
 }
 
+private val DESKTOP_RIPPLE_UNIFORM_NAMES = arrayOf(
+    "u_ring0", "u_ring1", "u_ring2", "u_ring3", "u_ring4", "u_ring5", "u_ring6",
+)
+
+@Composable
+actual fun PlatformBeatWaterRipplesCanvas(
+    ringDataProvider: () -> FloatArray,
+    ringCountProvider: () -> Int,
+    frameTickProvider: () -> Int,
+    originPxProvider: () -> Offset,
+    rippleColor: Color,
+    isDark: Boolean,
+    modifier: Modifier,
+) {
+    val effect = DesktopShaderCache.beatRipplesEffect
+    if (effect == null || desktopSoftwareRenderDetected) {
+        FallbackBeatWaterRipplesCanvas(
+            ringDataProvider = ringDataProvider,
+            ringCountProvider = ringCountProvider,
+            frameTickProvider = frameTickProvider,
+            originPxProvider = originPxProvider,
+            rippleColor = rippleColor,
+            isDark = isDark,
+            modifier = modifier,
+        )
+        return
+    }
+
+    val builder = remember(effect) { RuntimeShaderBuilder(effect) }
+    val skiaPaint = remember { SkiaPaint().apply { isAntiAlias = true } }
+    val ringParams = remember { FloatArray(MAX_WATER_RIPPLES * 4) }
+
+    DisposableEffect(skiaPaint, builder) {
+        onDispose {
+            runCatching { skiaPaint.close() }
+            runCatching { builder.close() }
+        }
+    }
+
+    Canvas(modifier = modifier) {
+        @Suppress("UNUSED_VARIABLE")
+        val tick = frameTickProvider()
+        val count = ringCountProvider().coerceIn(0, MAX_WATER_RIPPLES)
+        if (count <= 0 || size.width <= 1f || size.height <= 1f) return@Canvas
+        val center = originPxProvider()
+        computeWaterRippleParams(ringDataProvider(), count, size.width, size.height, ringParams)
+
+        builder.uniform("u_center", center.x, center.y)
+        builder.uniform("u_rippleColor", rippleColor.red, rippleColor.green, rippleColor.blue)
+        builder.uniform("u_isDark", if (isDark) 1f else 0f)
+        for (i in 0 until MAX_WATER_RIPPLES) {
+            val p = i * 4
+            builder.uniform(
+                DESKTOP_RIPPLE_UNIFORM_NAMES[i],
+                ringParams[p],
+                ringParams[p + 1],
+                ringParams[p + 2],
+                ringParams[p + 3],
+            )
+        }
+        val shader = builder.makeShader()
+        try {
+            skiaPaint.shader = shader
+            drawIntoCanvas { canvas ->
+                canvas.nativeCanvas.drawRect(org.jetbrains.skia.Rect.makeWH(size.width, size.height), skiaPaint)
+            }
+        } finally {
+            skiaPaint.shader = null
+            shader.close()
+        }
+    }
+}
+
 object DesktopOAuthBrowserHost {
     private val mutex = Mutex()
 
@@ -589,6 +694,7 @@ object DesktopOAuthBrowserHost {
                     val builder = CefAppBuilder().apply {
                         setInstallDir(installDir)
                         cefSettings.windowless_rendering_enabled = false
+                        addJcefArgs("--disable-extensions", "--disable-background-networking", "--renderer-process-limit=1")
                         if (DesktopOs.isLinux) {
                             addJcefArgs("--no-sandbox", "--disable-gpu-sandbox")
                         }
@@ -607,6 +713,15 @@ object DesktopOAuthBrowserHost {
                     }
                 }.getOrNull()
             }
+        }
+    }
+
+    fun clearCookies() {
+        if (app == null) return
+        runCatching {
+            val manager = CefCookieManager.getGlobalManager()
+            manager?.deleteCookies("", "")
+            manager?.flushStore(null)
         }
     }
 

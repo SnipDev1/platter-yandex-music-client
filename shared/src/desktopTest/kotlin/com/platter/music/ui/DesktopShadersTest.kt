@@ -27,18 +27,20 @@ class DesktopShadersTest {
     }
 
     @Test
-    fun `all three SkSL shaders compile on Skiko RuntimeEffect`() {
+    fun `all four SkSL shaders compile on Skiko RuntimeEffect`() {
         assertNotNull("LIQUID_GLASS_AGSL_SHADER failed SkSL compilation", DesktopShaderCache.liquidGlassEffect)
         assertNotNull("FIRE_AGSL_SHADER failed SkSL compilation", DesktopShaderCache.fireEffect)
         assertNotNull("DISC_RIM_FIRE_AGSL_SHADER failed SkSL compilation", DesktopShaderCache.discRimFireEffect)
+        assertNotNull("BEAT_RIPPLES_AGSL_SHADER failed SkSL compilation", DesktopShaderCache.beatRipplesEffect)
         assertFalse("Unexpected SkSL shader compile failure", DesktopShaderCache.hasShaderCompileFailure)
     }
 
     @Test
-    fun `fire and liquid glass shaders render cleanly onto raster Skia Surface`() {
+    fun `fire, ripple, and liquid glass shaders render cleanly onto raster Skia Surface`() {
         val fireEffect = DesktopShaderCache.fireEffect!!
         val rimEffect = DesktopShaderCache.discRimFireEffect!!
         val glassEffect = DesktopShaderCache.liquidGlassEffect!!
+        val ripplesEffect = DesktopShaderCache.beatRipplesEffect!!
 
         Surface.makeRasterN32Premul(96, 96).use { surface ->
             val fireBuilder = RuntimeShaderBuilder(fireEffect).apply {
@@ -93,6 +95,23 @@ class DesktopShadersTest {
             glassPaint.close()
             glassFilter.close()
             blurFilter.close()
+
+            val rippleBuilder = RuntimeShaderBuilder(ripplesEffect).apply {
+                uniform("u_center", 48f, 48f)
+                uniform("u_rippleColor", 0.9f, 0.35f, 0.6f)
+                uniform("u_isDark", 1f)
+                uniform("u_ring0", 28f, 10f, 0.7f, 0.14f)
+                uniform("u_ring1", 44f, 12f, 0.45f, 0.28f)
+                for (i in 2..6) {
+                    uniform("u_ring$i", 0f, 0f, 0f, 0f)
+                }
+            }
+            val rippleShader = rippleBuilder.makeShader()
+            val ripplePaint = Paint().apply { shader = rippleShader }
+            surface.canvas.drawRect(Rect.makeWH(96f, 96f), ripplePaint)
+            ripplePaint.close()
+            rippleShader.close()
+            rippleBuilder.close()
         }
     }
 

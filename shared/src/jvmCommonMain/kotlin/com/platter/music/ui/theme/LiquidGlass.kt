@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -55,6 +56,27 @@ class LiquidGlassBackdrop(
     var isReady by mutableStateOf(false)
     var frameVersion by mutableIntStateOf(0)
         internal set
+
+    // Plain counter avoids reading snapshot state inside drawWithContent, which would self-invalidate at 60/120fps.
+    private var recordedVersion = 0
+
+    internal fun markFrameRecorded() {
+        val next = ++recordedVersion
+        Snapshot.withoutReadObservation {
+            if (!isReady) {
+                isReady = true
+            }
+            frameVersion = next
+        }
+    }
+
+    internal fun markDisabled() {
+        Snapshot.withoutReadObservation {
+            if (isReady) {
+                isReady = false
+            }
+        }
+    }
 }
 
 /** Captures the ambient full-screen cover backdrop (safe for cards inside Player & Collection). */
@@ -89,18 +111,13 @@ fun Modifier.liquidGlassBackdropSource(
     }
     .drawWithContent {
         if (!enabled) {
-            if (backdrop.isReady) {
-                backdrop.isReady = false
-            }
+            backdrop.markDisabled()
             drawContent()
         } else if (size.width >= 1f && size.height >= 1f) {
             backdrop.layer.record {
                 this@drawWithContent.drawContent()
             }
-            if (!backdrop.isReady) {
-                backdrop.isReady = true
-            }
-            backdrop.frameVersion++
+            backdrop.markFrameRecorded()
             drawLayer(backdrop.layer)
         } else {
             drawContent()

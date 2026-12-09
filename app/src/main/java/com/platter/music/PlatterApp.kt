@@ -32,6 +32,7 @@ import com.platter.music.playback.PlaybackController
 import com.platter.music.playback.ScrubAudioBuffer
 import com.platter.music.platform.AndroidCoverAccentExtractor
 import com.platter.music.platform.AndroidKeyValueStore
+import com.platter.music.platform.AndroidLocalAudioCoverFetcher
 import com.platter.music.platform.AndroidLocalAudioProvider
 import com.platter.music.platform.AndroidMediaHelper
 import com.platter.music.platform.AndroidPlatformPaths
@@ -132,6 +133,14 @@ class PlatterApp : Application() {
 
             override fun openExternalUrl(url: String) {
                 AndroidMediaHelper.openExternalUrl(this@PlatterApp, url)
+            }
+
+            override fun clearOAuthSession() {
+                runCatching {
+                    val cookieManager = android.webkit.CookieManager.getInstance()
+                    cookieManager.removeAllCookies(null)
+                    cookieManager.flush()
+                }
             }
 
             override fun vibrateHoldStep(intensity: Float) {
@@ -251,6 +260,7 @@ class PlatterApp : Application() {
                 .allowRgb565(true)
                 .components {
                     add(OfflineCoverCoilInterceptor(container.offlineManager))
+                    add(AndroidLocalAudioCoverFetcher.Factory(context))
                     add(OkHttpNetworkFetcherFactory(callFactory = { container.api.httpClient }))
                 }
                 .memoryCache {

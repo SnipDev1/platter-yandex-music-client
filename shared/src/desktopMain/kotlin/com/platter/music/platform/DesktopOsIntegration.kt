@@ -646,6 +646,10 @@ class DesktopPlatformUiActions(
         }
     }
 
+    override fun clearOAuthSession() {
+        DesktopOAuthBrowserHost.clearCookies()
+    }
+
     override suspend fun shareRecapPoster(
         recap: ListeningRecap,
         strings: PlatterStrings,

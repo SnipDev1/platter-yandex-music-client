@@ -257,6 +257,62 @@ class DesktopPlaybackBackendTest {
     }
 
     @Test
+    fun `gapless pre-open prepares next track before EOF and transitions seamlessly`() {
+        val tempDir = Files.createTempDirectory("platter-gapless-test").toFile()
+        try {
+            val firstWav = File(tempDir, "first.wav").apply {
+                writeBytes(buildStereoPcmWav(durationMs = 450L, freqHz = 440.0))
+            }
+            val secondWav = File(tempDir, "second.wav").apply {
+                writeBytes(buildStereoPcmWav(durationMs = 400L, freqHz = 660.0))
+            }
+            val scrub = ScrubAudioBuffer()
+            val backend = DesktopPlaybackBackend(
+                cacheDir = tempDir,
+                httpClient = OkHttpClient(),
+                scrubAudioBuffer = scrub,
+            )
+            val transitionLatch = CountDownLatch(1)
+            val endedLatch = CountDownLatch(1)
+            val transitions = CopyOnWriteArrayList<String>()
+            val errors = CopyOnWriteArrayList<String>()
+
+            backend.addListener(object : PlaybackBackend.Listener {
+                override fun onIsPlayingChanged(isPlaying: Boolean) = Unit
+                override fun onPlaybackStateChanged(isBuffering: Boolean, isReady: Boolean, isEnded: Boolean) {
+                    if (isEnded) endedLatch.countDown()
+                }
+                override fun onAutoTransition(mediaId: String) {
+                    transitions.add(mediaId)
+                    transitionLatch.countDown()
+                }
+                override fun onPlayerError(message: String) {
+                    errors.add(message)
+                }
+            })
+
+            try {
+                backend.setMediaItem("gap-1", firstWav.toURI().toString(), "First", "Test", null, null)
+                backend.setNextMediaItem("gap-2", secondWav.toURI().toString(), "Second", "Test", null, null)
+                backend.play()
+
+                assertTrue("Expected auto-transition to gap-2 (errors=$errors)", transitionLatch.await(15, TimeUnit.SECONDS))
+                assertEquals(listOf("gap-2"), transitions.toList())
+                assertTrue(
+                    "Expected gap-2 to consume pre-opened FFmpeg decoder (count=${backend.preopenedTransitionsCount.get()})",
+                    backend.preopenedTransitionsCount.get() >= 1,
+                )
+                assertTrue("Expected queue to finish cleanly after gap-2 (errors=$errors)", endedLatch.await(15, TimeUnit.SECONDS))
+                assertTrue("No FFmpeg errors expected: $errors", errors.isEmpty())
+            } finally {
+                backend.release()
+            }
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `resolveLinuxSystemLibDrmCandidates preserves LD_LIBRARY_PATH priority and multi-distro paths`() {
         val customPath = listOf("/custom/gl", "/custom/gl", "/opt/dri").joinToString(File.pathSeparator)
         val candidates = DesktopPlaybackBackend.resolveLinuxSystemLibDrmCandidates(customPath)

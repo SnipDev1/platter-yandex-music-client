@@ -154,6 +154,7 @@ interface PlatformUiActions {
     fun copyToClipboard(label: String, text: String)
     fun shareText(title: String, text: String): Boolean
     fun openExternalUrl(url: String)
+    fun clearOAuthSession() = Unit
     fun vibrateHoldStep(intensity: Float) = Unit
     fun vibrateActionBurst() = Unit
 

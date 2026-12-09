@@ -82,6 +82,7 @@ class MusicRepository(
     private val prefs: AppPreferences,
     val offlineManager: OfflineDownloadManager,
     private val statsApi: PlatterStatsApi = PlatterStatsApi(api.httpClient),
+    private val onClearOAuthSession: () -> Unit = {},
 ) {
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val likeMutex = Mutex()
@@ -582,6 +583,7 @@ class MusicRepository(
     suspend fun logout() {
         tokenStore.clearToken()
         tokenStore.clearStatsSession()
+        runCatching { onClearOAuthSession() }
         prefs.setAccountInfo(null)
         _likedTrackIds.value = emptySet()
         _likedArtistIds.value = emptySet()

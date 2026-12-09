@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.platform.LocalPlatterAnimationsActive
+import com.platter.music.platform.PlatformBeatWaterRipplesCanvas
 import com.platter.music.platform.platformAmbientBlur
 import com.platter.music.platform.supportsAmbientImageBlur
 import kotlin.math.PI
@@ -397,6 +398,97 @@ fun FireworkBurstOverlay(
     }
 }
 
+internal const val MAX_WATER_RIPPLES = 7
+internal const val WATER_RIPPLE_STRIDE = 3
+
+internal fun computeWaterRippleParams(
+    ringData: FloatArray,
+    ringCount: Int,
+    width: Float,
+    height: Float,
+    outParams: FloatArray,
+) {
+    val maxR = hypot(width * 1.65f, height * 1.65f)
+    val startR = minOf(width, height) * 0.14f
+    val active = ringCount.coerceIn(0, MAX_WATER_RIPPLES)
+    for (i in 0 until MAX_WATER_RIPPLES) {
+        val dst = i * 4
+        if (i < active) {
+            val src = i * WATER_RIPPLE_STRIDE
+            val ease = ringData[src]
+            outParams[dst] = startR + (maxR - startR) * ease
+            outParams[dst + 1] = maxR * (0.07f + 0.055f * ease)
+            outParams[dst + 2] = ringData[src + 1]
+            outParams[dst + 3] = ringData[src + 2]
+        } else {
+            outParams[dst] = 0f
+            outParams[dst + 1] = 0f
+            outParams[dst + 2] = 0f
+            outParams[dst + 3] = 0f
+        }
+    }
+}
+
+internal const val BEAT_RIPPLES_AGSL_SHADER = """
+uniform float2 u_center;
+uniform float3 u_rippleColor;
+uniform float u_isDark;
+uniform float4 u_ring0;
+uniform float4 u_ring1;
+uniform float4 u_ring2;
+uniform float4 u_ring3;
+uniform float4 u_ring4;
+uniform float4 u_ring5;
+uniform float4 u_ring6;
+
+half4 evalRing(float dist, float4 ring) {
+    if (ring.y <= 0.5 || ring.z <= 0.01) return half4(0.0);
+    float rel = (dist - ring.x) / ring.y;
+    if (abs(rel) >= 1.0) return half4(0.0);
+
+    float fade = ring.z;
+    float mixAmt = u_isDark > 0.5 ? ring.w : ring.w * 0.45;
+    float3 baseCol = mix(u_rippleColor, float3(1.0), mixAmt);
+    float crestA = fade * (u_isDark > 0.5 ? 0.24 : 0.18);
+    float glintA = fade * (u_isDark > 0.5 ? 0.15 : 0.22);
+    float troughA = fade * (u_isDark > 0.5 ? 0.12 : 0.05);
+
+    float4 c0 = float4(0.0);
+    float4 cTrough = float4(0.0, 0.0, 0.0, troughA);
+    float4 cCrest = float4(baseCol * crestA, crestA);
+    float4 cGlint = float4(float3(glintA), glintA);
+
+    float4 res;
+    if (rel < -0.36) {
+        res = mix(c0, cTrough, smoothstep(-1.0, -0.36, rel));
+    } else if (rel < 0.0) {
+        res = mix(cTrough, cCrest, (rel + 0.36) / 0.36);
+    } else if (rel < 0.24) {
+        res = mix(cCrest, cGlint, rel / 0.24);
+    } else {
+        res = mix(cGlint, c0, smoothstep(0.24, 1.0, rel));
+    }
+    return half4(res);
+}
+
+half4 overPremul(half4 src, half4 dst) {
+    return src + dst * (1.0 - src.a);
+}
+
+half4 main(float2 fragCoord) {
+    float dist = length(fragCoord - u_center);
+    half4 acc = half4(0.0);
+    acc = overPremul(evalRing(dist, u_ring0), acc);
+    acc = overPremul(evalRing(dist, u_ring1), acc);
+    acc = overPremul(evalRing(dist, u_ring2), acc);
+    acc = overPremul(evalRing(dist, u_ring3), acc);
+    acc = overPremul(evalRing(dist, u_ring4), acc);
+    acc = overPremul(evalRing(dist, u_ring5), acc);
+    acc = overPremul(evalRing(dist, u_ring6), acc);
+    return acc;
+}
+"""
+
 private class WaterRippleRing(
     var ageSec: Float = 0f,
     val durationSec: Float,
@@ -424,12 +516,15 @@ fun BeatWaterRipplesBackground(
     val latestOriginPxProvider by rememberUpdatedState(originPxProvider)
 
     val rings = remember { mutableListOf<WaterRippleRing>() }
+    val ringData = remember { FloatArray(MAX_WATER_RIPPLES * WATER_RIPPLE_STRIDE) }
+    val ringCountRef = remember { intArrayOf(0) }
     var hasActiveRings by remember { mutableStateOf(false) }
     var frameTick by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(animationsActive, latestIsPlaying) {
         if (!animationsActive) {
             rings.clear()
+            ringCountRef[0] = 0
             hasActiveRings = false
             return@LaunchedEffect
         }
@@ -438,6 +533,7 @@ fun BeatWaterRipplesBackground(
         var sinceLastSpawnSec = 10f
         while (true) {
             if (!latestIsPlaying && rings.isEmpty()) {
+                ringCountRef[0] = 0
                 hasActiveRings = false
                 break
             }
@@ -461,7 +557,7 @@ fun BeatWaterRipplesBackground(
                                 colorMix = (rings.size % 3) * 0.14f,
                             ),
                         )
-                        if (rings.size > 7) rings.removeAt(0)
+                        if (rings.size > MAX_WATER_RIPPLES) rings.removeAt(0)
                         sinceLastSpawnSec = 0f
                     }
                     prevBeat = beat
@@ -474,7 +570,19 @@ fun BeatWaterRipplesBackground(
                         rings.removeAt(i)
                     }
                 }
-                val nonEmpty = rings.isNotEmpty()
+                val count = rings.size.coerceAtMost(MAX_WATER_RIPPLES)
+                ringCountRef[0] = count
+                for (i in 0 until count) {
+                    val ring = rings[i]
+                    val t = (ring.ageSec / ring.durationSec).coerceIn(0f, 1f)
+                    val ease = 1f - (1f - t).pow(2.15f)
+                    val fade = sin(t * PI.toFloat()).coerceIn(0f, 1f) * (1f - t * 0.30f) * ring.strength
+                    val dst = i * WATER_RIPPLE_STRIDE
+                    ringData[dst] = ease
+                    ringData[dst + 1] = fade
+                    ringData[dst + 2] = ring.colorMix
+                }
+                val nonEmpty = count > 0
                 if (hasActiveRings != nonEmpty) {
                     hasActiveRings = nonEmpty
                 }
@@ -487,28 +595,47 @@ fun BeatWaterRipplesBackground(
 
     if (!hasActiveRings) return
 
-    Canvas(
+    PlatformBeatWaterRipplesCanvas(
+        ringDataProvider = { ringData },
+        ringCountProvider = { ringCountRef[0] },
+        frameTickProvider = { frameTick },
+        originPxProvider = { latestOriginPxProvider() },
+        rippleColor = rippleColor,
+        isDark = isDark,
         modifier = modifier.fillMaxSize(),
-    ) {
-        // Read tick and center inside draw phase only
-        @Suppress("UNUSED_VARIABLE")
-        val tick = frameTick
-        val center = latestOriginPxProvider()
-        val maxR = hypot(size.width * 1.65f, size.height * 1.65f)
-        val startR = minOf(size.width, size.height) * 0.14f
+    )
+}
 
-        for (i in rings.indices) {
-            val ring = rings[i]
-            val t = (ring.ageSec / ring.durationSec).coerceIn(0f, 1f)
-            val ease = 1f - (1f - t).pow(2.15f)
-            val radius = startR + (maxR - startR) * ease
-            val band = maxR * (0.07f + 0.055f * ease)
+@Composable
+internal fun FallbackBeatWaterRipplesCanvas(
+    ringDataProvider: () -> FloatArray,
+    ringCountProvider: () -> Int,
+    frameTickProvider: () -> Int,
+    originPxProvider: () -> Offset,
+    rippleColor: Color,
+    isDark: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val ringParams = remember { FloatArray(MAX_WATER_RIPPLES * 4) }
+    Canvas(modifier = modifier) {
+        @Suppress("UNUSED_VARIABLE")
+        val tick = frameTickProvider()
+        val count = ringCountProvider().coerceIn(0, MAX_WATER_RIPPLES)
+        if (count <= 0 || size.width <= 1f || size.height <= 1f) return@Canvas
+        val center = originPxProvider()
+        computeWaterRippleParams(ringDataProvider(), count, size.width, size.height, ringParams)
+
+        for (i in 0 until count) {
+            val p = i * 4
+            val radius = ringParams[p]
+            val band = ringParams[p + 1]
+            val fade = ringParams[p + 2]
+            val colorMix = ringParams[p + 3]
+            if (fade <= 0.01f || band <= 0.5f) continue
+
             val innerR = (radius - band).coerceAtLeast(0f)
             val outerR = (radius + band).coerceAtLeast(1f)
-            val fade = sin(t * PI.toFloat()).coerceIn(0f, 1f) * (1f - t * 0.30f) * ring.strength
-            if (fade <= 0.01f) continue
-
-            val baseCol = lerp(rippleColor, Color.White, if (isDark) ring.colorMix else ring.colorMix * 0.45f)
+            val baseCol = lerp(rippleColor, Color.White, if (isDark) colorMix else colorMix * 0.45f)
 
             val sInner = (innerR / outerR).coerceIn(0f, 0.90f)
             val sTrough = ((radius - band * 0.36f) / outerR).coerceIn(sInner + 0.01f, 0.94f)

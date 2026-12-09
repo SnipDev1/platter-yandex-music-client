@@ -7,7 +7,7 @@ import time
 import asyncpg
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Path, Query, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse
 from starlette.websockets import WebSocketState
 
 from app.auth import (
@@ -321,6 +321,20 @@ def _allow_ws_message(msg_times: deque[float], limit: int = 90, window_sec: floa
     return True
 
 
+async def _reject_ws_pre_accept(
+    websocket: WebSocket,
+    status_code: int,
+    ws_code: int,
+    reason: str,
+) -> None:
+    # Reject before WebSocket handshake when ASGI supports websocket.http.response (uvicorn/Starlette).
+    if "websocket.http.response" in websocket.scope.get("extensions", {}):
+        await websocket.send_denial_response(PlainTextResponse(reason, status_code=status_code))
+        return
+    await websocket.accept()
+    await websocket.close(code=ws_code, reason=reason)
+
+
 @app.websocket("/v1/rooms/{code}/ws")
 async def room_websocket(
     websocket: WebSocket,
@@ -329,14 +343,14 @@ async def room_websocket(
     nickname: str = Query(default="", max_length=40),
     token: str | None = Query(default=None),
 ) -> None:
-    await websocket.accept()
     if not _check_ws_rate_limit(websocket):
-        await websocket.close(code=4429, reason="rate_limited")
+        await _reject_ws_pre_accept(websocket, status_code=429, ws_code=4429, reason="rate_limited")
         return
     uid = _extract_ws_uid(websocket, token)
     if uid is None:
-        await websocket.close(code=4401, reason="unauthorized")
+        await _reject_ws_pre_accept(websocket, status_code=401, ws_code=4401, reason="unauthorized")
         return
+    await websocket.accept()
     rooms = _get_rooms(websocket.app)
     if rooms.get_room(code) is None:
         await websocket.close(code=4404, reason="room_not_found")
@@ -367,14 +381,14 @@ async def playback_sync_websocket(
     device_type: str = Query(default="ANDROID", max_length=24),
     token: str | None = Query(default=None),
 ) -> None:
-    await websocket.accept()
     if not _check_ws_rate_limit(websocket):
-        await websocket.close(code=4429, reason="rate_limited")
+        await _reject_ws_pre_accept(websocket, status_code=429, ws_code=4429, reason="rate_limited")
         return
     uid = _extract_ws_uid(websocket, token)
     if uid is None:
-        await websocket.close(code=4401, reason="unauthorized")
+        await _reject_ws_pre_accept(websocket, status_code=401, ws_code=4401, reason="unauthorized")
         return
+    await websocket.accept()
     hub = _get_sync_hub(websocket.app)
     if not await hub.connect(uid, device_id, device_name, device_type, websocket):
         return

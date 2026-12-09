@@ -194,7 +194,7 @@ fun TurntableDeck(
     LaunchedEffect(animationsActive) {
         if (!animationsActive) return@LaunchedEffect
         fun shouldTickFrame(): Boolean {
-            if (latestIsPlaying || latestIsTonearmOnRecord || isCoastingScrub || dragMode != DragMode.NONE) return true
+            if (latestIsPlaying || isCoastingScrub || dragMode != DragMode.NONE) return true
             if (abs(angularVelocityRef.value) > 0.2f) return true
             if (displayEnergy > 0.002f) return true
             return swapProgress.value < 0.999f

@@ -63,6 +63,7 @@ class PlatterContainer(
         prefs = preferences,
         offlineManager = offlineManager,
         statsApi = statsApi,
+        onClearOAuthSession = uiActions::clearOAuthSession,
     )
     val roomClient = RoomSyncClient(
         httpClient = api.httpClient,

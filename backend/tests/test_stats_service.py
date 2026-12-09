@@ -259,3 +259,73 @@ def test_rate_limiter_evicts_oldest_seen_not_first_inserted(monkeypatch) -> None
     limiter.check("k4")
     assert "k0" in limiter._hits
     assert "k1" not in limiter._hits
+
+
+def test_load_user_summary_caches_and_invalidates_on_write(monkeypatch) -> None:
+    import asyncio
+    import sys
+    import types
+
+    if "asyncpg" not in sys.modules:
+        _mock_asyncpg = types.ModuleType("asyncpg")
+        _mock_asyncpg.Pool = object  # type: ignore[attr-defined]
+        sys.modules["asyncpg"] = _mock_asyncpg
+
+    import app.db as db_mod
+
+    db_mod.clear_summary_cache()
+    now = [1000.0]
+    monkeypatch.setattr(db_mod.time, "monotonic", lambda: now[0])
+
+    fetch_calls = 0
+
+    class _FakeTx:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+    class _FakeConn:
+        def transaction(self):
+            return _FakeTx()
+
+        async def fetch(self, _sql: str, *_args):
+            nonlocal fetch_calls
+            fetch_calls += 1
+            return []
+
+        async def execute(self, _sql: str, *_args):
+            return "OK"
+
+    class _FakeAcquire:
+        async def __aenter__(self):
+            return _FakeConn()
+
+        async def __aexit__(self, *args):
+            return False
+
+    class _FakePool:
+        def acquire(self):
+            return _FakeAcquire()
+
+    async def _run() -> None:
+        pool = _FakePool()
+        s1 = await db_mod.load_user_summary(pool, 42, "UTC")  # type: ignore[arg-type]
+        assert fetch_calls == 4
+        s2 = await db_mod.load_user_summary(pool, 42, "UTC")  # type: ignore[arg-type]
+        assert s1 == s2
+        assert fetch_calls == 4  # served from cache
+
+        # Write invalidates cached summary for uid=42
+        await db_mod.clear_account_stats(pool, 42)  # type: ignore[arg-type]
+        await db_mod.load_user_summary(pool, 42, "UTC")  # type: ignore[arg-type]
+        assert fetch_calls == 8
+
+        # TTL expiration triggers fresh DB load
+        now[0] += db_mod.SUMMARY_CACHE_TTL_SEC + 1.0
+        await db_mod.load_user_summary(pool, 42, "UTC")  # type: ignore[arg-type]
+        assert fetch_calls == 12
+
+    asyncio.run(_run())
+    db_mod.clear_summary_cache()

@@ -8,11 +8,14 @@ import java.lang.ref.Reference
 import java.net.URI
 import java.security.MessageDigest
 import java.util.BitSet
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import javax.sound.sampled.AudioFormat
 import javax.sound.sampled.AudioSystem
@@ -72,6 +75,7 @@ class DesktopPlaybackBackend(
         private const val OUTPUT_CHANNELS = 2
         private const val AVIO_BUFFER_SIZE = 64 * 1024
         private const val MAX_CACHE_BYTES = 256L * 1024L * 1024L
+        private const val PREOPEN_LEAD_MS = 12_000L
         private const val SEEK_SET = 0
         private const val SEEK_CUR = 1
         private const val SEEK_END = 2
@@ -301,6 +305,55 @@ class DesktopPlaybackBackend(
     @Volatile
     private var stopSignal = AtomicBoolean(false)
 
+    private class PreparedDecoder(
+        val item: QueuedTrack,
+        val source: SeekableByteSource,
+        val fmtCtx: AVFormatContext,
+        val avioCtx: AVIOContext,
+        val avioSessionId: Long,
+        val opaquePtr: AvioOpaquePointer,
+        val streamIdx: Int,
+        val codecCtx: AVCodecContext,
+        val swrCtx: SwrContext,
+        val outChannelLayout: AVChannelLayout,
+        val durationMs: Long,
+    ) {
+        private val closed = AtomicBoolean(false)
+
+        fun close() {
+            if (!closed.compareAndSet(false, true)) return
+            runCatching { avutil.av_channel_layout_uninit(outChannelLayout) }
+            runCatching { outChannelLayout.close() }
+            runCatching { swresample.swr_free(swrCtx) }
+            runCatching { avcodec.avcodec_free_context(codecCtx) }
+            runCatching { avformat.avformat_close_input(fmtCtx) }
+            runCatching {
+                val bufPtr = avioCtx.buffer()
+                if (bufPtr != null && !bufPtr.isNull) {
+                    avioCtx.buffer(null)
+                    avutil.av_free(bufPtr)
+                }
+                avformat.avio_context_free(avioCtx)
+            }
+            if (avioSessionId != 0L) {
+                avioSessions.remove(avioSessionId)
+            }
+            Reference.reachabilityFence(opaquePtr)
+            runCatching { source.close() }
+        }
+    }
+
+    private class PreopenState(
+        val item: QueuedTrack,
+        val sessionGen: Long,
+        val cancelled: AtomicBoolean = AtomicBoolean(false),
+        val future: CompletableFuture<PreparedDecoder?> = CompletableFuture(),
+    )
+
+    private val preopenLock = Any()
+    private var preopenState: PreopenState? = null
+    internal val preopenedTransitionsCount = AtomicInteger(0)
+
     // Energy / beat pulse tracker matching Android ScrubAudioBufferProcessor
     private var bassLp: Float = 0f
     private var avgBassRms: Float = 0.05f
@@ -524,11 +577,17 @@ class DesktopPlaybackBackend(
         artworkUrl: String?,
         cacheKey: String?,
     ) {
-        nextItem = QueuedTrack(mediaId, url, title, artist, album, artworkUrl, cacheKey)
+        val next = QueuedTrack(mediaId, url, title, artist, album, artworkUrl, cacheKey)
+        val prev = nextItem
+        nextItem = next
+        if (prev != null && (prev.mediaId != next.mediaId || prev.url != next.url)) {
+            cancelPreopen()
+        }
     }
 
     override fun clearUpcomingMediaItems() {
         nextItem = null
+        cancelPreopen()
     }
 
     override fun syncTrackState(
@@ -574,6 +633,7 @@ class DesktopPlaybackBackend(
         val prevGen = sessionGeneration
         sessionGeneration++
         stopSignal.set(true)
+        cancelPreopen()
         val lineToClose = activeLine
         activeLine = null
         cancelCallsForGeneration(prevGen)
@@ -581,6 +641,97 @@ class DesktopPlaybackBackend(
         playbackThread = null
         commandLock.notifyAll()
         return lineToClose
+    }
+
+    private fun cancelPreopen() {
+        val stale = synchronized(preopenLock) {
+            preopenState.also { preopenState = null }
+        } ?: return
+        stale.cancelled.set(true)
+        if (stale.future.isDone) {
+            runCatching { stale.future.getNow(null)?.close() }
+        } else {
+            stale.future.whenComplete { decoded, _ ->
+                runCatching { decoded?.close() }
+            }
+        }
+    }
+
+    private fun maybeStartNextPreopen(gen: Long, localStop: AtomicBoolean) {
+        val candidate = nextItem ?: return
+        if (localStop.get() || sessionGeneration != gen) return
+        val state = synchronized(preopenLock) {
+            val existing = preopenState
+            if (existing != null &&
+                !existing.cancelled.get() &&
+                existing.sessionGen == gen &&
+                existing.item.mediaId == candidate.mediaId &&
+                existing.item.url == candidate.url
+            ) {
+                return
+            }
+            PreopenState(item = candidate, sessionGen = gen).also { next ->
+                existing?.let { old ->
+                    old.cancelled.set(true)
+                    old.future.whenComplete { decoded, _ -> runCatching { decoded?.close() } }
+                }
+                preopenState = next
+            }
+        }
+        sharedPrefetchExecutor.execute {
+            val shouldStop = { state.cancelled.get() || localStop.get() || sessionGeneration != gen }
+            if (shouldStop()) {
+                state.future.complete(null)
+                return@execute
+            }
+            val opened = runCatching {
+                openPreparedDecoder(candidate, gen, shouldStop)
+            }.getOrNull()
+            if (opened != null && shouldStop()) {
+                opened.close()
+                state.future.complete(null)
+            } else {
+                state.future.complete(opened)
+            }
+        }
+    }
+
+    private fun takePreopenedDecoder(
+        item: QueuedTrack,
+        gen: Long,
+        localStop: AtomicBoolean,
+    ): PreparedDecoder? {
+        val state = synchronized(preopenLock) {
+            val cur = preopenState
+            if (cur != null &&
+                !cur.cancelled.get() &&
+                cur.sessionGen == gen &&
+                cur.item.mediaId == item.mediaId &&
+                cur.item.url == item.url
+            ) {
+                preopenState = null
+                cur
+            } else {
+                null
+            }
+        } ?: return null
+
+        val decoded = runCatching {
+            while (!state.future.isDone && !localStop.get() && sessionGeneration == gen) {
+                runCatching { state.future.get(50L, TimeUnit.MILLISECONDS) }.onSuccess { return@runCatching it }
+            }
+            if (localStop.get() || sessionGeneration != gen) null else state.future.getNow(null)
+        }.getOrNull()
+
+        if (decoded != null && (localStop.get() || sessionGeneration != gen)) {
+            decoded.close()
+            return null
+        }
+        if (decoded == null) {
+            state.cancelled.set(true)
+            state.future.whenComplete { lateDecoded, _ -> runCatching { lateDecoded?.close() } }
+        }
+        return decoded
     }
 
     private fun cancelCallsForGeneration(gen: Long) {
@@ -753,17 +904,11 @@ class DesktopPlaybackBackend(
         }
     }
 
-    /**
-     * Decodes [item] via FFmpeg and writes PCM frames to [line].
-     * Returns `true` if EOF was reached naturally, `false` if stopped/interrupted or failed.
-     */
-    private fun decodeAndPlaySingleItem(
+    private fun openPreparedDecoder(
         item: QueuedTrack,
-        initialSeekMs: Long,
         gen: Long,
-        localStop: AtomicBoolean,
-        line: SourceDataLine?,
-    ): Boolean {
+        shouldStop: () -> Boolean,
+    ): PreparedDecoder {
         var source: SeekableByteSource? = null
         var fmtCtx: AVFormatContext? = null
         var avioCtx: AVIOContext? = null
@@ -772,14 +917,10 @@ class DesktopPlaybackBackend(
         var opaquePtr: AvioOpaquePointer? = null
         var codecCtx: AVCodecContext? = null
         var swrCtx: SwrContext? = null
-        var packet: AVPacket? = null
-        var frame: AVFrame? = null
-        var outStereoBuf: BytePointer? = null
-        var outPtrArray: PointerPointer<BytePointer>? = null
         val outChannelLayout = AVChannelLayout()
 
         try {
-            source = openSeekableSource(item.url, item.cacheKey, gen) { localStop.get() || sessionGeneration != gen }
+            source = openSeekableSource(item.url, item.cacheKey, gen, shouldStop)
             val src = source
 
             val mallocPtr = avutil.av_malloc(AVIO_BUFFER_SIZE.toLong())
@@ -789,9 +930,7 @@ class DesktopPlaybackBackend(
             ioBufferPtr = BytePointer(mallocPtr)
             val positionRef = AtomicLong(0L)
             val sessionId = nextAvioSessionId.getAndIncrement()
-            avioSessions[sessionId] = AvioSession(src, positionRef) {
-                localStop.get() || sessionGeneration != gen
-            }
+            avioSessions[sessionId] = AvioSession(src, positionRef, shouldStop)
             avioSessionId = sessionId
             opaquePtr = AvioOpaquePointer(sessionId)
 
@@ -868,6 +1007,78 @@ class DesktopPlaybackBackend(
                 0L
             }
             val durMs = (streamDurUs / 1000L).coerceAtLeast(0L)
+
+            return PreparedDecoder(
+                item = item,
+                source = src,
+                fmtCtx = fmtCtx,
+                avioCtx = avioCtx,
+                avioSessionId = avioSessionId,
+                opaquePtr = opaquePtr,
+                streamIdx = streamIdx,
+                codecCtx = codecCtx,
+                swrCtx = swrCtx,
+                outChannelLayout = outChannelLayout,
+                durationMs = durMs,
+            )
+        } catch (t: Throwable) {
+            runCatching { avutil.av_channel_layout_uninit(outChannelLayout) }
+            runCatching { outChannelLayout.close() }
+            swrCtx?.let { runCatching { swresample.swr_free(it) } }
+            codecCtx?.let { runCatching { avcodec.avcodec_free_context(it) } }
+            fmtCtx?.let { runCatching { avformat.avformat_close_input(it) } }
+            avioCtx?.let {
+                runCatching {
+                    val bufPtr = it.buffer()
+                    if (bufPtr != null && !bufPtr.isNull) {
+                        it.buffer(null)
+                        avutil.av_free(bufPtr)
+                    }
+                    avformat.avio_context_free(it)
+                }
+            }
+            ioBufferPtr?.let { if (!it.isNull) runCatching { avutil.av_free(it) } }
+            if (avioSessionId != 0L) {
+                avioSessions.remove(avioSessionId)
+            }
+            Reference.reachabilityFence(opaquePtr)
+            runCatching { source?.close() }
+            throw t
+        }
+    }
+
+    /**
+     * Decodes [item] via FFmpeg and writes PCM frames to [line].
+     * Returns `true` if EOF was reached naturally, `false` if stopped/interrupted or failed.
+     */
+    private fun decodeAndPlaySingleItem(
+        item: QueuedTrack,
+        initialSeekMs: Long,
+        gen: Long,
+        localStop: AtomicBoolean,
+        line: SourceDataLine?,
+    ): Boolean {
+        var decoder: PreparedDecoder? = null
+        var packet: AVPacket? = null
+        var frame: AVFrame? = null
+        var outStereoBuf: BytePointer? = null
+        var outPtrArray: PointerPointer<BytePointer>? = null
+
+        try {
+            val preopened = takePreopenedDecoder(item, gen, localStop)
+            if (preopened != null) {
+                preopenedTransitionsCount.incrementAndGet()
+                decoder = preopened
+            } else {
+                decoder = openPreparedDecoder(item, gen) { localStop.get() || sessionGeneration != gen }
+            }
+            val activeDecoder = decoder
+            val fmtCtx = activeDecoder.fmtCtx
+            val streamIdx = activeDecoder.streamIdx
+            val stream = fmtCtx.streams(streamIdx)
+            val codecCtx = activeDecoder.codecCtx
+            val swrCtx = activeDecoder.swrCtx
+            val durMs = activeDecoder.durationMs
             if (durMs > 0L) {
                 durationMsState = durMs
             }
@@ -955,13 +1166,20 @@ class DesktopPlaybackBackend(
                 if (!waitWhilePaused()) return false
 
                 if (reachedEof) {
-                    line?.drain()
+                    if (nextItem == null) {
+                        line?.drain()
+                    }
                     return true
+                }
+
+                if (nextItem != null && (durMs <= 0L || durMs - positionMsState <= PREOPEN_LEAD_MS)) {
+                    maybeStartNextPreopen(gen, localStop)
                 }
 
                 val readErr = avformat.av_read_frame(fmtCtx, packet)
                 if (readErr == AVERROR_EOF) {
                     reachedEof = true
+                    maybeStartNextPreopen(gen, localStop)
                     avcodec.avcodec_send_packet(codecCtx, null)
                 } else if (readErr < 0) {
                     if (!localStop.get() && sessionGeneration == gen) {
@@ -1181,27 +1399,9 @@ class DesktopPlaybackBackend(
         } finally {
             outPtrArray?.deallocate()
             outStereoBuf?.deallocate()
-            runCatching { avutil.av_channel_layout_uninit(outChannelLayout) }
-            outChannelLayout.close()
             frame?.let { avutil.av_frame_free(it) }
             packet?.let { avcodec.av_packet_free(it) }
-            swrCtx?.let { swresample.swr_free(it) }
-            codecCtx?.let { avcodec.avcodec_free_context(it) }
-            fmtCtx?.let { avformat.avformat_close_input(it) }
-            avioCtx?.let {
-                val bufPtr = it.buffer()
-                if (bufPtr != null && !bufPtr.isNull) {
-                    it.buffer(null)
-                    avutil.av_free(bufPtr)
-                }
-                avformat.avio_context_free(it)
-            }
-            ioBufferPtr?.let { if (!it.isNull) avutil.av_free(it) }
-            if (avioSessionId != 0L) {
-                avioSessions.remove(avioSessionId)
-            }
-            Reference.reachabilityFence(opaquePtr)
-            runCatching { source?.close() }
+            decoder?.close()
         }
     }
 

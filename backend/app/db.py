@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import OrderedDict
 import json
 import os
 import time
@@ -30,6 +31,54 @@ from app.stats_service import (
     compute_stats_summary,
     resolve_zone,
 )
+
+SUMMARY_CACHE_TTL_SEC = 60.0
+SUMMARY_CACHE_MAX_ENTRIES = 512
+
+
+class _SummaryCache:
+    """Bounded LRU+TTL cache for per-user stats summaries, invalidated on any stats write."""
+
+    def __init__(self, ttl_sec: float = SUMMARY_CACHE_TTL_SEC, max_entries: int = SUMMARY_CACHE_MAX_ENTRIES) -> None:
+        self.ttl_sec = ttl_sec
+        self.max_entries = max_entries
+        self._entries: OrderedDict[tuple[int, int, str], tuple[float, StatsSummaryResponse]] = OrderedDict()
+
+    def get(self, key: tuple[int, int, str]) -> StatsSummaryResponse | None:
+        entry = self._entries.get(key)
+        if entry is None:
+            return None
+        expires_at, summary = entry
+        if time.monotonic() >= expires_at:
+            self._entries.pop(key, None)
+            return None
+        self._entries.move_to_end(key)
+        return summary
+
+    def put(self, key: tuple[int, int, str], summary: StatsSummaryResponse) -> None:
+        self._entries[key] = (time.monotonic() + self.ttl_sec, summary)
+        self._entries.move_to_end(key)
+        while len(self._entries) > self.max_entries:
+            self._entries.popitem(last=False)
+
+    def invalidate_uid(self, uid: int) -> None:
+        stale = [k for k in self._entries if k[1] == uid]
+        for k in stale:
+            self._entries.pop(k, None)
+
+    def clear(self) -> None:
+        self._entries.clear()
+
+
+_summary_cache = _SummaryCache()
+
+
+def invalidate_summary_cache(uid: int) -> None:
+    _summary_cache.invalidate_uid(uid)
+
+
+def clear_summary_cache() -> None:
+    _summary_cache.clear()
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS users (
@@ -233,6 +282,7 @@ async def insert_platter_events(
                     """,
                     [(uid, aid, nm, cov, now_ms) for aid, (nm, cov) in sorted(artist_pairs.items())],
                 )
+    invalidate_summary_cache(uid)
     return accepted
 
 
@@ -402,6 +452,7 @@ async def sync_user_snapshot(
                     [(uid, aid, nm, cov, now_ms) for aid, (nm, cov) in sorted(artist_pairs.items())],
                 )
 
+    invalidate_summary_cache(uid)
     return hist_upserts, base_upserts
 
 
@@ -455,6 +506,12 @@ async def load_user_summary(
     uid: int,
     tz_name: str | None = "UTC",
 ) -> StatsSummaryResponse:
+    tz_key = (tz_name or "UTC").strip() or "UTC"
+    cache_key = (id(pool), uid, tz_key)
+    cached = _summary_cache.get(cache_key)
+    if cached is not None:
+        return cached
+
     async with _acquire_conn(pool) as conn:
         event_rows = await conn.fetch(
             "SELECT track_id, played_at_ms, source, artists_json::text, cover_uri FROM play_events WHERE uid = $1",
@@ -473,7 +530,7 @@ async def load_user_summary(
             uid,
         )
 
-    return await asyncio.to_thread(
+    summary = await asyncio.to_thread(
         _build_summary_sync,
         uid,
         event_rows,
@@ -482,6 +539,8 @@ async def load_user_summary(
         artist_rows,
         tz_name,
     )
+    _summary_cache.put(cache_key, summary)
+    return summary
 
 
 async def remove_track_stats(
@@ -529,6 +588,7 @@ async def remove_track_stats(
                 today_str,
             )
 
+    invalidate_summary_cache(uid)
     return await load_user_summary(pool, uid, tz_name)
 
 
@@ -540,6 +600,7 @@ async def clear_account_stats(pool: asyncpg.Pool, uid: int) -> None:
             await conn.execute("DELETE FROM hidden_tracks WHERE uid = $1", uid)
             await conn.execute("DELETE FROM artist_meta WHERE uid = $1", uid)
             await conn.execute("DELETE FROM wave_presets WHERE uid = $1", uid)
+    invalidate_summary_cache(uid)
 
 
 async def list_wave_presets(pool: asyncpg.Pool, uid: int) -> list[WavePresetOut]:

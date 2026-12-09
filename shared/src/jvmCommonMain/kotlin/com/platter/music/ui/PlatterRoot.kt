@@ -101,6 +101,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -197,9 +198,11 @@ import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.ListeningRecapOverlay
 import com.platter.music.ui.components.ListeningRoomSheet
 import com.platter.music.ui.components.LocalLikedPulseAlpha
+import com.platter.music.ui.components.LocalSharedFireClock
 import com.platter.music.ui.components.TrackMenuSheet
 import com.platter.music.ui.components.TrackStatsSheet
 import com.platter.music.ui.components.VinylTrackCover
+import com.platter.music.ui.components.rememberSharedFireClock
 import com.platter.music.ui.components.rememberSharedLikedPulseAlphaState
 import com.platter.music.ui.components.rememberVerticalSheetSwipeState
 import com.platter.music.ui.player.LocalOpenRepeatHoldMenu
@@ -1095,6 +1098,10 @@ fun PlatterRoot(
         !showRecap &&
         (pagerState.currentPage == PlatterTab.COLLECTION.ordinal || showSearch || openedArtistId != null)
     val sharedLikedPulseAlpha = rememberSharedLikedPulseAlphaState(enabled = likedPulseNeeded)
+    val sharedFireClock = rememberSharedFireClock(enabled = true, energyProvider = energyProvider)
+
+    val openAllAlbumsSheet = remember { { req: AllAlbumsSheetRequest -> activeAllAlbumsRequest = req } }
+    val openRepeatHoldMenu = remember { { req: RepeatHoldMenuRequest -> activeRepeatMenuRequest = req } }
 
     MaterialTheme(colorScheme = colorScheme) {
         CompositionLocalProvider(
@@ -1104,8 +1111,9 @@ fun PlatterRoot(
             LocalGlassContentBackdrop provides contentBackdrop,
             LocalModerateGlass provides settings.moderateGlassEnabled,
             LocalLikedPulseAlpha provides sharedLikedPulseAlpha,
-            LocalOpenAllAlbumsSheet provides { req -> activeAllAlbumsRequest = req },
-            LocalOpenRepeatHoldMenu provides { req -> activeRepeatMenuRequest = req },
+            LocalSharedFireClock provides sharedFireClock,
+            LocalOpenAllAlbumsSheet provides openAllAlbumsSheet,
+            LocalOpenRepeatHoldMenu provides openRepeatHoldMenu,
         ) {
             BoxWithConstraints(
                 modifier = Modifier
@@ -1166,10 +1174,19 @@ fun PlatterRoot(
                 val handleDragTracksToQueueCancel: () -> Unit = {
                     draggedEnqueueTracks = emptyList()
                 }
+                val navNeedsContentBackdrop by remember(showSearch, showLyrics, pagerState) {
+                    derivedStateOf {
+                        showSearch ||
+                            showLyrics ||
+                            pagerState.currentPage != PlatterTab.PLAYER.ordinal ||
+                            kotlin.math.abs(pagerState.currentPageOffsetFraction) > 0.005f
+                    }
+                }
                 val needsContentBackdrop by remember(
                     showSettings,
                     showRecap,
                     showFloatingMiniPlayer,
+                    showDragDropDock,
                     activeSheetCrate,
                     showWaveTuner,
                     showListeningRoom,
@@ -1183,13 +1200,16 @@ fun PlatterRoot(
                         !showSettings &&
                             !showRecap &&
                             (showFloatingMiniPlayer ||
+                                showDragDropDock ||
                                 activeSheetCrate != null ||
                                 showWaveTuner ||
                                 showListeningRoom ||
                                 activeMenuTrack != null ||
                                 activeAllAlbumsRequest != null ||
                                 activeRepeatMenuRequest != null ||
-                                (bottomNavBaseEligible && (!showingQueueSheet || queueOpenFractionState.floatValue < 0.99f)))
+                                (bottomNavBaseEligible &&
+                                    navNeedsContentBackdrop &&
+                                    (!showingQueueSheet || queueOpenFractionState.floatValue < 0.99f)))
                     }
                 }
                 // Keep player clearance constant when Queue opens/closes so the disc and controls do not shift vertically.
@@ -1197,21 +1217,15 @@ fun PlatterRoot(
                 val miniPlayerClearance = if (showFloatingMiniPlayer) 86.dp else 0.dp
                 val scrollBottomClearance = navBarClearance + miniPlayerClearance
                 val targetFloatingBottom = if (isBottomNavVisible) 66.dp else 10.dp
+                val floatingVisible = showFloatingMiniPlayer || showDragDropDock
                 val floatingBottomOffsetAnim = remember { Animatable(targetFloatingBottom, Dp.VectorConverter) }
-                var wasFloatingVisibleForOffset by remember { mutableStateOf(showFloatingMiniPlayer) }
-                var pendingEntrySnap by remember { mutableStateOf(false) }
-
-                if (!wasFloatingVisibleForOffset && (showFloatingMiniPlayer || showDragDropDock)) {
-                    pendingEntrySnap = true
-                }
-                SideEffect {
-                    wasFloatingVisibleForOffset = showFloatingMiniPlayer || showDragDropDock
-                }
-                LaunchedEffect(showFloatingMiniPlayer, showDragDropDock, targetFloatingBottom) {
-                    if (showFloatingMiniPlayer || showDragDropDock) {
-                        if (pendingEntrySnap) {
+                val wasFloatingVisibleRef = remember { booleanArrayOf(floatingVisible) }
+                LaunchedEffect(floatingVisible, targetFloatingBottom) {
+                    val wasVisible = wasFloatingVisibleRef[0]
+                    wasFloatingVisibleRef[0] = floatingVisible
+                    if (floatingVisible) {
+                        if (!wasVisible) {
                             floatingBottomOffsetAnim.snapTo(targetFloatingBottom)
-                            pendingEntrySnap = false
                         } else {
                             floatingBottomOffsetAnim.animateTo(targetFloatingBottom, tween(220))
                         }
@@ -1787,17 +1801,18 @@ fun PlatterRoot(
             }
 
             // Fullscreen Artist Page overlay when opened
-            if (openedArtistId != null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {},
-                        ),
-                ) {
-                    ArtistScreen(
+            openedArtistId?.let { activeArtistId ->
+                key(activeArtistId) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {},
+                            ),
+                    ) {
+                        ArtistScreen(
                         artistName = openedArtistName,
                         pageData = artistPageData,
                         tracks = artistTracks,
@@ -1868,6 +1883,7 @@ fun PlatterRoot(
                         onDragTracksToQueueCancel = if (!editQueueLocked) handleDragTracksToQueueCancel else null,
                         bottomContentPadding = scrollBottomClearance,
                     )
+                    }
                 }
             }
         }
@@ -1912,7 +1928,8 @@ fun PlatterRoot(
         }
 
         if (activeSheetCrate != null) {
-            RecordCrateSheet(
+            key(activeSheetCrate.id, showingQueueSheet) {
+                RecordCrateSheet(
                 crate = activeSheetCrate,
                 tracks = if (showingQueueSheet) playerState.queue else openedCrateTracks,
                 isLoading = if (showingQueueSheet) false else isCrateLoading,
@@ -2102,6 +2119,7 @@ fun PlatterRoot(
                     }
                 },
             )
+            }
         }
 
         // Floating Bottom Navigation Island (Portrait) reveals smoothly as Queue closes
@@ -2109,6 +2127,7 @@ fun PlatterRoot(
             PortraitBottomNavIsland(
                 pagerState = pagerState,
                 showingQueueSheet = showingQueueSheet,
+                useLiveContentBackdrop = navNeedsContentBackdrop,
                 revealProvider = {
                     if (showingQueueSheet) (1f - queueOpenFractionState.floatValue).coerceIn(0f, 1f) else 1f
                 },
@@ -3577,6 +3596,7 @@ private fun MiniQueueTrackRow(
 private fun PortraitBottomNavIsland(
     pagerState: PagerState,
     showingQueueSheet: Boolean,
+    useLiveContentBackdrop: Boolean,
     revealProvider: () -> Float,
     isSearchActive: Boolean,
     hasCurrentTrack: Boolean,
@@ -3651,8 +3671,8 @@ private fun PortraitBottomNavIsland(
                         isDark = deckColors.isDark,
                         tint = glassTint,
                         strong = true,
-                        useContentBackdrop = true,
-                        blurRadius = 14.dp,
+                        useContentBackdrop = useLiveContentBackdrop,
+                        blurRadius = if (useLiveContentBackdrop) 14.dp else 0.dp,
                         refractionThickness = 16.dp,
                         dispersion = 4.4f,
                         shapeOverride = CircleShape,
@@ -3685,8 +3705,8 @@ private fun PortraitBottomNavIsland(
                         isDark = deckColors.isDark,
                         tint = glassTint,
                         strong = true,
-                        useContentBackdrop = true,
-                        blurRadius = 14.dp,
+                        useContentBackdrop = useLiveContentBackdrop,
+                        blurRadius = if (useLiveContentBackdrop) 14.dp else 0.dp,
                         refractionThickness = 18.dp,
                         dispersion = 4.4f,
                         shapeOverride = CircleShape,
@@ -3783,8 +3803,8 @@ private fun PortraitBottomNavIsland(
                             isDark = deckColors.isDark,
                             tint = glassTint,
                             strong = true,
-                            useContentBackdrop = true,
-                            blurRadius = 14.dp,
+                            useContentBackdrop = useLiveContentBackdrop,
+                            blurRadius = if (useLiveContentBackdrop) 14.dp else 0.dp,
                             refractionThickness = 16.dp,
                             dispersion = 4.4f,
                             shapeOverride = CircleShape,

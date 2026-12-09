@@ -33,7 +33,7 @@ kotlin {
                 api(compose.runtime)
                 api(compose.foundation)
                 api(compose.material3)
-                api(compose.materialIconsExtended)
+                api("org.jetbrains.compose.material:material-icons-core:1.7.3")
                 api(compose.animation)
                 api(compose.ui)
 

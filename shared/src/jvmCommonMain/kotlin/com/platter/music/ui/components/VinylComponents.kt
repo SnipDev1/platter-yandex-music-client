@@ -30,15 +30,20 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -158,6 +163,61 @@ fun rememberSharedLikedPulseAlphaState(enabled: Boolean = true): State<Float> {
 internal fun smoothExp(current: Float, target: Float, ratePerSec: Float, dtSec: Float): Float {
     val factor = 1f - exp((-ratePerSec * dtSec.coerceIn(0f, 0.05f)).toDouble()).toFloat()
     return current + (target - current) * factor
+}
+
+/**
+ * Single frame clock shared across all mounted [PlatformFireOverlay] instances so 10+ visible
+ * track cards drive one `withFrameNanos` loop instead of N independent coroutines, suspending
+ * cleanly to 0 FPS whenever no animated fire card is active.
+ */
+@Stable
+class SharedFireClock {
+    var timeSec: Float = 0f
+        internal set
+    var smoothedEnergy: Float = 0f
+        internal set
+    var frameTick by mutableIntStateOf(0)
+        internal set
+    internal var activeConsumers by mutableIntStateOf(0)
+
+    fun acquire() {
+        activeConsumers++
+    }
+
+    fun release() {
+        if (activeConsumers > 0) activeConsumers--
+    }
+}
+
+val LocalSharedFireClock = staticCompositionLocalOf<SharedFireClock?> { null }
+
+@Composable
+fun rememberSharedFireClock(
+    enabled: Boolean = true,
+    energyProvider: () -> Float = { 0f },
+): SharedFireClock {
+    val clock = remember { SharedFireClock() }
+    val animationsActive = LocalPlatterAnimationsActive.current
+    val latestEnergy by rememberUpdatedState(energyProvider)
+    LaunchedEffect(enabled, animationsActive, clock) {
+        if (!enabled || !animationsActive) return@LaunchedEffect
+        var lastNanos = 0L
+        while (true) {
+            if (clock.activeConsumers <= 0) {
+                lastNanos = 0L
+                snapshotFlow { clock.activeConsumers > 0 }.first { it }
+            }
+            withFrameNanos { nanos ->
+                val dt = if (lastNanos == 0L) 0.016f else ((nanos - lastNanos) / 1_000_000_000.0f).coerceIn(0.001f, 0.05f)
+                lastNanos = nanos
+                clock.timeSec = (clock.timeSec + dt) % 3600f
+                val raw = latestEnergy().coerceIn(0f, 1f)
+                clock.smoothedEnergy = smoothExp(clock.smoothedEnergy, raw, ratePerSec = 9.0f, dtSec = dt)
+                clock.frameTick++
+            }
+        }
+    }
+    return clock
 }
 
 /**
@@ -406,19 +466,33 @@ internal fun FallbackCanvasFireOverlay(
     edgeToEdge: Boolean,
 ) {
     val animationsActive = LocalPlatterAnimationsActive.current
-    var timeSec by remember { mutableFloatStateOf(0f) }
-    var smoothedEnergy by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(animationsActive) {
-        if (!animationsActive) return@LaunchedEffect
-        val startNanos = System.nanoTime()
-        var lastNanos = 0L
-        while (true) {
-            withFrameNanos { nanos ->
-                val dt = if (lastNanos == 0L) 0.016f else ((nanos - lastNanos) / 1_000_000_000.0f).coerceIn(0f, 0.05f)
-                lastNanos = nanos
-                timeSec = (((nanos - startNanos) / 1_000_000_000.0) % 3600.0).toFloat()
-                val raw = energyProvider().coerceIn(0f, 1f)
-                smoothedEnergy = smoothExp(smoothedEnergy, raw, ratePerSec = 9.0f, dtSec = dt)
+    val sharedClock = LocalSharedFireClock.current
+    var localTimeSec by remember { mutableFloatStateOf(0f) }
+    var localSmoothedEnergy by remember { mutableFloatStateOf(0f) }
+    val latestEnergyProvider by rememberUpdatedState(energyProvider)
+
+    if (sharedClock != null) {
+        DisposableEffect(sharedClock, animationsActive) {
+            if (animationsActive) {
+                sharedClock.acquire()
+                onDispose { sharedClock.release() }
+            } else {
+                onDispose { }
+            }
+        }
+    } else {
+        LaunchedEffect(animationsActive) {
+            if (!animationsActive) return@LaunchedEffect
+            val startNanos = System.nanoTime()
+            var lastNanos = 0L
+            while (true) {
+                withFrameNanos { nanos ->
+                    val dt = if (lastNanos == 0L) 0.016f else ((nanos - lastNanos) / 1_000_000_000.0f).coerceIn(0f, 0.05f)
+                    lastNanos = nanos
+                    localTimeSec = (((nanos - startNanos) / 1_000_000_000.0) % 3600.0).toFloat()
+                    val raw = latestEnergyProvider().coerceIn(0f, 1f)
+                    localSmoothedEnergy = smoothExp(localSmoothedEnergy, raw, ratePerSec = 9.0f, dtSec = dt)
+                }
             }
         }
     }
@@ -429,6 +503,19 @@ internal fun FallbackCanvasFireOverlay(
     val scale = if (subtle) 0.72f else 1.0f
 
     Canvas(modifier = modifier) {
+        val timeSec: Float
+        val smoothedEnergy: Float
+        if (sharedClock != null) {
+            if (animationsActive) {
+                @Suppress("UNUSED_VARIABLE")
+                val tick = sharedClock.frameTick
+            }
+            timeSec = sharedClock.timeSec
+            smoothedEnergy = sharedClock.smoothedEnergy
+        } else {
+            timeSec = localTimeSec
+            smoothedEnergy = localSmoothedEnergy
+        }
         val w = size.width
         val h = size.height
         val energyBoost = 0.88f + 0.52f * smoothedEnergy

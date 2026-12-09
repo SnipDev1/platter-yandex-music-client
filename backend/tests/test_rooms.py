@@ -597,3 +597,28 @@ def test_clean_nickname_and_duplicate_unshuffle(room_client: TestClient) -> None
             ws, lambda m: m.get("type") == "room_state" and m.get("event") == "remote_queue_edited" and m.get("is_shuffle") is False
         )
         assert [t["id"] for t in unshuffled["queue"]] == ["1", "2", "1"]
+
+
+def test_ws_rejects_unauthenticated_and_rate_limited_before_accept(
+    room_client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from starlette.testclient import WebSocketDenialResponse
+    import app.main as main_mod
+
+    with pytest.raises(WebSocketDenialResponse) as exc_unauth:
+        with room_client.websocket_connect("/v1/playback/ws?device_id=dev-1"):
+            pass
+    assert exc_unauth.value.status_code == 401
+
+    with pytest.raises(WebSocketDenialResponse) as exc_room_unauth:
+        with room_client.websocket_connect("/v1/rooms/ABCDEF/ws?device_id=dev-1"):
+            pass
+    assert exc_room_unauth.value.status_code == 401
+
+    monkeypatch.setattr(main_mod, "_check_ws_rate_limit", lambda _ws: False)
+    hdr = {"Authorization": f"Bearer {_jwt(777001)}"}
+    with pytest.raises(WebSocketDenialResponse) as exc_rl:
+        with room_client.websocket_connect("/v1/playback/ws?device_id=dev-1", headers=hdr):
+            pass
+    assert exc_rl.value.status_code == 429

@@ -18,7 +18,7 @@ import androidx.sqlite.execSQL
         TrackLyricsEntity::class,
     ],
     version = 9,
-    exportSchema = false,
+    exportSchema = true,
 )
 @ConstructedBy(PlatterDatabaseConstructor::class)
 abstract class PlatterDatabase : RoomDatabase() {
