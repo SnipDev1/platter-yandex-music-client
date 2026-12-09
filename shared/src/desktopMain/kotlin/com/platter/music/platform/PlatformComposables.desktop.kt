@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -45,6 +46,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -53,6 +55,7 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
@@ -66,15 +69,12 @@ import androidx.compose.ui.unit.sp
 import coil3.request.ImageRequest
 import com.platter.music.ui.auth.extractTokenFromOAuthRedirect
 import com.platter.music.ui.components.BEAT_RIPPLES_AGSL_SHADER
-import com.platter.music.ui.components.DISC_RIM_FIRE_AGSL_SHADER
-import com.platter.music.ui.components.FIRE_AGSL_SHADER
+import com.platter.music.ui.components.DiscMedalStyle
 import com.platter.music.ui.components.FallbackBeatWaterRipplesCanvas
-import com.platter.music.ui.components.FallbackCanvasFireOverlay
-import com.platter.music.ui.components.FallbackVinylRimFireRing
-import com.platter.music.ui.components.FireStyle
-import com.platter.music.ui.components.LocalSharedFireClock
 import com.platter.music.ui.components.MAX_WATER_RIPPLES
+import com.platter.music.ui.components.VINYL_DISC_AGSL_SHADER
 import com.platter.music.ui.components.computeWaterRippleParams
+import com.platter.music.ui.components.drawFallbackVinylDisc
 import com.platter.music.ui.components.smoothExp
 import com.platter.music.ui.theme.LIQUID_GLASS_AGSL_SHADER
 import com.platter.music.ui.theme.LiquidGlassBackdrop
@@ -95,11 +95,14 @@ import org.cef.handler.CefRequestHandlerAdapter
 import org.cef.network.CefCookieManager
 import org.cef.network.CefRequest
 import org.jetbrains.skia.FilterTileMode
+import org.jetbrains.skia.Image as SkiaImage
 import org.jetbrains.skia.ImageFilter
 import org.jetbrains.skia.Paint as SkiaPaint
 import org.jetbrains.skia.PaintMode
 import org.jetbrains.skia.RuntimeEffect
 import org.jetbrains.skia.RuntimeShaderBuilder
+import org.jetbrains.skia.SamplingMode
+import org.jetbrains.skia.Shader as SkiaShader
 import org.jetbrains.skiko.GraphicsApi
 import org.jetbrains.skiko.SkiaLayer
 import java.awt.BorderLayout
@@ -189,8 +192,7 @@ internal object DesktopShaderCache {
         private set
 
     val liquidGlassEffect: RuntimeEffect? by lazy { compileShader("liquid_glass", LIQUID_GLASS_AGSL_SHADER) }
-    val fireEffect: RuntimeEffect? by lazy { compileShader("fire", FIRE_AGSL_SHADER) }
-    val discRimFireEffect: RuntimeEffect? by lazy { compileShader("disc_rim_fire", DISC_RIM_FIRE_AGSL_SHADER) }
+    val vinylDiscEffect: RuntimeEffect? by lazy { compileShader("vinyl_disc", VINYL_DISC_AGSL_SHADER) }
     val beatRipplesEffect: RuntimeEffect? by lazy { compileShader("beat_ripples", BEAT_RIPPLES_AGSL_SHADER) }
 
     private fun compileShader(name: String, sksl: String): RuntimeEffect? = runCatching {
@@ -409,204 +411,145 @@ actual fun rememberPlatformLiquidGlassModifier(
         }
 }
 
-@Composable
-actual fun PlatformFireOverlay(
-    modifier: Modifier,
-    style: FireStyle,
-    energyProvider: () -> Float,
-    subtle: Boolean,
-    featherBottom: Boolean,
-    edgeToEdge: Boolean,
-) {
-    val effect = DesktopShaderCache.fireEffect
-    if (effect == null || desktopSoftwareRenderDetected) {
-        FallbackCanvasFireOverlay(
-            modifier = modifier,
-            style = style,
-            energyProvider = energyProvider,
-            subtle = subtle,
-            featherBottom = featherBottom,
-            edgeToEdge = edgeToEdge,
-        )
-        return
+internal object DesktopVinylTextureCache {
+    private val lock = Any()
+    private val skiaImages = HashMap<String, SkiaImage?>()
+    private val skiaShaders = HashMap<String, SkiaShader?>()
+    private val composeBitmaps = HashMap<String, ImageBitmap?>()
+
+    const val TEX_SIZE = 768f
+
+    private fun loadImage(path: String): SkiaImage? = synchronized(lock) {
+        if (skiaImages.containsKey(path)) return skiaImages[path]
+        val img = runCatching {
+            val stream = DesktopVinylTextureCache::class.java.classLoader?.getResourceAsStream(path)
+                ?: return@runCatching null
+            val bytes = stream.use { it.readBytes() }
+            SkiaImage.makeFromEncoded(bytes)
+        }.getOrNull()
+        skiaImages[path] = img
+        img
     }
 
-    val animationsActive = LocalPlatterAnimationsActive.current
-    val sharedClock = LocalSharedFireClock.current
-    val builder = remember(effect) { RuntimeShaderBuilder(effect) }
-    val skiaPaint = remember { SkiaPaint().apply { isAntiAlias = true } }
-    var localTimeSec by remember { mutableFloatStateOf(0f) }
-    var localSmoothedEnergy by remember { mutableFloatStateOf(0f) }
-    val latestEnergyProvider by rememberUpdatedState(energyProvider)
-
-    if (sharedClock != null) {
-        DisposableEffect(sharedClock, animationsActive) {
-            if (animationsActive) {
-                sharedClock.acquire()
-                onDispose { sharedClock.release() }
-            } else {
-                onDispose { }
-            }
-        }
-    } else {
-        LaunchedEffect(animationsActive) {
-            if (!animationsActive) return@LaunchedEffect
-            var lastNanos = 0L
-            while (true) {
-                withFrameNanos { nanos ->
-                    val dt = if (lastNanos == 0L) 0.016f else ((nanos - lastNanos) / 1_000_000_000.0f).coerceIn(0.001f, 0.05f)
-                    lastNanos = nanos
-                    localTimeSec = (localTimeSec + dt) % 3600f
-                    val raw = latestEnergyProvider().coerceIn(0f, 1f)
-                    localSmoothedEnergy = smoothExp(localSmoothedEnergy, raw, ratePerSec = 9.0f, dtSec = dt)
-                }
-            }
-        }
+    fun shader(path: String): SkiaShader? = synchronized(lock) {
+        if (skiaShaders.containsKey(path)) return skiaShaders[path]
+        val sh = loadImage(path)?.makeShader(FilterTileMode.CLAMP, FilterTileMode.CLAMP, SamplingMode.LINEAR, null)
+        skiaShaders[path] = sh
+        sh
     }
 
-    DisposableEffect(skiaPaint, builder) {
-        onDispose {
-            runCatching { skiaPaint.close() }
-            runCatching { builder.close() }
-        }
+    fun imageBitmap(path: String): ImageBitmap? = synchronized(lock) {
+        if (composeBitmaps.containsKey(path)) return composeBitmaps[path]
+        val ib = loadImage(path)?.toComposeImageBitmap()
+        composeBitmaps[path] = ib
+        ib
     }
 
-    val paletteVal = when (style) {
-        FireStyle.POPULAR_RED -> 0f
-        FireStyle.PERSONAL_BLUE -> 1f
-        FireStyle.BOTH_MIXED -> 2f
+    fun ringPath(style: DiscMedalStyle): String = when (style) {
+        DiscMedalStyle.GOLD -> "textures/ring_gold.png"
+        DiscMedalStyle.SILVER -> "textures/ring_silver.png"
+        DiscMedalStyle.PLATINUM -> "textures/ring_platinum.png"
     }
-    val intensityVal = if (subtle) 0.48f else 1.0f
-    val featherBottomVal = if (featherBottom) 1f else 0f
-    val edgeFeatherVal = if (edgeToEdge) 0.06f else 0.18f
 
-    Canvas(modifier = modifier) {
-        val timeSec: Float
-        val smoothedEnergy: Float
-        if (sharedClock != null) {
-            if (animationsActive) {
-                @Suppress("UNUSED_VARIABLE")
-                val tick = sharedClock.frameTick
-            }
-            timeSec = sharedClock.timeSec
-            smoothedEnergy = sharedClock.smoothedEnergy
-        } else {
-            timeSec = localTimeSec
-            smoothedEnergy = localSmoothedEnergy
-        }
-        if (size.width <= 1f || size.height <= 1f) return@Canvas
-        builder.uniform("iResolution", size.width, size.height)
-        builder.uniform("iTime", timeSec)
-        builder.uniform("iEnergy", smoothedEnergy)
-        builder.uniform("iPalette", paletteVal)
-        builder.uniform("iIntensity", intensityVal)
-        builder.uniform("iFeatherBottom", featherBottomVal)
-        builder.uniform("iEdgeFeather", edgeFeatherVal)
-        val shader = builder.makeShader()
-        try {
-            skiaPaint.shader = shader
-            drawIntoCanvas { canvas ->
-                canvas.nativeCanvas.drawRect(org.jetbrains.skia.Rect.makeWH(size.width, size.height), skiaPaint)
-            }
-        } finally {
-            skiaPaint.shader = null
-            shader.close()
-        }
-    }
+    val hasFullShaders: Boolean
+        get() = shader("textures/vinyl_albedo.png") != null &&
+            shader("textures/vinyl_normal.png") != null &&
+            shader("textures/ring_normal.png") != null &&
+            shader("textures/ring_gold.png") != null &&
+            shader("textures/ring_silver.png") != null &&
+            shader("textures/ring_platinum.png") != null
 }
 
+private val DesktopZeroTiltState: State<Offset> = mutableStateOf(Offset.Zero)
+
 @Composable
-actual fun PlatformVinylRimFireRing(
+actual fun rememberPlatformTiltLightOffset(enabled: Boolean): State<Offset> = DesktopZeroTiltState
+
+actual fun loadPlatformMiniVinylBitmap(): ImageBitmap? =
+    DesktopVinylTextureCache.imageBitmap("textures/vinyl_albedo_mini.png")
+
+@Composable
+actual fun PlatformVinylDiscSurface(
     platterCenter: Offset,
     platterRadius: Float,
     platterAngleProvider: () -> Float,
-    style: FireStyle,
-    energyProvider: () -> Float,
+    medalStyle: DiscMedalStyle?,
+    lightTiltProvider: () -> Offset,
+    isDark: Boolean,
     modifier: Modifier,
 ) {
-    val effect = DesktopShaderCache.discRimFireEffect
-    if (effect == null || desktopSoftwareRenderDetected) {
-        FallbackVinylRimFireRing(
-            platterCenter = platterCenter,
-            platterRadius = platterRadius,
-            platterAngleProvider = platterAngleProvider,
-            style = style,
-            energyProvider = energyProvider,
-            modifier = modifier,
-        )
+    val effect = DesktopShaderCache.vinylDiscEffect
+    if (effect == null || desktopSoftwareRenderDetected || !DesktopVinylTextureCache.hasFullShaders) {
+        val vinylBmp = remember { DesktopVinylTextureCache.imageBitmap("textures/vinyl_albedo.png") }
+        val ringBmp = remember(medalStyle) {
+            medalStyle?.let { DesktopVinylTextureCache.imageBitmap(DesktopVinylTextureCache.ringPath(it)) }
+        }
+        Canvas(modifier = modifier) {
+            drawFallbackVinylDisc(
+                vinylBitmap = vinylBmp,
+                ringBitmap = ringBmp,
+                platterCenter = platterCenter,
+                platterRadius = platterRadius,
+                angleDeg = platterAngleProvider(),
+                medalStyle = medalStyle,
+                lightTilt = lightTiltProvider(),
+            )
+        }
         return
     }
 
-    val animationsActive = LocalPlatterAnimationsActive.current
-    var timeSec by remember { mutableFloatStateOf(0f) }
-    var smoothedEnergy by remember { mutableFloatStateOf(0f) }
-    var smoothedSpinVel by remember { mutableFloatStateOf(0f) }
-    var spinDriftRad by remember { mutableFloatStateOf(0f) }
-    val latestAngleProvider by rememberUpdatedState(platterAngleProvider)
-    val latestEnergyProvider by rememberUpdatedState(energyProvider)
-
-    LaunchedEffect(animationsActive) {
-        if (!animationsActive) return@LaunchedEffect
-        var lastNanos = 0L
-        var lastAngle = latestAngleProvider()
-        val twoPi = (2.0 * PI).toFloat()
-        while (true) {
-            withFrameNanos { nanos ->
-                val dt = if (lastNanos == 0L) 0.016f else ((nanos - lastNanos) / 1_000_000_000.0f).coerceIn(0.001f, 0.05f)
-                lastNanos = nanos
-                timeSec = (timeSec + dt) % 3600f
-
-                val curAngle = latestAngleProvider()
-                val deltaDeg = ((curAngle - lastAngle + 540f) % 360f) - 180f
-                lastAngle = curAngle
-                val deltaRad = Math.toRadians(deltaDeg.toDouble()).toFloat()
-                spinDriftRad = ((spinDriftRad + deltaRad * 0.16f) % twoPi + twoPi) % twoPi
-                val instRadSec = deltaRad / dt
-                smoothedSpinVel = smoothExp(smoothedSpinVel, instRadSec.coerceIn(-10f, 10f), ratePerSec = 14f, dtSec = dt)
-                smoothedEnergy = smoothExp(smoothedEnergy, latestEnergyProvider().coerceIn(0f, 1f), ratePerSec = 9.0f, dtSec = dt)
-            }
-        }
-    }
-
-    val paletteVal = when (style) {
-        FireStyle.POPULAR_RED -> 0f
-        FireStyle.PERSONAL_BLUE -> 1f
-        FireStyle.BOTH_MIXED -> 2f
-    }
-
     val builder = remember(effect) { RuntimeShaderBuilder(effect) }
-    val skiaPaint = remember { SkiaPaint().apply { isAntiAlias = true; mode = PaintMode.STROKE } }
+    val skiaPaint = remember { SkiaPaint().apply { isAntiAlias = true } }
     DisposableEffect(skiaPaint, builder) {
         onDispose {
             runCatching { skiaPaint.close() }
             runCatching { builder.close() }
         }
+    }
+
+    val ringMode = when (medalStyle) {
+        DiscMedalStyle.GOLD -> 1f
+        DiscMedalStyle.SILVER -> 2f
+        DiscMedalStyle.PLATINUM -> 3f
+        null -> 0f
     }
 
     Canvas(modifier = modifier) {
         if (size.width <= 1f || size.height <= 1f || platterRadius <= 1f) return@Canvas
-        val bleed = platterRadius * 0.16f
-        val totalW = size.width + bleed * 2f
-        val totalH = size.height + bleed * 2f
-        val cx = platterCenter.x + bleed
-        val cy = platterCenter.y + bleed
-        builder.uniform("iResolution", totalW, totalH)
-        builder.uniform("iCenter", cx, cy)
-        builder.uniform("iRadius", platterRadius)
-        builder.uniform("iTime", timeSec)
-        builder.uniform("iSpinRad", spinDriftRad)
-        builder.uniform("iSpinVel", smoothedSpinVel)
-        builder.uniform("iEnergy", smoothedEnergy)
-        builder.uniform("iPalette", paletteVal)
+        val vAlb = DesktopVinylTextureCache.shader("textures/vinyl_albedo.png") ?: return@Canvas
+        val vNorm = DesktopVinylTextureCache.shader("textures/vinyl_normal.png") ?: return@Canvas
+        val rNorm = DesktopVinylTextureCache.shader("textures/ring_normal.png") ?: return@Canvas
+        val rAlb = medalStyle?.let { DesktopVinylTextureCache.shader(DesktopVinylTextureCache.ringPath(it)) } ?: vAlb
+
+        val angleRad = Math.toRadians(platterAngleProvider().toDouble()).toFloat()
+        val tilt = lightTiltProvider()
+
+        builder.child("uVinylAlbedo", vAlb)
+        builder.child("uVinylNormal", vNorm)
+        builder.child("uRingAlbedo", rAlb)
+        builder.child("uRingNormal", rNorm)
+        builder.uniform("uCenter", platterCenter.x, platterCenter.y)
+        builder.uniform("uRadius", platterRadius)
+        builder.uniform("uTexSize", DesktopVinylTextureCache.TEX_SIZE)
+        builder.uniform("uAngleRad", angleRad)
+        builder.uniform("uLightTilt", tilt.x, tilt.y)
+        builder.uniform("uRingMode", ringMode)
+        builder.uniform("uIsDark", if (isDark) 1f else 0f)
 
         val shader = builder.makeShader()
+        val boundR = platterRadius * 1.015f
         try {
             skiaPaint.shader = shader
-            skiaPaint.strokeWidth = platterRadius * 0.20f
-            translate(left = -bleed, top = -bleed) {
-                drawIntoCanvas { canvas ->
-                    canvas.nativeCanvas.drawCircle(cx, cy, platterRadius * 1.045f, skiaPaint)
-                }
+            drawIntoCanvas { canvas ->
+                canvas.nativeCanvas.drawRect(
+                    org.jetbrains.skia.Rect.makeLTRB(
+                        platterCenter.x - boundR,
+                        platterCenter.y - boundR,
+                        platterCenter.x + boundR,
+                        platterCenter.y + boundR,
+                    ),
+                    skiaPaint,
+                )
             }
         } finally {
             skiaPaint.shader = null

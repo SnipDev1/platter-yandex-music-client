@@ -1,11 +1,18 @@
 package com.platter.music.platform
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
 import android.graphics.Paint
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
 import android.graphics.Shader
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.Build
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -43,6 +50,7 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -59,8 +67,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -82,15 +92,12 @@ import coil3.request.ImageRequest
 import coil3.request.allowRgb565
 import com.platter.music.ui.auth.extractTokenFromOAuthRedirect
 import com.platter.music.ui.components.BEAT_RIPPLES_AGSL_SHADER
-import com.platter.music.ui.components.DISC_RIM_FIRE_AGSL_SHADER
-import com.platter.music.ui.components.FIRE_AGSL_SHADER
+import com.platter.music.ui.components.DiscMedalStyle
 import com.platter.music.ui.components.FallbackBeatWaterRipplesCanvas
-import com.platter.music.ui.components.FallbackCanvasFireOverlay
-import com.platter.music.ui.components.FallbackVinylRimFireRing
-import com.platter.music.ui.components.FireStyle
-import com.platter.music.ui.components.LocalSharedFireClock
 import com.platter.music.ui.components.MAX_WATER_RIPPLES
+import com.platter.music.ui.components.VINYL_DISC_AGSL_SHADER
 import com.platter.music.ui.components.computeWaterRippleParams
+import com.platter.music.ui.components.drawFallbackVinylDisc
 import com.platter.music.ui.components.smoothExp
 import com.platter.music.ui.theme.LIQUID_GLASS_AGSL_SHADER
 import com.platter.music.ui.theme.LiquidGlassBackdrop
@@ -98,6 +105,7 @@ import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.resolveLiquidGlassCornerRadii
 import com.platter.music.platform.LocalPlatterAnimationsActive
 import kotlin.math.PI
+import kotlin.math.abs
 
 @Composable
 actual fun PlatformBackHandler(
@@ -333,276 +341,239 @@ actual fun rememberPlatformLiquidGlassModifier(
         }
 }
 
-private class AndroidFireShaderState {
-    var timeSec = 0f
-    var smoothedEnergy = 0f
-    var lastResW = -1f
-    var lastResH = -1f
-    var lastPalette = -1f
-    var lastIntensity = -1f
-    var lastFeatherBottom = -1f
-    var lastEdgeFeather = -1f
-}
+private object AndroidVinylTextureCache {
+    private val lock = Any()
+    private val bitmapCache = HashMap<String, Bitmap?>()
+    private val imageBitmapCache = HashMap<String, ImageBitmap?>()
+    private val shaderCache = HashMap<String, BitmapShader?>()
 
-@Composable
-actual fun PlatformFireOverlay(
-    modifier: Modifier,
-    style: FireStyle,
-    energyProvider: () -> Float,
-    subtle: Boolean,
-    featherBottom: Boolean,
-    edgeToEdge: Boolean,
-) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        AgslFireOverlay(
-            modifier = modifier,
-            style = style,
-            energyProvider = energyProvider,
-            subtle = subtle,
-            featherBottom = featherBottom,
-            edgeToEdge = edgeToEdge,
-        )
-    } else {
-        FallbackCanvasFireOverlay(
-            modifier = modifier,
-            style = style,
-            energyProvider = energyProvider,
-            subtle = subtle,
-            featherBottom = featherBottom,
-            edgeToEdge = edgeToEdge,
-        )
+    const val TEX_SIZE = 768f
+
+    private fun loadBitmap(path: String): Bitmap? = synchronized(lock) {
+        if (bitmapCache.containsKey(path)) return bitmapCache[path]
+        val bmp = runCatching {
+            val stream = AndroidVinylTextureCache::class.java.classLoader?.getResourceAsStream(path)
+                ?: return@runCatching null
+            val opts = BitmapFactory.Options().apply {
+                inScaled = false
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            stream.use { BitmapFactory.decodeStream(it, null, opts) }
+        }.getOrNull()
+        bitmapCache[path] = bmp
+        bmp
     }
-}
 
-@RequiresApi(Build.VERSION_CODES.TIRAMISU)
-@Composable
-private fun AgslFireOverlay(
-    modifier: Modifier,
-    style: FireStyle,
-    energyProvider: () -> Float,
-    subtle: Boolean,
-    featherBottom: Boolean,
-    edgeToEdge: Boolean,
-) {
-    val animationsActive = LocalPlatterAnimationsActive.current
-    val sharedClock = LocalSharedFireClock.current
-    val shader = remember { RuntimeShader(FIRE_AGSL_SHADER) }
-    val nativePaint = remember { Paint() }
-    val anim = remember { AndroidFireShaderState() }
-    var localFrameTick by remember { mutableIntStateOf(0) }
-    val latestEnergyProvider by rememberUpdatedState(energyProvider)
+    fun imageBitmap(path: String): ImageBitmap? = synchronized(lock) {
+        if (imageBitmapCache.containsKey(path)) return imageBitmapCache[path]
+        val ib = loadBitmap(path)?.asImageBitmap()
+        imageBitmapCache[path] = ib
+        ib
+    }
 
-    if (sharedClock != null) {
-        DisposableEffect(sharedClock, animationsActive) {
-            if (animationsActive) {
-                sharedClock.acquire()
-                onDispose { sharedClock.release() }
-            } else {
-                onDispose { }
+    fun shader(path: String): BitmapShader? = synchronized(lock) {
+        if (shaderCache.containsKey(path)) return shaderCache[path]
+        val bmp = loadBitmap(path) ?: run {
+            shaderCache[path] = null
+            return null
+        }
+        val sh = BitmapShader(bmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                filterMode = BitmapShader.FILTER_MODE_LINEAR
             }
         }
-    } else {
-        LaunchedEffect(animationsActive) {
-            if (!animationsActive) return@LaunchedEffect
-            var lastNanos = 0L
-            while (true) {
-                withFrameNanos { nanos ->
-                    val dt = if (lastNanos == 0L) 0.016f else ((nanos - lastNanos) / 1_000_000_000.0f).coerceIn(0.001f, 0.05f)
-                    lastNanos = nanos
-                    anim.timeSec = (anim.timeSec + dt) % 3600f
-                    val raw = latestEnergyProvider().coerceIn(0f, 1f)
-                    anim.smoothedEnergy = smoothExp(anim.smoothedEnergy, raw, ratePerSec = 9.0f, dtSec = dt)
-                    localFrameTick++
+        shaderCache[path] = sh
+        sh
+    }
+
+    fun ringPath(style: DiscMedalStyle): String = when (style) {
+        DiscMedalStyle.GOLD -> "textures/ring_gold.png"
+        DiscMedalStyle.SILVER -> "textures/ring_silver.png"
+        DiscMedalStyle.PLATINUM -> "textures/ring_platinum.png"
+    }
+
+    val hasFullShaders: Boolean
+        get() = shader("textures/vinyl_albedo.png") != null &&
+            shader("textures/vinyl_normal.png") != null &&
+            shader("textures/ring_normal.png") != null &&
+            shader("textures/ring_gold.png") != null &&
+            shader("textures/ring_silver.png") != null &&
+            shader("textures/ring_platinum.png") != null
+}
+
+private val ZeroTiltOffsetState: State<Offset> = mutableStateOf(Offset.Zero)
+
+@Composable
+actual fun rememberPlatformTiltLightOffset(enabled: Boolean): State<Offset> {
+    val animationsActive = LocalPlatterAnimationsActive.current
+    if (!enabled || !animationsActive) return ZeroTiltOffsetState
+
+    val context = LocalContext.current
+    val tiltState = remember { mutableStateOf(Offset.Zero) }
+    DisposableEffect(context, enabled, animationsActive) {
+        val manager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        val sensor = manager?.getDefaultSensor(Sensor.TYPE_GRAVITY)
+            ?: manager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        if (manager == null || sensor == null) {
+            tiltState.value = Offset.Zero
+            return@DisposableEffect onDispose {}
+        }
+        val listener = object : SensorEventListener {
+            var curX = 0f
+            var curY = 0f
+            override fun onSensorChanged(event: SensorEvent) {
+                val tx = (-event.values[0] / 9.81f).coerceIn(-0.42f, 0.42f)
+                val ty = ((event.values[1] - 4.5f) / 9.81f).coerceIn(-0.42f, 0.42f)
+                curX += (tx - curX) * 0.16f
+                curY += (ty - curY) * 0.16f
+                val prev = tiltState.value
+                if (abs(curX - prev.x) > 0.002f || abs(curY - prev.y) > 0.002f) {
+                    tiltState.value = Offset(curX, curY)
                 }
             }
-        }
-    }
 
-    val paletteVal = when (style) {
-        FireStyle.POPULAR_RED -> 0f
-        FireStyle.PERSONAL_BLUE -> 1f
-        FireStyle.BOTH_MIXED -> 2f
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+        }
+        manager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_UI)
+        onDispose {
+            manager.unregisterListener(listener)
+        }
     }
-    val intensityVal = if (subtle) 0.48f else 1.0f
-    val featherBottomVal = if (featherBottom) 1f else 0f
-    val edgeFeatherVal = if (edgeToEdge) 0.06f else 0.18f
-    Canvas(modifier = modifier) {
-        val timeSec: Float
-        val smoothedEnergy: Float
-        if (sharedClock != null) {
-            if (animationsActive) {
-                @Suppress("UNUSED_VARIABLE")
-                val tick = sharedClock.frameTick
-            }
-            timeSec = sharedClock.timeSec
-            smoothedEnergy = sharedClock.smoothedEnergy
-        } else {
-            @Suppress("UNUSED_VARIABLE")
-            val tick = localFrameTick
-            timeSec = anim.timeSec
-            smoothedEnergy = anim.smoothedEnergy
-        }
-        if (size.width <= 1f || size.height <= 1f) return@Canvas
-        if (anim.lastResW != size.width || anim.lastResH != size.height) {
-            shader.setFloatUniform("iResolution", size.width, size.height)
-            anim.lastResW = size.width
-            anim.lastResH = size.height
-        }
-        if (anim.lastPalette != paletteVal) {
-            shader.setFloatUniform("iPalette", paletteVal)
-            anim.lastPalette = paletteVal
-        }
-        if (anim.lastIntensity != intensityVal) {
-            shader.setFloatUniform("iIntensity", intensityVal)
-            anim.lastIntensity = intensityVal
-        }
-        if (anim.lastFeatherBottom != featherBottomVal) {
-            shader.setFloatUniform("iFeatherBottom", featherBottomVal)
-            anim.lastFeatherBottom = featherBottomVal
-        }
-        if (anim.lastEdgeFeather != edgeFeatherVal) {
-            shader.setFloatUniform("iEdgeFeather", edgeFeatherVal)
-            anim.lastEdgeFeather = edgeFeatherVal
-        }
-        shader.setFloatUniform("iTime", timeSec)
-        shader.setFloatUniform("iEnergy", smoothedEnergy)
-        nativePaint.shader = null
-        nativePaint.shader = shader
-        drawIntoCanvas { canvas ->
-            canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, nativePaint)
-        }
+    return tiltState
+}
+
+actual fun loadPlatformMiniVinylBitmap(): ImageBitmap? =
+    AndroidVinylTextureCache.imageBitmap("textures/vinyl_albedo_mini.png")
+
+@Composable
+actual fun PlatformVinylDiscSurface(
+    platterCenter: Offset,
+    platterRadius: Float,
+    platterAngleProvider: () -> Float,
+    medalStyle: DiscMedalStyle?,
+    lightTiltProvider: () -> Offset,
+    isDark: Boolean,
+    modifier: Modifier,
+) {
+    val hasAgslShaders = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        remember { AndroidVinylTextureCache.hasFullShaders }
+    if (hasAgslShaders) {
+        AgslVinylDiscSurface(
+            platterCenter = platterCenter,
+            platterRadius = platterRadius,
+            platterAngleProvider = platterAngleProvider,
+            medalStyle = medalStyle,
+            lightTiltProvider = lightTiltProvider,
+            isDark = isDark,
+            modifier = modifier,
+        )
+    } else {
+        FallbackAndroidVinylDiscSurface(
+            platterCenter = platterCenter,
+            platterRadius = platterRadius,
+            platterAngleProvider = platterAngleProvider,
+            medalStyle = medalStyle,
+            lightTiltProvider = lightTiltProvider,
+            modifier = modifier,
+        )
     }
 }
 
 @Composable
-actual fun PlatformVinylRimFireRing(
+private fun FallbackAndroidVinylDiscSurface(
     platterCenter: Offset,
     platterRadius: Float,
     platterAngleProvider: () -> Float,
-    style: FireStyle,
-    energyProvider: () -> Float,
+    medalStyle: DiscMedalStyle?,
+    lightTiltProvider: () -> Offset,
     modifier: Modifier,
 ) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        AgslVinylRimFireRing(
+    val vinylBmp = remember { AndroidVinylTextureCache.imageBitmap("textures/vinyl_albedo.png") }
+    val ringBmp = remember(medalStyle) {
+        medalStyle?.let { AndroidVinylTextureCache.imageBitmap(AndroidVinylTextureCache.ringPath(it)) }
+    }
+    Canvas(modifier = modifier) {
+        drawFallbackVinylDisc(
+            vinylBitmap = vinylBmp,
+            ringBitmap = ringBmp,
             platterCenter = platterCenter,
             platterRadius = platterRadius,
-            platterAngleProvider = platterAngleProvider,
-            style = style,
-            energyProvider = energyProvider,
-            modifier = modifier,
-        )
-    } else {
-        FallbackVinylRimFireRing(
-            platterCenter = platterCenter,
-            platterRadius = platterRadius,
-            platterAngleProvider = platterAngleProvider,
-            style = style,
-            energyProvider = energyProvider,
-            modifier = modifier,
+            angleDeg = platterAngleProvider(),
+            medalStyle = medalStyle,
+            lightTilt = lightTiltProvider(),
         )
     }
-}
-
-private class AndroidRimFireAnimState {
-    var timeSec = 0f
-    var smoothedEnergy = 0f
-    var smoothedSpinVel = 0f
-    var spinDriftRad = 0f
-    var lastResW = -1f
-    var lastResH = -1f
-    var lastCenterX = Float.NaN
-    var lastCenterY = Float.NaN
-    var lastRadius = -1f
-    var lastPalette = -1f
 }
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 @Composable
-private fun AgslVinylRimFireRing(
+private fun AgslVinylDiscSurface(
     platterCenter: Offset,
     platterRadius: Float,
     platterAngleProvider: () -> Float,
-    style: FireStyle,
-    energyProvider: () -> Float,
+    medalStyle: DiscMedalStyle?,
+    lightTiltProvider: () -> Offset,
+    isDark: Boolean,
     modifier: Modifier,
 ) {
-    val animationsActive = LocalPlatterAnimationsActive.current
-    val anim = remember { AndroidRimFireAnimState() }
-    var frameTick by remember { mutableIntStateOf(0) }
-    val latestAngleProvider by rememberUpdatedState(platterAngleProvider)
-    val latestEnergyProvider by rememberUpdatedState(energyProvider)
-
-    LaunchedEffect(animationsActive) {
-        if (!animationsActive) return@LaunchedEffect
-        var lastNanos = 0L
-        var lastAngle = latestAngleProvider()
-        val twoPi = (2.0 * PI).toFloat()
-        while (true) {
-            withFrameNanos { nanos ->
-                val dt = if (lastNanos == 0L) 0.016f else ((nanos - lastNanos) / 1_000_000_000.0f).coerceIn(0.001f, 0.05f)
-                lastNanos = nanos
-                anim.timeSec = (anim.timeSec + dt) % 3600f
-
-                val curAngle = latestAngleProvider()
-                val deltaDeg = ((curAngle - lastAngle + 540f) % 360f) - 180f
-                lastAngle = curAngle
-                val deltaRad = Math.toRadians(deltaDeg.toDouble()).toFloat()
-                anim.spinDriftRad = ((anim.spinDriftRad + deltaRad * 0.16f) % twoPi + twoPi) % twoPi
-                val instRadSec = deltaRad / dt
-                anim.smoothedSpinVel = smoothExp(anim.smoothedSpinVel, instRadSec.coerceIn(-10f, 10f), ratePerSec = 14f, dtSec = dt)
-                anim.smoothedEnergy = smoothExp(anim.smoothedEnergy, latestEnergyProvider().coerceIn(0f, 1f), ratePerSec = 9.0f, dtSec = dt)
-                frameTick++
-            }
+    val shader = remember { runCatching { RuntimeShader(VINYL_DISC_AGSL_SHADER) }.getOrNull() }
+    if (shader == null) {
+        FallbackAndroidVinylDiscSurface(
+            platterCenter = platterCenter,
+            platterRadius = platterRadius,
+            platterAngleProvider = platterAngleProvider,
+            medalStyle = medalStyle,
+            lightTiltProvider = lightTiltProvider,
+            modifier = modifier,
+        )
+        return
+    }
+    val nativePaint = remember {
+        Paint().apply {
+            isAntiAlias = true
+            isFilterBitmap = true
         }
     }
-
-    val paletteVal = when (style) {
-        FireStyle.POPULAR_RED -> 0f
-        FireStyle.PERSONAL_BLUE -> 1f
-        FireStyle.BOTH_MIXED -> 2f
+    val ringMode = when (medalStyle) {
+        DiscMedalStyle.GOLD -> 1f
+        DiscMedalStyle.SILVER -> 2f
+        DiscMedalStyle.PLATINUM -> 3f
+        null -> 0f
     }
 
-    val shader = remember { RuntimeShader(DISC_RIM_FIRE_AGSL_SHADER) }
-    val nativePaint = remember { Paint().apply { this.style = Paint.Style.STROKE } }
     Canvas(modifier = modifier) {
-        @Suppress("UNUSED_VARIABLE")
-        val tick = frameTick
         if (size.width <= 1f || size.height <= 1f || platterRadius <= 1f) return@Canvas
-        val bleed = platterRadius * 0.16f
-        val totalW = size.width + bleed * 2f
-        val totalH = size.height + bleed * 2f
-        val cx = platterCenter.x + bleed
-        val cy = platterCenter.y + bleed
-        if (anim.lastResW != totalW || anim.lastResH != totalH) {
-            shader.setFloatUniform("iResolution", totalW, totalH)
-            anim.lastResW = totalW
-            anim.lastResH = totalH
-        }
-        if (anim.lastCenterX != cx || anim.lastCenterY != cy) {
-            shader.setFloatUniform("iCenter", cx, cy)
-            anim.lastCenterX = cx
-            anim.lastCenterY = cy
-        }
-        if (anim.lastRadius != platterRadius) {
-            shader.setFloatUniform("iRadius", platterRadius)
-            anim.lastRadius = platterRadius
-        }
-        if (anim.lastPalette != paletteVal) {
-            shader.setFloatUniform("iPalette", paletteVal)
-            anim.lastPalette = paletteVal
-        }
-        shader.setFloatUniform("iTime", anim.timeSec)
-        shader.setFloatUniform("iSpinRad", anim.spinDriftRad)
-        shader.setFloatUniform("iSpinVel", anim.smoothedSpinVel)
-        shader.setFloatUniform("iEnergy", anim.smoothedEnergy)
+        val vAlb = AndroidVinylTextureCache.shader("textures/vinyl_albedo.png") ?: return@Canvas
+        val vNorm = AndroidVinylTextureCache.shader("textures/vinyl_normal.png") ?: return@Canvas
+        val rNorm = AndroidVinylTextureCache.shader("textures/ring_normal.png") ?: return@Canvas
+        val rAlb = medalStyle?.let { AndroidVinylTextureCache.shader(AndroidVinylTextureCache.ringPath(it)) } ?: vAlb
+
+        val angleRad = Math.toRadians(platterAngleProvider().toDouble()).toFloat()
+        val tilt = lightTiltProvider()
+
+        shader.setInputShader("uVinylAlbedo", vAlb)
+        shader.setInputShader("uVinylNormal", vNorm)
+        shader.setInputShader("uRingAlbedo", rAlb)
+        shader.setInputShader("uRingNormal", rNorm)
+        shader.setFloatUniform("uCenter", platterCenter.x, platterCenter.y)
+        shader.setFloatUniform("uRadius", platterRadius)
+        shader.setFloatUniform("uTexSize", AndroidVinylTextureCache.TEX_SIZE)
+        shader.setFloatUniform("uAngleRad", angleRad)
+        shader.setFloatUniform("uLightTilt", tilt.x, tilt.y)
+        shader.setFloatUniform("uRingMode", ringMode)
+        shader.setFloatUniform("uIsDark", if (isDark) 1f else 0f)
+
+        nativePaint.shader = null
         nativePaint.shader = shader
-        nativePaint.strokeWidth = platterRadius * 0.20f
-        translate(left = -bleed, top = -bleed) {
-            drawIntoCanvas { canvas ->
-                // Draw as an annular ring over the rim band so GPU skips disc interior & square corners (~80% fewer fragments).
-                canvas.nativeCanvas.drawCircle(cx, cy, platterRadius * 1.045f, nativePaint)
-            }
+        val boundR = platterRadius * 1.015f
+        drawIntoCanvas { canvas ->
+            canvas.nativeCanvas.drawRect(
+                platterCenter.x - boundR,
+                platterCenter.y - boundR,
+                platterCenter.x + boundR,
+                platterCenter.y + boundR,
+                nativePaint,
+            )
         }
     }
 }

@@ -2,15 +2,17 @@ package com.platter.music.platform
 
 import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
 import coil3.request.ImageRequest
-import com.platter.music.ui.components.FireStyle
+import com.platter.music.ui.components.DiscMedalStyle
 import com.platter.music.ui.theme.LiquidGlassBackdrop
 
 val LocalPlatformUiActions = staticCompositionLocalOf<PlatformUiActions> {
@@ -53,24 +55,20 @@ expect fun rememberPlatformLiquidGlassModifier(
 ): Modifier?
 
 @Composable
-expect fun PlatformFireOverlay(
-    modifier: Modifier,
-    style: FireStyle,
-    energyProvider: () -> Float,
-    subtle: Boolean,
-    featherBottom: Boolean,
-    edgeToEdge: Boolean,
-)
+expect fun rememberPlatformTiltLightOffset(enabled: Boolean): State<Offset>
 
 @Composable
-expect fun PlatformVinylRimFireRing(
+expect fun PlatformVinylDiscSurface(
     platterCenter: Offset,
     platterRadius: Float,
     platterAngleProvider: () -> Float,
-    style: FireStyle,
-    energyProvider: () -> Float,
-    modifier: Modifier,
+    medalStyle: DiscMedalStyle?,
+    lightTiltProvider: () -> Offset,
+    isDark: Boolean,
+    modifier: Modifier = Modifier,
 )
+
+expect fun loadPlatformMiniVinylBitmap(): ImageBitmap?
 
 @Composable
 expect fun PlatformBeatWaterRipplesCanvas(

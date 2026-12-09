@@ -133,6 +133,8 @@ interface PlatterStrings {
     val deckSoundsSubtitle: String
     val vinylCrackleTitle: String
     val vinylCrackleSubtitle: String
+    val tiltLightingTitle: String
+    val tiltLightingSubtitle: String
     val downloadedTracksTitle: String
     val mbOnDevice: String
     val listeningRecapTitle: String
@@ -1549,6 +1551,8 @@ object EnglishStrings : PlatterStrings {
     override val deckSoundsSubtitle = "Needle drop and scratch feedback"
     override val vinylCrackleTitle = "Vinyl surface noise"
     override val vinylCrackleSubtitle = "Warm analog crackle during playback"
+    override val tiltLightingTitle = "Disc tilt reflections"
+    override val tiltLightingSubtitle = "Shift vinyl and metal reflections when tilting phone"
     override val downloadedTracksTitle = "Downloaded tracks"
     override val mbOnDevice = "%.1f MB on device"
     override val listeningRecapTitle = "Listening Recap"
@@ -1890,6 +1894,8 @@ object RussianStrings : PlatterStrings {
     override val deckSoundsSubtitle = "Звук иглы и эффект перемотки"
     override val vinylCrackleTitle = "Фоновый шум винила"
     override val vinylCrackleSubtitle = "Лёгкий треск во время воспроизведения"
+    override val tiltLightingTitle = "Блики от наклона телефона"
+    override val tiltLightingSubtitle = "Сдвигать свет на пластинке и металлической кайме при наклоне"
     override val downloadedTracksTitle = "Скачанные треки"
     override val mbOnDevice = "%.1f МБ на устройстве"
     override val listeningRecapTitle = "Итоги прослушиваний"
@@ -2231,6 +2237,8 @@ object UkrainianStrings : PlatterStrings {
     override val deckSoundsSubtitle = "Звук голки та ефект перемотування"
     override val vinylCrackleTitle = "Фоновий шум вінілу"
     override val vinylCrackleSubtitle = "Легкий тріск під час відтворення"
+    override val tiltLightingTitle = "Відблиски від нахилу телефону"
+    override val tiltLightingSubtitle = "Зміщувати світло на платівці та металевій каймі при нахилі"
     override val downloadedTracksTitle = "Завантажені треки"
     override val mbOnDevice = "%.1f МБ на пристрої"
     override val listeningRecapTitle = "Підсумки прослуховувань"

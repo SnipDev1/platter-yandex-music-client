@@ -204,12 +204,10 @@ import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.ListeningRecapOverlay
 import com.platter.music.ui.components.ListeningRoomSheet
 import com.platter.music.ui.components.LocalLikedPulseAlpha
-import com.platter.music.ui.components.LocalSharedFireClock
 import com.platter.music.ui.components.RztReleaseScreen
 import com.platter.music.ui.components.TrackMenuSheet
 import com.platter.music.ui.components.TrackStatsSheet
 import com.platter.music.ui.components.VinylTrackCover
-import com.platter.music.ui.components.rememberSharedFireClock
 import com.platter.music.ui.components.rememberSharedLikedPulseAlphaState
 import com.platter.music.ui.components.rememberVerticalSheetSwipeState
 import com.platter.music.ui.player.LocalOpenRepeatHoldMenu
@@ -1189,7 +1187,6 @@ fun PlatterRoot(
         activeRztTrack == null &&
         (pagerState.currentPage == PlatterTab.COLLECTION.ordinal || showSearch || openedArtistId != null)
     val sharedLikedPulseAlpha = rememberSharedLikedPulseAlphaState(enabled = likedPulseNeeded)
-    val sharedFireClock = rememberSharedFireClock(enabled = true, energyProvider = energyProvider)
 
     val openAllAlbumsSheet = remember { { req: AllAlbumsSheetRequest -> activeAllAlbumsRequest = req } }
     val openRepeatHoldMenu = remember { { req: RepeatHoldMenuRequest -> activeRepeatMenuRequest = req } }
@@ -1202,7 +1199,6 @@ fun PlatterRoot(
             LocalGlassContentBackdrop provides contentBackdrop,
             LocalModerateGlass provides settings.moderateGlassEnabled,
             LocalLikedPulseAlpha provides sharedLikedPulseAlpha,
-            LocalSharedFireClock provides sharedFireClock,
             LocalOpenAllAlbumsSheet provides openAllAlbumsSheet,
             LocalOpenRepeatHoldMenu provides openRepeatHoldMenu,
         ) {
@@ -1380,6 +1376,7 @@ fun PlatterRoot(
                                     playerState = playerState,
                                     positionMsFlow = app.playbackController.positionMsFlow,
                                     hapticsEnabled = settings.hapticsEnabled,
+                                    tiltLightingEnabled = settings.tiltLightingEnabled,
                                     likedTrackIds = likedTrackIds,
                                     personalTopTrackIds = personalTopTrackIds,
                                     playScores = playScores,
@@ -1847,6 +1844,7 @@ fun PlatterRoot(
                             onToggleHaptics = { app.preferences.setHapticsEnabled(it) },
                             onToggleNeedleSound = { app.preferences.setNeedleSoundEnabled(it) },
                             onToggleCrackle = { app.preferences.setVinylCrackleEnabled(it) },
+                            onToggleTiltLighting = { app.preferences.setTiltLightingEnabled(it) },
                             onToggleAutoSyncDevices = { app.preferences.setAutoSyncAcrossDevicesEnabled(it) },
                             onToggleCloudStats = { app.preferences.setCloudStatsEnabled(it) },
                             onClearOffline = { scope.launch { app.offlineManager.clearAll() } },

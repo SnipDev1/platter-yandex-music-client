@@ -136,12 +136,12 @@ import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.supportsAmbientImageBlur
 import com.platter.music.ui.components.ArtistPickerDialog
 import com.platter.music.ui.components.CrossedHeartIcon
-import com.platter.music.ui.components.FireStyle
+import com.platter.music.ui.components.DiscMedalStyle
 import com.platter.music.ui.components.FloatingHeartsOverlay
 import com.platter.music.ui.components.HoldReactionButton
 import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.VinylTrackCover
-import com.platter.music.ui.components.resolveFireStyle
+import com.platter.music.ui.components.resolveDiscMedalStyle
 import com.platter.music.ui.theme.GlassCircleButton
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
@@ -186,6 +186,7 @@ fun PlayerScreen(
     playerState: PlayerState,
     positionMsFlow: StateFlow<Long>,
     hapticsEnabled: Boolean,
+    tiltLightingEnabled: Boolean = true,
     likedTrackIds: Set<String>,
     personalTopTrackIds: Set<String> = emptySet(),
     playScores: Map<String, Int> = emptyMap(),
@@ -260,8 +261,8 @@ fun PlayerScreen(
             personalTopTrackIds
         }
     }
-    val currentFireStyle = if (track != null) {
-        resolveFireStyle(
+    val currentMedalStyle = if (track != null) {
+        resolveDiscMedalStyle(
             isPopular = track.isPopular,
             isPersonalTop = effectivePersonalTopIds.contains(track.id),
         )
@@ -409,7 +410,8 @@ fun PlayerScreen(
                     track = track,
                     playerState = playerState,
                     positionMsFlow = positionMsFlow,
-                    currentFireStyle = currentFireStyle,
+                    currentMedalStyle = currentMedalStyle,
+                    tiltLightingEnabled = tiltLightingEnabled,
                     playStatsPeriod = playStatsPeriod,
                     listeningStats = listeningStats,
                     audioEnergyProvider = audioEnergyProvider,
@@ -634,7 +636,8 @@ fun PlayerScreen(
                     track = track,
                     playerState = playerState,
                     positionMsFlow = positionMsFlow,
-                    currentFireStyle = currentFireStyle,
+                    currentMedalStyle = currentMedalStyle,
+                    tiltLightingEnabled = tiltLightingEnabled,
                     playStatsPeriod = playStatsPeriod,
                     listeningStats = listeningStats,
                     audioEnergyProvider = audioEnergyProvider,
@@ -750,7 +753,8 @@ private fun PlayerDeckStage(
     track: Track?,
     playerState: PlayerState,
     positionMsFlow: StateFlow<Long>,
-    currentFireStyle: FireStyle?,
+    currentMedalStyle: DiscMedalStyle?,
+    tiltLightingEnabled: Boolean,
     playStatsPeriod: PlayStatsPeriod,
     listeningStats: ListeningStatsSnapshot,
     audioEnergyProvider: () -> Float,
@@ -801,7 +805,10 @@ private fun PlayerDeckStage(
                     accentColor = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary,
                     isPlaying = playerState.isVisuallyPlaying && !showLyrics,
                     isTonearmOnRecord = playerState.isVisuallyTonearmOnRecord,
-                    fireStyle = currentFireStyle,
+                    medalStyle = currentMedalStyle,
+                    engravingArtist = track?.artists.orEmpty(),
+                    engravingTitle = track?.title.orEmpty(),
+                    tiltLightingEnabled = tiltLightingEnabled,
                     audioEnergyProvider = audioEnergyProvider,
                     durationMs = playerState.durationMs,
                     positionMsProvider = { positionMsFlow.value },

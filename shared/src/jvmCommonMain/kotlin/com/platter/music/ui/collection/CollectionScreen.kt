@@ -10,6 +10,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -120,13 +121,13 @@ import com.platter.music.domain.model.WaveTuning
 import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.PlatformBackHandler
 import com.platter.music.ui.components.AllTopArtistsSheet
-import com.platter.music.ui.components.CoverBottomFireOverlay
+import com.platter.music.ui.components.DiscMedalStyle
 import com.platter.music.ui.components.DownloadedTrayIconVector
-import com.platter.music.ui.components.FireStyle
 import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.TopArtistsSection
 import com.platter.music.ui.components.VinylTrackCover
 import com.platter.music.ui.components.likedPulseBorderAndTint
+import com.platter.music.ui.components.medalMetallicBrush
 import com.platter.music.ui.components.rememberLikedPulseAlphaState
 import com.platter.music.ui.components.rememberVerticalSheetSwipeState
 import com.platter.music.ui.components.trackTextInputFocus
@@ -1501,10 +1502,10 @@ fun CollectionCard(
     val isPulsingLiked = crate.type == CrateType.ALBUM && isLiked
     val pulseAlphaState = rememberLikedPulseAlphaState(enabled = isPulsingLiked)
     val cardShape = RoundedCornerShape(16.dp)
-    val cardBorder = if (isPulsingLiked) {
-        null
-    } else {
-        BorderStroke(1.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.48f))
+    val cardBorder = when {
+        isPulsingLiked -> null
+        isPopular -> BorderStroke(1.6.dp, medalMetallicBrush(DiscMedalStyle.GOLD))
+        else -> BorderStroke(1.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.48f))
     }
     val crateDisplayTitle = strings.crateTitle(crate)
 
@@ -1514,8 +1515,7 @@ fun CollectionCard(
             onLongClick = onLongClick,
         ),
     ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth().graphicsLayer { clip = false }) {
-            val coverWidth = maxWidth
+        Box(modifier = Modifier.fillMaxWidth()) {
             val coverHeight = 132.dp
             Surface(
                 modifier = Modifier
@@ -1557,12 +1557,14 @@ fun CollectionCard(
             }
 
             if (isPopular) {
-                CoverBottomFireOverlay(
-                    coverWidth = coverWidth,
-                    coverHeight = coverHeight,
-                    style = FireStyle.POPULAR_RED,
-                    energyProvider = audioEnergyProvider,
-                    animate = LocalPlatterAnimationsActive.current,
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(medalMetallicBrush(DiscMedalStyle.GOLD))
+                        .border(0.8.dp, Color.White.copy(alpha = 0.45f), CircleShape),
                 )
             }
 

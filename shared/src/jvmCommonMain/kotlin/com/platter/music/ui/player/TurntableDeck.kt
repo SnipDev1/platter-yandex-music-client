@@ -67,14 +67,20 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.platter.music.platform.LocalPlatterAnimationsActive
-import com.platter.music.ui.components.FireStyle
-import com.platter.music.ui.components.VinylRimFireRing
+import com.platter.music.platform.PlatformVinylDiscSurface
+import com.platter.music.platform.rememberPlatformTiltLightOffset
+import com.platter.music.ui.components.DiscMedalStyle
+import com.platter.music.ui.components.buildEngravingRingText
+import com.platter.music.ui.components.medalEngravingInkColor
 import com.platter.music.ui.components.smoothExp
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.PlatterDeckColors
@@ -89,9 +95,10 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
 
-private const val DISC_LABEL_RADIUS_FRAC = 0.48f
-private const val DISC_INNER_GROOVE_FRAC = 0.54f
-private const val DISC_OUTER_GROOVE_FRAC = 0.965f
+private const val DISC_LABEL_RADIUS_FRAC = 0.352f
+private const val DISC_SPINDLE_RADIUS_FRAC = 0.032f
+private const val DISC_INNER_GROOVE_FRAC = 0.385f
+private const val DISC_OUTER_GROOVE_FRAC = 0.892f
 
 private enum class DragMode {
     NONE,
@@ -109,7 +116,10 @@ fun TurntableDeck(
     accentColor: Color,
     isPlaying: Boolean,
     isTonearmOnRecord: Boolean,
-    fireStyle: FireStyle? = null,
+    medalStyle: DiscMedalStyle? = null,
+    engravingArtist: String = "",
+    engravingTitle: String = "",
+    tiltLightingEnabled: Boolean = true,
     audioEnergyProvider: () -> Float = { 0f },
     durationMs: Long,
     positionMsProvider: () -> Long,
@@ -136,6 +146,7 @@ fun TurntableDeck(
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val animationsActive = LocalPlatterAnimationsActive.current
+    val lightTiltState = rememberPlatformTiltLightOffset(enabled = tiltLightingEnabled)
 
     val latestIsPlaying by rememberUpdatedState(isPlaying)
     val latestIsTonearmOnRecord by rememberUpdatedState(isTonearmOnRecord)
@@ -324,7 +335,7 @@ fun TurntableDeck(
                         if (distToPlatter <= platterRadius * 1.12f) {
                             down.consume()
 
-                            val onCenterLabel = distToPlatter <= platterRadius * DISC_LABEL_RADIUS_FRAC * 1.12f
+                            val onCenterLabel = distToPlatter <= platterRadius * maxOf(DISC_LABEL_RADIUS_FRAC * 1.15f, 0.42f)
                             if (onCenterLabel && isCoastingScrub) {
                                 isCoastingScrub = false
                                 coastVelocityDegPerSec = 0f
@@ -762,6 +773,7 @@ fun TurntableDeck(
                             platterCenter = platterCenter,
                             platterRadius = platterRadius,
                             platterAngleProvider = { platterAngleDeg },
+                            lightTiltProvider = { lightTiltState.value },
                             deckColors = deckColors,
                             accentColor = colorScheme.primary,
                         )
@@ -788,6 +800,7 @@ fun TurntableDeck(
                             platterCenter = platterCenter,
                             platterRadius = platterRadius,
                             platterAngleProvider = { 0f },
+                            lightTiltProvider = { lightTiltState.value },
                             deckColors = deckColors,
                             accentColor = colorScheme.primary,
                         )
@@ -814,6 +827,7 @@ fun TurntableDeck(
                             platterCenter = platterCenter,
                             platterRadius = platterRadius,
                             platterAngleProvider = { 0f },
+                            lightTiltProvider = { lightTiltState.value },
                             deckColors = deckColors,
                             accentColor = colorScheme.primary,
                         )
@@ -839,37 +853,15 @@ fun TurntableDeck(
                         platterCenter = platterCenter,
                         platterRadius = platterRadius,
                         platterAngleProvider = { platterAngleDeg },
+                        lightTiltProvider = { lightTiltState.value },
+                        medalStyle = medalStyle,
+                        engravingArtist = engravingArtist,
+                        engravingTitle = engravingTitle,
                         deckColors = deckColors,
                         accentColor = colorScheme.primary,
                         scrubDotRadiusFrac = scrubAnchorRadiusFrac,
                         scrubDotLocalAngleDeg = scrubAnchorLocalAngleDeg,
                         scrubDotAlphaProvider = { scrubDotAlphaState.value },
-                    )
-                }
-            }
-
-            // Physical rim flame ring rendered above vinyl grooves; keep running continuously even on pause
-            if (fireStyle != null) {
-                CompositionLocalProvider(LocalPlatterAnimationsActive provides animationsActive) {
-                    VinylRimFireRing(
-                        platterCenter = platterCenter,
-                        platterRadius = platterRadius,
-                        platterAngleProvider = { platterAngleDeg },
-                        style = fireStyle,
-                        energyProvider = { displayEnergy },
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                val swapFraction = swapProgress.value
-                                val activeDiscOffsetX = (if (swapFraction < 0.999f && recordSwapEpoch > 0) {
-                                    dir * slideStepPx * (1f - swapFraction)
-                                } else {
-                                    0f
-                                }) + liveSwipeOffset.value
-                                translationX = activeDiscOffsetX
-                                alpha = (1f - abs(activeDiscOffsetX) / (slideStepPx * 0.45f)).coerceIn(0f, 1f)
-                                clip = false
-                            },
                     )
                 }
             }
@@ -898,69 +890,46 @@ private fun VinylDiscVisual(
     platterCenter: Offset,
     platterRadius: Float,
     platterAngleProvider: () -> Float,
+    lightTiltProvider: () -> Offset,
     deckColors: PlatterDeckColors,
     accentColor: Color,
-    scrubDotRadiusFrac: Float = 0.68f,
+    medalStyle: DiscMedalStyle? = null,
+    engravingArtist: String = "",
+    engravingTitle: String = "",
+    scrubDotRadiusFrac: Float = 0.64f,
     scrubDotLocalAngleDeg: Float = 0f,
     scrubDotAlphaProvider: () -> Float = { 0f },
 ) {
     val density = LocalDensity.current
     val surfaceVariant = MaterialTheme.colorScheme.surfaceVariant
     val scrubDotStroke = remember(density) { Stroke(width = with(density) { 1.8.dp.toPx() }) }
-
-    val sheenBrush = remember(platterCenter) {
-        Brush.sweepGradient(
-            0.00f to Color.Transparent,
-            0.08f to Color.White.copy(alpha = 0.08f),
-            0.18f to Color.Transparent,
-            0.50f to Color.Transparent,
-            0.58f to Color.White.copy(alpha = 0.07f),
-            0.68f to Color.Transparent,
-            1.00f to Color.Transparent,
-            center = platterCenter,
-        )
-    }
-
-    val staticGroovesMod = remember(platterCenter, platterRadius, deckColors, sheenBrush) {
-        Modifier.drawWithCache {
-            val grooveStroke = Stroke(width = 0.85.dp.toPx())
-            val outerRimStroke = Stroke(width = 1.2.dp.toPx())
-            onDrawBehind {
-                drawCircle(
-                    color = deckColors.vinylBody,
-                    radius = platterRadius * 0.985f,
-                    center = platterCenter,
-                )
-                val steps = 16
-                val span = DISC_OUTER_GROOVE_FRAC - DISC_INNER_GROOVE_FRAC
-                for (i in 0..steps) {
-                    val frac = DISC_INNER_GROOVE_FRAC + (i.toFloat() / steps) * span
-                    drawCircle(
-                        color = if (i % 3 == 0) deckColors.vinylGrooveLight else deckColors.vinylGrooveDark,
-                        radius = platterRadius * frac,
-                        center = platterCenter,
-                        style = grooveStroke,
-                    )
-                }
-                // Fixed studio light anisotropic sheen across grooves
-                drawCircle(
-                    brush = sheenBrush,
-                    radius = platterRadius * 0.97f,
-                    center = platterCenter,
-                )
-                drawCircle(
-                    color = deckColors.vinylOuterRim,
-                    radius = platterRadius * 0.985f,
-                    center = platterCenter,
-                    style = outerRimStroke,
-                )
-            }
-        }
+    val engravingText = remember(medalStyle, engravingArtist, engravingTitle) {
+        if (medalStyle != null) buildEngravingRingText(engravingArtist, engravingTitle) else ""
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // 100% static vinyl body, concentric grooves & sheen (0 redraws per spin frame)
-        Spacer(modifier = Modifier.fillMaxSize().then(staticGroovesMod))
+        // Textured LP disc + normal-map reflections + optional beveled metallic ring
+        PlatformVinylDiscSurface(
+            platterCenter = platterCenter,
+            platterRadius = platterRadius,
+            platterAngleProvider = platterAngleProvider,
+            medalStyle = medalStyle,
+            lightTiltProvider = lightTiltProvider,
+            isDark = deckColors.isDark,
+            modifier = Modifier.fillMaxSize(),
+        )
+
+        // Recessed circular engraving ("ARTIST ★ TRACK ★") on Gold / Silver / Platinum rim
+        if (medalStyle != null && engravingText.isNotBlank() && platterRadius > 1f) {
+            EngravedRingTextOverlay(
+                text = engravingText,
+                medalStyle = medalStyle,
+                platterCenter = platterCenter,
+                platterRadius = platterRadius,
+                platterAngleProvider = platterAngleProvider,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
 
         // Scrubbing reference dot overlay (early-returns when idle)
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -968,7 +937,7 @@ private fun VinylDiscVisual(
             if (scrubDotAlpha <= 0.01f) return@Canvas
             val angle = platterAngleProvider()
             val rad = Math.toRadians((scrubDotLocalAngleDeg + angle).toDouble())
-            val rPx = platterRadius * scrubDotRadiusFrac
+            val rPx = platterRadius * scrubDotRadiusFrac.coerceIn(0.42f, 0.88f)
             val dotCenter = Offset(
                 platterCenter.x + cos(rad).toFloat() * rPx,
                 platterCenter.y + sin(rad).toFloat() * rPx,
@@ -991,7 +960,7 @@ private fun VinylDiscVisual(
             )
         }
 
-        // Large circular Cover Art Label in the center (NO center spindle dot!)
+        // Authentic vinyl "apple" center label (~35% radius) + center spindle hole/pin
         val labelDiameterFrac = DISC_LABEL_RADIUS_FRAC * 2f
         val labelDiameterDp = with(density) { (platterRadius * labelDiameterFrac).toDp() }
         val labelOffsetX = with(density) { (platterCenter.x - platterRadius * DISC_LABEL_RADIUS_FRAC).toDp() }
@@ -1013,7 +982,7 @@ private fun VinylDiscVisual(
                 imageVector = Icons.Rounded.Album,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                modifier = Modifier.size(labelDiameterDp * 0.42f),
+                modifier = Modifier.size(labelDiameterDp * 0.46f),
             )
             if (!coverUrl.isNullOrBlank()) {
                 key(coverUrl) {
@@ -1026,5 +995,114 @@ private fun VinylDiscVisual(
                 }
             }
         }
+
+        // Pressed label inner edge border + brushed steel turntable spindle pin
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            if (platterRadius <= 1f) return@Canvas
+            val labelR = platterRadius * DISC_LABEL_RADIUS_FRAC
+            drawCircle(
+                color = Color.Black.copy(alpha = 0.55f),
+                radius = labelR,
+                center = platterCenter,
+                style = Stroke(width = 1.dp.toPx()),
+            )
+            val collarR = platterRadius * (DISC_SPINDLE_RADIUS_FRAC * 1.45f)
+            val holeR = platterRadius * DISC_SPINDLE_RADIUS_FRAC
+            val pinR = (holeR * 0.78f).coerceAtLeast(2.2.dp.toPx())
+            drawCircle(
+                color = Color.Black.copy(alpha = 0.42f),
+                radius = collarR,
+                center = platterCenter,
+            )
+            drawCircle(
+                color = Color(0xFF0B0B0D),
+                radius = holeR,
+                center = platterCenter,
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0xFFF6F7FA), Color(0xFFA7B0BA), Color(0xFF454B54)),
+                    center = platterCenter - Offset(pinR * 0.25f, pinR * 0.25f),
+                    radius = pinR * 1.4f,
+                ),
+                radius = pinR,
+                center = platterCenter,
+            )
+        }
+    }
+}
+
+@Composable
+private fun EngravedRingTextOverlay(
+    text: String,
+    medalStyle: DiscMedalStyle,
+    platterCenter: Offset,
+    platterRadius: Float,
+    platterAngleProvider: () -> Float,
+    modifier: Modifier = Modifier,
+) {
+    val textMeasurer = rememberTextMeasurer(cacheSize = 96)
+    val inkColor = medalEngravingInkColor(medalStyle).copy(alpha = 0.88f)
+    val highlightColor = Color.White.copy(alpha = 0.34f)
+
+    key(text, medalStyle) {
+        Spacer(
+            modifier = modifier
+                .graphicsLayer { rotationZ = platterAngleProvider() }
+                .drawWithCache {
+                    val ringRadius = platterRadius * 0.946f
+                    val circumference = (2.0 * PI * ringRadius).toFloat().coerceAtLeast(1f)
+                    val fontPx = (platterRadius * 0.056f).coerceIn(10f, 24f)
+                    val baseSpacing = fontPx * 0.14f
+                    val inkStyle = TextStyle(
+                        color = inkColor,
+                        fontSize = fontPx.toSp(),
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.sp,
+                    )
+                    val highlightStyle = inkStyle.copy(color = highlightColor)
+
+                    val measured = text.map { ch ->
+                        val s = ch.toString()
+                        ch to (textMeasurer.measure(s, inkStyle) to textMeasurer.measure(s, highlightStyle))
+                    }
+                    val rawWidths = measured.sumOf { it.second.first.size.width.toDouble() }.toFloat()
+                    val nChars = measured.size.coerceAtLeast(1)
+                    val spacing = if (rawWidths + baseSpacing * nChars > circumference * 0.95f) {
+                        ((circumference * 0.95f - rawWidths) / nChars).coerceAtLeast(0.5f)
+                    } else {
+                        baseSpacing
+                    }
+                    val maxArcPx = circumference * 0.96f
+                    val step = 1f
+                    val placements = ArrayList<Triple<androidx.compose.ui.text.TextLayoutResult, androidx.compose.ui.text.TextLayoutResult, Float>>(nChars)
+                    var cursor = 0f
+                    for ((_, pair) in measured) {
+                        val w = pair.first.size.width.toFloat() * step
+                        if (cursor + w > maxArcPx) break
+                        val centerArc = cursor + w * 0.5f
+                        val thetaDeg = -90f + (centerArc / circumference) * 360f
+                        placements.add(Triple(pair.first, pair.second, thetaDeg))
+                        cursor += w + spacing
+                    }
+
+                    onDrawBehind {
+                        val bezelOffset = 0.55.dp.toPx()
+                        for ((inkLayout, hlLayout, thetaDeg) in placements) {
+                            val thetaRad = Math.toRadians(thetaDeg.toDouble())
+                            val gx = platterCenter.x + cos(thetaRad).toFloat() * ringRadius
+                            val gy = platterCenter.y + sin(thetaRad).toFloat() * ringRadius
+                            rotate(degrees = thetaDeg + 90f, pivot = Offset(gx, gy)) {
+                                val topLeft = Offset(
+                                    x = gx - inkLayout.size.width / 2f,
+                                    y = gy - inkLayout.size.height / 2f,
+                                )
+                                drawText(hlLayout, topLeft = topLeft + Offset(bezelOffset, bezelOffset))
+                                drawText(inkLayout, topLeft = topLeft)
+                            }
+                        }
+                    }
+                },
+        )
     }
 }

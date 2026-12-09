@@ -20,8 +20,9 @@ import com.platter.music.playback.computeReversedQueue
 import com.platter.music.playback.computeShuffledQueueKeepingCurrent
 import com.platter.music.playback.filterFreshWaveTracks
 import com.platter.music.playback.resolveWaveContinuationSpec
-import com.platter.music.ui.components.FireStyle
-import com.platter.music.ui.components.resolveFireStyle
+import com.platter.music.ui.components.DiscMedalStyle
+import com.platter.music.ui.components.buildEngravingRingText
+import com.platter.music.ui.components.resolveDiscMedalStyle
 import com.platter.music.ui.player.VisibleDragSlot
 import com.platter.music.ui.player.buildQueueDragEntries
 import com.platter.music.ui.player.computeEdgeAutoScrollSpeedPx
@@ -165,11 +166,28 @@ class QueueModesTest {
     }
 
     @Test
-    fun `resolveFireStyle distinguishes red, blue, and mixed styles`() {
-        assertEquals(FireStyle.POPULAR_RED, resolveFireStyle(isPopular = true, isPersonalTop = false))
-        assertEquals(FireStyle.PERSONAL_BLUE, resolveFireStyle(isPopular = false, isPersonalTop = true))
-        assertEquals(FireStyle.BOTH_MIXED, resolveFireStyle(isPopular = true, isPersonalTop = true))
-        assertEquals(null, resolveFireStyle(isPopular = false, isPersonalTop = false))
+    fun `resolveDiscMedalStyle distinguishes gold, silver, platinum, and plain discs`() {
+        assertEquals(DiscMedalStyle.GOLD, resolveDiscMedalStyle(isPopular = true, isPersonalTop = false))
+        assertEquals(DiscMedalStyle.SILVER, resolveDiscMedalStyle(isPopular = false, isPersonalTop = true))
+        assertEquals(DiscMedalStyle.PLATINUM, resolveDiscMedalStyle(isPopular = true, isPersonalTop = true))
+        assertEquals(null, resolveDiscMedalStyle(isPopular = false, isPersonalTop = false))
+    }
+
+    @Test
+    fun `buildEngravingRingText formats only uppercase artist and track separated by stars`() {
+        val text = buildEngravingRingText(artist = "Монеточка", title = "Атараксия")
+        assertTrue(text.contains("МОНЕТОЧКА ★ АТАРАКСИЯ"))
+        assertFalse(text.contains("33"))
+        assertFalse(text.contains("RPM", ignoreCase = true))
+        assertFalse(text.contains("SPECIAL EDITION", ignoreCase = true))
+        assertFalse(text.contains("TRACK 5", ignoreCase = true))
+
+        val truncated = buildEngravingRingText(
+            artist = "Very Long Artist Name Exceeding Limit",
+            title = "Also A Very Long Track Title Exceeding Limit",
+        )
+        assertTrue(truncated.contains("… ★ "))
+        assertEquals("", buildEngravingRingText(artist = "   ", title = ""))
     }
 
     @Test

@@ -77,6 +77,7 @@ fun SettingsScreen(
     onToggleHaptics: (Boolean) -> Unit,
     onToggleNeedleSound: (Boolean) -> Unit,
     onToggleCrackle: (Boolean) -> Unit,
+    onToggleTiltLighting: (Boolean) -> Unit = {},
     onToggleAutoSyncDevices: (Boolean) -> Unit = {},
     onToggleCloudStats: (Boolean) -> Unit = {},
     onClearOffline: () -> Unit,
@@ -357,6 +358,14 @@ fun SettingsScreen(
             checked = settings.vinylCrackleEnabled,
             onCheckedChange = onToggleCrackle,
         )
+        if (!uiActions.isDesktop) {
+            SettingToggleRow(
+                title = strings.tiltLightingTitle,
+                subtitle = strings.tiltLightingSubtitle,
+                checked = settings.tiltLightingEnabled,
+                onCheckedChange = onToggleTiltLighting,
+            )
+        }
         SettingToggleRow(
             title = strings.autoSyncDevicesTitle,
             subtitle = strings.autoSyncDevicesSubtitle,
