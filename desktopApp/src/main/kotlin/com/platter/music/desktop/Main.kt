@@ -60,6 +60,7 @@ import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.PlaybackBackend
 import com.platter.music.platform.updateDesktopSoftwareRenderFromWindow
 import com.platter.music.ui.PlatterAppScreen
+import com.platter.music.ui.components.TextInputFocusRegistry
 import com.platter.music.ui.theme.resolveStrings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -67,6 +68,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
 import java.awt.BasicStroke
@@ -114,13 +116,22 @@ fun main(args: Array<String>) {
     }
     val singleInstance = (singleInstanceResult as? DesktopSingleInstance.AcquireResult.Acquired)?.instance
 
-    val keyValueStore = DesktopKeyValueStore(File(paths.configDir, "preferences.json"))
+    val keyValueStore = DesktopKeyValueStore(File(paths.configDir, "preferences.json"), debounceMs = 250L)
     val tokenStore = DesktopSecureTokenStore(paths.configDir)
     val database = createDesktopPlatterDatabase(paths.databaseFile)
     val scrubAudioBuffer = ScrubAudioBuffer()
     val vinylAudioOutput = DesktopVinylAudioOutput()
-    val streamHttpClient = OkHttpClient.Builder()
+    val baseHttpClient = OkHttpClient.Builder()
+        .dispatcher(
+            Dispatcher().apply {
+                maxRequests = 64
+                maxRequestsPerHost = 16
+            },
+        )
         .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .build()
+    val streamHttpClient = baseHttpClient.newBuilder()
         .readTimeout(60, TimeUnit.SECONDS)
         .build()
     val backend = DesktopPlaybackBackend(
@@ -129,7 +140,7 @@ fun main(args: Array<String>) {
         scrubAudioBuffer = scrubAudioBuffer,
     )
     val coverAccentExtractor = DesktopCoverAccentExtractor()
-    val prePrefs = AppPreferences(keyValueStore)
+    val prePrefs = AppPreferences(keyValueStore, blobDir = paths.filesDir)
     val localAudioProvider = DesktopLocalAudioProvider(
         paths = paths,
         customFoldersProvider = { prePrefs.getLocalMusicFolders() },
@@ -159,6 +170,7 @@ fun main(args: Array<String>) {
         uiActions = uiActions,
         scrubAudioBuffer = scrubAudioBuffer,
         preferences = prePrefs,
+        httpClient = baseHttpClient,
     )
     containerRef = container
 
@@ -201,6 +213,7 @@ fun main(args: Array<String>) {
     var exitAppCallback: (() -> Unit)? = null
     var toggleWindowRequest: (() -> Unit)? = null
 
+    val isLinux = isLinuxDesktop()
     val mprisController = DesktopMprisController(
         scope = appScope,
         backend = backend,
@@ -208,14 +221,18 @@ fun main(args: Array<String>) {
         onRaiseWindow = { windowFocusRequest?.invoke() },
         onQuitApp = { exitAppCallback?.invoke() },
         onOpenUri = { uri -> container.playbackController.queuePendingExternalLink(uri) },
-    ).apply { start() }
+    )
+    val mprisStarted = mprisController.start()
 
-    val mediaKeysController = DesktopMediaKeysController(
-        scope = appScope,
-        controllerProvider = { container.playbackController },
-    ).apply { start() }
+    val mediaKeysController = if (!isLinux || !mprisStarted) {
+        DesktopMediaKeysController(
+            scope = appScope,
+            controllerProvider = { container.playbackController },
+        ).apply { start() }
+    } else {
+        null
+    }
 
-    val isLinux = isLinuxDesktop()
     val linuxTrayController = if (isLinux) {
         DesktopLinuxTray(
             icons = listOf(24, 32, 64).map(::createVinylIconBitmap),
@@ -225,19 +242,19 @@ fun main(args: Array<String>) {
                 }
 
                 override fun onTogglePlayPause() {
-                    container.playbackController.togglePlayPause()
+                    appScope.launch { container.playbackController.togglePlayPause() }
                 }
 
                 override fun onNextTrack() {
-                    container.playbackController.skipNext()
+                    appScope.launch { container.playbackController.skipNext() }
                 }
 
                 override fun onPrevTrack() {
-                    container.playbackController.skipPrevious()
+                    appScope.launch { container.playbackController.skipPrevious() }
                 }
 
                 override fun onToggleLike() {
-                    container.playbackController.toggleLikeCurrent()
+                    appScope.launch { container.playbackController.toggleLikeCurrent() }
                 }
 
                 override fun onExit() {
@@ -258,15 +275,17 @@ fun main(args: Array<String>) {
     val hasShutDown = AtomicBoolean(false)
     fun shutdownAll() {
         if (!hasShutDown.compareAndSet(false, true)) return
-        runCatching { container.playbackController.persistLocalSnapshotNow() }
+        runCatching { container.playbackController.persistLocalSnapshotBlocking() }
+        runCatching { keyValueStore.flushSync() }
         runCatching { container.playbackController.stopRemoteSync() }
         runCatching { vinylAudioOutput.stopCrackleLoop() }
         runCatching { linuxTrayController?.close() }
         runCatching { mprisController.close() }
-        runCatching { mediaKeysController.close() }
+        runCatching { mediaKeysController?.close() }
         runCatching { singleInstance?.close() }
         runCatching { backend.release() }
-        runCatching { streamHttpClient.dispatcher.executorService.shutdown() }
+        runCatching { baseHttpClient.dispatcher.executorService.shutdown() }
+        runCatching { baseHttpClient.connectionPool.evictAll() }
         runCatching { streamHttpClient.connectionPool.evictAll() }
         runCatching { DesktopOAuthBrowserHost.disposeIfInitialized() }
         runCatching { database.close() }
@@ -352,6 +371,7 @@ fun main(args: Array<String>) {
             backend.addListener(backendListener)
             backend.addMetadataListener(metaListener)
             onDispose {
+                backend.removeListener(backendListener)
                 backend.removeMetadataListener(metaListener)
             }
         }
@@ -445,16 +465,15 @@ fun main(args: Array<String>) {
             state = windowState,
             title = windowTitle,
             icon = windowIconPainter,
-            onPreviewKeyEvent = { event ->
-                if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
-                    backDispatcher.dispatch()
-                } else {
-                    false
-                }
-            },
             onKeyEvent = { event ->
                 if (event.type != KeyEventType.KeyDown) return@Window false
                 when {
+                    event.key == Key.Escape -> backDispatcher.dispatch()
+                    event.key == Key.Q && (event.isCtrlPressed || event.isMetaPressed) -> {
+                        quitCompletely()
+                        true
+                    }
+                    TextInputFocusRegistry.isFocused || !tokenStore.hasStoredToken() -> false
                     event.key == Key.Spacebar -> {
                         container.playbackController.togglePlayPause()
                         true
@@ -484,10 +503,6 @@ fun main(args: Array<String>) {
                         container.playbackController.toggleLikeCurrent()
                         true
                     }
-                    event.key == Key.Q && (event.isCtrlPressed || event.isMetaPressed) -> {
-                        quitCompletely()
-                        true
-                    }
                     else -> false
                 }
             },
@@ -496,8 +511,10 @@ fun main(args: Array<String>) {
             LaunchedEffect(window) {
                 window.iconImage = windowBitmap
                 window.minimumSize = Dimension(420, 620)
-                delay(250L)
-                updateDesktopSoftwareRenderFromWindow(window)
+                for (attempt in 0 until 10) {
+                    delay(150L)
+                    if (updateDesktopSoftwareRenderFromWindow(window)) break
+                }
             }
             LaunchedEffect(focusNonce) {
                 if (focusNonce > 0) {

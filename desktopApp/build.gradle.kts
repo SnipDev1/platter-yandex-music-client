@@ -67,10 +67,10 @@ compose.desktop {
             "--add-opens=java.desktop/sun.awt.X11=ALL-UNNAMED",
             "--add-opens=java.desktop/java.awt.peer=ALL-UNNAMED",
             "-Xms24m",
-            "-Xmx224m",
-            "-XX:+UseSerialGC",
-            "-XX:MaxHeapFreeRatio=25",
-            "-XX:MinHeapFreeRatio=10",
+            "-Xmx384m",
+            "-XX:+UseG1GC",
+            "-XX:MaxGCPauseMillis=25",
+            "-XX:G1PeriodicGCInterval=30000",
         )
 
         nativeDistributions {
@@ -83,7 +83,7 @@ compose.desktop {
                 TargetFormat.AppImage,
             )
             packageName = "Platter"
-            packageVersion = "1.9.9"
+            packageVersion = "1.9.10"
             description = "Platter — vinyl turntable client for Yandex Music"
             vendor = "Platter"
 

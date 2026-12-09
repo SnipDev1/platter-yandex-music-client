@@ -1,5 +1,6 @@
 package com.platter.music.playback
 
+import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
@@ -41,7 +42,7 @@ class ScrubAudioBuffer(
     }
 
     @Synchronized
-    fun reset(trackId: String?, sampleRate: Int = 44_100) {
+    fun reset(trackId: String?, sampleRate: Int = this.sampleRate) {
         this.trackId = trackId
         this.sampleRate = sampleRate.coerceAtLeast(8_000)
         this.writeCursor = 0
@@ -56,6 +57,13 @@ class ScrubAudioBuffer(
         if (count <= 0) return
         val n = count.coerceAtMost(samples.size)
         if (n <= 0 || capacitySamples <= 0) return
+        if (validCount > 0 && endTimelineMs >= 0L && latestEndMs > 0L) {
+            val expectedStartMs = endTimelineMs - (n.toLong() * 1000L) / sampleRate.toLong()
+            if (abs(expectedStartMs - latestEndMs) > 600L) {
+                writeCursor = 0
+                validCount = 0
+            }
+        }
         val buf = ensureRing()
         if (n >= capacitySamples) {
             val srcStart = n - capacitySamples

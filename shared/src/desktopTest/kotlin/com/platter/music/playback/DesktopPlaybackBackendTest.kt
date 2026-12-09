@@ -156,13 +156,39 @@ class DesktopPlaybackBackendTest {
             })
 
             val url = server.url("/track.wav").toString()
-            backend.setMediaItem("http-1", url, "Remote WAV", "Server", null, null)
+            backend.setMediaItem("http-1", url, "Remote WAV", "Server", null, null, cacheKey = "stable-wav-key")
             backend.play()
             assertTrue("HTTP stream did not become ready (errors=$errors)", readyLatch.await(25, TimeUnit.SECONDS))
             assertTrue("Expected HTTP 206 range requests > 0", rangeRequests > 0)
             assertEquals("track should be duration ~800ms", true, backend.durationMs in 600L..1100L)
 
+            // Wait briefly for full WAV (~140 KB < 256 KB block 0) cache metadata to flush
+            Thread.sleep(150L)
             backend.release()
+
+            val requestsAfterFirstPass = rangeRequests
+            val readyLatch2 = CountDownLatch(1)
+            val backend2 = DesktopPlaybackBackend(
+                cacheDir = tempDir,
+                httpClient = OkHttpClient(),
+                scrubAudioBuffer = scrub,
+            )
+            backend2.addListener(object : PlaybackBackend.Listener {
+                override fun onIsPlayingChanged(isPlaying: Boolean) = Unit
+                override fun onPlaybackStateChanged(isBuffering: Boolean, isReady: Boolean, isEnded: Boolean) {
+                    if (isReady) readyLatch2.countDown()
+                }
+                override fun onAutoTransition(mediaId: String) = Unit
+                override fun onPlayerError(message: String) {
+                    errors.add(message)
+                }
+            })
+            val rotatedUrl = server.url("/track.wav?token=rotated").toString()
+            backend2.setMediaItem("http-1", rotatedUrl, "Remote WAV", "Server", null, null, cacheKey = "stable-wav-key")
+            backend2.play()
+            assertTrue("Cached HTTP stream did not become ready (errors=$errors)", readyLatch2.await(15, TimeUnit.SECONDS))
+            assertEquals("Second pass with matching cacheKey must hit local block cache", requestsAfterFirstPass, rangeRequests)
+            backend2.release()
         } finally {
             server.shutdown()
             tempDir.deleteRecursively()

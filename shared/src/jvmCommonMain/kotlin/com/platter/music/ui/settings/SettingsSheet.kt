@@ -90,6 +90,8 @@ fun SettingsScreen(
     val strings = LocalPlatterStrings.current
     val uiActions = LocalPlatformUiActions.current
     var confirmClearCloud by remember { mutableStateOf(false) }
+    var confirmClearOffline by remember { mutableStateOf(false) }
+    var confirmLogout by remember { mutableStateOf(false) }
     var minimizeToTray by remember { mutableStateOf(uiActions.isMinimizeToTrayEnabled()) }
     var localMusicFolders by remember { mutableStateOf(uiActions.getLocalMusicFolders()) }
 
@@ -119,37 +121,46 @@ fun SettingsScreen(
             color = colorScheme.primary,
         )
 
-        // Account card
-        settings.accountInfo?.let { acc ->
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = Color.Transparent,
-                shadowElevation = 0.dp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .liquidGlass(
-                        cornerRadius = 22.dp,
-                        isDark = deckColors.isDark,
-                        useContentBackdrop = false,
-                        refractionThickness = 14.dp,
-                    ),
+        // Account card (always render Log Out so user is never trapped if profile hasn't loaded)
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = Color.Transparent,
+            shadowElevation = 0.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .liquidGlass(
+                    cornerRadius = 22.dp,
+                    isDark = deckColors.isDark,
+                    useContentBackdrop = false,
+                    refractionThickness = 14.dp,
+                ),
+        ) {
+            val acc = settings.accountInfo
+            Row(
+                modifier = Modifier.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(acc.displayName, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        text = acc?.displayName ?: "Яндекс Музыка",
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 15.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (acc != null) {
                         Text(
                             text = if (acc.hasPlus) strings.plusActiveLossless else strings.basicAccount,
                             fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             color = if (acc.hasPlus) colorScheme.primary else colorScheme.onSurfaceVariant,
                         )
                     }
-                    TextButton(onClick = onLogout) {
-                        Text(strings.logOut, color = colorScheme.error)
-                    }
+                }
+                TextButton(onClick = { confirmLogout = true }) {
+                    Text(strings.logOut, color = colorScheme.error)
                 }
             }
         }
@@ -391,6 +402,9 @@ fun SettingsScreen(
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = colorScheme.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f).padding(end = 10.dp),
                             )
                             OutlinedButton(
                                 onClick = {
@@ -450,16 +464,24 @@ fun SettingsScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column {
-                Text(strings.downloadedTracksTitle, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(
+                    strings.downloadedTracksTitle,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 Text(
                     text = strings.mbOnDevice.format(mb),
                     fontSize = 12.sp,
                     color = colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             OutlinedButton(
-                onClick = onClearOffline,
+                onClick = { confirmClearOffline = true },
                 enabled = offlineBytes > 0L,
                 shape = CircleShape,
                 border = BorderStroke(1.dp, colorScheme.outline),
@@ -523,12 +545,20 @@ fun SettingsScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column {
-                Text(strings.updatesTitle, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(
+                    strings.updatesTitle,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 Text(
                     text = "${strings.versionPrefix} $currentVersion",
                     fontSize = 12.sp,
                     color = colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             OutlinedButton(
@@ -578,6 +608,66 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { confirmClearCloud = false }) {
+                    Text(strings.cancel, color = colorScheme.onSurfaceVariant)
+                }
+            },
+        )
+    }
+
+    if (confirmClearOffline) {
+        AlertDialog(
+            onDismissRequest = { confirmClearOffline = false },
+            containerColor = colorScheme.surface,
+            title = { Text(strings.downloadedTracksTitle, color = colorScheme.onSurface) },
+            text = {
+                Text(
+                    strings.mbOnDevice.format(offlineBytes / (1024.0 * 1024.0)),
+                    color = colorScheme.onSurfaceVariant,
+                    fontSize = 14.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmClearOffline = false
+                        onClearOffline()
+                    },
+                ) {
+                    Text(strings.clear, color = colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearOffline = false }) {
+                    Text(strings.cancel, color = colorScheme.onSurfaceVariant)
+                }
+            },
+        )
+    }
+
+    if (confirmLogout) {
+        AlertDialog(
+            onDismissRequest = { confirmLogout = false },
+            containerColor = colorScheme.surface,
+            title = { Text(strings.logOut, color = colorScheme.onSurface) },
+            text = {
+                Text(
+                    settings.accountInfo?.displayName ?: "",
+                    color = colorScheme.onSurfaceVariant,
+                    fontSize = 14.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmLogout = false
+                        onLogout()
+                    },
+                ) {
+                    Text(strings.logOut, color = colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmLogout = false }) {
                     Text(strings.cancel, color = colorScheme.onSurfaceVariant)
                 }
             },

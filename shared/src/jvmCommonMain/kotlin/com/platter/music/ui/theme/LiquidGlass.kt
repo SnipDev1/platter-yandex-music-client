@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
@@ -22,6 +23,7 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -32,7 +34,9 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.platter.music.platform.rememberPlatformLiquidGlassModifier
 import kotlin.math.asin
@@ -135,6 +139,7 @@ fun Modifier.liquidGlass(
     darkEdgeFactor: Float = 0.28f,
     shapeOverride: Shape? = null,
     explicitBackdrop: LiquidGlassBackdrop? = null,
+    translationOffsetProvider: (() -> Offset)? = null,
 ): Modifier = composed {
     val shape = shapeOverride ?: RoundedCornerShape(cornerRadius)
     val backdrop = explicitBackdrop ?: if (useContentBackdrop) {
@@ -195,6 +200,7 @@ fun Modifier.liquidGlass(
         glareAngleRad = glareAngleRad,
         darkEdgeFactor = darkEdgeFactor,
         shape = shape,
+        translationOffsetProvider = translationOffsetProvider,
     )
 
     if (platformModifier != null) {
@@ -337,6 +343,38 @@ fun Modifier.liquidGlassSurface(
         .border(width = 0.8.dp, brush = borderBrush, shape = shape)
 }
 
+internal fun resolveLiquidGlassCornerRadii(
+    shape: Shape,
+    fallbackPx: Float,
+    size: Size,
+    density: Density,
+    layoutDirection: LayoutDirection,
+    out: FloatArray,
+) {
+    if (shape is CornerBasedShape) {
+        val ts = shape.topStart.toPx(size, density)
+        val te = shape.topEnd.toPx(size, density)
+        val be = shape.bottomEnd.toPx(size, density)
+        val bs = shape.bottomStart.toPx(size, density)
+        if (layoutDirection == LayoutDirection.Ltr) {
+            out[0] = ts
+            out[1] = te
+            out[2] = be
+            out[3] = bs
+        } else {
+            out[0] = te
+            out[1] = ts
+            out[2] = bs
+            out[3] = be
+        }
+    } else {
+        out[0] = fallbackPx
+        out[1] = fallbackPx
+        out[2] = fallbackPx
+        out[3] = fallbackPx
+    }
+}
+
 /**
  * AGSL optical Liquid Glass fragment shader ported from iyinchao/liquid-glass-studio (MIT).
  * Performs rounded-box SDF evaluation, Snell's Law rim refraction, chromatic RGB dispersion,
@@ -345,7 +383,8 @@ fun Modifier.liquidGlassSurface(
 internal const val LIQUID_GLASS_AGSL_SHADER = """
 uniform shader u_bg;
 uniform float2 u_resolution;
-uniform float u_cornerRadius;
+uniform float4 u_cornerRadii;
+uniform float u_density;
 uniform float4 u_tint;
 uniform float u_refThickness;
 uniform float u_refFactor;
@@ -361,6 +400,12 @@ const float N_R = 0.98;
 const float N_G = 1.00;
 const float N_B = 1.02;
 
+float selectCornerRadius(float2 p, float4 radii) {
+    return p.x < 0.0
+        ? (p.y < 0.0 ? radii.x : radii.w)
+        : (p.y < 0.0 ? radii.y : radii.z);
+}
+
 float sdRoundedBox(float2 p, float2 halfSize, float r) {
     float2 q = abs(p) - halfSize + float2(r);
     return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
@@ -372,8 +417,10 @@ float safeAsin(float x) {
 
 float2 calcNormal(float2 p, float2 halfSize, float r) {
     float2 q = abs(p) - halfSize + float2(r);
-    float2 g = (q.x > 0.0 || q.y > 0.0)
-        ? normalize(max(q, float2(0.0)))
+    float2 mq = max(q, float2(0.0));
+    float mqLen = length(mq);
+    float2 g = mqLen > 1e-4
+        ? (mq / mqLen)
         : (q.x > q.y ? float2(1.0, 0.0) : float2(0.0, 1.0));
     float2 s = float2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
     return g * s;
@@ -400,8 +447,9 @@ float3 sampleDispersed(float2 pos, float2 offsetPx, float disp) {
 
 half4 main(float2 fragCoord) {
     float2 halfSize = u_resolution * 0.5;
-    float r = min(u_cornerRadius, min(halfSize.x, halfSize.y));
     float2 p = fragCoord - halfSize;
+    float4 clampedRadii = min(u_cornerRadii, float4(min(halfSize.x, halfSize.y)));
+    float r = selectCornerRadius(p, clampedRadii);
     float dist = sdRoundedBox(p, halfSize, r);
 
     float cov = 1.0 - smoothstep(-0.75, 0.75, dist);
@@ -409,11 +457,14 @@ half4 main(float2 fragCoord) {
         return half4(0.0);
     }
 
+    float dens = max(u_density, 0.5);
+    float glareBandPx = 4.0 * dens;
+    float rimLinePx = 1.3 * dens;
     float nmerged = max(-dist, 0.0);
     float thickness = max(u_refThickness, 1.0);
 
     // Interior fast-path: skip Snell, SDF normals, Fresnel & bezel glare when deep inside panel
-    if (nmerged >= thickness && nmerged >= 4.0) {
+    if (nmerged >= thickness && nmerged >= glareBandPx) {
         float2 safePos = clamp(fragCoord, float2(0.5), max(u_resolution - float2(0.5), float2(0.5)));
         float3 interiorRgb = mix(u_bg.eval(safePos).rgb, u_tint.rgb, clamp(u_tint.a, 0.0, 0.90));
         return half4(clamp(interiorRgb, float3(0.0), float3(1.0)) * cov, cov);
@@ -445,10 +496,10 @@ half4 main(float2 fragCoord) {
     float fresnel = e2 * e2 * edgeProx * u_fresnelFactor;
     glassRgb = mix(glassRgb, float3(1.0), clamp(fresnel * (u_isDark > 0.5 ? 0.55 : 1.0), 0.0, u_isDark > 0.5 ? 0.08 : 0.18));
 
-    // Tight directional rim glare restricted to outer 4px bezel
+    // Tight directional rim glare restricted to outer bezel
     float glareLobe = 0.0;
-    if (nmerged < 4.0) {
-        float glareGeo = smoothstep(4.0, 0.0, nmerged);
+    if (nmerged < glareBandPx) {
+        float glareGeo = smoothstep(glareBandPx, 0.0, nmerged);
         float glareAngle = (vec2ToAngle(normal) - PI * 0.25 + u_glareAngle) * 2.0;
         float farside = ((glareAngle > PI * 1.5 && glareAngle < PI * 3.5) || glareAngle < -PI * 0.5) ? 0.65 : 1.0;
         glareLobe = clamp((0.5 + sin(glareAngle) * 0.5) * 0.95 * farside * u_glareFactor, 0.0, 1.0);
@@ -458,8 +509,8 @@ half4 main(float2 fragCoord) {
         glassRgb = mix(glassRgb, mix(glareBright, float3(1.0), 0.52), glareWeight);
     }
 
-    // Delicate 1.2px specular hairline + subtle dark-edge depth rim
-    float rimLine = smoothstep(1.3, 0.0, nmerged);
+    // Delicate specular hairline + subtle dark-edge depth rim
+    float rimLine = smoothstep(rimLinePx, 0.0, nmerged);
     float darkBand = smoothstep(thickness * 0.45, 0.0, nmerged) * (1.0 - rimLine * 0.65) * u_darkEdgeFactor;
     glassRgb *= (1.0 - darkBand * (u_isDark > 0.5 ? 0.18 : 0.12));
     glassRgb = mix(glassRgb, float3(1.0), rimLine * (u_isDark > 0.5 ? (0.08 + 0.10 * glareLobe) : (0.20 + 0.22 * glareLobe)));

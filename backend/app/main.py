@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from collections import deque
 from contextlib import asynccontextmanager
+import time
 
 import asyncpg
 import httpx
@@ -122,6 +124,7 @@ app = FastAPI(
 
 @app.get("/health")
 async def health(request: Request) -> dict[str, str]:
+    public_ip_limiter.check(client_ip(request))
     pool: asyncpg.Pool = request.app.state.pool
     async with pool.acquire() as conn:
         await conn.fetchval("SELECT 1")
@@ -191,6 +194,7 @@ async def delete_track_stats(
     tz: str = Query(default="UTC", max_length=64),
     uid: int = Depends(require_uid),
 ) -> StatsSummaryResponse:
+    write_ip_limiter.check(client_ip(request))
     write_uid_limiter.check(str(uid))
     return await remove_track_stats(request.app.state.pool, uid, track_id, tz_name=tz)
 
@@ -200,6 +204,7 @@ async def delete_account_stats(
     request: Request,
     uid: int = Depends(require_uid),
 ) -> dict[str, str]:
+    write_ip_limiter.check(client_ip(request))
     write_uid_limiter.check(str(uid))
     await clear_account_stats(request.app.state.pool, uid)
     return {"status": "cleared"}
@@ -305,6 +310,17 @@ def _check_ws_rate_limit(websocket: WebSocket) -> bool:
         return False
 
 
+def _allow_ws_message(msg_times: deque[float], limit: int = 90, window_sec: float = 10.0) -> bool:
+    now = time.monotonic()
+    cutoff = now - window_sec
+    while msg_times and msg_times[0] <= cutoff:
+        msg_times.popleft()
+    if len(msg_times) >= limit:
+        return False
+    msg_times.append(now)
+    return True
+
+
 @app.websocket("/v1/rooms/{code}/ws")
 async def room_websocket(
     websocket: WebSocket,
@@ -329,9 +345,13 @@ async def room_websocket(
     if participant is None:
         await websocket.close(code=4403, reason="room_unavailable")
         return
+    msg_times: deque[float] = deque()
     try:
         while websocket.application_state == WebSocketState.CONNECTED:
             text = await websocket.receive_text()
+            if not _allow_ws_message(msg_times):
+                await websocket.close(code=4429, reason="message_rate_limited")
+                break
             await rooms.handle_ws_message(code, participant.device_id, websocket, text)
     except (WebSocketDisconnect, RuntimeError):
         pass
@@ -356,10 +376,15 @@ async def playback_sync_websocket(
         await websocket.close(code=4401, reason="unauthorized")
         return
     hub = _get_sync_hub(websocket.app)
-    await hub.connect(uid, device_id, device_name, device_type, websocket)
+    if not await hub.connect(uid, device_id, device_name, device_type, websocket):
+        return
+    msg_times: deque[float] = deque()
     try:
         while websocket.application_state == WebSocketState.CONNECTED:
             text = await websocket.receive_text()
+            if not _allow_ws_message(msg_times):
+                await websocket.close(code=4429, reason="message_rate_limited")
+                break
             await hub.handle_message(uid, device_id, device_name, device_type, websocket, text)
     except (WebSocketDisconnect, RuntimeError):
         pass

@@ -62,12 +62,10 @@ data class PlayerState(
     val currentTrack: Track? = null,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
-    val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val streamBadge: String = "",
     val isTonearmOnRecord: Boolean = false,
     val isScrubbing: Boolean = false,
-    val scrubPositionMs: Long = 0L,
     val waveSessionId: String? = null,
     val waveBatchId: String? = null,
     val waveTuning: WaveTuning = WaveTuning(),
@@ -93,15 +91,6 @@ data class PlayerState(
 
     val isVisuallyTonearmOnRecord: Boolean
         get() = isTonearmOnRecord || (isRemoteMirror && isRemotePlaying)
-    val displayedPositionMs: Long
-        get() = if (isScrubbing) scrubPositionMs else positionMs
-
-    val progress: Float
-        get() = if (durationMs > 0L) {
-            (displayedPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-        } else {
-            0f
-        }
 
     val isWaveMode: Boolean
         get() = isWaveCrate(activeCrate)
@@ -576,6 +565,9 @@ class PlaybackController(
     }
 
     private var loadJob: Job? = null
+    private var waveStartJob: Job? = null
+    private var bootRestoreJob: Job? = null
+    private var volumePersistJob: Job? = null
     private var lyricsJob: Job? = null
     private var paletteJob: Job? = null
     private var prefetchJob: Job? = null
@@ -583,7 +575,15 @@ class PlaybackController(
     private var waveAdvanceJob: Job? = null
     private var retryPlaybackJob: Job? = null
     private var autoRetryCount: Int = 0
-    private val prefetchedSources = LinkedHashMap<String, StreamSource>()
+    private data class CachedStreamSource(
+        val source: StreamSource,
+        val cachedAtMs: Long,
+    )
+    private val prefetchedSources = LinkedHashMap<String, CachedStreamSource>()
+    @Volatile
+    private var userPlaybackInitiated = false
+    @Volatile
+    private var pendingHostBarrierTrackId: String? = null
     private var volumeBeforeScrub: Float = 1f
     private var wasPlayingBeforeScrub: Boolean = false
     private var lastOutOfBufferSeekAtMs: Long = 0L
@@ -616,43 +616,49 @@ class PlaybackController(
 
     private val playerListener = object : PlaybackBackend.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            val now = monotonicMs()
-            if (isPlaying) {
-                lastPlayingTickMs = now
-            } else {
-                if (lastPlayingTickMs > 0L) {
-                    accumulatedPlayedMs += (now - lastPlayingTickMs).coerceAtLeast(0L)
-                    lastPlayingTickMs = 0L
+            scope.launch {
+                val now = monotonicMs()
+                if (isPlaying) {
+                    lastPlayingTickMs = now
+                } else {
+                    if (lastPlayingTickMs > 0L) {
+                        accumulatedPlayedMs += (now - lastPlayingTickMs).coerceAtLeast(0L)
+                        lastPlayingTickMs = 0L
+                    }
+                    scrubAudioBuffer.updateAudioMetrics(0f, 0f)
                 }
-                scrubAudioBuffer.updateAudioMetrics(0f, 0f)
+                _state.update { current ->
+                    current.copy(
+                        isPlaying = isPlaying,
+                        isTonearmOnRecord = if (isPlaying) true else current.isTonearmOnRecord,
+                    )
+                }
+                updateCracklePlayback()
             }
-            _state.update { current ->
-                current.copy(
-                    isPlaying = isPlaying,
-                    isTonearmOnRecord = if (isPlaying) true else current.isTonearmOnRecord,
-                )
-            }
-            updateCracklePlayback()
         }
 
         override fun onPlaybackStateChanged(isBuffering: Boolean, isReady: Boolean, isEnded: Boolean) {
-            _state.update { it.copy(isBuffering = isBuffering) }
             if (isReady) {
                 val curMediaId = backend.currentMediaId
                 val waiter = readyWaiter
                 if (waiter != null && waiter.first == curMediaId && !waiter.second.isCompleted) {
                     waiter.second.complete(Unit)
                 }
-                if (backend.isPlaying) {
-                    autoRetryCount = 0
+            }
+            scope.launch {
+                _state.update { it.copy(isBuffering = isBuffering) }
+                if (isReady) {
+                    if (backend.isPlaying) {
+                        autoRetryCount = 0
+                    }
+                    val dur = backend.durationMs
+                    if (dur > 0L) {
+                        _state.update { it.copy(durationMs = dur) }
+                    }
+                    syncServiceTrackState()
+                } else if (isEnded) {
+                    handleTrackCompleted()
                 }
-                val dur = backend.durationMs
-                if (dur > 0L) {
-                    _state.update { it.copy(durationMs = dur) }
-                }
-                syncServiceTrackState()
-            } else if (isEnded) {
-                handleTrackCompleted()
             }
         }
 
@@ -661,39 +667,41 @@ class PlaybackController(
         }
 
         override fun onPlayerError(message: String) {
-            val s = currentStrings()
-            val cur = _state.value
-            val curTrack = cur.currentTrack
-            if (curTrack != null && cur.isTonearmOnRecord && cur.currentIndex in cur.queue.indices && autoRetryCount < 2) {
-                prefetchedSources.remove(curTrack.id)
-                val attempt = ++autoRetryCount
-                val resumePos = livePositionMs()
-                val idx = cur.currentIndex
-                retryPlaybackJob?.cancel()
-                retryPlaybackJob = scope.launch {
-                    delay(1_200L * attempt)
-                    val latest = _state.value
-                    if (latest.isTonearmOnRecord && latest.currentIndex == idx && latest.currentTrack?.id == curTrack.id) {
-                        loadAndPlayIndex(
-                            index = idx,
-                            playNeedleDrop = false,
-                            animateSwap = false,
-                            initialPositionMs = resumePos,
-                            keepRetryCount = true,
-                        )
+            scope.launch {
+                val s = currentStrings()
+                val cur = _state.value
+                val curTrack = cur.currentTrack
+                if (curTrack != null && cur.isTonearmOnRecord && cur.currentIndex in cur.queue.indices && autoRetryCount < 2) {
+                    prefetchedSources.remove(curTrack.id)
+                    val attempt = ++autoRetryCount
+                    val resumePos = livePositionMs()
+                    val idx = cur.currentIndex
+                    retryPlaybackJob?.cancel()
+                    retryPlaybackJob = scope.launch {
+                        delay(1_200L * attempt)
+                        val latest = _state.value
+                        if (latest.isTonearmOnRecord && latest.currentIndex == idx && latest.currentTrack?.id == curTrack.id) {
+                            loadAndPlayIndex(
+                                index = idx,
+                                playNeedleDrop = false,
+                                animateSwap = false,
+                                initialPositionMs = resumePos,
+                                keepRetryCount = true,
+                            )
+                        }
                     }
+                    return@launch
                 }
-                return
+                val prefix = s.playbackErrorPrefix
+                _state.update {
+                    it.copy(
+                        isPlaying = false,
+                        isBuffering = false,
+                        errorMessage = "$prefix: $message",
+                    )
+                }
+                updateCracklePlayback()
             }
-            val prefix = s.playbackErrorPrefix
-            _state.update {
-                it.copy(
-                    isPlaying = false,
-                    isBuffering = false,
-                    errorMessage = "$prefix: $message",
-                )
-            }
-            updateCracklePlayback()
         }
     }
 
@@ -702,6 +710,35 @@ class PlaybackController(
 
     fun persistLocalSnapshotNow() {
         persistPlaybackSnapshot(pushRemote = false)
+    }
+
+    fun persistLocalSnapshotBlocking() {
+        if (isRoomParticipant) return
+        val s = _state.value
+        val crate = s.activeCrate ?: return
+        if (s.queue.isEmpty() || s.currentIndex !in s.queue.indices) return
+        val pos = livePositionMs()
+        persistJob?.cancel()
+        volumePersistJob?.cancel()
+        if (isDesktop) {
+            prefs.setDesktopVolume(_volume.value)
+        }
+        runCatching {
+            kotlinx.coroutines.runBlocking(Dispatchers.IO) {
+                withTimeoutOrNull(1_500L) {
+                    repository.savePlaybackState(
+                        crate = crate,
+                        queue = s.queue,
+                        currentIndex = s.currentIndex,
+                        positionMs = pos,
+                        repeatMode = s.repeatMode,
+                        isShuffle = s.isShuffleEnabled,
+                        isReverseOrder = s.isReverseOrderEnabled,
+                        pushRemote = false,
+                    )
+                }
+            }
+        }
     }
 
     init {
@@ -719,9 +756,10 @@ class PlaybackController(
     }
 
     private fun restoreLocalSnapshotOnBoot() {
-        scope.launch {
+        bootRestoreJob?.cancel()
+        bootRestoreJob = scope.launch {
             val snap = runPlaybackCatching { repository.getLocalPlaybackSnapshot() }.getOrNull() ?: return@launch
-            if (_state.value.currentTrack == null) {
+            if (!userPlaybackInitiated && _state.value.currentTrack == null) {
                 applyPlaybackSnapshot(snap)
             }
         }
@@ -741,7 +779,6 @@ class PlaybackController(
                 queue = snap.queue.map(::applyAuthoritativeReactions),
                 currentIndex = snap.currentIndex,
                 currentTrack = applyAuthoritativeReactions(targetTrack),
-                positionMs = pos,
                 durationMs = dur,
                 isPlaying = false,
                 isTonearmOnRecord = false,
@@ -813,7 +850,11 @@ class PlaybackController(
             volumeBeforeScrub = clamped
         }
         if (isDesktop) {
-            prefs.setDesktopVolume(clamped)
+            volumePersistJob?.cancel()
+            volumePersistJob = scope.launch {
+                delay(300L)
+                prefs.setDesktopVolume(clamped)
+            }
         }
     }
 
@@ -1058,11 +1099,16 @@ class PlaybackController(
             }
         }
         scope.launch {
-            if (_state.value.currentTrack == null) {
-                restoreLocalSnapshotOnBoot()
+            bootRestoreJob?.join()
+            if (!userPlaybackInitiated && _state.value.currentTrack == null) {
+                val snap = runPlaybackCatching { repository.getLocalPlaybackSnapshot() }.getOrNull()
+                if (snap != null && !userPlaybackInitiated && _state.value.currentTrack == null) {
+                    applyPlaybackSnapshot(snap)
+                }
             }
             val serverSnap = runPlaybackCatching { repository.fetchCloudPlaybackState() }.getOrNull()
             if (serverSnap != null &&
+                !userPlaybackInitiated &&
                 _pendingYandexLink.value == null &&
                 !_state.value.isRemoteMirror &&
                 !_state.value.isPlaying &&
@@ -1074,9 +1120,9 @@ class PlaybackController(
                 return@launch
             }
             delay(450L)
-            if (_state.value.currentTrack != null || _state.value.isRemoteMirror || _pendingYandexLink.value != null) return@launch
+            if (userPlaybackInitiated || _state.value.currentTrack != null || _state.value.isRemoteMirror || _pendingYandexLink.value != null) return@launch
             val cloud = runPlaybackCatching { repository.fetchLatestCloudQueue() }.getOrNull() ?: return@launch
-            if (_state.value.currentTrack != null || _state.value.isRemoteMirror) return@launch
+            if (userPlaybackInitiated || _state.value.currentTrack != null || _state.value.isRemoteMirror) return@launch
             val (crate, safeIdx, hydrated) = cloud
             val enriched = hydrated.map(::applyAuthoritativeReactions)
             val targetTrack = enriched[safeIdx]
@@ -1088,7 +1134,6 @@ class PlaybackController(
                     queue = enriched,
                     currentIndex = safeIdx,
                     currentTrack = targetTrack,
-                    positionMs = 0L,
                     durationMs = targetTrack.durationMs,
                     isPlaying = false,
                     isTonearmOnRecord = false,
@@ -1136,6 +1181,8 @@ class PlaybackController(
     }
 
     private fun markLocalTakeoverAndClearMirror() {
+        userPlaybackInitiated = true
+        bootRestoreJob?.cancel()
         lastLocalTakeoverClockMs = monotonicMs()
         remoteSyncJob?.cancel()
         remoteHydratingKey = null
@@ -1149,7 +1196,6 @@ class PlaybackController(
         val resumeAt = livePositionMs()
         markLocalTakeoverAndClearMirror()
         _positionMs.value = resumeAt
-        _state.update { it.copy(positionMs = resumeAt) }
         dropTonearm(progress = null)
     }
 
@@ -1230,7 +1276,6 @@ class PlaybackController(
                 queue = enrichedQueue,
                 currentIndex = safeIdx,
                 currentTrack = targetTrack,
-                positionMs = anchorPos,
                 durationMs = dur,
                 repeatMode = remote.repeatMode,
                 isShuffleEnabled = if (!sameTrack) false else s.isShuffleEnabled,
@@ -1329,7 +1374,6 @@ class PlaybackController(
                 s.copy(
                     currentIndex = cachedIdx ?: s.currentIndex,
                     currentTrack = resolvedTrack,
-                    positionMs = anchorPos,
                     durationMs = dur,
                     isPlaying = false,
                     isTonearmOnRecord = false,
@@ -1411,7 +1455,6 @@ class PlaybackController(
                         queue = hydrated,
                         currentIndex = safeIdx,
                         currentTrack = targetTrack,
-                        positionMs = targetPos,
                         durationMs = dur,
                         isPlaying = false,
                         isTonearmOnRecord = false,
@@ -1467,6 +1510,7 @@ class PlaybackController(
         val uniqueSafeIdx = uniqueTracks.indexOfFirst { it.id == pickedOriginal.id }
             .takeIf { it >= 0 } ?: 0
         pendingAutoWave = null
+        waveStartJob?.cancel()
         markLocalTakeoverAndClearMirror()
         originalQueue = uniqueTracks
         excludedWaveIds.clear()
@@ -1515,9 +1559,12 @@ class PlaybackController(
         } else {
             seeds
         }
+        userPlaybackInitiated = true
+        bootRestoreJob?.cancel()
+        waveStartJob?.cancel()
         loadJob?.cancel()
         waveAdvanceJob?.cancel()
-        loadJob = scope.launch {
+        waveStartJob = scope.launch {
             _state.update { it.copy(isBuffering = true, errorMessage = null, waveTuning = tuning) }
             runPlaybackCatching {
                 val s = currentStrings()
@@ -1630,7 +1677,6 @@ class PlaybackController(
                 val targetMs = (dur * progress.coerceIn(0f, 1f)).toLong()
                 controller.seekTo(targetMs)
                 _positionMs.value = targetMs
-                _state.update { it.copy(positionMs = targetMs) }
                 targetMs
             } else {
                 livePositionMs()
@@ -1693,7 +1739,7 @@ class PlaybackController(
             backend.pause()
             pendingHostBarrierPlay = false
             _positionMs.value = livePos
-            _state.update { it.copy(positionMs = livePos, isTonearmOnRecord = false, isPlaying = false) }
+            _state.update { it.copy(isTonearmOnRecord = false, isPlaying = false) }
             updateCracklePlayback()
             persistPlaybackSnapshot(pushRemote = true)
             if (notifyYnison) {
@@ -1739,7 +1785,6 @@ class PlaybackController(
         backend.resetTimeline(clamped)
         backend.seekTo(clamped)
         _positionMs.value = clamped
-        _state.update { it.copy(positionMs = clamped) }
         persistPlaybackSnapshot(pushRemote = true)
         broadcastHostRoomUpdate(positionMs = clamped, isPlaying = s.isPlaying, barrier = false)
         publishPlaybackToRemotes(
@@ -1771,7 +1816,6 @@ class PlaybackController(
         _state.update {
             it.copy(
                 isScrubbing = true,
-                scrubPositionMs = curPos,
             )
         }
         if (prefs.settings.value.needleSoundEnabled) {
@@ -1839,8 +1883,6 @@ class PlaybackController(
         _state.update {
             it.copy(
                 isScrubbing = false,
-                positionMs = clamped,
-                scrubPositionMs = clamped,
             )
         }
         if (wasPlayingBeforeScrub || s.isTonearmOnRecord) {
@@ -1992,7 +2034,6 @@ class PlaybackController(
                     isPlaying = false,
                     isTonearmOnRecord = false,
                     isBuffering = false,
-                    positionMs = 0L,
                     durationMs = 0L,
                 )
             }
@@ -2412,17 +2453,31 @@ class PlaybackController(
         }
     }
 
+    private fun streamCacheKeyFor(track: Track): String =
+        "${track.id}:${prefs.settings.value.audioQuality.apiValue}"
+
     private fun cachePrefetchedSource(trackId: String, source: StreamSource) {
+        val nowMs = monotonicMs()
+        prefetchedSources.entries.removeIf { (_, entry) -> nowMs - entry.cachedAtMs > PREFETCH_SOURCE_TTL_MS }
         prefetchedSources.remove(trackId)
-        prefetchedSources[trackId] = source
+        prefetchedSources[trackId] = CachedStreamSource(source = source, cachedAtMs = nowMs)
         if (prefetchedSources.size > 4) {
             val eldest = prefetchedSources.keys.firstOrNull()
             if (eldest != null) prefetchedSources.remove(eldest)
         }
     }
 
+    private fun getValidPrefetchedSource(trackId: String): StreamSource? {
+        val entry = prefetchedSources[trackId] ?: return null
+        if (monotonicMs() - entry.cachedAtMs > PREFETCH_SOURCE_TTL_MS) {
+            prefetchedSources.remove(trackId)
+            return null
+        }
+        return entry.source
+    }
+
     private suspend fun resolvePlayableSourceWithRetry(track: Track): StreamSource {
-        prefetchedSources[track.id]?.let { return it }
+        getValidPrefetchedSource(track.id)?.let { return it }
         return try {
             repository.resolvePlayableSource(track)
         } catch (ce: CancellationException) {
@@ -2455,7 +2510,7 @@ class PlaybackController(
             prefetchNextJob = scope.launch {
                 delay(1_500L)
                 val source = runPlaybackCatching {
-                    prefetchedSources[nextTrack.id] ?: repository.resolvePlayableSource(nextTrack).also {
+                    getValidPrefetchedSource(nextTrack.id) ?: repository.resolvePlayableSource(nextTrack).also {
                         cachePrefetchedSource(nextTrack.id, it)
                     }
                 }.getOrNull() ?: return@launch
@@ -2476,7 +2531,8 @@ class PlaybackController(
                     title = nextTrack.title,
                     artist = nextTrack.artists,
                     album = nextTrack.albumTitle,
-                    artworkUrl = nextTrack.coverUrl(600),
+                    artworkUrl = nextTrack.coverUrl(200),
+                    cacheKey = streamCacheKeyFor(nextTrack),
                 )
             }
             return
@@ -2531,7 +2587,8 @@ class PlaybackController(
                 title = firstTrack.title,
                 artist = firstTrack.artists,
                 album = firstTrack.albumTitle,
-                artworkUrl = firstTrack.coverUrl(600),
+                artworkUrl = firstTrack.coverUrl(200),
+                cacheKey = streamCacheKeyFor(firstTrack),
             )
         }
     }
@@ -2597,7 +2654,7 @@ class PlaybackController(
 
         reportCurrentFinishedOrSkipped(skipped = false)
         val nextTrack = applyAuthoritativeReactions(workingQueue[targetIdx])
-        val cachedSource = prefetchedSources[nextTrack.id]
+        val cachedSource = getValidPrefetchedSource(nextTrack.id)
         autoRetryCount = 0
         currentPlayId = UUID.randomUUID().toString()
         milestoneScrobbleSent = false
@@ -2618,7 +2675,6 @@ class PlaybackController(
                 currentTrack = nextTrack,
                 waveSessionId = promotedSessionId,
                 waveBatchId = promotedBatchId,
-                positionMs = 0L,
                 durationMs = nextTrack.durationMs,
                 isBuffering = false,
                 isScrubbing = false,
@@ -2686,6 +2742,7 @@ class PlaybackController(
             return
         }
         pendingAutoWave = null
+        waveStartJob?.cancel()
         markLocalTakeoverAndClearMirror()
         lastYnisonHeartbeatClockMs = monotonicMs()
         val prevCover = s.currentTrack?.coverUrl(600)
@@ -2709,7 +2766,6 @@ class PlaybackController(
             it.copy(
                 currentIndex = index,
                 currentTrack = track,
-                positionMs = initialPositionMs.coerceAtLeast(0L),
                 durationMs = track.durationMs,
                 isBuffering = true,
                 isScrubbing = false,
@@ -2749,7 +2805,8 @@ class PlaybackController(
             val useBarrier = isRoomHost && _roomState.value.onlineCount > 1
             if (isRoomHost) {
                 pendingHostBarrierPlay = useBarrier
-                lastHostBarrierSyncSeq = _roomState.value.syncSeq + 1L
+                pendingHostBarrierTrackId = if (useBarrier) track.id else null
+                lastHostBarrierSyncSeq = _roomState.value.syncSeq
                 broadcastHostRoomUpdate(
                     includeCrate = true,
                     includeQueue = true,
@@ -2757,6 +2814,8 @@ class PlaybackController(
                     isPlaying = true,
                     barrier = useBarrier,
                 )
+            } else {
+                pendingHostBarrierTrackId = null
             }
 
             val sourceResult = runPlaybackCatching { resolvePlayableSourceWithRetry(track) }
@@ -2773,7 +2832,8 @@ class PlaybackController(
                     title = track.title,
                     artist = track.artists,
                     album = track.albumTitle,
-                    artworkUrl = track.coverUrl(600),
+                    artworkUrl = track.coverUrl(200),
+                    cacheKey = streamCacheKeyFor(track),
                 )
                 if (initialPositionMs > 0L) {
                     controller.seekTo(initialPositionMs)
@@ -2789,8 +2849,12 @@ class PlaybackController(
                     awaitMediaControllerReady(track.id)
                     val liveRoom = _roomState.value
                     val liveWire = lastRoomWire
-                    if (liveRoom.status == RoomPlaybackStatus.PLAYING && pendingHostBarrierPlay) {
+                    if (liveRoom.status == RoomPlaybackStatus.PLAYING &&
+                        pendingHostBarrierPlay &&
+                        pendingHostBarrierTrackId == track.id
+                    ) {
                         pendingHostBarrierPlay = false
+                        pendingHostBarrierTrackId = null
                         if (liveWire != null && liveWire.isPlaying) {
                             val expected = RoomSyncRules.expectedPositionMs(
                                 anchorPosMs = liveWire.anchorPositionMs,
@@ -2804,7 +2868,10 @@ class PlaybackController(
                             controller.seekTo(expected)
                         }
                         controller.play()
-                    } else if (liveRoom.status == RoomPlaybackStatus.PREPARING && pendingHostBarrierPlay) {
+                    } else if (liveRoom.status == RoomPlaybackStatus.PREPARING &&
+                        pendingHostBarrierPlay &&
+                        pendingHostBarrierTrackId == track.id
+                    ) {
                         roomClient.sendClientReady(liveRoom.syncSeq)
                     }
                 } else {
@@ -3257,11 +3324,15 @@ class PlaybackController(
         guestLoadJob?.cancel()
         guestLoadingTrackId = null
         pendingHostBarrierPlay = false
+        pendingHostBarrierTrackId = null
         pendingRemoteBarrierSyncSeq = 0L
         lastRoomWire = null
         lastReadySentSyncSeq = 0L
         lastHostBarrierSyncSeq = 0L
-        backend.setPlaybackParams(1.0f, 1.0f)
+        pendingAutoWave = null
+        if (backend.isConnected) {
+            backend.setPlaybackParams(1.0f, 1.0f)
+        }
         if (pauseAudio) {
             backend.pause()
             scrubAudioBuffer.updateAudioMetrics(0f, 0f)
@@ -3365,9 +3436,7 @@ class PlaybackController(
                 }
             }
 
-            is RoomClientEvent.ClockOffsetUpdated -> {
-                _roomState.update { it.copy(clockOffsetMs = event.offsetMs) }
-            }
+            is RoomClientEvent.ClockOffsetUpdated -> Unit
 
             is RoomClientEvent.ErrorNotice -> {
                 val mapped = when (event.code) {
@@ -3504,8 +3573,15 @@ class PlaybackController(
                 ) {
                     roomClient.sendClientReady(wire.syncSeq)
                 }
-            } else if (pendingHostBarrierPlay && resolvedStatus == RoomPlaybackStatus.PLAYING && wire.syncSeq >= lastHostBarrierSyncSeq) {
+            } else if (pendingHostBarrierPlay &&
+                resolvedStatus == RoomPlaybackStatus.PLAYING &&
+                (
+                    pendingHostBarrierTrackId == null ||
+                        wire.queue.getOrNull(wire.currentIndex)?.id == pendingHostBarrierTrackId
+                    )
+            ) {
                 pendingHostBarrierPlay = false
+                pendingHostBarrierTrackId = null
                 roomStartJob?.cancel()
                 roomStartJob = scope.launch {
                     val controller = awaitController()
@@ -3548,6 +3624,8 @@ class PlaybackController(
         }
 
         val status = wire.playbackStatus()
+        userPlaybackInitiated = true
+        bootRestoreJob?.cancel()
 
         if (remoteTrack == null || status == RoomPlaybackStatus.IDLE) {
             roomStartJob?.cancel()
@@ -3565,7 +3643,6 @@ class PlaybackController(
                     isPlaying = false,
                     isTonearmOnRecord = false,
                     isBuffering = false,
-                    positionMs = 0L,
                     durationMs = 0L,
                 )
             }
@@ -3605,7 +3682,6 @@ class PlaybackController(
                 _positionMs.value = targetPos
                 _state.update {
                     it.copy(
-                        positionMs = targetPos,
                         isTonearmOnRecord = true,
                         isPlaying = false,
                     )
@@ -3627,7 +3703,6 @@ class PlaybackController(
                 _positionMs.value = targetPos
                 _state.update {
                     it.copy(
-                        positionMs = targetPos,
                         isTonearmOnRecord = false,
                         isPlaying = false,
                         isBuffering = false,
@@ -3664,7 +3739,6 @@ class PlaybackController(
             it.copy(
                 currentIndex = index,
                 currentTrack = track,
-                positionMs = initialExpected,
                 durationMs = track.durationMs,
                 isBuffering = true,
                 isPlaying = false,
@@ -3707,7 +3781,8 @@ class PlaybackController(
                     title = track.title,
                     artist = track.artists,
                     album = track.albumTitle,
-                    artworkUrl = track.coverUrl(600),
+                    artworkUrl = track.coverUrl(200),
+                    cacheKey = streamCacheKeyFor(track),
                 )
                 controller.seekTo(prepExpected)
                 controller.prepare()
@@ -3805,8 +3880,6 @@ class PlaybackController(
             clockOffsetMs = roomClient.clockTracker.offsetMs,
         )
         if (durationMs > 0L && expectedPosMs >= durationMs - 200L) return
-        val drift = expectedPosMs - actualPosMs
-        _roomState.update { it.copy(lastSyncDriftMs = drift) }
         val currentSpeed = backend.playbackSpeed
         when (val action = RoomSyncRules.evaluateDriftAction(expectedPosMs, actualPosMs, currentSpeed)) {
             DriftAction.Normal -> {
@@ -3841,6 +3914,7 @@ class PlaybackController(
     }
 
     private companion object {
+        const val PREFETCH_SOURCE_TTL_MS = 10L * 60_000L
         val REMOTE_MUTATION_EVENTS = setOf(
             "remote_playback",
             "remote_skip",

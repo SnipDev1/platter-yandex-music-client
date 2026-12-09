@@ -767,57 +767,48 @@ private fun PlayerDeckStage(
                 },
             contentAlignment = Alignment.Center,
         ) {
-            TurntableDeck(
-                coverUrl = track?.coverUrl(600),
-                previousCoverUrl = playerState.previousCoverUrl,
-                nextCoverUrl = playerState.nextCoverUrl,
-                prevQueueCoverUrl = playerState.prevQueueCoverUrl,
-                recordSwapDirection = playerState.recordSwapDirection,
-                streamBadge = playerState.streamBadge,
-                accentColor = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary,
-                isPlaying = playerState.isVisuallyPlaying,
-                isTonearmOnRecord = playerState.isVisuallyTonearmOnRecord,
-                fireStyle = currentFireStyle,
-                playCount = if (track != null) listeningStats.countFor(track.id, playStatsPeriod, track.playCount) else 0,
-                playStatsPeriod = playStatsPeriod,
-                onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
-                onLongPressPlayStats = { track?.let(onOpenTrackStats) },
-                audioEnergyProvider = audioEnergyProvider,
-                beatPulseProvider = beatPulseProvider,
-                progressProvider = {
-                    val dur = playerState.durationMs
-                    val pos = positionMsFlow.value
-                    if (dur > 0L) (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
-                },
-                durationMs = playerState.durationMs,
-                positionMsProvider = { positionMsFlow.value },
-                recordSwapEpoch = playerState.recordSwapEpoch,
-                lastAnimatedSwapEpoch = lastAnimatedSwapEpoch,
-                onSwapEpochAnimated = onSwapEpochAnimated,
-                hapticsEnabled = hapticsEnabled,
-                onToggleTonearm = onTogglePlayPause,
-                onBeginScrub = onBeginScrub,
-                onScrubPosition = onScrubPosition,
-                onEndScrub = onEndScrub,
-                onScrubVelocity = onScrubVelocity,
-                onCommitLiveSwipeNext = onCommitLiveSwipeNext,
-                onCommitLiveSwipePrev = onCommitLiveSwipePrev,
-                hasNextTrack = !skipLocked && playerState.hasNextTrack,
-                hasPrevTrack = !skipLocked && playerState.hasPrevTrack,
-                controlsLocked = controlsLocked,
-                skipLocked = skipLocked,
-                onCenterCoverClick = onCenterCoverClick,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .then(
-                        if (blurDp > 0.dp) {
-                            Modifier.blur(blurDp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
-                        } else {
-                            Modifier
-                        },
-                    )
-                    .alpha(if (showLyrics) 0.42f else 1f),
-            )
+            val deckAnimationsActive = LocalPlatterAnimationsActive.current && !showLyrics
+            CompositionLocalProvider(LocalPlatterAnimationsActive provides deckAnimationsActive) {
+                TurntableDeck(
+                    coverUrl = track?.coverUrl(600),
+                    previousCoverUrl = playerState.previousCoverUrl,
+                    nextCoverUrl = playerState.nextCoverUrl,
+                    prevQueueCoverUrl = playerState.prevQueueCoverUrl,
+                    recordSwapDirection = playerState.recordSwapDirection,
+                    accentColor = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary,
+                    isPlaying = playerState.isVisuallyPlaying && !showLyrics,
+                    isTonearmOnRecord = playerState.isVisuallyTonearmOnRecord,
+                    fireStyle = currentFireStyle,
+                    audioEnergyProvider = audioEnergyProvider,
+                    durationMs = playerState.durationMs,
+                    positionMsProvider = { positionMsFlow.value },
+                    recordSwapEpoch = playerState.recordSwapEpoch,
+                    lastAnimatedSwapEpoch = lastAnimatedSwapEpoch,
+                    onSwapEpochAnimated = onSwapEpochAnimated,
+                    hapticsEnabled = hapticsEnabled,
+                    onBeginScrub = onBeginScrub,
+                    onScrubPosition = onScrubPosition,
+                    onEndScrub = onEndScrub,
+                    onScrubVelocity = onScrubVelocity,
+                    onCommitLiveSwipeNext = onCommitLiveSwipeNext,
+                    onCommitLiveSwipePrev = onCommitLiveSwipePrev,
+                    hasNextTrack = !skipLocked && playerState.hasNextTrack,
+                    hasPrevTrack = !skipLocked && playerState.hasPrevTrack,
+                    controlsLocked = controlsLocked,
+                    skipLocked = skipLocked,
+                    onCenterCoverClick = onCenterCoverClick,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (blurDp > 0.dp) {
+                                Modifier.blur(blurDp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .alpha(if (showLyrics) 0.42f else 1f),
+                )
+            }
 
             AnimatedVisibility(
                 visible = showLyrics,

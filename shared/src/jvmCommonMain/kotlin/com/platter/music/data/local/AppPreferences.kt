@@ -10,6 +10,8 @@ import com.platter.music.domain.model.ThemeMode
 import com.platter.music.domain.model.Track
 import com.platter.music.platform.KeyValueStore
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -266,12 +268,25 @@ class AppPreferences(
                 val target = File(dir, fileName)
                 val tmp = File(dir, "$fileName.tmp")
                 tmp.writeText(payload)
-                if (!tmp.renameTo(target)) {
-                    target.writeText(payload)
-                    tmp.delete()
+                runCatching {
+                    Files.move(
+                        tmp.toPath(),
+                        target.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.ATOMIC_MOVE,
+                    )
+                }.onFailure {
+                    Files.move(
+                        tmp.toPath(),
+                        target.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING,
+                    )
                 }
-                store.remove(legacyKey)
+                if (store.getString(legacyKey, null) != null) {
+                    store.remove(legacyKey)
+                }
             }.onFailure {
+                runCatching { File(dir, "$fileName.tmp").delete() }
                 store.putString(legacyKey, payload)
             }
         }

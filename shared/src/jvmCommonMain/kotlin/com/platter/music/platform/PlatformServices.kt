@@ -1,5 +1,6 @@
 package com.platter.music.platform
 
+import androidx.compose.runtime.Immutable
 import com.platter.music.data.update.ReleaseUpdate
 import com.platter.music.domain.ListeningRecap
 import com.platter.music.domain.model.Track
@@ -38,6 +39,7 @@ interface LocalAudioProvider {
     fun scanDeviceAudio(): List<Track>
 }
 
+@Immutable
 data class CoverThemePalette(
     val primaryArgb: Int?,
     val secondaryArgb: Int?,
@@ -78,6 +80,7 @@ interface PlaybackBackend {
     var playbackPitch: Float
 
     fun addListener(listener: Listener)
+    fun removeListener(listener: Listener)
     suspend fun awaitReady()
     fun setMediaItem(
         mediaId: String,
@@ -86,6 +89,7 @@ interface PlaybackBackend {
         artist: String,
         album: String?,
         artworkUrl: String?,
+        cacheKey: String? = null,
     )
 
     fun prepare()
@@ -102,6 +106,7 @@ interface PlaybackBackend {
         artist: String,
         album: String?,
         artworkUrl: String?,
+        cacheKey: String? = null,
     )
 
     fun clearUpcomingMediaItems()

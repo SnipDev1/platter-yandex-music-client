@@ -159,6 +159,8 @@ def compute_stats_summary(
 
     for key in all_keys:
         tid, d = key
+        if d > today:
+            continue
         day_count = max(platter_by_day.get(key, 0), yandex_by_day.get(key, 0))
         if day_count <= 0:
             continue

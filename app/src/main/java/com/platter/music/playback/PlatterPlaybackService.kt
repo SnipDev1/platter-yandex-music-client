@@ -13,11 +13,8 @@ import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.cache.CacheDataSource
-import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
-import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -38,14 +35,12 @@ import com.platter.music.R
 import com.platter.music.ui.theme.PlatterStrings
 import com.platter.music.ui.theme.resolveStrings
 import okhttp3.OkHttpClient
-import java.io.File
 import java.util.concurrent.TimeUnit
 
 @OptIn(UnstableApi::class)
 class PlatterPlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
-    private var simpleCache: SimpleCache? = null
     private var scrubProcessor: ScrubAudioBufferProcessor? = null
     private var forwardingPlayer: PlatterForwardingPlayer? = null
     private var streamClient: OkHttpClient? = null
@@ -72,10 +67,7 @@ class PlatterPlaybackService : MediaSessionService() {
             }
         }
 
-        val cacheDir = File(cacheDir, "media_cache")
-        val evictor = LeastRecentlyUsedCacheEvictor(256L * 1024L * 1024L)
-        val cache = SimpleCache(cacheDir, evictor, StandaloneDatabaseProvider(this))
-        simpleCache = cache
+        val cache = app.mediaSimpleCache
 
         val client = app.container.api.httpClient.newBuilder()
             .retryOnConnectionFailure(true)
@@ -130,7 +122,7 @@ class PlatterPlaybackService : MediaSessionService() {
                 })
             }
 
-        val playerWrapper = PlatterForwardingPlayer(exoPlayer, app, processor)
+        val playerWrapper = PlatterForwardingPlayer(exoPlayer, app, processor) { mediaSession }
         forwardingPlayer = playerWrapper
 
         val launchIntent = Intent(this, MainActivity::class.java).apply {
@@ -274,8 +266,6 @@ class PlatterPlaybackService : MediaSessionService() {
         mediaSession = null
         forwardingPlayer = null
         scrubProcessor = null
-        runCatching { simpleCache?.release() }
-        simpleCache = null
         streamClient = null
         lastSyncedButtonsKey = null
         super.onDestroy()
@@ -285,6 +275,7 @@ class PlatterPlaybackService : MediaSessionService() {
         exoPlayer: ExoPlayer,
         private val app: PlatterApp,
         private val processor: ScrubAudioBufferProcessor,
+        private val sessionProvider: () -> MediaSession?,
     ) : ForwardingPlayer(exoPlayer) {
 
         @Volatile
@@ -292,6 +283,11 @@ class PlatterPlaybackService : MediaSessionService() {
 
         @Volatile
         var queueHasPrev: Boolean = false
+
+        private fun isInternalController(): Boolean {
+            val ctrl = sessionProvider()?.controllerForCurrentRequest ?: return false
+            return ctrl.connectionHints.getBoolean(EXTRA_INTERNAL_CONTROLLER, false)
+        }
 
         override fun getAvailableCommands(): Player.Commands {
             return super.getAvailableCommands().buildUpon()
@@ -318,9 +314,39 @@ class PlatterPlaybackService : MediaSessionService() {
 
         override fun hasPreviousMediaItem(): Boolean = queueHasPrev
 
+        override fun play() {
+            if (isInternalController()) {
+                super.play()
+            } else {
+                app.playbackController.dropTonearm(progress = null)
+            }
+        }
+
+        override fun pause() {
+            if (isInternalController()) {
+                super.pause()
+            } else {
+                app.playbackController.liftTonearm()
+            }
+        }
+
+        override fun setPlayWhenReady(playWhenReady: Boolean) {
+            if (isInternalController()) {
+                super.setPlayWhenReady(playWhenReady)
+            } else if (playWhenReady) {
+                app.playbackController.dropTonearm(progress = null)
+            } else {
+                app.playbackController.liftTonearm()
+            }
+        }
+
         override fun seekTo(positionMs: Long) {
-            processor.syncTimelineMs(positionMs)
-            super.seekTo(positionMs)
+            if (isInternalController()) {
+                processor.syncTimelineMs(positionMs)
+                super.seekTo(positionMs)
+            } else {
+                app.playbackController.seekToMs(positionMs)
+            }
         }
 
         override fun seekToNext() {
@@ -341,6 +367,7 @@ class PlatterPlaybackService : MediaSessionService() {
     }
 
     companion object {
+        const val EXTRA_INTERNAL_CONTROLLER = "platter_internal"
         const val ACTION_TOGGLE_LIKE = "com.platter.music.ACTION_TOGGLE_LIKE"
         const val ACTION_TOGGLE_DISLIKE = "com.platter.music.ACTION_TOGGLE_DISLIKE"
         val CMD_TOGGLE_LIKE = SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY)

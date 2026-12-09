@@ -120,6 +120,20 @@ class YnisonSyncClientTest {
         """.trimIndent()
         val err = YnisonSyncClient.parseIncomingStateFrame(displacedJson) as YnisonParsedFrame.ServerError
         assertTrue(err.terminal)
+
+        val tempGoAwayJson = """
+            {
+              "error": {
+                "grpc_code": 14,
+                "http_code": 503,
+                "message": "Try again later",
+                "details": {"ynison-go-away-for-seconds": "45"}
+              }
+            }
+        """.trimIndent()
+        val tempErr = YnisonSyncClient.parseIncomingStateFrame(tempGoAwayJson) as YnisonParsedFrame.ServerError
+        assertFalse(tempErr.terminal)
+        assertEquals(45_000L, tempErr.backoffMs)
     }
 
     @Test

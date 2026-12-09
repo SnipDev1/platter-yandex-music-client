@@ -86,4 +86,22 @@ class ScrubAudioBufferTest {
         assertTrue(outPresent[1])
         assertTrue(outSamples[1] > outSamples[0])
     }
+
+    @Test
+    fun `reset without explicit sampleRate preserves current sampleRate and jump clears stale ring`() {
+        val buffer = ScrubAudioBuffer(capacitySamples = 1_000)
+        buffer.reset(trackId = "t4", sampleRate = 48_000)
+        buffer.reset(trackId = "t5")
+        assertEquals(48_000, buffer.sampleRate)
+
+        val tenMs = ShortArray(480) { 1000 }
+        buffer.appendPcm16(tenMs, 480, endTimelineMs = 100L)
+        assertTrue(buffer.hasAudioNear(95L))
+
+        // Jump forward by 5s -> stale 90..100ms audio must be purged so backward scan won't bridge old audio
+        val jumpChunk = ShortArray(480) { 2000 }
+        buffer.appendPcm16(jumpChunk, 480, endTimelineMs = 5_100L)
+        assertNull(buffer.sampleAtTimelineMs(95.0))
+        assertTrue(buffer.hasAudioNear(5_095L))
+    }
 }

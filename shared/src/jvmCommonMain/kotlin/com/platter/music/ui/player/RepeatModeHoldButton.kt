@@ -173,7 +173,7 @@ fun RepeatHoldContainer(
     val latestOnShuffleQueue by rememberUpdatedState(onShuffleQueue)
     val latestOnReverseQueue by rememberUpdatedState(onReverseQueue)
 
-    val pressScale by animateFloatAsState(
+    val pressScaleState = animateFloatAsState(
         targetValue = if (isPressed) 0.90f else 1f,
         animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
         label = "repeatHoldPressScale",
@@ -190,6 +190,7 @@ fun RepeatHoldContainer(
                 anchorBounds = coords.boundsInRoot()
             }
             .graphicsLayer {
+                val pressScale = pressScaleState.value
                 scaleX = pressScale
                 scaleY = pressScale
             }

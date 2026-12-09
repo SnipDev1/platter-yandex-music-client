@@ -548,8 +548,17 @@ class YnisonSyncClient(
                 val errCode = details?.get("ynison-error-code")?.jsonPrimitive?.contentOrNull
                 val goAway = details?.get("ynison-go-away-for-seconds")?.jsonPrimitive?.intOrNull
                 val msg = errObj["message"]?.jsonPrimitive?.contentOrNull ?: "Ynison error"
-                val terminal = grpcCode in listOf(7, 16) || httpCode in listOf(401, 403) || errCode == "400090001" || (goAway ?: 0) > 0
-                return YnisonParsedFrame.ServerError(message = msg, terminal = terminal)
+                val terminal = grpcCode in listOf(7, 16) || httpCode in listOf(401, 403) || errCode == "400090001"
+                val backoffMs = if (!terminal && (goAway ?: 0) > 0) {
+                    (goAway!!.toLong() * 1000L).coerceIn(5_000L, 120_000L)
+                } else {
+                    5_000L
+                }
+                return YnisonParsedFrame.ServerError(
+                    message = msg,
+                    terminal = terminal,
+                    backoffMs = backoffMs,
+                )
             }
 
             val psObj = root["player_state"] as? JsonObject ?: return YnisonParsedFrame.Ignored

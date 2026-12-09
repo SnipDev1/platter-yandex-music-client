@@ -135,10 +135,10 @@ actual fun RoomQrScanDialog(
                         scaleType = PreviewView.ScaleType.FILL_CENTER
                     }
                 }
-                val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
                 val handledRef = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
 
                 DisposableEffect(previewView, lifecycleOwner) {
+                    val analysisExecutor = Executors.newSingleThreadExecutor()
                     var disposed = false
                     val providerFuture = ProcessCameraProvider.getInstance(context)
                     var cameraProviderRef: ProcessCameraProvider? = null

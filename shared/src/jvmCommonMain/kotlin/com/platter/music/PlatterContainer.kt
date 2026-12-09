@@ -20,6 +20,7 @@ import com.platter.music.platform.PlatformUiActions
 import com.platter.music.platform.PlaybackBackend
 import com.platter.music.platform.SecureTokenStore
 import com.platter.music.platform.VinylAudioOutput
+import okhttp3.OkHttpClient
 
 class PlatterContainer(
     val paths: PlatformPaths,
@@ -33,8 +34,12 @@ class PlatterContainer(
     val uiActions: PlatformUiActions,
     val scrubAudioBuffer: ScrubAudioBuffer = ScrubAudioBuffer(),
     val preferences: AppPreferences = AppPreferences(keyValueStore, blobDir = paths.filesDir),
+    httpClient: OkHttpClient? = null,
 ) {
-    val api = YandexMusicApi(tokenProvider = { tokenStore.getToken() })
+    val api = YandexMusicApi(
+        tokenProvider = { tokenStore.getToken() },
+        client = httpClient,
+    )
     val statsApi = PlatterStatsApi(httpClient = api.httpClient)
     val ynisonClient = YnisonSyncClient(
         httpClient = api.httpClient,
@@ -75,7 +80,10 @@ class PlatterContainer(
         deviceNameProvider = { uiActions.deviceDisplayName },
         deviceTypeProvider = { if (uiActions.isDesktop) "DESKTOP" else "ANDROID" },
     )
-    val vinylSound = VinylSoundEngine(vinylAudioOutput)
+    val vinylSound = VinylSoundEngine(
+        audioOutput = vinylAudioOutput,
+        volumeProvider = { playbackBackend.volume },
+    )
     val playbackController = PlaybackController(
         backend = playbackBackend,
         repository = repository,

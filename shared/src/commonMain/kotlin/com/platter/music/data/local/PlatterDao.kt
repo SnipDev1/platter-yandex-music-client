@@ -43,6 +43,7 @@ interface PlatterDao {
             val prev = existingById[incoming.id] ?: return@map incoming
             incoming.copy(
                 playCount = maxOf(incoming.playCount, prev.playCount),
+                isPopular = incoming.isPopular || prev.isPopular,
             )
         }
         upsertTracks(merged)
@@ -62,7 +63,7 @@ interface PlatterDao {
     @Query("SELECT trackId, COUNT(*) AS count FROM play_events WHERE playedAtMs >= :sinceMs GROUP BY trackId")
     suspend fun getPlayCountsSince(sinceMs: Long): List<TrackPlayCountRow>
 
-    @Query("SELECT DISTINCT trackId FROM play_events ORDER BY playedAtMs DESC LIMIT :limit")
+    @Query("SELECT trackId FROM play_events GROUP BY trackId ORDER BY MAX(playedAtMs) DESC LIMIT :limit")
     suspend fun getRecentLocalPlayedTrackIds(limit: Int = 50): List<String>
 
     @Query("SELECT * FROM play_events WHERE playedAtMs >= :sinceMs ORDER BY playedAtMs DESC")
@@ -200,4 +201,47 @@ interface PlatterDao {
 
     @Query("DELETE FROM tracks")
     suspend fun clearAllTracks()
+
+    @Query("SELECT trackId FROM crate_tracks WHERE crateId = :crateId ORDER BY position ASC")
+    suspend fun getTrackIdsForCrate(crateId: String): List<String>
+
+    @Query("SELECT COUNT(*) FROM crate_tracks WHERE crateId = :crateId")
+    suspend fun getCrateTrackCount(crateId: String): Int
+
+    @Query("SELECT EXISTS(SELECT 1 FROM tracks WHERE id = :trackId)")
+    suspend fun trackExists(trackId: String): Boolean
+
+    @Query("SELECT EXISTS(SELECT 1 FROM offline_files WHERE coverPath = :coverPath AND trackId != :excludeTrackId)")
+    suspend fun hasOtherOfflineCover(coverPath: String, excludeTrackId: String): Boolean
+
+    @Transaction
+    suspend fun deleteCrateAndRefs(crateId: String) {
+        clearCrateRefs(crateId)
+        deleteCrateById(crateId)
+    }
+
+    @Transaction
+    suspend fun clearAllUserData() {
+        clearAllTrackLyrics()
+        clearPlayEvents()
+        clearAllCrateRefs()
+        clearAllCrates()
+        clearAllTracks()
+    }
+
+    @Transaction
+    suspend fun clearHistoryData(historyCrateId: String) {
+        clearPlayEvents()
+        clearCrateRefs(historyCrateId)
+        updateCrateTrackCount(historyCrateId, 0)
+    }
+
+    @Transaction
+    suspend fun removeTrackFromHistoryDb(historyCrateId: String, trackId: String) {
+        removeTrackFromCrate(historyCrateId, trackId)
+        val remaining = getCrateTrackCount(historyCrateId)
+        updateCrateTrackCount(historyCrateId, remaining)
+        deletePlayEventsForTrack(trackId)
+        resetTrackPlayCount(trackId)
+    }
 }

@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -168,17 +169,17 @@ fun TrackMenuSheet(
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
 
-    var showArtistPicker by remember { mutableStateOf(false) }
-    var showLyricsModal by remember { mutableStateOf(false) }
-    var isLyricsLoading by remember { mutableStateOf(false) }
-    var fetchedLyrics by remember { mutableStateOf<LyricsResult>(LyricsResult.Unavailable) }
+    var showArtistPicker by remember(track.id) { mutableStateOf(false) }
+    var showLyricsModal by remember(track.id) { mutableStateOf(false) }
+    var isLyricsLoading by remember(track.id) { mutableStateOf(false) }
+    var fetchedLyrics by remember(track.id) { mutableStateOf<LyricsResult>(LyricsResult.Unavailable) }
 
     var entered by remember { mutableStateOf(false) }
     var isExiting by remember { mutableStateOf(false) }
     val scrollState = rememberScrollState()
     val swipeState = rememberVerticalSheetSwipeState(
         isAtTop = { scrollState.value == 0 },
-        isScrollInProgress = scrollState.isScrollInProgress,
+        isScrollInProgress = { scrollState.isScrollInProgress },
         onDismiss = onDismiss,
     )
 
@@ -241,6 +242,7 @@ fun TrackMenuSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 540.dp)
+                    .statusBarsPadding()
                     .navigationBarsPadding()
                     .displayCutoutPadding()
                     .padding(horizontal = 12.dp, vertical = 10.dp)
@@ -261,6 +263,7 @@ fun TrackMenuSheet(
                             refractionThickness = 18.dp,
                             dispersion = 4.4f,
                             shapeOverride = RoundedCornerShape(28.dp),
+                            translationOffsetProvider = { Offset(0f, swipeState.dragOffsetY.value.coerceAtLeast(0f)) },
                         )
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },

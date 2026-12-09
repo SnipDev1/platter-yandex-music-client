@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import time
 from datetime import datetime, timezone
+from typing import Any
 
 import asyncpg
 
@@ -100,7 +102,16 @@ CREATE TABLE IF NOT EXISTS wave_presets (
     updated_at_ms BIGINT NOT NULL,
     PRIMARY KEY (uid, preset_id)
 );
+
+CREATE INDEX IF NOT EXISTS idx_wave_presets_uid_updated ON wave_presets (uid, updated_at_ms DESC, preset_id ASC);
 """
+
+
+def _acquire_conn(pool: asyncpg.Pool) -> Any:
+    try:
+        return pool.acquire(timeout=5.0)
+    except TypeError:
+        return pool.acquire()
 
 
 async def create_db_pool() -> asyncpg.Pool:
@@ -108,14 +119,14 @@ async def create_db_pool() -> asyncpg.Pool:
     if not dsn:
         raise RuntimeError("DATABASE_URL must be configured")
     pool = await asyncpg.create_pool(dsn=dsn, min_size=2, max_size=12, command_timeout=15)
-    async with pool.acquire() as conn:
+    async with _acquire_conn(pool) as conn:
         await conn.execute(SCHEMA_SQL)
     return pool
 
 
 async def touch_user(pool: asyncpg.Pool, uid: int, login: str = "") -> None:
     now_ms = int(time.time() * 1000)
-    async with pool.acquire() as conn:
+    async with _acquire_conn(pool) as conn:
         await conn.execute(
             """
             INSERT INTO users (uid, login, created_at_ms, last_seen_at_ms)
@@ -141,7 +152,7 @@ async def insert_platter_events(
 ) -> int:
     now_ms = int(time.time() * 1000)
     accepted = 0
-    async with pool.acquire() as conn:
+    async with _acquire_conn(pool) as conn:
         async with conn.transaction():
             await conn.execute(
                 """
@@ -185,19 +196,19 @@ async def insert_platter_events(
                         ev.cover_uri,
                     )
                 )
-                for idx, a in enumerate(ev.artists):
-                    cov = ev.cover_uri if idx == 0 else None
+                for a in ev.artists:
                     prev = artist_pairs.get(a.id)
-                    artist_pairs[a.id] = (a.name, (prev[1] if prev else None) or cov)
+                    artist_pairs[a.id] = (a.name, prev[1] if prev else None)
 
             if unhide_ids:
                 await conn.execute(
                     "DELETE FROM hidden_tracks WHERE uid = $1 AND track_id = ANY($2::text[])",
                     uid,
-                    list(unhide_ids),
+                    sorted(unhide_ids),
                 )
 
             if to_insert:
+                to_insert.sort(key=lambda r: r[1])
                 await conn.executemany(
                     """
                     INSERT INTO play_events (
@@ -239,7 +250,7 @@ async def sync_user_snapshot(
     hist_upserts = 0
     base_upserts = 0
 
-    async with pool.acquire() as conn:
+    async with _acquire_conn(pool) as conn:
         async with conn.transaction():
             await conn.execute(
                 """
@@ -264,6 +275,9 @@ async def sync_user_snapshot(
                     del_event_params.append((uid, h.track_id, h.removed_at_ms))
                     del_baseline_ids.append(h.track_id)
 
+                hidden_params.sort(key=lambda r: r[1])
+                del_event_params.sort(key=lambda r: r[1])
+                del_baseline_ids.sort()
                 await conn.executemany(
                     """
                     INSERT INTO hidden_tracks (uid, track_id, removed_at_ms, removed_date)
@@ -321,21 +335,21 @@ async def sync_user_snapshot(
                         rec.cover_uri,
                     )
                 )
-                for idx, a in enumerate(rec.artists):
-                    cov = rec.cover_uri if idx == 0 else None
+                for a in rec.artists:
                     prev = artist_pairs.get(a.id)
-                    artist_pairs[a.id] = (a.name, (prev[1] if prev else None) or cov)
+                    artist_pairs[a.id] = (a.name, prev[1] if prev else None)
 
             if unhide_ids:
                 await conn.execute(
                     "DELETE FROM hidden_tracks WHERE uid = $1 AND track_id = ANY($2::text[])",
                     uid,
-                    list(unhide_ids),
+                    sorted(unhide_ids),
                 )
                 for tid in unhide_ids:
                     hidden_map.pop(tid, None)
 
             if hist_params:
+                hist_params.sort(key=lambda r: r[1])
                 await conn.executemany(
                     """
                     INSERT INTO play_events (
@@ -359,6 +373,7 @@ async def sync_user_snapshot(
                     continue
                 base_params.append((uid, item.track_id, item.count, now_ms))
             if base_params:
+                base_params.sort(key=lambda r: r[1])
                 await conn.executemany(
                     """
                     INSERT INTO track_baselines (uid, track_id, baseline_count, updated_at_ms)
@@ -390,29 +405,14 @@ async def sync_user_snapshot(
     return hist_upserts, base_upserts
 
 
-async def load_user_summary(
-    pool: asyncpg.Pool,
+def _build_summary_sync(
     uid: int,
-    tz_name: str | None = "UTC",
+    event_rows: list[Any],
+    baseline_rows: list[Any],
+    hidden_rows: list[Any],
+    artist_rows: list[Any],
+    tz_name: str | None,
 ) -> StatsSummaryResponse:
-    async with pool.acquire() as conn:
-        event_rows = await conn.fetch(
-            "SELECT track_id, played_at_ms, source, artists_json::text, cover_uri FROM play_events WHERE uid = $1",
-            uid,
-        )
-        baseline_rows = await conn.fetch(
-            "SELECT track_id, baseline_count FROM track_baselines WHERE uid = $1",
-            uid,
-        )
-        hidden_rows = await conn.fetch(
-            "SELECT track_id, removed_at_ms, removed_date FROM hidden_tracks WHERE uid = $1",
-            uid,
-        )
-        artist_rows = await conn.fetch(
-            "SELECT artist_id, name, cover_uri FROM artist_meta WHERE uid = $1",
-            uid,
-        )
-
     events: list[StoredPlayEvent] = []
     for r in event_rows:
         raw_artists = json.loads(r["artists_json"] or "[]")
@@ -450,6 +450,40 @@ async def load_user_summary(
     )
 
 
+async def load_user_summary(
+    pool: asyncpg.Pool,
+    uid: int,
+    tz_name: str | None = "UTC",
+) -> StatsSummaryResponse:
+    async with _acquire_conn(pool) as conn:
+        event_rows = await conn.fetch(
+            "SELECT track_id, played_at_ms, source, artists_json::text, cover_uri FROM play_events WHERE uid = $1",
+            uid,
+        )
+        baseline_rows = await conn.fetch(
+            "SELECT track_id, baseline_count FROM track_baselines WHERE uid = $1",
+            uid,
+        )
+        hidden_rows = await conn.fetch(
+            "SELECT track_id, removed_at_ms, removed_date FROM hidden_tracks WHERE uid = $1",
+            uid,
+        )
+        artist_rows = await conn.fetch(
+            "SELECT artist_id, name, cover_uri FROM artist_meta WHERE uid = $1",
+            uid,
+        )
+
+    return await asyncio.to_thread(
+        _build_summary_sync,
+        uid,
+        event_rows,
+        baseline_rows,
+        hidden_rows,
+        artist_rows,
+        tz_name,
+    )
+
+
 async def remove_track_stats(
     pool: asyncpg.Pool,
     uid: int,
@@ -460,7 +494,7 @@ async def remove_track_stats(
     tz = resolve_zone(tz_name)
     today_str = datetime.now(tz).date().isoformat()
 
-    async with pool.acquire() as conn:
+    async with _acquire_conn(pool) as conn:
         async with conn.transaction():
             await conn.execute(
                 "DELETE FROM play_events WHERE uid = $1 AND track_id = $2",
@@ -499,7 +533,7 @@ async def remove_track_stats(
 
 
 async def clear_account_stats(pool: asyncpg.Pool, uid: int) -> None:
-    async with pool.acquire() as conn:
+    async with _acquire_conn(pool) as conn:
         async with conn.transaction():
             await conn.execute("DELETE FROM play_events WHERE uid = $1", uid)
             await conn.execute("DELETE FROM track_baselines WHERE uid = $1", uid)
@@ -509,7 +543,7 @@ async def clear_account_stats(pool: asyncpg.Pool, uid: int) -> None:
 
 
 async def list_wave_presets(pool: asyncpg.Pool, uid: int) -> list[WavePresetOut]:
-    async with pool.acquire() as conn:
+    async with _acquire_conn(pool) as conn:
         rows = await conn.fetch(
             """
             SELECT preset_id, name, mood_energy, diversity, language, updated_at_ms
@@ -540,7 +574,7 @@ async def upsert_wave_preset(
 ) -> list[WavePresetOut]:
     now_ms = int(time.time() * 1000)
     updated_ms = preset.updated_at_ms if preset.updated_at_ms is not None else now_ms
-    async with pool.acquire() as conn:
+    async with _acquire_conn(pool) as conn:
         async with conn.transaction():
             await conn.execute(
                 """
@@ -593,7 +627,7 @@ async def delete_wave_preset(
     uid: int,
     preset_id: str,
 ) -> list[WavePresetOut]:
-    async with pool.acquire() as conn:
+    async with _acquire_conn(pool) as conn:
         await conn.execute(
             "DELETE FROM wave_presets WHERE uid = $1 AND preset_id = $2",
             uid,
@@ -615,7 +649,7 @@ async def upsert_playback_state(
         },
         ensure_ascii=False,
     )
-    async with pool.acquire() as conn:
+    async with _acquire_conn(pool) as conn:
         async with conn.transaction():
             await conn.execute(
                 """
@@ -662,7 +696,7 @@ async def upsert_playback_state(
 
 
 async def load_playback_state(pool: asyncpg.Pool, uid: int) -> PlaybackStateResponse:
-    async with pool.acquire() as conn:
+    async with _acquire_conn(pool) as conn:
         row = await conn.fetchrow(
             """
             SELECT device_id, updated_at_ms, position_ms, current_index, repeat_mode, is_shuffle, state_json::text AS state_text

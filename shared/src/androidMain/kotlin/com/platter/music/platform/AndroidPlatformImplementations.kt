@@ -121,7 +121,13 @@ class AndroidSecureTokenStore(context: Context) : SecureTokenStore {
     override fun getToken(): String? {
         cachedToken?.let { return it }
         val encoded = prefs.getString(KEY_TOKEN_ENC, null) ?: return null
-        return decryptString(encoded)?.also { cachedToken = it }
+        val decrypted = decryptString(encoded)
+        if (decrypted == null) {
+            prefs.edit().remove(KEY_TOKEN_ENC).apply()
+            return null
+        }
+        cachedToken = decrypted
+        return decrypted
     }
 
     override fun hasStoredToken(): Boolean =
@@ -153,10 +159,14 @@ class AndroidSecureTokenStore(context: Context) : SecureTokenStore {
         val storedUid = prefs.getLong(KEY_STATS_UID, 0L)
         if (storedUid != expectedUid) return null
         val encoded = prefs.getString(KEY_STATS_JWT_ENC, null) ?: return null
-        return decryptString(encoded)?.also {
-            cachedStatsUid = expectedUid
-            cachedStatsJwt = it
+        val decrypted = decryptString(encoded)
+        if (decrypted == null) {
+            clearStatsSession()
+            return null
         }
+        cachedStatsUid = expectedUid
+        cachedStatsJwt = decrypted
+        return decrypted
     }
 
     override fun clearStatsSession() {
@@ -190,6 +200,7 @@ class AndroidSecureTokenStore(context: Context) : SecureTokenStore {
         String(cipher.doFinal(ciphertext), Charsets.UTF_8)
     }.getOrNull()
 
+    @Synchronized
     private fun getOrCreateKey(): SecretKey {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
@@ -441,61 +452,62 @@ class AndroidCoverAccentExtractor(context: Context) : CoverAccentExtractor {
         val result = SingletonImageLoader.get(appContext).execute(req) as? SuccessResult
             ?: return CoverThemePalette(null, null, null)
         val bitmap = result.image.toBitmap()
-        val palette = Palette.from(bitmap).generate()
-        val rawPrimary = (
-            palette.vibrantSwatch?.rgb
-                ?: palette.lightVibrantSwatch?.rgb
-                ?: palette.darkVibrantSwatch?.rgb
-                ?: palette.dominantSwatch?.rgb
-                ?: palette.mutedSwatch?.rgb
-                ?: palette.lightMutedSwatch?.rgb
-                ?: palette.darkMutedSwatch?.rgb
-            )?.takeIf { it != 0 }
-        val primary = rawPrimary?.let {
-            boostCoverColorRgb(
-                argb = it,
-                saturationBoost = 1.50f,
-                minSaturation = 0.72f,
-                lightnessMin = 0.42f,
-                lightnessMax = 0.64f,
-            )
+        return try {
+            val palette = Palette.from(bitmap).generate()
+            val rawPrimary = (
+                palette.vibrantSwatch?.rgb
+                    ?: palette.lightVibrantSwatch?.rgb
+                    ?: palette.darkVibrantSwatch?.rgb
+                    ?: palette.dominantSwatch?.rgb
+                    ?: palette.mutedSwatch?.rgb
+                    ?: palette.lightMutedSwatch?.rgb
+                    ?: palette.darkMutedSwatch?.rgb
+                )?.takeIf { it != 0 }
+            val primary = rawPrimary?.let {
+                boostCoverColorRgb(
+                    argb = it,
+                    saturationBoost = 1.50f,
+                    minSaturation = 0.72f,
+                    lightnessMin = 0.42f,
+                    lightnessMax = 0.64f,
+                )
+            }
+            val rawSecondary = (
+                palette.darkVibrantSwatch?.rgb
+                    ?: palette.vibrantSwatch?.rgb
+                    ?: palette.lightVibrantSwatch?.rgb
+                    ?: palette.mutedSwatch?.rgb
+                    ?: rawPrimary
+                )?.takeIf { it != 0 }
+            val secondary = rawSecondary?.let {
+                boostCoverColorRgb(
+                    argb = it,
+                    saturationBoost = 1.40f,
+                    minSaturation = 0.60f,
+                    lightnessMin = 0.32f,
+                    lightnessMax = 0.54f,
+                )
+            }
+            val isLight = estimateIsLightCover(bitmap)
+            CoverThemePalette(primary, secondary, isLight)
+        } finally {
+            if (!bitmap.isRecycled) bitmap.recycle()
         }
-        val rawSecondary = (
-            palette.darkVibrantSwatch?.rgb
-                ?: palette.vibrantSwatch?.rgb
-                ?: palette.lightVibrantSwatch?.rgb
-                ?: palette.mutedSwatch?.rgb
-                ?: rawPrimary
-            )?.takeIf { it != 0 }
-        val secondary = rawSecondary?.let {
-            boostCoverColorRgb(
-                argb = it,
-                saturationBoost = 1.40f,
-                minSaturation = 0.60f,
-                lightnessMin = 0.32f,
-                lightnessMax = 0.54f,
-            )
-        }
-        val isLight = estimateIsLightCover(bitmap)
-        return CoverThemePalette(primary, secondary, isLight)
     }
 
     private fun estimateIsLightCover(bitmap: Bitmap): Boolean? {
         val w = bitmap.width
         val h = bitmap.height
         if (w <= 0 || h <= 0) return null
-        val pixels = IntArray(w * h)
-        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
         val stepX = (w / 24).coerceAtLeast(1)
         val stepY = (h / 24).coerceAtLeast(1)
         var lumaSum = 0.0
         var count = 0
         var y = 0
         while (y < h) {
-            val rowOff = y * w
             var x = 0
             while (x < w) {
-                val px = pixels[rowOff + x]
+                val px = bitmap.getPixel(x, y)
                 val a = (px ushr 24) and 0xFF
                 if (a >= 128) {
                     val r = (px ushr 16) and 0xFF
@@ -572,28 +584,35 @@ object AndroidMediaHelper {
                 ?: error("Unable to decode image")
         }
 
-        val side = minOf(decoded.width, decoded.height).coerceAtLeast(1)
-        val cropped = Bitmap.createBitmap(
-            decoded,
-            (decoded.width - side) / 2,
-            (decoded.height - side) / 2,
-            side,
-            side,
-        )
-        if (cropped != decoded) decoded.recycle()
+        var cropped: Bitmap? = null
+        var scaled: Bitmap? = null
+        return try {
+            val side = minOf(decoded.width, decoded.height).coerceAtLeast(1)
+            cropped = Bitmap.createBitmap(
+                decoded,
+                (decoded.width - side) / 2,
+                (decoded.height - side) / 2,
+                side,
+                side,
+            )
+            if (cropped != decoded && !decoded.isRecycled) decoded.recycle()
 
-        val scaled = if (side > maxSizePx) {
-            Bitmap.createScaledBitmap(cropped, maxSizePx, maxSizePx, true).also {
-                if (it != cropped) cropped.recycle()
+            scaled = if (side > maxSizePx) {
+                Bitmap.createScaledBitmap(cropped, maxSizePx, maxSizePx, true).also {
+                    if (it != cropped && !cropped.isRecycled) cropped.recycle()
+                }
+            } else {
+                cropped
             }
-        } else {
-            cropped
-        }
 
-        return ByteArrayOutputStream().use { out ->
-            scaled.compress(Bitmap.CompressFormat.JPEG, 88, out)
-            scaled.recycle()
-            out.toByteArray()
+            ByteArrayOutputStream().use { out ->
+                scaled.compress(Bitmap.CompressFormat.JPEG, 88, out)
+                out.toByteArray()
+            }
+        } finally {
+            if (scaled != null && !scaled.isRecycled) scaled.recycle()
+            if (cropped != null && cropped != scaled && !cropped.isRecycled) cropped.recycle()
+            if (!decoded.isRecycled && decoded != cropped && decoded != scaled) decoded.recycle()
         }
     }
 
@@ -620,6 +639,7 @@ object AndroidMediaHelper {
                         val req = ImageRequest.Builder(context)
                             .data(coverUrl)
                             .size(256)
+                            .memoryCachePolicy(CachePolicy.DISABLED)
                             .allowHardware(false)
                             .build()
                         val res = SingletonImageLoader.get(context).execute(req) as? SuccessResult
@@ -632,29 +652,34 @@ object AndroidMediaHelper {
         }
 
         val imageUri = withContext(Dispatchers.IO) {
-            runCatching {
-                val bmp = renderRecapPosterBitmap(
-                    recap = recap,
-                    strings = strings,
-                    coverBitmap = coverBitmap,
-                    bgColor = bgColor,
-                    surfaceColor = surfaceColor,
-                    surfaceVariantColor = surfaceVariantColor,
-                    primaryColor = primaryColor,
-                    onPrimaryColor = onPrimaryColor,
-                    onSurfaceColor = onSurfaceColor,
-                    mutedColor = mutedColor,
-                    outlineColor = outlineColor,
-                    vinylBodyColor = vinylBodyColor,
-                )
-                val dir = File(context.cacheDir, "recaps").apply { mkdirs() }
-                val outFile = File(dir, "platter_recap_${recap.period.name.lowercase()}.png")
-                FileOutputStream(outFile).use { fos ->
-                    bmp.compress(Bitmap.CompressFormat.PNG, 96, fos)
-                }
-                bmp.recycle()
-                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
-            }.getOrNull()
+            var bmp: Bitmap? = null
+            try {
+                runCatching {
+                    bmp = renderRecapPosterBitmap(
+                        recap = recap,
+                        strings = strings,
+                        coverBitmap = coverBitmap,
+                        bgColor = bgColor,
+                        surfaceColor = surfaceColor,
+                        surfaceVariantColor = surfaceVariantColor,
+                        primaryColor = primaryColor,
+                        onPrimaryColor = onPrimaryColor,
+                        onSurfaceColor = onSurfaceColor,
+                        mutedColor = mutedColor,
+                        outlineColor = outlineColor,
+                        vinylBodyColor = vinylBodyColor,
+                    )
+                    val dir = File(context.cacheDir, "recaps").apply { mkdirs() }
+                    val outFile = File(dir, "platter_recap_${recap.period.name.lowercase()}.png")
+                    FileOutputStream(outFile).use { fos ->
+                        bmp!!.compress(Bitmap.CompressFormat.PNG, 96, fos)
+                    }
+                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
+                }.getOrNull()
+            } finally {
+                if (bmp != null && !bmp!!.isRecycled) bmp!!.recycle()
+                if (coverBitmap != null && !coverBitmap.isRecycled) coverBitmap.recycle()
+            }
         }
 
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
@@ -662,6 +687,7 @@ object AndroidMediaHelper {
                 type = "image/png"
                 putExtra(Intent.EXTRA_STREAM, imageUri)
                 putExtra(Intent.EXTRA_TEXT, summaryText)
+                clipData = ClipData.newRawUri(strings.recapShareChooserTitle, imageUri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             } else {
                 type = "text/plain"
@@ -669,6 +695,10 @@ object AndroidMediaHelper {
             }
         }
         val chooser = Intent.createChooser(sendIntent, strings.recapShareChooserTitle).apply {
+            if (imageUri != null) {
+                clipData = ClipData.newRawUri(strings.recapShareChooserTitle, imageUri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(chooser)

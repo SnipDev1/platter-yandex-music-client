@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 import html
 import json
 import os
@@ -28,6 +29,8 @@ from app.models import (
 
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 MAX_ACTIVE_ROOMS = 5000
+MAX_ROOMS_PER_UID = 3
+MAX_ROOM_IDLE_SEC = 4 * 3600
 MAX_PARTICIPANTS = 32
 DEFAULT_PUBLIC_BASE_URL = "https://platter.dmitry.dprits.ru:8443"
 
@@ -44,7 +47,7 @@ def public_base_url() -> str:
 
 def clean_nickname(raw: str | None, uid: int) -> str:
     if raw:
-        cleaned = " ".join(ch for ch in raw if ch >= " " and ch != "\x7f").strip()
+        cleaned = "".join(ch for ch in raw if ch >= " " and ch != "\x7f").strip()
         if cleaned:
             return cleaned[:40]
     suffix = str(uid)[-4:] if uid > 0 else "0000"
@@ -135,6 +138,7 @@ class RoomParticipant:
 class Room:
     code: str
     host_device_id: str
+    owner_uid: int = 0
     allow_guests_queue: bool = False
     guest_permissions: RoomPermissionsModel = field(default_factory=RoomPermissionsModel)
     participant_overrides: dict[str, ParticipantPermissionOverridesModel] = field(default_factory=dict)
@@ -156,6 +160,7 @@ class Room:
     participants: dict[str, RoomParticipant] = field(default_factory=dict)
     barrier_task: asyncio.Task[None] | None = None
     host_grace_task: asyncio.Task[None] | None = None
+    last_activity_ms: int = field(default_factory=now_ms)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     def resolve_permissions(self, device_id: str) -> RoomPermissionsModel:
@@ -291,12 +296,23 @@ class RoomManager:
         raise RuntimeError("unable to allocate unique room code")
 
     async def create_room(self, uid: int, req: RoomCreateRequest) -> RoomCreateResponse:
+        ts = now_ms()
+        idle_cutoff_ms = ts - MAX_ROOM_IDLE_SEC * 1000
+        stale_codes = [c for c, r in self._rooms.items() if r.last_activity_ms < idle_cutoff_ms]
+        for stale_code in stale_codes:
+            await self.close_room(stale_code, reason="idle_timeout")
         if len(self._rooms) >= MAX_ACTIVE_ROOMS:
             raise OverflowError("too many active rooms")
+        user_rooms = sum(
+            1
+            for r in self._rooms.values()
+            if r.owner_uid == uid or ((host := r.participants.get(r.host_device_id)) is not None and host.uid == uid)
+        )
+        if user_rooms >= MAX_ROOMS_PER_UID:
+            raise OverflowError("too many active rooms for user")
         device_id = _clean_device_id(req.device_id)
         nickname = clean_nickname(req.nickname, uid)
         code = self._generate_code()
-        ts = now_ms()
         snap = req.initial_playback
         has_queue = bool(snap and snap.queue)
         initially_playing = bool(has_queue and snap and snap.is_playing)
@@ -309,6 +325,7 @@ class RoomManager:
         room = Room(
             code=code,
             host_device_id=device_id,
+            owner_uid=uid,
             allow_guests_queue=guest_perms.enqueue,
             guest_permissions=guest_perms,
             status=("PLAYING" if initially_playing else ("PAUSED" if has_queue else "IDLE")),
@@ -320,6 +337,7 @@ class RoomManager:
             current_index=(snap.current_index if snap else 0),
             repeat_mode=(snap.repeat_mode if snap else "OFF"),
             is_shuffle=(snap.is_shuffle if snap else False),
+            last_activity_ms=ts,
         )
         room.participants[device_id] = RoomParticipant(
             device_id=device_id,
@@ -350,13 +368,13 @@ class RoomManager:
 
     async def _safe_send_json(self, ws: WebSocket, payload: dict[str, Any]) -> None:
         try:
-            await ws.send_text(json.dumps(payload, separators=(",", ":")))
+            await asyncio.wait_for(ws.send_text(json.dumps(payload, separators=(",", ":"))), timeout=2.0)
         except Exception:
             pass
 
     async def _safe_close_ws(self, ws: WebSocket, code: int = 1000, reason: str = "") -> None:
         try:
-            await ws.close(code=code, reason=reason[:120])
+            await asyncio.wait_for(ws.close(code=code, reason=reason[:120]), timeout=2.0)
         except Exception:
             pass
 
@@ -366,7 +384,7 @@ class RoomManager:
         raw = json.dumps(payload, separators=(",", ":"))
         async def _send(ws: WebSocket) -> None:
             try:
-                await ws.send_text(raw)
+                await asyncio.wait_for(ws.send_text(raw), timeout=2.0)
             except Exception:
                 pass
         await asyncio.gather(*(_send(ws) for ws in sockets), return_exceptions=True)
@@ -412,6 +430,8 @@ class RoomManager:
         sockets: list[WebSocket] = []
         snapshot: dict[str, Any] = {}
         async with room.lock:
+            if self._rooms.get(room.code) is not room:
+                return None
             if device_id not in room.participants and len(room.participants) >= MAX_PARTICIPANTS:
                 return None
             existing = room.participants.get(device_id)
@@ -445,6 +465,7 @@ class RoomManager:
                     room.host_grace_task = None
                 room.host_offline = False
                 room.host_close_deadline_ms = None
+            room.last_activity_ms = now_ms()
             room.seq += 1
             snapshot = room.snapshot_dict(event="participant_joined", event_actor=participant.nickname)
             sockets = [p.ws for p in room.participants.values() if p.is_online and p.ws is not None]
@@ -469,6 +490,7 @@ class RoomManager:
             participant.ws = None
             participant.is_online = False
             ts = now_ms()
+            room.last_activity_ms = ts
             if device_id == room.host_device_id:
                 if room.status in ("PLAYING", "PREPARING"):
                     if room.barrier_task is not None:
@@ -606,32 +628,51 @@ class RoomManager:
             return
 
         if mtype == "close_room":
-            if device_id != room.host_device_id:
+            not_host = False
+            should_close = False
+            async with room.lock:
+                participant = room.participants.get(device_id)
+                if participant is None or participant.ws is not ws:
+                    return
+                if device_id != room.host_device_id:
+                    not_host = True
+                else:
+                    should_close = True
+            if not_host:
                 await self._safe_send_json(ws, {"type": "error", "code": "not_host", "message": "only host can close room"})
-                return
-            await self.close_room(code, reason="host_closed")
+            elif should_close:
+                await self.close_room(code, reason="host_closed")
             return
 
         if mtype == "leave":
-            if device_id == room.host_device_id:
-                await self.close_room(code, reason="host_left")
-                return
+            host_left = False
             sockets: list[WebSocket] = []
             snapshot: dict[str, Any] | None = None
             async with room.lock:
-                removed = room.participants.pop(device_id, None)
-                room.participant_overrides.pop(device_id, None)
-                if removed is None:
+                participant = room.participants.get(device_id)
+                if participant is None or participant.ws is not ws:
                     return
-                if removed.offline_prune_task is not None:
-                    removed.offline_prune_task.cancel()
-                    removed.offline_prune_task = None
-                snapshot, sockets = self._maybe_release_barrier_locked(room)
-                if snapshot is None:
-                    room.seq += 1
-                    snapshot = room.snapshot_dict(event="participant_left", event_actor=removed.nickname)
-                    sockets = [p.ws for p in room.participants.values() if p.is_online and p.ws is not None]
-            await self._broadcast_sockets(sockets, snapshot)
+                if device_id == room.host_device_id:
+                    host_left = True
+                else:
+                    removed = room.participants.pop(device_id, None)
+                    room.participant_overrides.pop(device_id, None)
+                    if removed is None:
+                        return
+                    if removed.offline_prune_task is not None:
+                        removed.offline_prune_task.cancel()
+                        removed.offline_prune_task = None
+                    room.last_activity_ms = now_ms()
+                    snapshot, sockets = self._maybe_release_barrier_locked(room)
+                    if snapshot is None:
+                        room.seq += 1
+                        snapshot = room.snapshot_dict(event="participant_left", event_actor=removed.nickname)
+                        sockets = [p.ws for p in room.participants.values() if p.is_online and p.ws is not None]
+            if host_left:
+                await self.close_room(code, reason="host_left")
+                return
+            if snapshot is not None:
+                await self._broadcast_sockets(sockets, snapshot)
             await self._safe_close_ws(ws, code=1000, reason="left")
             return
 
@@ -643,6 +684,7 @@ class RoomManager:
             participant = room.participants.get(device_id)
             if participant is None or participant.ws is not ws:
                 return
+            room.last_activity_ms = now_ms()
             is_host = device_id == room.host_device_id
 
             if mtype == "update_nickname":
@@ -1019,12 +1061,21 @@ class RoomManager:
             else:
                 cur_tr = room.queue[room.current_index]
                 if room.pre_shuffle_track_ids:
-                    by_id = {tr.id: tr for tr in room.queue}
-                    restored = [by_id[tid] for tid in room.pre_shuffle_track_ids if tid in by_id]
-                    restored_ids = {tr.id for tr in restored}
-                    restored.extend(tr for tr in room.queue if tr.id not in restored_ids)
+                    by_id: dict[str, deque[PlaybackTrackIn]] = {}
+                    for tr in room.queue:
+                        by_id.setdefault(tr.id, deque()).append(tr)
+                    restored: list[PlaybackTrackIn] = []
+                    for tid in room.pre_shuffle_track_ids:
+                        dq = by_id.get(tid)
+                        if dq:
+                            restored.append(dq.popleft())
+                    for dq in by_id.values():
+                        restored.extend(dq)
                     room.queue = restored
-                    room.current_index = next((i for i, tr in enumerate(room.queue) if tr.id == cur_tr.id), 0)
+                    room.current_index = next(
+                        (i for i, tr in enumerate(room.queue) if tr is cur_tr),
+                        next((i for i, tr in enumerate(room.queue) if tr.id == cur_tr.id), 0),
+                    )
                 room.is_shuffle = False
             room.seq += 1
         elif action == "shuffle_queue":

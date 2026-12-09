@@ -39,9 +39,13 @@ class SlidingWindowLimiter:
         for k in stale:
             del self._hits[k]
         if len(self._hits) >= MAX_TRACKED_KEYS:
-            # Drop oldest quarter safely if flooded by distinct keys
+            # Drop oldest least-recently-seen quarter if flooded by distinct keys
             drop_count = len(self._hits) // 4
-            for k in list(self._hits.keys())[:drop_count]:
+            oldest_keys = sorted(
+                self._hits.keys(),
+                key=lambda k: self._hits[k][-1] if self._hits[k] else 0.0,
+            )[:drop_count]
+            for k in oldest_keys:
                 del self._hits[k]
 
 

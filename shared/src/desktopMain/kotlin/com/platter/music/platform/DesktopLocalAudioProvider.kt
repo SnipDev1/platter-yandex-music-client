@@ -6,8 +6,10 @@ import org.jaudiotagger.tag.FieldKey
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.logging.Level
 import java.util.logging.Logger
 
@@ -16,6 +18,14 @@ class DesktopLocalAudioProvider(
     private val customFoldersProvider: () -> List<String>,
     private val defaultDirsProvider: () -> List<File> = { DesktopPlatformPaths.defaultMusicDirs() },
 ) : LocalAudioProvider {
+    private data class CachedScanEntry(
+        val lastModified: Long,
+        val length: Long,
+        val minDurationMs: Long,
+        val track: Track?,
+    )
+
+    private val scanCache = ConcurrentHashMap<String, CachedScanEntry>()
 
     companion object {
         private val AUDIO_EXTENSIONS = setOf(
@@ -53,9 +63,28 @@ class DesktopLocalAudioProvider(
             walkAudioFiles(root, depth = 0) { file ->
                 val canonical = runCatching { file.canonicalPath }.getOrElse { file.absolutePath }
                 if (!seenFiles.add(canonical)) return@walkAudioFiles
-                parseAudioFile(file, canonical, artDir, minDurationMs)?.let(results::add)
+                val mtime = file.lastModified()
+                val len = file.length()
+                val cached = scanCache[canonical]
+                val track = if (
+                    cached != null &&
+                    cached.lastModified == mtime &&
+                    cached.length == len &&
+                    cached.minDurationMs == minDurationMs &&
+                    (cached.track?.coverUri == null || runCatching {
+                        File(java.net.URI(cached.track.coverUri)).isFile
+                    }.getOrDefault(false))
+                ) {
+                    cached.track
+                } else {
+                    parseAudioFile(file, canonical, artDir, minDurationMs).also { parsed ->
+                        scanCache[canonical] = CachedScanEntry(mtime, len, minDurationMs, parsed)
+                    }
+                }
+                track?.let(results::add)
             }
         }
+        scanCache.keys.retainAll(seenFiles)
         return results
     }
 
@@ -116,7 +145,7 @@ class DesktopLocalAudioProvider(
         }
 
         val stableId = stablePositiveHash(canonicalPath)
-        val artUri = extractArtUri(tag?.firstArtwork, stableId, artDir)
+        val artUri = extractArtUri(tag?.firstArtwork, artDir)
 
         return Track(
             id = "local_$stableId",
@@ -132,7 +161,6 @@ class DesktopLocalAudioProvider(
 
     private fun extractArtUri(
         artwork: org.jaudiotagger.tag.images.Artwork?,
-        stableId: Long,
         artDir: File,
     ): String? {
         val bytes = artwork?.binaryData?.takeIf { it.isNotEmpty() } ?: return null
@@ -142,15 +170,40 @@ class DesktopLocalAudioProvider(
             mime.contains("webp") -> "webp"
             else -> "jpg"
         }
-        val outFile = File(artDir, "art_$stableId.$ext")
+        val contentHash = stablePositiveHashBytes(bytes)
+        val outFile = File(artDir, "art_h_$contentHash.$ext")
         if (!outFile.isFile || outFile.length() == 0L) {
-            runCatching { outFile.writeBytes(bytes) }.onFailure { return null }
+            val tmpFile = File(artDir, "art_h_${contentHash}_${Thread.currentThread().id}.tmp")
+            val moved = runCatching {
+                artDir.mkdirs()
+                tmpFile.writeBytes(bytes)
+                runCatching {
+                    Files.move(
+                        tmpFile.toPath(),
+                        outFile.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.ATOMIC_MOVE,
+                    )
+                }.onFailure {
+                    Files.move(
+                        tmpFile.toPath(),
+                        outFile.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING,
+                    )
+                }
+            }.onFailure {
+                runCatching { tmpFile.delete() }
+            }.isSuccess
+            if (!moved) return null
         }
         return outFile.toURI().toString()
     }
 
-    private fun stablePositiveHash(input: String): Long {
-        val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+    private fun stablePositiveHash(input: String): Long =
+        stablePositiveHashBytes(input.toByteArray(Charsets.UTF_8))
+
+    private fun stablePositiveHashBytes(input: ByteArray): Long {
+        val digest = MessageDigest.getInstance("SHA-256").digest(input)
         val raw = ByteBuffer.wrap(digest, 0, 8).long
         return raw and Long.MAX_VALUE
     }

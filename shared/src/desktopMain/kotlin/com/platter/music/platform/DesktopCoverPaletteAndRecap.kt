@@ -3,6 +3,7 @@ package com.platter.music.platform
 import coil3.BitmapImage
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
+import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import com.platter.music.domain.ListeningRecap
@@ -64,6 +65,7 @@ class DesktopCoverAccentExtractor(
                     val req = ImageRequest.Builder(PlatformContext.INSTANCE)
                         .data(coverUrl)
                         .size(64, 64)
+                        .memoryCachePolicy(CachePolicy.DISABLED)
                         .build()
                     val result = loader.execute(req) as? SuccessResult
                     (result?.image as? BitmapImage)?.bitmap
@@ -125,6 +127,28 @@ class DesktopCoverAccentExtractor(
             val w = bitmap.width
             val h = bitmap.height
             if (w <= 0 || h <= 0) return CoverThemePalette(null, null, null)
+
+            if (w > 128 || h > 128) {
+                val targetW = 64
+                val targetH = 64
+                return Image.makeFromBitmap(bitmap).use { img ->
+                    Surface.makeRasterN32Premul(targetW, targetH).use { surface ->
+                        surface.canvas.drawImageRect(img, Rect.makeWH(targetW.toFloat(), targetH.toFloat()))
+                        surface.makeImageSnapshot().use { snap ->
+                            val scaled = Bitmap().apply { allocPixels(ImageInfo.makeN32Premul(targetW, targetH)) }
+                            try {
+                                snap.readPixels(scaled)
+                                val rgbaInfo = ImageInfo(targetW, targetH, ColorType.RGBA_8888, ColorAlphaType.UNPREMUL)
+                                val pixels = scaled.readPixels(rgbaInfo, targetW * 4)
+                                    ?: return@use CoverThemePalette(null, null, null)
+                                extractPaletteFromRgba(pixels, targetW * targetH)
+                            } finally {
+                                scaled.close()
+                            }
+                        }
+                    }
+                }
+            }
 
             val rgbaInfo = ImageInfo(w, h, ColorType.RGBA_8888, ColorAlphaType.UNPREMUL)
             val pixels = bitmap.readPixels(rgbaInfo, w * 4) ?: return CoverThemePalette(null, null, null)
@@ -247,7 +271,7 @@ class DesktopCoverAccentExtractor(
 internal object DesktopImageHelper {
 
     fun decodeCenteredSquareJpeg(file: File, maxSizePx: Int = 800): ByteArray {
-        val buffered = ImageIO.read(file) ?: decodeViaSkiaToBufferedImage(file)
+        val buffered = ImageIO.read(file) ?: decodeViaSkiaToBufferedImage(file, maxSizePx)
             ?: error("Unable to decode image: ${file.name}")
         val side = min(buffered.width, buffered.height).coerceAtLeast(1)
         val x0 = (buffered.width - side) / 2
@@ -269,16 +293,21 @@ internal object DesktopImageHelper {
         }
     }
 
-    private fun decodeViaSkiaToBufferedImage(file: File): BufferedImage? = runCatching {
+    private fun decodeViaSkiaToBufferedImage(file: File, maxSizePx: Int = 800): BufferedImage? = runCatching {
         val skiaImg = Image.makeFromEncoded(file.readBytes())
         try {
-            val w = skiaImg.width
-            val h = skiaImg.height
-            if (w <= 0 || h <= 0) return null
+            val srcW = skiaImg.width
+            val srcH = skiaImg.height
+            if (srcW <= 0 || srcH <= 0) return null
+            val minDim = min(srcW, srcH).coerceAtLeast(1)
+            val maxDim = (maxSizePx * 2).coerceAtLeast(1)
+            val scale = if (minDim > maxDim) maxDim.toFloat() / minDim.toFloat() else 1f
+            val w = (srcW * scale).toInt().coerceAtLeast(1)
+            val h = (srcH * scale).toInt().coerceAtLeast(1)
             val bmp = Bitmap().apply { allocPixels(ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.UNPREMUL)) }
             try {
                 Surface.makeRasterN32Premul(w, h).use { s ->
-                    s.canvas.drawImage(skiaImg, 0f, 0f)
+                    s.canvas.drawImageRect(skiaImg, Rect.makeWH(w.toFloat(), h.toFloat()))
                     s.makeImageSnapshot().use { snap -> snap.readPixels(bmp) }
                 }
                 val bytes = bmp.readPixels(ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.UNPREMUL), w * 4)
@@ -328,6 +357,8 @@ internal object DesktopRecapExporter {
                     runCatching {
                         val req = ImageRequest.Builder(PlatformContext.INSTANCE)
                             .data(coverUrl)
+                            .size(256)
+                            .memoryCachePolicy(CachePolicy.DISABLED)
                             .build()
                         val res = SingletonImageLoader.get(PlatformContext.INSTANCE).execute(req) as? SuccessResult
                         val bmp = (res?.image as? BitmapImage)?.bitmap

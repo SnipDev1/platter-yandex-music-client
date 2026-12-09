@@ -1,6 +1,7 @@
 package com.platter.music.ui.theme
 
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 import com.platter.music.domain.model.ThemeMode
 import org.junit.Assert.assertEquals
@@ -86,5 +87,25 @@ class LiquidGlassTest {
             minOf(readable.red, readable.green, readable.blue)
         assertTrue("Expected contrast >= 3.8", computeContrastRatio(readable, backdrop) >= 3.8f)
         assertTrue("Expected vivid chroma > 0.25, got $chroma", chroma > 0.25f)
+    }
+
+    @Test
+    fun `isBackdropDark uses 0_22 threshold and adaptColorSchemeForBackdrop aligns surface polarity`() {
+        assertFalse(isBackdropDark(Color(0xFF888888)))
+        assertTrue(isBackdropDark(Color(0xFF444444)))
+
+        val adaptedLight = adaptColorSchemeForBackdrop(
+            base = darkColorScheme(),
+            effectiveBackdrop = Color(0xFFF3EFE6),
+        ).first
+        assertTrue(computeContrastRatio(adaptedLight.onSurface, adaptedLight.surface) >= 12f)
+        assertTrue(computeContrastRatio(adaptedLight.onBackground, adaptedLight.background) >= 12f)
+
+        val adaptedDark = adaptColorSchemeForBackdrop(
+            base = lightColorScheme(),
+            effectiveBackdrop = Color(0xFF12141A),
+        ).first
+        assertTrue(computeContrastRatio(adaptedDark.onSurface, adaptedDark.surface) >= 12f)
+        assertTrue(computeContrastRatio(adaptedDark.onBackground, adaptedDark.background) >= 12f)
     }
 }

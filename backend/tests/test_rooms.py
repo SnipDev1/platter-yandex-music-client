@@ -561,3 +561,39 @@ def test_room_shuffle_queue_and_reverse_queue_actions(room_client: TestClient) -
         assert shuf_msg["current_index"] == 0
         assert shuf_msg["queue"][0]["id"] == "2"
         assert sorted(t["id"] for t in shuf_msg["queue"]) == ["1", "2", "3", "4"]
+
+
+def test_clean_nickname_and_duplicate_unshuffle(room_client: TestClient) -> None:
+    from app.rooms import clean_nickname
+
+    assert clean_nickname("Dima  Petrov\x00", 1234) == "Dima  Petrov"
+
+    uid = 889001
+    headers = {"Authorization": f"Bearer {_jwt(uid)}"}
+    init_snap = RoomPlaybackSnapshotIn(
+        queue=[_track("1", "A1"), _track("2", "B"), _track("1", "A2")],
+        current_index=0,
+    )
+    resp = room_client.post(
+        "/v1/rooms",
+        headers=headers,
+        json={
+            "device_id": "host-dev",
+            "nickname": "Host",
+            "initial_playback": init_snap.model_dump(mode="json"),
+        },
+    )
+    assert resp.status_code == 200
+    code = resp.json()["code"]
+    with room_client.websocket_connect(
+        f"/v1/rooms/{code}/ws?device_id=host-dev&nickname=Host",
+        headers=headers,
+    ) as ws:
+        _recv_until(ws, lambda m: m.get("type") == "room_state")
+        ws.send_json({"type": "room_action", "action": "toggle_shuffle"})
+        _recv_until(ws, lambda m: m.get("type") == "room_state" and m.get("is_shuffle") is True)
+        ws.send_json({"type": "room_action", "action": "toggle_shuffle"})
+        unshuffled = _recv_until(
+            ws, lambda m: m.get("type") == "room_state" and m.get("event") == "remote_queue_edited" and m.get("is_shuffle") is False
+        )
+        assert [t["id"] for t in unshuffled["queue"]] == ["1", "2", "1"]

@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.platter.music.platform.PlatformOAuthWebView
+import com.platter.music.ui.components.trackTextInputFocus
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 
@@ -205,7 +206,9 @@ fun AuthScreen(
                                 label = { Text(strings.oauthTokenLabel) },
                                 placeholder = { Text("y0_AgAAA...") },
                                 singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .trackTextInputFocus(),
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedBorderColor = colorScheme.primary,
                                     unfocusedBorderColor = colorScheme.outline,

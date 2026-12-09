@@ -1,8 +1,10 @@
 package com.platter.music.ui.components
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -32,6 +34,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.unit.Dp
@@ -70,9 +73,13 @@ fun HoldReactionButton(
     icon: @Composable (tint: Color) -> Unit,
 ) {
     val uiActions = LocalPlatformUiActions.current
+    val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
     val viewConfig = LocalViewConfiguration.current
     val scope = rememberCoroutineScope()
+    val ringStroke = remember(density) {
+        Stroke(width = with(density) { 2.6.dp.toPx() }, cap = StrokeCap.Round)
+    }
 
     val latestEnabled by rememberUpdatedState(enabled)
     val latestHaptics by rememberUpdatedState(hapticsEnabled)
@@ -99,19 +106,35 @@ fun HoldReactionButton(
                     var committed = false
 
                     val holdJob = scope.launch {
-                        val stepMs = 38L
-                        val steps = (HOLD_REACTION_DURATION_MS / stepMs).toInt().coerceAtLeast(1)
                         holdProgress.snapTo(0f)
-                        for (i in 1..steps) {
-                            delay(stepMs)
-                            val p = (i.toFloat() / steps.toFloat()).coerceIn(0f, 1f)
-                            holdProgress.snapTo(p)
-                            if (latestHaptics) {
-                                uiActions.vibrateHoldStep(p)
-                                if (i == 1 || i % 3 == 0) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        val animJob = launch {
+                            holdProgress.animateTo(
+                                targetValue = 1f,
+                                animationSpec = tween(
+                                    durationMillis = HOLD_REACTION_DURATION_MS.toInt(),
+                                    easing = LinearEasing,
+                                ),
+                            )
+                        }
+                        val hapticJob = launch {
+                            val stepMs = 38L
+                            val steps = (HOLD_REACTION_DURATION_MS / stepMs).toInt().coerceAtLeast(1)
+                            for (i in 1..steps) {
+                                delay(stepMs)
+                                val p = (i.toFloat() / steps.toFloat()).coerceIn(0f, 1f)
+                                if (latestHaptics) {
+                                    uiActions.vibrateHoldStep(p)
+                                    if (i == 1 || i % 3 == 0) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
                                 }
                             }
+                        }
+                        try {
+                            animJob.join()
+                        } finally {
+                            hapticJob.cancel()
+                            animJob.cancel()
                         }
                         if (!committed) {
                             committed = true
@@ -186,7 +209,7 @@ fun HoldReactionButton(
                     useCenter = false,
                     topLeft = Offset(pad, pad),
                     size = Size(this.size.width - pad * 2f, this.size.height - pad * 2f),
-                    style = Stroke(width = strokePx, cap = StrokeCap.Round),
+                    style = ringStroke,
                 )
             }
         }
@@ -310,7 +333,7 @@ fun FireworkBurstOverlay(
         // Shockwave bloom behind blur
         val flashAlpha = (1f - (t / 0.62f).coerceIn(0f, 1f)).pow(1.35f)
         if (flashAlpha > 0.01f) {
-            val bloomR = maxR * (0.20f + 0.76f * (1f - (1f - t).pow(2.8f)))
+            val bloomR = (maxR * (0.20f + 0.76f * (1f - (1f - t).pow(2.8f)))).coerceAtLeast(1f)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(

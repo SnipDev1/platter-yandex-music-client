@@ -415,11 +415,8 @@ class RoomSyncClient(
         eventListener?.invoke(RoomClientEvent.ConnectionChanged(RoomConnectionState.DISCONNECTED))
     }
 
-    fun sendHostState(request: HostStateWireRequest): Boolean {
-        if (activeSocket == null) return false
-        sendScope.launch { sendJson(json.encodeToString(request)) }
-        return true
-    }
+    fun sendHostState(request: HostStateWireRequest): Boolean =
+        sendJson(json.encodeToString(request))
 
     fun sendClientReady(syncSeq: Long): Boolean =
         sendJson(json.encodeToString(SimpleTypeWireRequest(type = "client_ready", syncSeq = syncSeq)))
@@ -469,8 +466,12 @@ class RoomSyncClient(
         sendJson(json.encodeToString(SimpleTypeWireRequest(type = "close_room")))
 
     private fun sendJson(payload: String): Boolean {
-        val ws = activeSocket ?: return false
-        return runCatching { ws.send(payload) }.getOrDefault(false)
+        if (activeSocket == null) return false
+        sendScope.launch {
+            val ws = activeSocket ?: return@launch
+            runCatching { ws.send(payload) }
+        }
+        return true
     }
 
     private suspend fun <T> executeAuthedRequest(block: (jwt: String) -> T): T {
@@ -511,7 +512,9 @@ class RoomSyncClient(
                 forceRefresh = true
             }
             eventListener?.invoke(RoomClientEvent.ConnectionChanged(RoomConnectionState.RECONNECTING))
-            delay(backoffs[attempt])
+            val jitterMs = kotlin.random.Random.nextLong(0L, 450L)
+            val waitMs = maxOf(backoffs[attempt], result.minDelayMs) + jitterMs
+            delay(waitMs)
         }
     }
 
@@ -519,6 +522,7 @@ class RoomSyncClient(
         val shouldReconnect: Boolean,
         val refreshJwt: Boolean = false,
         val resetBackoff: Boolean = false,
+        val minDelayMs: Long = 0L,
     )
 
     private suspend fun openSingleWsSession(code: String, jwt: String): WsSessionOutcome {
@@ -533,6 +537,9 @@ class RoomSyncClient(
 
         val pingJob = AtomicReference<Job?>(null)
         var closedNotified = false
+        var openedAtNano = 0L
+        fun hasStableSession(): Boolean =
+            openedAtNano > 0L && (System.nanoTime() - openedAtNano) >= 20_000_000_000L
 
         val socket = wsHttpClient.newWebSocket(
             request,
@@ -543,6 +550,7 @@ class RoomSyncClient(
                         done.complete(WsSessionOutcome(shouldReconnect = false))
                         return
                     }
+                    openedAtNano = System.nanoTime()
                     activeSocket = webSocket
                     eventListener?.invoke(RoomClientEvent.ConnectionChanged(RoomConnectionState.CONNECTED))
                     pingJob.getAndSet(
@@ -616,7 +624,19 @@ class RoomSyncClient(
                             }
                             done.complete(WsSessionOutcome(shouldReconnect = false))
                         }
-                        else -> done.complete(WsSessionOutcome(shouldReconnect = true))
+                        4429 -> done.complete(
+                            WsSessionOutcome(
+                                shouldReconnect = true,
+                                resetBackoff = hasStableSession(),
+                                minDelayMs = 15_000L,
+                            ),
+                        )
+                        else -> done.complete(
+                            WsSessionOutcome(
+                                shouldReconnect = true,
+                                resetBackoff = hasStableSession(),
+                            ),
+                        )
                     }
                 }
 
@@ -632,6 +652,8 @@ class RoomSyncClient(
                         WsSessionOutcome(
                             shouldReconnect = true,
                             refreshJwt = httpCode == 401,
+                            resetBackoff = hasStableSession(),
+                            minDelayMs = if (httpCode == 429) 15_000L else 0L,
                         ),
                     )
                 }

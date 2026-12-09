@@ -1,5 +1,6 @@
 package com.platter.music.domain
 
+import androidx.compose.runtime.Immutable
 import com.platter.music.data.local.PlayEventEntity
 import com.platter.music.domain.model.ArtistRef
 import com.platter.music.domain.model.Track
@@ -19,6 +20,7 @@ enum class TimeOfDayVibe(
     NIGHT("Полуночный слушатель", "Музыка сопровождала вас поздней ночью"),
 }
 
+@Immutable
 data class RecapTrackEntry(
     val rank: Int,
     val trackId: String,
@@ -31,6 +33,7 @@ data class RecapTrackEntry(
     val track: Track?,
 )
 
+@Immutable
 data class RecapArtistEntry(
     val rank: Int,
     val artistId: Long,
@@ -41,6 +44,7 @@ data class RecapArtistEntry(
     val monthlyBuckets: List<MonthlyBucket>,
 )
 
+@Immutable
 data class ListeningRecap(
     val period: PlayStatsPeriod,
     val periodRangeLabel: String,

@@ -158,7 +158,7 @@ class CloudPlaybackSyncClient(
         val deviceType = deviceTypeProvider().ifBlank { "ANDROID" }.take(24)
         publishScope.launch {
             val ws = activeSocket ?: return@launch
-            val (windowQueue, mappedIdx) = RoomSyncRules.windowRoomQueue(queue, currentIndex)
+            val (windowQueue, mappedIdx) = RoomSyncRules.windowRoomQueue(queue, currentIndex, maxSize = 80)
             if (windowQueue.isEmpty()) return@launch
             val payload = CloudSyncPublishWire(
                 deviceName = deviceName,
@@ -191,13 +191,15 @@ class CloudPlaybackSyncClient(
             if (intentionalStop) break
             attempt = if (outcome.resetBackoff) 0 else (attempt + 1).coerceAtMost(backoffs.lastIndex)
             if (outcome.refreshJwt) forceRefresh = true
-            delay(backoffs[attempt])
+            val waitMs = maxOf(backoffs[attempt], outcome.minDelayMs)
+            delay(waitMs)
         }
     }
 
     private data class Outcome(
         val refreshJwt: Boolean = false,
         val resetBackoff: Boolean = false,
+        val minDelayMs: Long = 0L,
     )
 
     private suspend fun openSession(jwt: String): Outcome {
@@ -252,11 +254,23 @@ class CloudPlaybackSyncClient(
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                    done.complete(Outcome(refreshJwt = code == 4401, resetBackoff = hasStableSession()))
+                    done.complete(
+                        Outcome(
+                            refreshJwt = code == 4401,
+                            resetBackoff = hasStableSession(),
+                            minDelayMs = if (code == 4429) 15_000L else 0L,
+                        ),
+                    )
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    done.complete(Outcome(refreshJwt = response?.code == 401, resetBackoff = hasStableSession()))
+                    done.complete(
+                        Outcome(
+                            refreshJwt = response?.code == 401,
+                            resetBackoff = hasStableSession(),
+                            minDelayMs = if (response?.code == 429) 15_000L else 0L,
+                        ),
+                    )
                 }
             },
         )

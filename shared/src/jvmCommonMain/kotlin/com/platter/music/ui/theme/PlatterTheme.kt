@@ -165,7 +165,7 @@ fun computeEffectiveBackdropColor(
     )
 }
 
-fun isBackdropDark(effectiveBackdrop: Color): Boolean = effectiveBackdrop.luminance() < 0.42f
+fun isBackdropDark(effectiveBackdrop: Color): Boolean = effectiveBackdrop.luminance() < 0.22f
 
 /** Lifts or darkens an accent color in HSL space (preserving hue and chroma) until it meets [minContrast] on [background]. */
 fun ensureReadableAccent(
@@ -291,10 +291,15 @@ fun adaptColorSchemeForBackdrop(
     } else {
         base.secondaryContainer
     }
+    val polarityBase = if (darkBackdrop) FallbackDarkScheme else FallbackLightScheme
+    val baseMatchesPolarity = (base.surface.luminance() < 0.22f) == darkBackdrop
+    val adaptedBackground = if (baseMatchesPolarity) base.background else polarityBase.background
+    val adaptedSurface = if (baseMatchesPolarity) base.surface else polarityBase.surface
+    val baseSurfaceVariant = if (baseMatchesPolarity) base.surfaceVariant else polarityBase.surfaceVariant
     val surfaceVariant = if (hasCoverAccent) {
-        lerp(base.surfaceVariant, readablePrimary, if (darkBackdrop) 0.14f else 0.10f)
+        lerp(baseSurfaceVariant, readablePrimary, if (darkBackdrop) 0.14f else 0.10f)
     } else {
-        base.surfaceVariant
+        baseSurfaceVariant
     }
     val outline = if (hasCoverAccent) {
         lerp(baseOutline, readablePrimary, if (darkBackdrop) 0.30f else 0.24f)
@@ -302,6 +307,8 @@ fun adaptColorSchemeForBackdrop(
         baseOutline
     }
     return base.copy(
+        background = adaptedBackground,
+        surface = adaptedSurface,
         onBackground = onBg,
         onSurface = onBg,
         onSurfaceVariant = onSurfVar,

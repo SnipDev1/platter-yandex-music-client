@@ -131,6 +131,7 @@ import com.platter.music.ui.components.LikeHeartButton
 import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.VinylTrackCover
 import com.platter.music.ui.components.trackCoverDragToQueue
+import com.platter.music.ui.components.trackTextInputFocus
 import com.platter.music.ui.theme.GlassCircleButton
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
@@ -139,6 +140,7 @@ import com.platter.music.ui.theme.glassSheetScrimColor
 import com.platter.music.ui.theme.liquidGlass
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
@@ -198,7 +200,7 @@ fun RecordCrateSheet(
     val strings = LocalPlatterStrings.current
     val uiActions = LocalPlatformUiActions.current
     val haptics = LocalHapticFeedback.current
-    var searchQuery by remember { mutableStateOf("") }
+    var searchQuery by remember(crate.id) { mutableStateOf("") }
     var isSearchOpen by remember(crate.id) { mutableStateOf(false) }
     var selectedTrackIds by remember(crate.id) { mutableStateOf<List<String>>(emptyList()) }
     val selectedTracks = remember(tracks, selectedTrackIds) {
@@ -276,7 +278,7 @@ fun RecordCrateSheet(
             velTracker.addPosition(change.uptimeMillis, change.position)
             val next = dragOffsetY.value + dragAmount
             val clamped = if (fromTop) next.coerceAtMost(0f) else next.coerceAtLeast(0f)
-            scope.launch { dragOffsetY.snapTo(clamped) }
+            scope.launch(start = CoroutineStart.UNDISPATCHED) { dragOffsetY.snapTo(clamped) }
         }
     }
 
@@ -388,6 +390,12 @@ fun RecordCrateSheet(
                         glareFactor = 0.16f,
                         fresnelFactor = 0.06f,
                         shapeOverride = sheetShape,
+                        translationOffsetProvider = {
+                            val openFactor = sheetProgress.value.coerceIn(0f, 1f)
+                            val baseSlide = if (fromTop) -(1f - openFactor) * sheetHeightPx else (1f - openFactor) * sheetHeightPx
+                            val y = baseSlide + dragOffsetY.value
+                            Offset(0f, if (fromTop) y.coerceAtMost(0f) else y.coerceAtLeast(0f))
+                        },
                     )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -459,7 +467,9 @@ fun RecordCrateSheet(
                                         },
                                         singleLine = true,
                                         shape = CircleShape,
-                                        modifier = Modifier.weight(1f),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .trackTextInputFocus(),
                                         colors = OutlinedTextFieldDefaults.colors(
                                             focusedContainerColor = Color.White.copy(alpha = if (deckColors.isDark) 0.10f else 0.56f),
                                             unfocusedContainerColor = Color.White.copy(alpha = if (deckColors.isDark) 0.07f else 0.42f),
@@ -705,34 +715,42 @@ fun RecordCrateSheet(
                                                     awaitEachGesture {
                                                         val down = awaitFirstDown(requireUnconsumed = false)
                                                         var started = false
-                                                        var lastRoot = barCoordsRef.value?.localToRoot(down.position) ?: down.position
-                                                        while (true) {
-                                                            val event = awaitPointerEvent()
-                                                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                                            if (!change.pressed) {
+                                                        var completed = false
+                                                        var lastRoot = barCoordsRef.value?.takeIf { it.isAttached }?.localToRoot(down.position) ?: down.position
+                                                        try {
+                                                            while (true) {
+                                                                val event = awaitPointerEvent()
+                                                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                                if (!change.pressed) {
+                                                                    if (started) {
+                                                                        change.consume()
+                                                                        onDragTracksToQueueEnd?.invoke(latestSel, lastRoot)
+                                                                        selectedTrackIds = emptyList()
+                                                                        completed = true
+                                                                    }
+                                                                    break
+                                                                }
+                                                                val dist = kotlin.math.hypot(
+                                                                    change.position.x - down.position.x,
+                                                                    change.position.y - down.position.y,
+                                                                )
+                                                                if (!started && dist > slop) {
+                                                                    started = true
+                                                                    if (hapticsEnabled) {
+                                                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                    }
+                                                                    lastRoot = barCoordsRef.value?.takeIf { it.isAttached }?.localToRoot(change.position) ?: change.position
+                                                                    onDragTracksToQueueStart.invoke(latestSel, lastRoot)
+                                                                }
                                                                 if (started) {
                                                                     change.consume()
-                                                                    onDragTracksToQueueEnd?.invoke(latestSel, lastRoot)
-                                                                    selectedTrackIds = emptyList()
+                                                                    lastRoot = barCoordsRef.value?.takeIf { it.isAttached }?.localToRoot(change.position) ?: lastRoot
+                                                                    onDragTracksToQueueMove?.invoke(lastRoot)
                                                                 }
-                                                                break
                                                             }
-                                                            val dist = kotlin.math.hypot(
-                                                                change.position.x - down.position.x,
-                                                                change.position.y - down.position.y,
-                                                            )
-                                                            if (!started && dist > slop) {
-                                                                started = true
-                                                                if (hapticsEnabled) {
-                                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                                }
-                                                                lastRoot = barCoordsRef.value?.localToRoot(change.position) ?: change.position
-                                                                onDragTracksToQueueStart.invoke(latestSel, lastRoot)
-                                                            }
-                                                            if (started) {
-                                                                change.consume()
-                                                                lastRoot = barCoordsRef.value?.localToRoot(change.position) ?: lastRoot
-                                                                onDragTracksToQueueMove?.invoke(lastRoot)
+                                                        } finally {
+                                                            if (started && !completed) {
+                                                                onDragTracksToQueueCancel?.invoke()
                                                             }
                                                         }
                                                     }
@@ -913,6 +931,7 @@ fun RecordCrateSheet(
                     onValueChange = { renameDraft = it },
                     label = { Text(strings.playlistNameLabel) },
                     singleLine = true,
+                    modifier = Modifier.trackTextInputFocus(),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = colorScheme.primary,
                         unfocusedBorderColor = colorScheme.outline,
@@ -1306,6 +1325,7 @@ internal fun VerticalQueueReorderContainer(
         val activeKey = draggedKey ?: return@LaunchedEffect
         val maxStepPx = with(density) { 14.dp.toPx() }
         val maxEdgeZonePx = with(density) { 74.dp.toPx() }
+        var lastPointerY = Float.NaN
         while (draggedKey == activeKey) {
             withFrameNanos { }
             val layoutInfo = listState.layoutInfo
@@ -1317,12 +1337,14 @@ internal fun VerticalQueueReorderContainer(
                 edgeZonePx = edgeZonePx,
                 maxStepPx = maxStepPx,
             )
+            val pointerMoved = dragPointerY != lastPointerY
+            lastPointerY = dragPointerY
             if (scrollSpeed != 0f) {
                 val consumed = listState.scrollBy(scrollSpeed)
-                if (consumed != 0f) {
+                if (consumed != 0f || pointerMoved) {
                     trySwapDraggedItem(activeKey)
                 }
-            } else {
+            } else if (pointerMoved) {
                 trySwapDraggedItem(activeKey)
             }
         }

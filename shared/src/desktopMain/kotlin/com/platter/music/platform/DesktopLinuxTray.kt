@@ -1,6 +1,7 @@
 package com.platter.music.platform
 
 import java.awt.image.BufferedImage
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -127,6 +128,9 @@ class DesktopLinuxTray(
     private val started = AtomicBoolean(false)
     private val revision = AtomicInteger(1)
     private val stateRef = AtomicReference(LinuxTrayMenuState())
+    private val signalExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "platter-tray-signals").apply { isDaemon = true }
+    }
     private val pixmaps: Array<SniPixmap> by lazy {
         icons.map { img -> SniPixmap(img.width, img.height, bufferedImageToArgbBytes(img)) }.toTypedArray()
     }
@@ -143,9 +147,9 @@ class DesktopLinuxTray(
         lastStartError = null
         val ok = runCatching {
             val conn = if (busAddressOverride.isNullOrBlank()) {
-                DBusConnectionBuilder.forSessionBus().build()
+                DBusConnectionBuilder.forSessionBus().withShared(false).build()
             } else {
-                DBusConnectionBuilder.forAddress(busAddressOverride).build()
+                DBusConnectionBuilder.forAddress(busAddressOverride).withShared(false).build()
             }
             connection = conn
             val daemon = conn.getRemoteObject(
@@ -182,16 +186,22 @@ class DesktopLinuxTray(
     fun updateState(newState: LinuxTrayMenuState) {
         val prev = stateRef.getAndSet(newState)
         if (prev == newState || !started.get()) return
-        val conn = connection ?: return
         val rev = revision.incrementAndGet().toLong()
         runCatching {
-            conn.sendMessage(StatusNotifierItemInterface.NewToolTip(SNI_PATH))
-            conn.sendMessage(CanonicalDbusMenuInterface.LayoutUpdated(MENU_PATH, UInt32(rev), 0))
+            signalExecutor.execute {
+                val conn = connection ?: return@execute
+                if (!started.get()) return@execute
+                runCatching {
+                    conn.sendMessage(StatusNotifierItemInterface.NewToolTip(SNI_PATH))
+                    conn.sendMessage(CanonicalDbusMenuInterface.LayoutUpdated(MENU_PATH, UInt32(rev), 0))
+                }
+            }
         }
     }
 
     override fun close() {
         started.set(false)
+        signalExecutor.shutdownNow()
         val conn = connection
         val name = busName
         connection = null

@@ -158,6 +158,7 @@ enum class AudioQuality(
     ),
 }
 
+@Immutable
 @Serializable
 data class AccountInfo(
     val uid: Long,

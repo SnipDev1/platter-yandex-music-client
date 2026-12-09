@@ -15,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -28,6 +29,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 
 @Stable
@@ -70,7 +72,7 @@ class VerticalSheetSwipeState(
 fun rememberVerticalSheetSwipeState(
     dismissThreshold: Dp = 88.dp,
     isAtTop: () -> Boolean,
-    isScrollInProgress: Boolean,
+    isScrollInProgress: () -> Boolean,
     onDismiss: () -> Unit,
 ): VerticalSheetSwipeState {
     val density = LocalDensity.current
@@ -80,6 +82,7 @@ fun rememberVerticalSheetSwipeState(
     val dragOffsetY = remember { Animatable(0f) }
     val latestOnDismiss by rememberUpdatedState(onDismiss)
     val latestIsAtTop by rememberUpdatedState(isAtTop)
+    val latestIsScrollInProgress by rememberUpdatedState(isScrollInProgress)
     var handleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
     lateinit var state: VerticalSheetSwipeState
@@ -90,7 +93,7 @@ fun rememberVerticalSheetSwipeState(
                 if (source == NestedScrollSource.UserInput && dragOffsetY.value > 0f && available.y < 0f) {
                     val consumedY = maxOf(available.y, -dragOffsetY.value)
                     val next = (dragOffsetY.value + consumedY).coerceAtLeast(0f)
-                    scope.launch { dragOffsetY.snapTo(next) }
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) { dragOffsetY.snapTo(next) }
                     return Offset(0f, consumedY)
                 }
                 return Offset.Zero
@@ -103,7 +106,7 @@ fun rememberVerticalSheetSwipeState(
             ): Offset {
                 if (source == NestedScrollSource.UserInput && available.y > 0f && latestIsAtTop()) {
                     val next = (dragOffsetY.value + available.y).coerceAtLeast(0f)
-                    scope.launch { dragOffsetY.snapTo(next) }
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) { dragOffsetY.snapTo(next) }
                     return Offset(0f, available.y)
                 }
                 return Offset.Zero
@@ -137,7 +140,8 @@ fun rememberVerticalSheetSwipeState(
                 detectVerticalDragGestures(
                     onDragStart = { startOffset ->
                         velTracker.resetTracking()
-                        val rootOffset = handleCoords?.localToRoot(startOffset) ?: startOffset
+                        val coords = handleCoords?.takeIf { it.isAttached }
+                        val rootOffset = coords?.localToRoot(startOffset) ?: startOffset
                         startRootY = rootOffset.y
                         prevRootY = rootOffset.y
                     },
@@ -162,12 +166,12 @@ fun rememberVerticalSheetSwipeState(
                     },
                 ) { change, dragAmount ->
                     change.consume()
-                    val coords = handleCoords
+                    val coords = handleCoords?.takeIf { it.isAttached }
                     val rootPos = coords?.localToRoot(change.position) ?: change.position
                     val deltaY = if (coords != null) (rootPos.y - prevRootY) else dragAmount
                     prevRootY = rootPos.y
                     velTracker.addPosition(change.uptimeMillis, Offset(rootPos.x, rootPos.y - startRootY))
-                    scope.launch {
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
                         dragOffsetY.snapTo((dragOffsetY.value + deltaY).coerceAtLeast(0f))
                     }
                 }
@@ -186,12 +190,14 @@ fun rememberVerticalSheetSwipeState(
         )
     }
 
-    LaunchedEffect(isScrollInProgress) {
-        if (!isScrollInProgress && !state.isDismissing && dragOffsetY.value > 0f) {
-            if (dragOffsetY.value >= dismissThresholdPx) {
-                state.dismissFromDrag()
-            } else {
-                dragOffsetY.animateTo(0f, spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow))
+    LaunchedEffect(Unit) {
+        snapshotFlow { latestIsScrollInProgress() }.collect { scrolling ->
+            if (!scrolling && !state.isDismissing && dragOffsetY.value > 0f) {
+                if (dragOffsetY.value >= dismissThresholdPx) {
+                    state.dismissFromDrag()
+                } else {
+                    dragOffsetY.animateTo(0f, spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow))
+                }
             }
         }
     }

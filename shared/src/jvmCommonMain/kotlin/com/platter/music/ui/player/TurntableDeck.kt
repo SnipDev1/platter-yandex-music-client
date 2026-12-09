@@ -68,7 +68,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
-import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.ui.components.FireStyle
 import com.platter.music.ui.components.VinylRimFireRing
@@ -103,25 +102,17 @@ fun TurntableDeck(
     nextCoverUrl: String?,
     prevQueueCoverUrl: String?,
     recordSwapDirection: Int,
-    streamBadge: String,
     accentColor: Color,
     isPlaying: Boolean,
     isTonearmOnRecord: Boolean,
     fireStyle: FireStyle? = null,
-    playCount: Int = 0,
-    playStatsPeriod: PlayStatsPeriod = PlayStatsPeriod.MONTH,
-    onCyclePlayStatsPeriod: (() -> Unit)? = null,
-    onLongPressPlayStats: (() -> Unit)? = null,
     audioEnergyProvider: () -> Float = { 0f },
-    beatPulseProvider: () -> Float = { 0f },
-    progressProvider: () -> Float,
     durationMs: Long,
     positionMsProvider: () -> Long,
     recordSwapEpoch: Int,
     lastAnimatedSwapEpoch: Int,
     onSwapEpochAnimated: (Int) -> Unit,
     hapticsEnabled: Boolean,
-    onToggleTonearm: () -> Unit,
     onBeginScrub: () -> Unit,
     onScrubPosition: (Long) -> Unit,
     onEndScrub: (Long) -> Unit,
@@ -633,7 +624,7 @@ fun TurntableDeck(
             val primaryColorFallback = colorScheme.primary
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val glowColor = if (coverUrl != null) animatedAccentState.value else primaryColorFallback
-                val glowRadius = platterRadius * 1.24f
+                val glowRadius = (platterRadius * 1.24f).coerceAtLeast(1f)
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
@@ -659,7 +650,7 @@ fun TurntableDeck(
                         tint = if (coverUrl != null) animatedAccentState.value.copy(alpha = 0.16f) else Color.Transparent,
                         strong = false,
                         useContentBackdrop = false,
-                        blurRadius = 14.dp,
+                        blurRadius = 0.dp,
                         refractionThickness = 16.dp,
                         dispersion = 4.2f,
                         glareFactor = 0.24f,
@@ -869,6 +860,7 @@ private fun VinylDiscVisual(
 ) {
     val density = LocalDensity.current
     val surfaceVariant = MaterialTheme.colorScheme.surfaceVariant
+    val scrubDotStroke = remember(density) { Stroke(width = with(density) { 1.8.dp.toPx() }) }
 
     val sheenBrush = remember(platterCenter) {
         Brush.sweepGradient(
@@ -949,7 +941,7 @@ private fun VinylDiscVisual(
                 color = accentColor.copy(alpha = scrubDotAlpha),
                 radius = 5.2.dp.toPx(),
                 center = dotCenter,
-                style = Stroke(width = 1.8.dp.toPx()),
+                style = scrubDotStroke,
             )
         }
 

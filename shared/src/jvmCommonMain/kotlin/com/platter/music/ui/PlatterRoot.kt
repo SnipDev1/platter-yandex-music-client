@@ -97,6 +97,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -179,6 +180,7 @@ import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.platform.PlatformBackHandler
 import com.platter.music.platform.platformAmbientBlur
+import com.platter.music.platform.platformDisableRgb565
 import com.platter.music.platform.supportsAmbientImageBlur
 import com.platter.music.ui.artist.ArtistScreen
 import com.platter.music.ui.auth.AuthScreen
@@ -363,10 +365,6 @@ fun PlatterRoot(
         }
     }
     var showQueueSheet by remember { mutableStateOf(false) }
-    var queueClosing by remember { mutableStateOf(false) }
-    LaunchedEffect(showQueueSheet) {
-        if (!showQueueSheet) queueClosing = false
-    }
 
     // Artist Page state
     var openedArtistId by remember { mutableStateOf<Long?>(null) }
@@ -390,6 +388,13 @@ fun PlatterRoot(
     var isSearching by remember { mutableStateOf(false) }
     var artistLoadJob by remember { mutableStateOf<Job?>(null) }
     var searchJob by remember { mutableStateOf<Job?>(null) }
+    LaunchedEffect(showSearch) {
+        if (!showSearch) {
+            searchJob?.cancel()
+            isSearching = false
+            searchResults = null
+        }
+    }
 
     // Auto-update state
     var availableUpdate by remember { mutableStateOf<ReleaseUpdate?>(null) }
@@ -640,32 +645,7 @@ fun PlatterRoot(
                 artistTracks = initialMerged
                 artistTracksPage = 0
                 isArtistLoading = false
-
-                // Load remaining catalog pages automatically so every artist track is available in-list.
-                var currentPage = 0
-                var hasMore = page0.size >= pageSize
-                artistHasMore = hasMore
-                val seenIds = initialMerged.mapTo(HashSet()) { it.id }
-                while (hasMore && currentPage < 49 && openedArtistId == artistId) {
-                    val nextPage = currentPage + 1
-                    isArtistLoadingMore = true
-                    val more = runUiCatching {
-                        app.repository.getArtistTracksPage(artistId, page = nextPage, pageSize = pageSize)
-                    }.getOrNull()
-                    if (openedArtistId != artistId) break
-                    if (more == null) {
-                        artistHasMore = true
-                        break
-                    }
-                    val fresh = more.filter { seenIds.add(it.id) }
-                    if (fresh.isNotEmpty()) {
-                        artistTracks = artistTracks + fresh
-                    }
-                    currentPage = nextPage
-                    artistTracksPage = nextPage
-                    hasMore = more.size >= pageSize && fresh.isNotEmpty()
-                    artistHasMore = hasMore
-                }
+                artistHasMore = page0.size >= pageSize
             } finally {
                 if (artistLoadJob === job && openedArtistId == artistId) {
                     isArtistLoading = false
@@ -1085,6 +1065,7 @@ fun PlatterRoot(
             ImageRequest.Builder(platformContext)
                 .data(url)
                 .size(160)
+                .platformDisableRgb565()
                 .crossfade(false)
                 .build()
         }
@@ -1110,7 +1091,10 @@ fun PlatterRoot(
         if (!showingQueueSheet) queueOpenFractionState.floatValue = 0f
     }
 
-    val sharedLikedPulseAlpha = rememberSharedLikedPulseAlphaState()
+    val likedPulseNeeded = !showSettings &&
+        !showRecap &&
+        (pagerState.currentPage == PlatterTab.COLLECTION.ordinal || showSearch || openedArtistId != null)
+    val sharedLikedPulseAlpha = rememberSharedLikedPulseAlphaState(enabled = likedPulseNeeded)
 
     MaterialTheme(colorScheme = colorScheme) {
         CompositionLocalProvider(
@@ -1341,7 +1325,6 @@ fun PlatterRoot(
                                 crates = crates,
                                 likedAlbumIds = likedAlbumIds,
                                 listeningStats = listeningStats,
-                                isSyncing = isSyncing,
                                 offlineCount = offlineIds.size,
                                 localDeviceCount = localDeviceTracks.size,
                                 hasLocalPermission = hasAudioPermission,
@@ -1350,28 +1333,12 @@ fun PlatterRoot(
                                 activeWaveTitle = playerState.activeCrate?.title,
                                 waveTuning = playerState.waveTuning,
                                 audioEnergyProvider = energyProvider,
-                                onRefreshSync = {
-                                    scope.launch {
-                                        isSyncing = true
-                                        runUiCatching { app.repository.syncLibrary() }
-                                            .onFailure { err ->
-                                                snackbarHostState.showSnackbar(err.localizedMessage ?: strings.syncFailedMsg)
-                                            }
-                                        if (hasAudioPermission) {
-                                            app.repository.refreshLocalDeviceTracks()
-                                        }
-                                        isSyncing = false
-                                    }
-                                },
                                 onOpenCrate = ::openCrate,
                                 onPlayCrate = ::playCrateFromStart,
                                 onOpenLocalDevice = ::openLocalDeviceCrate,
                                 onOpenSettings = { showSettings = true },
                                 onOpenSearch = { showSearch = true },
                                 onOpenRecap = { openRecap() },
-                                roomOnlineCount = roomState.onlineCount,
-                                isRoomActive = roomState.isActive,
-                                onOpenRoom = { showListeningRoom = true },
                                 onOpenArtist = ::openArtist,
                                 onPlayMyWave = {
                                     if (playerState.activeCrate?.type == CrateType.MY_WAVE) {
@@ -1429,12 +1396,13 @@ fun PlatterRoot(
                 .fillMaxSize()
                 .liquidGlassBackdropSource(contentBackdrop, enabled = needsContentBackdrop),
         ) {
+            val mainAreaOccluded = showSearch || openedArtistId != null || showSettings
             // Live full-bleed ambient artwork & cover palette gradient recorded into bgBackdrop
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {}
-                    .liquidGlassBackdropSource(bgBackdrop)
+                    .liquidGlassBackdropSource(bgBackdrop, enabled = !showRecap)
                     .background(colorScheme.background),
             ) {
                 if (hasTrackBackdrop && ambientCoverRequest != null) {
@@ -1458,9 +1426,9 @@ fun PlatterRoot(
                                 .fillMaxSize()
                                 .drawWithCache {
                                     val c1 = Offset(size.width * 0.25f, size.height * 0.28f)
-                                    val r1 = maxOf(size.width, size.height) * 0.68f
+                                    val r1 = (maxOf(size.width, size.height) * 0.68f).coerceAtLeast(1f)
                                     val c2 = Offset(size.width * 0.78f, size.height * 0.62f)
-                                    val r2 = maxOf(size.width, size.height) * 0.62f
+                                    val r2 = (maxOf(size.width, size.height) * 0.62f).coerceAtLeast(1f)
                                     onDrawBehind {
                                         val currentTop = bgTopColorState.value
                                         val currentMid = bgMidColorState.value
@@ -1512,45 +1480,46 @@ fun PlatterRoot(
                             }
                         },
                 )
-                val discOriginPxProvider: () -> Offset = {
-                    val pageOffset = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f)
-                    val rootW = rootBoundsWidthRef.value.coerceAtLeast(1f)
-                    val rootH = rootBoundsHeightRef.value.coerceAtLeast(1f)
-                    val pagerW = mainPagerSizeRef.value.width.takeIf { it > 0 }?.toFloat() ?: rootW
-                    val pagerH = mainPagerSizeRef.value.height.takeIf { it > 0 }?.toFloat() ?: rootH
-                    val railOffsetFallback = if (isLandscape) (rootW - pagerW).coerceAtLeast(0f) else 0f
-                    val fallbackBase = if (isLandscape) {
-                        Offset(railOffsetFallback + pagerW * 0.30f, pagerH * 0.46f)
-                    } else {
-                        Offset(rootW * 0.5f, rootH * 0.42f)
-                    }
-                    val baseCenter = playerDiscPage0CenterRef.value ?: fallbackBase
-                    if (isLandscape) {
-                        Offset(baseCenter.x, baseCenter.y - pageOffset * pagerH)
-                    } else {
-                        Offset(baseCenter.x - pageOffset * pagerW, baseCenter.y)
-                    }
-                }
-                FireworkBurstOverlay(
-                    burstEpoch = fireworkBurstEpoch,
-                    burstColor = if (fireworkBurstIsLike) LikedPink else Color(0xFFFF5252),
-                    originPxProvider = discOriginPxProvider,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                if (hasTrackBackdrop) {
-                    BeatWaterRipplesBackground(
-                        isPlaying = playerState.isPlaying && !showSettings && !showRecap,
-                        beatProvider = beatProvider,
-                        energyProvider = energyProvider,
-                        originPxProvider = discOriginPxProvider,
-                        rippleColor = colorScheme.primary,
-                        isDark = deckColors.isDark,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
             }
 
-            val mainAreaOccluded = showSearch || openedArtistId != null || showSettings
+            // Dynamic backdrop particles/ripples sit OUTSIDE bgBackdrop recording so 60fps effects don't re-record blurred artwork every frame.
+            val discOriginPxProvider: () -> Offset = {
+                val pageOffset = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f)
+                val rootW = rootBoundsWidthRef.value.coerceAtLeast(1f)
+                val rootH = rootBoundsHeightRef.value.coerceAtLeast(1f)
+                val pagerW = mainPagerSizeRef.value.width.takeIf { it > 0 }?.toFloat() ?: rootW
+                val pagerH = mainPagerSizeRef.value.height.takeIf { it > 0 }?.toFloat() ?: rootH
+                val railOffsetFallback = if (isLandscape) (rootW - pagerW).coerceAtLeast(0f) else 0f
+                val fallbackBase = if (isLandscape) {
+                    Offset(railOffsetFallback + pagerW * 0.30f, pagerH * 0.46f)
+                } else {
+                    Offset(rootW * 0.5f, rootH * 0.42f)
+                }
+                val baseCenter = playerDiscPage0CenterRef.value ?: fallbackBase
+                if (isLandscape) {
+                    Offset(baseCenter.x, baseCenter.y - pageOffset * pagerH)
+                } else {
+                    Offset(baseCenter.x - pageOffset * pagerW, baseCenter.y)
+                }
+            }
+            FireworkBurstOverlay(
+                burstEpoch = fireworkBurstEpoch,
+                burstColor = if (fireworkBurstIsLike) LikedPink else Color(0xFFFF5252),
+                originPxProvider = discOriginPxProvider,
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (hasTrackBackdrop && !mainAreaOccluded && !showRecap) {
+                BeatWaterRipplesBackground(
+                    isPlaying = playerState.isPlaying,
+                    beatProvider = beatProvider,
+                    energyProvider = energyProvider,
+                    originPxProvider = discOriginPxProvider,
+                    rippleColor = colorScheme.primary,
+                    isDark = deckColors.isDark,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+
             Box(
                 modifier = if (mainAreaOccluded) {
                     Modifier
@@ -2124,11 +2093,6 @@ fun PlatterRoot(
                 onOpenProgressChanged = { frac ->
                     queueOpenFractionState.floatValue = if (showingQueueSheet) frac else 0f
                 },
-                onWillDismiss = {
-                    if (showingQueueSheet) {
-                        queueClosing = true
-                    }
-                },
                 onDismiss = {
                     if (showingQueueSheet) {
                         queueOpenFractionState.floatValue = 0f
@@ -2700,13 +2664,13 @@ private fun LandscapeNavRail(
                         verticalArrangement = Arrangement.spacedBy(itemSpacing),
                     ) {
                         PlatterTab.entries.forEachIndexed { index, tab ->
-                            val selectedWeight = if (isSearchActive) {
-                                0f
-                            } else {
-                                (1f - kotlin.math.abs(animatedRailIdxState.value - index)).coerceIn(0f, 1f)
-                            }
+                            val isSelectedTab = !isSearchActive && index == targetTabIndex
                             val tabTitle = if (tab == PlatterTab.PLAYER) strings.tabPlayer else strings.tabCollection
-                            val contentColor = lerp(colorScheme.onSurfaceVariant, colorScheme.onPrimary, selectedWeight)
+                            val contentColor by animateColorAsState(
+                                targetValue = if (isSelectedTab) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
+                                animationSpec = tween(180),
+                                label = "railTabContentColor",
+                            )
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -2715,7 +2679,12 @@ private fun LandscapeNavRail(
                                     .clickable { onSelectTab(index) }
                                     .padding(horizontal = 4.dp)
                                     .graphicsLayer {
-                                        val s = 0.96f + 0.05f * selectedWeight
+                                        val weight = if (isSearchActive) {
+                                            0f
+                                        } else {
+                                            (1f - kotlin.math.abs(animatedRailIdxState.value - index)).coerceIn(0f, 1f)
+                                        }
+                                        val s = 0.96f + 0.05f * weight
                                         scaleX = s
                                         scaleY = s
                                     },
@@ -2731,7 +2700,7 @@ private fun LandscapeNavRail(
                                 Text(
                                     text = tabTitle,
                                     fontSize = 10.sp,
-                                    fontWeight = if (selectedWeight >= 0.5f) FontWeight.SemiBold else FontWeight.Medium,
+                                    fontWeight = if (isSelectedTab) FontWeight.SemiBold else FontWeight.Medium,
                                     color = contentColor,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -2963,8 +2932,7 @@ private fun CollectionMiniPlayerBar(
     val queueListState = rememberLazyListState()
     var barCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var trackCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    var seekPreview by remember { mutableStateOf<Pair<Float, Long>?>(null) }
-    var seekPillWidthPx by remember { mutableIntStateOf(0) }
+    val seekPreviewState = remember { mutableStateOf<Pair<Float, Long>?>(null) }
     val dropScaleState = animateFloatAsState(
         targetValue = if (isDropTarget) 1.035f else 1f,
         animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
@@ -2974,7 +2942,7 @@ private fun CollectionMiniPlayerBar(
     val queueSwipeState = rememberVerticalSheetSwipeState(
         dismissThreshold = 58.dp,
         isAtTop = { !queueListState.canScrollBackward },
-        isScrollInProgress = queueListState.isScrollInProgress,
+        isScrollInProgress = { queueListState.isScrollInProgress },
         onDismiss = { if (latestIsExpanded) onToggleExpandQueue() },
     )
 
@@ -2997,7 +2965,10 @@ private fun CollectionMiniPlayerBar(
                     Modifier
                 },
             )
-            .onGloballyPositioned { barCoords = it },
+            .onGloballyPositioned {
+                barCoords = it
+                queueSwipeState.sheetHeightPx = it.size.height.toFloat()
+            },
     ) {
         Surface(
             modifier = Modifier
@@ -3022,6 +2993,13 @@ private fun CollectionMiniPlayerBar(
                     refractionThickness = 18.dp,
                     dispersion = 4.4f,
                     shapeOverride = islandShape,
+                    translationOffsetProvider = {
+                        val activePx = if (isDraggingSwipe) activeDragPx else swipeAnim.value
+                        Offset(
+                            x = (activePx * 0.44f).coerceIn(-68f, 68f),
+                            y = if (isExpanded) (queueSwipeState.dragOffsetY.value * 0.35f).coerceAtLeast(0f) else 0f,
+                        )
+                    },
                 ),
             shape = islandShape,
             border = when {
@@ -3394,7 +3372,7 @@ private fun CollectionMiniPlayerBar(
                     playerState = playerState,
                     enabled = !controlsLocked,
                     onSeekPreviewChanged = { frac, ms ->
-                        seekPreview = if (frac != null && ms != null) frac to ms else null
+                        seekPreviewState.value = if (frac != null && ms != null) frac to ms else null
                     },
                     onSeekToMs = onSeekToMs,
                     modifier = Modifier
@@ -3406,49 +3384,65 @@ private fun CollectionMiniPlayerBar(
         }
         }
 
-        val activeSeek = seekPreview
-        val bc = barCoords
-        val tc = trackCoords
-        if (activeSeek != null && bc != null && tc != null && bc.isAttached && tc.isAttached) {
-            val (frac, previewMs) = activeSeek
-            val thumbLocalPos = bc.localPositionOf(tc, Offset(tc.size.width * frac, 0f))
-            val pillHalfW = (seekPillWidthPx / 2f).coerceAtLeast(with(density) { 20.dp.toPx() })
-            val clampedX = (thumbLocalPos.x - pillHalfW)
-                .coerceIn(0f, (bc.size.width.toFloat() - pillHalfW * 2f).coerceAtLeast(0f))
-            val offsetY = (thumbLocalPos.y - with(density) { 28.dp.toPx() }).roundToInt()
-            Surface(
-                shape = CircleShape,
-                color = if (deckColors.isDark) {
-                    Color(0xFF0E141E).copy(alpha = 0.56f)
-                } else {
-                    Color.White.copy(alpha = 0.62f)
-                },
-                border = BorderStroke(0.75.dp, colorScheme.primary.copy(alpha = 0.52f)),
-                shadowElevation = 4.dp,
-                modifier = Modifier
-                    .onGloballyPositioned { seekPillWidthPx = it.size.width }
-                    .offset { IntOffset(clampedX.roundToInt(), offsetY) }
-                    .liquidGlass(
-                        cornerRadius = 50.dp,
-                        isDark = deckColors.isDark,
-                        tint = colorScheme.primary.copy(alpha = 0.28f),
-                        strong = false,
-                        useContentBackdrop = true,
-                        blurRadius = 10.dp,
-                        refractionThickness = 8.dp,
-                        dispersion = 2.8f,
-                        shapeOverride = CircleShape,
-                    ),
-            ) {
-                Text(
-                    text = formatDurationMs(previewMs),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colorScheme.onSurface,
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
-                )
-            }
-        }
+        MiniPlayerSeekPreviewPill(
+            seekPreviewState = seekPreviewState,
+            barCoordsProvider = { barCoords },
+            trackCoordsProvider = { trackCoords },
+        )
+    }
+}
+
+@Composable
+private fun MiniPlayerSeekPreviewPill(
+    seekPreviewState: MutableState<Pair<Float, Long>?>,
+    barCoordsProvider: () -> LayoutCoordinates?,
+    trackCoordsProvider: () -> LayoutCoordinates?,
+) {
+    val activeSeek = seekPreviewState.value ?: return
+    val bc = barCoordsProvider() ?: return
+    val tc = trackCoordsProvider() ?: return
+    if (!bc.isAttached || !tc.isAttached) return
+    val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
+    val density = LocalDensity.current
+    var seekPillWidthPx by remember { mutableIntStateOf(0) }
+    val (frac, previewMs) = activeSeek
+    val thumbLocalPos = bc.localPositionOf(tc, Offset(tc.size.width * frac, 0f))
+    val pillHalfW = (seekPillWidthPx / 2f).coerceAtLeast(with(density) { 20.dp.toPx() })
+    val clampedX = (thumbLocalPos.x - pillHalfW)
+        .coerceIn(0f, (bc.size.width.toFloat() - pillHalfW * 2f).coerceAtLeast(0f))
+    val offsetY = (thumbLocalPos.y - with(density) { 28.dp.toPx() }).roundToInt()
+    Surface(
+        shape = CircleShape,
+        color = if (deckColors.isDark) {
+            Color(0xFF0E141E).copy(alpha = 0.56f)
+        } else {
+            Color.White.copy(alpha = 0.62f)
+        },
+        border = BorderStroke(0.75.dp, colorScheme.primary.copy(alpha = 0.52f)),
+        shadowElevation = 4.dp,
+        modifier = Modifier
+            .onGloballyPositioned { seekPillWidthPx = it.size.width }
+            .offset { IntOffset(clampedX.roundToInt(), offsetY) }
+            .liquidGlass(
+                cornerRadius = 50.dp,
+                isDark = deckColors.isDark,
+                tint = colorScheme.primary.copy(alpha = 0.28f),
+                strong = false,
+                useContentBackdrop = true,
+                blurRadius = 10.dp,
+                refractionThickness = 8.dp,
+                dispersion = 2.8f,
+                shapeOverride = CircleShape,
+            ),
+    ) {
+        Text(
+            text = formatDurationMs(previewMs),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+        )
     }
 }
 

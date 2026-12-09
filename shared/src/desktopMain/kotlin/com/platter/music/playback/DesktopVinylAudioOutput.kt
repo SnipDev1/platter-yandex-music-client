@@ -95,7 +95,12 @@ class DesktopVinylAudioOutput : VinylAudioOutput {
                 while (token.get()) {
                     val toWrite = minOf(chunkBytes, bytes.size - offset)
                     if (toWrite > 0) {
-                        line.write(bytes, offset, toWrite)
+                        var written = 0
+                        while (written < toWrite && token.get()) {
+                            val w = line.write(bytes, offset + written, toWrite - written)
+                            if (w <= 0) break
+                            written += w
+                        }
                         offset += toWrite
                     }
                     if (offset >= bytes.size) {
@@ -121,6 +126,9 @@ class DesktopVinylAudioOutput : VinylAudioOutput {
             runCatching { line.close() }
         }
         crackleLine = null
+        crackleThread?.let { t ->
+            runCatching { t.join(80L) }
+        }
         crackleThread = null
     }
 
@@ -139,7 +147,14 @@ class DesktopVinylAudioOutput : VinylAudioOutput {
                     scratch = ByteArray(needed)
                 }
                 shortsToScaledLittleEndianBytes(samples, count, 1.0f, scratch)
-                runCatching { line.write(scratch, 0, needed) }
+                runCatching {
+                    var written = 0
+                    while (written < needed) {
+                        val w = line.write(scratch, written, needed - written)
+                        if (w <= 0) break
+                        written += w
+                    }
+                }
             }
 
             override fun close() {

@@ -123,6 +123,7 @@ import com.platter.music.ui.components.VinylTrackCover
 import com.platter.music.ui.components.likedPulseBorderAndTint
 import com.platter.music.ui.components.rememberLikedPulseAlphaState
 import com.platter.music.ui.components.rememberVerticalSheetSwipeState
+import com.platter.music.ui.components.trackTextInputFocus
 import com.platter.music.ui.theme.GlassCircleButton
 import com.platter.music.ui.theme.LocalModerateGlass
 import com.platter.music.ui.theme.LocalPlatterDeckColors
@@ -192,7 +193,6 @@ fun CollectionScreen(
     crates: List<Crate>,
     likedAlbumIds: Set<String>,
     listeningStats: ListeningStatsSnapshot = ListeningStatsSnapshot.EMPTY,
-    isSyncing: Boolean,
     offlineCount: Int,
     localDeviceCount: Int,
     hasLocalPermission: Boolean,
@@ -201,16 +201,12 @@ fun CollectionScreen(
     activeWaveTitle: String? = null,
     waveTuning: WaveTuning = WaveTuning(),
     audioEnergyProvider: () -> Float = { 0f },
-    onRefreshSync: () -> Unit,
     onOpenCrate: (Crate) -> Unit,
     onPlayCrate: (Crate) -> Unit = {},
     onOpenLocalDevice: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenSearch: () -> Unit = {},
     onOpenRecap: () -> Unit = {},
-    roomOnlineCount: Int = 0,
-    isRoomActive: Boolean = false,
-    onOpenRoom: () -> Unit = {},
     onOpenArtist: (Long, String) -> Unit = { _, _ -> },
     onPlayMyWave: () -> Unit,
     onOpenWaveTuner: () -> Unit = {},
@@ -634,6 +630,7 @@ fun CollectionScreen(
                     onValueChange = { newPlaylistTitle = it },
                     label = { Text(strings.playlistNameLabel) },
                     singleLine = true,
+                    modifier = Modifier.trackTextInputFocus(),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = colorScheme.primary,
                         unfocusedBorderColor = colorScheme.outline,
@@ -872,6 +869,7 @@ fun CollectionScreen(
                     onValueChange = { renamePlaylistDraft = it },
                     label = { Text(strings.playlistNameLabel) },
                     singleLine = true,
+                    modifier = Modifier.trackTextInputFocus(),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = colorScheme.primary,
                         unfocusedBorderColor = colorScheme.outline,
@@ -990,7 +988,7 @@ internal fun AllAlbumsSheet(
 
     val swipeState = rememberVerticalSheetSwipeState(
         isAtTop = { !albumListState.canScrollBackward },
-        isScrollInProgress = albumListState.isScrollInProgress,
+        isScrollInProgress = { albumListState.isScrollInProgress },
         onDismiss = onDismiss,
     )
     val sheetShape = RoundedCornerShape(30.dp)
@@ -1111,7 +1109,9 @@ internal fun AllAlbumsSheet(
                         },
                         singleLine = true,
                         shape = CircleShape,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .trackTextInputFocus(),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedContainerColor = Color.White.copy(alpha = if (deckColors.isDark) 0.10f else 0.56f),
                             unfocusedContainerColor = Color.White.copy(alpha = if (deckColors.isDark) 0.07f else 0.42f),

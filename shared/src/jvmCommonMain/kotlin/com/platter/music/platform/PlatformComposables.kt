@@ -9,6 +9,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
+import coil3.request.ImageRequest
 import com.platter.music.ui.components.FireStyle
 import com.platter.music.ui.theme.LiquidGlassBackdrop
 
@@ -31,6 +32,8 @@ expect fun supportsAmbientImageBlur(): Boolean
 
 expect fun Modifier.platformAmbientBlur(radius: Dp): Modifier
 
+expect fun ImageRequest.Builder.platformDisableRgb565(): ImageRequest.Builder
+
 @Composable
 expect fun rememberPlatformLiquidGlassModifier(
     backdrop: LiquidGlassBackdrop?,
@@ -46,6 +49,7 @@ expect fun rememberPlatformLiquidGlassModifier(
     glareAngleRad: Float,
     darkEdgeFactor: Float,
     shape: Shape,
+    translationOffsetProvider: (() -> Offset)? = null,
 ): Modifier?
 
 @Composable
@@ -56,7 +60,6 @@ expect fun PlatformFireOverlay(
     subtle: Boolean,
     featherBottom: Boolean,
     edgeToEdge: Boolean,
-    circularOverflow: Boolean,
 )
 
 @Composable

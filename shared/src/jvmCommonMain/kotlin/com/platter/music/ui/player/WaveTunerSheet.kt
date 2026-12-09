@@ -72,6 +72,7 @@ import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.WavePreset
 import com.platter.music.domain.model.WaveTuning
 import com.platter.music.ui.components.rememberVerticalSheetSwipeState
+import com.platter.music.ui.components.trackTextInputFocus
 import com.platter.music.ui.theme.GlassCircleButton
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
@@ -106,7 +107,7 @@ fun WaveTunerSheet(
     val scrollState = rememberScrollState()
     val swipeState = rememberVerticalSheetSwipeState(
         isAtTop = { scrollState.value == 0 },
-        isScrollInProgress = scrollState.isScrollInProgress,
+        isScrollInProgress = { scrollState.isScrollInProgress },
         onDismiss = onDismiss,
     )
 
@@ -397,7 +398,9 @@ fun WaveTunerSheet(
                                 placeholder = { Text(strings.wavePresetNamePlaceholder, fontSize = 13.sp) },
                                 singleLine = true,
                                 shape = CircleShape,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .trackTextInputFocus(),
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedContainerColor = Color.White.copy(alpha = if (deckColors.isDark) 0.10f else 0.56f),
                                     unfocusedContainerColor = Color.White.copy(alpha = if (deckColors.isDark) 0.07f else 0.42f),

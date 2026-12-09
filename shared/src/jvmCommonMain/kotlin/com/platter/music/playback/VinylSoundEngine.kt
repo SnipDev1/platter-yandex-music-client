@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
@@ -19,12 +20,17 @@ import kotlin.random.Random
  */
 class VinylSoundEngine(
     private val audioOutput: VinylAudioOutput,
+    private val volumeProvider: () -> Float = { 1.0f },
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val sampleRate = 44_100
     private val dropSamples: ShortArray by lazy { buildNeedleDropPcm() }
     private val liftSamples: ShortArray by lazy { buildNeedleLiftPcm() }
     private val crackleLoopSamples: ShortArray by lazy { buildCrackleLoopPcm() }
+    private val crackleLock = Any()
+
+    @Volatile
+    private var desiredCrackleActive = false
 
     @Volatile
     private var crackleActive = false
@@ -44,11 +50,15 @@ class VinylSoundEngine(
     private var scrubJob: Job? = null
 
     fun playNeedleDrop() {
-        scope.launch { audioOutput.playOneShot(dropSamples, sampleRate, gain = 0.78f) }
+        val gain = (0.78f * volumeProvider().coerceIn(0f, 1f)).coerceIn(0f, 1f)
+        if (gain <= 0.005f) return
+        scope.launch { audioOutput.playOneShot(dropSamples, sampleRate, gain = gain) }
     }
 
     fun playNeedleLift() {
-        scope.launch { audioOutput.playOneShot(liftSamples, sampleRate, gain = 0.70f) }
+        val gain = (0.70f * volumeProvider().coerceIn(0f, 1f)).coerceIn(0f, 1f)
+        if (gain <= 0.005f) return
+        scope.launch { audioOutput.playOneShot(liftSamples, sampleRate, gain = gain) }
     }
 
     @Synchronized
@@ -57,9 +67,14 @@ class VinylSoundEngine(
         targetScrubPosMs = initialPosMs
         targetScrubVelDegPerSec = 0f
         if (activeScrubToken?.get() == true && scrubJob?.isActive == true) return
+        val prevJob = scrubJob
         val token = AtomicBoolean(true)
         activeScrubToken = token
-        scrubJob = scope.launch { runScrubSynthLoop(initialPosMs.toDouble(), token) }
+        scrubJob = scope.launch {
+            prevJob?.cancelAndJoin()
+            if (!token.get()) return@launch
+            runScrubSynthLoop(initialPosMs.toDouble(), token)
+        }
     }
 
     fun updateScrubState(positionMs: Long, degPerSec: Float) {
@@ -87,12 +102,14 @@ class VinylSoundEngine(
         var cursorMs = initialPosMs
         var filteredNoise = 0.0
         val msPerOutputSample = 1000.0 / sampleRate.toDouble()
+        val scrubRateScale = TonearmGeometry.MS_PER_FULL_ROTATION.toFloat() / 360_000f
 
         runCatching {
             while (runToken.get()) {
                 val targetVel = targetScrubVelDegPerSec
                 val targetPos = targetScrubPosMs.toDouble()
                 val buffer = activeBuffer
+                val vol = volumeProvider().coerceIn(0f, 1f)
 
                 if (abs(targetPos - cursorMs) > 220.0) {
                     cursorMs = targetPos
@@ -103,7 +120,7 @@ class VinylSoundEngine(
                     val absVel = abs(smoothedVel)
                     absVels[i] = absVel
                     if (absVel >= 16f) {
-                        val rate = (smoothedVel / TonearmGeometry.RPM_33_DEG_PER_SEC).coerceIn(-3.5f, 3.5f)
+                        val rate = (smoothedVel * scrubRateScale).coerceIn(-12f, 12f)
                         cursorMs += msPerOutputSample * rate
                     }
                     positionsMs[i] = cursorMs
@@ -129,33 +146,44 @@ class VinylSoundEngine(
                     val mixedSample = if (hasSample[i]) {
                         val songGain = (0.35 + speedNorm * 0.65).coerceAtMost(0.95)
                         val grooveTexture = filteredNoise * 0.06 * Short.MAX_VALUE * speedNorm
-                        (sampledPcm[i] * songGain + grooveTexture).toInt()
+                        (sampledPcm[i] * songGain + grooveTexture) * vol
                     } else {
-                        (filteredNoise * 0.12 * speedNorm * Short.MAX_VALUE).toInt()
+                        (filteredNoise * 0.12 * speedNorm * Short.MAX_VALUE) * vol
                     }
 
-                    buf[i] = mixedSample.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                    buf[i] = mixedSample.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
                 }
                 stream.writePcm16(buf, chunkSize)
             }
 
-            for (i in 0 until chunkSize) {
-                val fade = 1f - (i.toFloat() / chunkSize)
-                buf[i] = (buf[i] * fade).toInt().toShort()
+            // Smooth short ramp-down from last sample toward 0 without repeating the prior chunk
+            val lastSample = buf[chunkSize - 1].toFloat()
+            val fadeSamples = 64
+            for (i in 0 until fadeSamples) {
+                val fade = 1f - (i + 1).toFloat() / fadeSamples.toFloat()
+                buf[i] = (lastSample * fade).toInt()
+                    .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                    .toShort()
             }
-            stream.writePcm16(buf, chunkSize)
+            stream.writePcm16(buf, fadeSamples)
         }
         runCatching { stream.close() }
     }
 
-    @Synchronized
     fun setCrackleActive(active: Boolean) {
-        if (active == crackleActive) return
-        crackleActive = active
-        if (active) {
-            audioOutput.startCrackleLoop(crackleLoopSamples, sampleRate, volume = 0.18f)
-        } else {
-            audioOutput.stopCrackleLoop()
+        desiredCrackleActive = active
+        scope.launch {
+            synchronized(crackleLock) {
+                val target = desiredCrackleActive
+                if (target == crackleActive) return@synchronized
+                crackleActive = target
+                if (target) {
+                    val vol = (0.18f * volumeProvider().coerceIn(0f, 1f)).coerceIn(0f, 1f)
+                    audioOutput.startCrackleLoop(crackleLoopSamples, sampleRate, volume = vol)
+                } else {
+                    audioOutput.stopCrackleLoop()
+                }
+            }
         }
     }
 

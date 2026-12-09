@@ -6,6 +6,11 @@ import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
@@ -38,6 +43,7 @@ import com.platter.music.ui.theme.PlatterStrings
 import java.io.File
 import okio.Path.Companion.toOkioPath
 
+@OptIn(UnstableApi::class)
 class PlatterApp : Application() {
     lateinit var container: PlatterContainer
         private set
@@ -47,6 +53,14 @@ class PlatterApp : Application() {
     val repository: MusicRepository get() = container.repository
     val scrubAudioBuffer: ScrubAudioBuffer get() = container.scrubAudioBuffer
     val playbackController: PlaybackController get() = container.playbackController
+
+    val mediaSimpleCache: SimpleCache by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        SimpleCache(
+            File(cacheDir, "media_cache"),
+            LeastRecentlyUsedCacheEvictor(256L * 1024L * 1024L),
+            StandaloneDatabaseProvider(this),
+        )
+    }
 
     @Volatile
     var onServiceSyncTrackState: ((isLiked: Boolean, isDisliked: Boolean, hasNext: Boolean, hasPrev: Boolean) -> Unit)? = null
@@ -126,7 +140,7 @@ class PlatterApp : Application() {
                     if (!vib.hasVibrator()) return
                     val p = intensity.coerceIn(0f, 1f)
                     val durationMs = (12L + p * 16L).toLong()
-                    val amplitude = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && vib.hasAmplitudeControl()) {
+                    val amplitude = if (vib.hasAmplitudeControl()) {
                         (28 + p * 215f).toInt().coerceIn(1, 255)
                     } else {
                         VibrationEffect.DEFAULT_AMPLITUDE

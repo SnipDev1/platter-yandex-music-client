@@ -1,5 +1,6 @@
 package com.platter.music.data.update
 
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -32,6 +33,7 @@ data class GitHubAssetDto(
     @SerialName("browser_download_url") val browserDownloadUrl: String = "",
 )
 
+@Immutable
 data class ReleaseUpdate(
     val tagName: String,
     val versionName: String,

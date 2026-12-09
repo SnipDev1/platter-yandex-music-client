@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.OpenInBrowser
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
@@ -28,6 +29,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -54,12 +56,14 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.request.ImageRequest
 import com.platter.music.ui.auth.extractTokenFromOAuthRedirect
 import com.platter.music.ui.components.DISC_RIM_FIRE_AGSL_SHADER
 import com.platter.music.ui.components.FIRE_AGSL_SHADER
@@ -70,6 +74,7 @@ import com.platter.music.ui.components.smoothExp
 import com.platter.music.ui.theme.LIQUID_GLASS_AGSL_SHADER
 import com.platter.music.ui.theme.LiquidGlassBackdrop
 import com.platter.music.ui.theme.LocalPlatterStrings
+import com.platter.music.ui.theme.resolveLiquidGlassCornerRadii
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -86,7 +91,7 @@ import org.cef.network.CefRequest
 import org.jetbrains.skia.FilterTileMode
 import org.jetbrains.skia.ImageFilter
 import org.jetbrains.skia.Paint as SkiaPaint
-import org.jetbrains.skia.Rect as SkiaRect
+import org.jetbrains.skia.PaintMode
 import org.jetbrains.skia.RuntimeEffect
 import org.jetbrains.skia.RuntimeShaderBuilder
 import org.jetbrains.skiko.GraphicsApi
@@ -156,11 +161,13 @@ private fun findSkiaLayer(container: Container?): SkiaLayer? {
     return null
 }
 
-fun updateDesktopSoftwareRenderFromWindow(window: AwtWindow?) {
-    val api = findSkiaLayer(window)?.renderApi ?: return
+fun updateDesktopSoftwareRenderFromWindow(window: AwtWindow?): Boolean {
+    val api = findSkiaLayer(window)?.renderApi ?: return false
     if (api != GraphicsApi.UNKNOWN) {
         desktopSoftwareRenderDetected = isSoftwareGraphicsApi(api)
+        return true
     }
+    return false
 }
 
 actual fun supportsAmbientImageBlur(): Boolean = !desktopSoftwareRenderDetected
@@ -168,20 +175,31 @@ actual fun supportsAmbientImageBlur(): Boolean = !desktopSoftwareRenderDetected
 actual fun Modifier.platformAmbientBlur(radius: Dp): Modifier =
     if (desktopSoftwareRenderDetected) this else this.blur(radius)
 
-internal object DesktopShaderCache {
-    val liquidGlassEffect: RuntimeEffect? by lazy { compileShader(LIQUID_GLASS_AGSL_SHADER) }
-    val fireEffect: RuntimeEffect? by lazy { compileShader(FIRE_AGSL_SHADER) }
-    val discRimFireEffect: RuntimeEffect? by lazy { compileShader(DISC_RIM_FIRE_AGSL_SHADER) }
+actual fun ImageRequest.Builder.platformDisableRgb565(): ImageRequest.Builder = this
 
-    private fun compileShader(sksl: String): RuntimeEffect? = runCatching {
+internal object DesktopShaderCache {
+    @Volatile
+    var hasShaderCompileFailure: Boolean = false
+        private set
+
+    val liquidGlassEffect: RuntimeEffect? by lazy { compileShader("liquid_glass", LIQUID_GLASS_AGSL_SHADER) }
+    val fireEffect: RuntimeEffect? by lazy { compileShader("fire", FIRE_AGSL_SHADER) }
+    val discRimFireEffect: RuntimeEffect? by lazy { compileShader("disc_rim_fire", DISC_RIM_FIRE_AGSL_SHADER) }
+
+    private fun compileShader(name: String, sksl: String): RuntimeEffect? = runCatching {
         RuntimeEffect.makeForShader(sksl)
+    }.onFailure { err ->
+        hasShaderCompileFailure = true
+        System.err.println("Platter shader compilation failed ($name): ${err.message}")
     }.getOrNull()
 }
 
 private class CachedDesktopGlassEffect(
     var w: Int = -1,
     var h: Int = -1,
-    var cornerPx: Float = -1f,
+    val cornerRadii: FloatArray = FloatArray(4) { -1f },
+    val liveCornerRadii: FloatArray = FloatArray(4),
+    var densityValue: Float = -1f,
     var tintArgb: Int = 0,
     var thicknessPx: Float = -1f,
     var blurPx: Float = -1f,
@@ -210,19 +228,23 @@ actual fun rememberPlatformLiquidGlassModifier(
     glareAngleRad: Float,
     darkEdgeFactor: Float,
     shape: Shape,
+    translationOffsetProvider: (() -> Offset)?,
 ): Modifier? {
     if (desktopSoftwareRenderDetected) return null
     val effect = DesktopShaderCache.liquidGlassEffect
     if (backdrop == null || effect == null) return null
 
     val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
     val panelLayer = rememberGraphicsLayer()
     val cachedEffect = remember { CachedDesktopGlassEffect() }
-    var panelPos by remember { mutableStateOf(Offset.Zero) }
+    var panelBasePos by remember { mutableStateOf(Offset.Zero) }
+    val latestTranslationOffsetProvider by rememberUpdatedState(translationOffsetProvider)
 
     val cornerPx = with(density) { cornerRadius.toPx() }
     val blurPx = with(density) { blurRadius.toPx() }
     val thicknessPx = with(density) { refractionThickness.toPx() }
+    val densityValue = density.density
     val tintArgb = effectiveTint.toArgb()
 
     DisposableEffect(panelLayer) {
@@ -234,9 +256,10 @@ actual fun rememberPlatformLiquidGlassModifier(
 
     return Modifier
         .onGloballyPositioned { coords ->
-            val pos = coords.positionInRoot()
-            if (kotlin.math.abs(pos.x - panelPos.x) > 0.5f || kotlin.math.abs(pos.y - panelPos.y) > 0.5f) {
-                panelPos = pos
+            val currentOffset = latestTranslationOffsetProvider?.invoke() ?: Offset.Zero
+            val basePos = coords.positionInRoot() - currentOffset
+            if (kotlin.math.abs(basePos.x - panelBasePos.x) > 0.5f || kotlin.math.abs(basePos.y - panelBasePos.y) > 0.5f) {
+                panelBasePos = basePos
             }
         }
         .clip(shape)
@@ -251,8 +274,9 @@ actual fun rememberPlatformLiquidGlassModifier(
                 w > 1 && h > 1
 
             if (sourceReady) {
-                val dx = panelPos.x - backdrop.rootPosition.x
-                val dy = panelPos.y - backdrop.rootPosition.y
+                val livePos = panelBasePos + (latestTranslationOffsetProvider?.invoke() ?: Offset.Zero)
+                val dx = livePos.x - backdrop.rootPosition.x
+                val dy = livePos.y - backdrop.rootPosition.y
 
                 panelLayer.record(size = IntSize(w, h)) {
                     translate(left = -dx, top = -dy) {
@@ -260,10 +284,24 @@ actual fun rememberPlatformLiquidGlassModifier(
                     }
                 }
 
+                resolveLiquidGlassCornerRadii(
+                    shape = shape,
+                    fallbackPx = cornerPx,
+                    size = size,
+                    density = density,
+                    layoutDirection = layoutDirection,
+                    out = cachedEffect.liveCornerRadii,
+                )
+                val radiiChanged = cachedEffect.cornerRadii[0] != cachedEffect.liveCornerRadii[0] ||
+                    cachedEffect.cornerRadii[1] != cachedEffect.liveCornerRadii[1] ||
+                    cachedEffect.cornerRadii[2] != cachedEffect.liveCornerRadii[2] ||
+                    cachedEffect.cornerRadii[3] != cachedEffect.liveCornerRadii[3]
+
                 val paramsChanged = cachedEffect.effect == null ||
                     cachedEffect.w != w ||
                     cachedEffect.h != h ||
-                    cachedEffect.cornerPx != cornerPx ||
+                    radiiChanged ||
+                    cachedEffect.densityValue != densityValue ||
                     cachedEffect.tintArgb != tintArgb ||
                     cachedEffect.thicknessPx != thicknessPx ||
                     cachedEffect.blurPx != blurPx ||
@@ -276,12 +314,14 @@ actual fun rememberPlatformLiquidGlassModifier(
                     cachedEffect.darkEdgeFactor != darkEdgeFactor
 
                 if (paramsChanged) {
+                    val radii = cachedEffect.liveCornerRadii
                     val composeEffect = runCatching {
                         val builder = RuntimeShaderBuilder(effect)
                         var blurFilter: ImageFilter? = null
                         try {
                             builder.uniform("u_resolution", size.width, size.height)
-                            builder.uniform("u_cornerRadius", cornerPx)
+                            builder.uniform("u_cornerRadii", radii[0], radii[1], radii[2], radii[3])
+                            builder.uniform("u_density", densityValue)
                             builder.uniform(
                                 "u_tint",
                                 effectiveTint.red,
@@ -315,7 +355,11 @@ actual fun rememberPlatformLiquidGlassModifier(
 
                     cachedEffect.w = w
                     cachedEffect.h = h
-                    cachedEffect.cornerPx = cornerPx
+                    cachedEffect.cornerRadii[0] = radii[0]
+                    cachedEffect.cornerRadii[1] = radii[1]
+                    cachedEffect.cornerRadii[2] = radii[2]
+                    cachedEffect.cornerRadii[3] = radii[3]
+                    cachedEffect.densityValue = densityValue
                     cachedEffect.tintArgb = tintArgb
                     cachedEffect.thicknessPx = thicknessPx
                     cachedEffect.blurPx = blurPx
@@ -348,7 +392,6 @@ actual fun PlatformFireOverlay(
     subtle: Boolean,
     featherBottom: Boolean,
     edgeToEdge: Boolean,
-    circularOverflow: Boolean,
 ) {
     val effect = DesktopShaderCache.fireEffect
     if (effect == null || desktopSoftwareRenderDetected) {
@@ -359,7 +402,6 @@ actual fun PlatformFireOverlay(
             subtle = subtle,
             featherBottom = featherBottom,
             edgeToEdge = edgeToEdge,
-            circularOverflow = circularOverflow,
         )
         return
     }
@@ -378,7 +420,7 @@ actual fun PlatformFireOverlay(
             withFrameNanos { nanos ->
                 val dt = if (lastNanos == 0L) 0.016f else ((nanos - lastNanos) / 1_000_000_000.0f).coerceIn(0.001f, 0.05f)
                 lastNanos = nanos
-                timeSec += dt
+                timeSec = (timeSec + dt) % 3600f
                 val raw = latestEnergyProvider().coerceIn(0f, 1f)
                 smoothedEnergy = smoothExp(smoothedEnergy, raw, ratePerSec = 9.0f, dtSec = dt)
             }
@@ -400,7 +442,6 @@ actual fun PlatformFireOverlay(
     val intensityVal = if (subtle) 0.48f else 1.0f
     val featherBottomVal = if (featherBottom) 1f else 0f
     val edgeFeatherVal = if (edgeToEdge) 0.06f else 0.18f
-    val circularVal = if (circularOverflow) 1f else 0f
 
     Canvas(modifier = modifier) {
         if (size.width <= 1f || size.height <= 1f) return@Canvas
@@ -411,12 +452,11 @@ actual fun PlatformFireOverlay(
         builder.uniform("iIntensity", intensityVal)
         builder.uniform("iFeatherBottom", featherBottomVal)
         builder.uniform("iEdgeFeather", edgeFeatherVal)
-        builder.uniform("iCircularOverflow", circularVal)
         val shader = builder.makeShader()
         try {
             skiaPaint.shader = shader
             drawIntoCanvas { canvas ->
-                canvas.nativeCanvas.drawRect(SkiaRect.makeWH(size.width, size.height), skiaPaint)
+                canvas.nativeCanvas.drawRect(org.jetbrains.skia.Rect.makeWH(size.width, size.height), skiaPaint)
             }
         } finally {
             skiaPaint.shader = null
@@ -464,7 +504,7 @@ actual fun PlatformVinylRimFireRing(
             withFrameNanos { nanos ->
                 val dt = if (lastNanos == 0L) 0.016f else ((nanos - lastNanos) / 1_000_000_000.0f).coerceIn(0.001f, 0.05f)
                 lastNanos = nanos
-                timeSec += dt
+                timeSec = (timeSec + dt) % 3600f
 
                 val curAngle = latestAngleProvider()
                 val deltaDeg = ((curAngle - lastAngle + 540f) % 360f) - 180f
@@ -485,7 +525,7 @@ actual fun PlatformVinylRimFireRing(
     }
 
     val builder = remember(effect) { RuntimeShaderBuilder(effect) }
-    val skiaPaint = remember { SkiaPaint().apply { isAntiAlias = true } }
+    val skiaPaint = remember { SkiaPaint().apply { isAntiAlias = true; mode = PaintMode.STROKE } }
     DisposableEffect(skiaPaint, builder) {
         onDispose {
             runCatching { skiaPaint.close() }
@@ -498,8 +538,10 @@ actual fun PlatformVinylRimFireRing(
         val bleed = platterRadius * 0.25f
         val totalW = size.width + bleed * 2f
         val totalH = size.height + bleed * 2f
+        val cx = platterCenter.x + bleed
+        val cy = platterCenter.y + bleed
         builder.uniform("iResolution", totalW, totalH)
-        builder.uniform("iCenter", platterCenter.x + bleed, platterCenter.y + bleed)
+        builder.uniform("iCenter", cx, cy)
         builder.uniform("iRadius", platterRadius)
         builder.uniform("iTime", timeSec)
         builder.uniform("iSpinRad", spinDriftRad)
@@ -510,9 +552,10 @@ actual fun PlatformVinylRimFireRing(
         val shader = builder.makeShader()
         try {
             skiaPaint.shader = shader
+            skiaPaint.strokeWidth = platterRadius * 0.30f
             translate(left = -bleed, top = -bleed) {
                 drawIntoCanvas { canvas ->
-                    canvas.nativeCanvas.drawRect(SkiaRect.makeWH(totalW, totalH), skiaPaint)
+                    canvas.nativeCanvas.drawCircle(cx, cy, platterRadius * 1.08f, skiaPaint)
                 }
             }
         } finally {
@@ -529,19 +572,16 @@ object DesktopOAuthBrowserHost {
     private var app: CefApp? = null
 
     @Volatile
-    private var failed: Boolean = false
-
-    @Volatile
     private var disposed: Boolean = false
 
     suspend fun acquire(
         installDir: File,
         onProgress: (EnumProgress, Float) -> Unit,
     ): CefApp? {
-        if (disposed || failed) return null
+        if (disposed) return null
         app?.let { return it }
         return mutex.withLock {
-            if (disposed || failed) return null
+            if (disposed) return null
             app?.let { return it }
             withContext(Dispatchers.IO) {
                 runCatching {
@@ -565,8 +605,6 @@ object DesktopOAuthBrowserHost {
                         app = built
                         built
                     }
-                }.onFailure {
-                    failed = true
                 }.getOrNull()
             }
         }
@@ -574,8 +612,11 @@ object DesktopOAuthBrowserHost {
 
     fun disposeIfInitialized() {
         disposed = true
-        runCatching { app?.dispose() }
+        val existing = app
         app = null
+        if (existing != null) {
+            runCatching { existing.dispose() }
+        }
     }
 }
 
@@ -585,6 +626,7 @@ actual fun PlatformOAuthWebView(
     onTokenCaptured: (String) -> Unit,
     onClose: () -> Unit,
 ) {
+    PlatformBackHandler(onBack = onClose)
     val colorScheme = MaterialTheme.colorScheme
     val strings = LocalPlatterStrings.current
     val uiActions = LocalPlatformUiActions.current
@@ -596,8 +638,10 @@ actual fun PlatformOAuthWebView(
     var progressPct by remember { mutableFloatStateOf(0f) }
     var cefApp by remember { mutableStateOf<CefApp?>(null) }
     var loadFailed by remember { mutableStateOf(false) }
+    var retryNonce by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(jcefDir) {
+    LaunchedEffect(jcefDir, retryNonce) {
+        loadFailed = false
         val acquired = DesktopOAuthBrowserHost.acquire(jcefDir) { state, pct ->
             val label = state.name.lowercase().replaceFirstChar { it.uppercase() }
             val normPct = (pct / 100f).coerceIn(0f, 1f)
@@ -662,6 +706,9 @@ actual fun PlatformOAuthWebView(
                             Icon(Icons.Rounded.OpenInBrowser, contentDescription = null)
                             Spacer(Modifier.padding(horizontal = 4.dp))
                             Text(strings.openInBrowserFallback)
+                        }
+                        OutlinedButton(onClick = { retryNonce++ }) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null)
                         }
                     }
                 }

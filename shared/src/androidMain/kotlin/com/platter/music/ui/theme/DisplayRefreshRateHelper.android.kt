@@ -6,6 +6,7 @@ import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.view.Display
 
 private fun Activity.activeDisplay(): Display? =
@@ -20,6 +21,16 @@ private fun Activity.activeDisplay(): Display? =
  * Applies the active display's highest refresh-rate mode to this Activity window.
  */
 fun Activity.applyPreferredHighRefreshRate() {
+    val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
+    if (powerManager?.isPowerSaveMode == true) {
+        val attrs = window.attributes
+        if (attrs.preferredDisplayModeId != 0 || attrs.preferredRefreshRate != 0f) {
+            attrs.preferredDisplayModeId = 0
+            attrs.preferredRefreshRate = 0f
+            window.attributes = attrs
+        }
+        return
+    }
     val currentDisplay = activeDisplay() ?: return
     val currentMode = currentDisplay.mode ?: return
     val best = selectHighestRefreshRateMode(

@@ -127,10 +127,8 @@ data class ListeningRoomState(
     val connectionState: RoomConnectionState = RoomConnectionState.DISCONNECTED,
     val status: RoomPlaybackStatus = RoomPlaybackStatus.IDLE,
     val participants: List<RoomParticipantUi> = emptyList(),
-    val clockOffsetMs: Long = 0L,
     val syncSeq: Long = 0L,
     val seq: Long = 0L,
-    val lastSyncDriftMs: Long = 0L,
 ) {
     val isHost: Boolean get() = isActive && myDeviceId.isNotBlank() && myDeviceId == hostDeviceId
     val resolvedGuestPermissions: RoomPermissions

@@ -308,6 +308,9 @@ class DesktopMprisController(
     private var connection: DBusConnection? = null
     private var exported: MprisExportedObject? = null
     private var metaListener: ((DesktopTrackMetadata?) -> Unit)? = null
+    private val signalExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "platter-mpris-signals").apply { isDaemon = true }
+    }
 
     fun start(busAddressOverride: String? = null): Boolean {
         val busAddr = busAddressOverride ?: System.getenv("DBUS_SESSION_BUS_ADDRESS")
@@ -338,11 +341,13 @@ class DesktopMprisController(
     }
 
     override fun close() {
+        exported?.let { backend.removeListener(it.backendListener) }
         metaListener?.let { backend.removeMetadataListener(it) }
         metaListener = null
         val conn = connection
         connection = null
         exported = null
+        signalExecutor.shutdownNow()
         if (conn != null) {
             runCatching { conn.unExportObject(OBJECT_PATH) }
             runCatching { conn.releaseBusName(BUS_NAME) }
@@ -438,14 +443,19 @@ class DesktopMprisController(
 
         fun emitPlayerProperties() {
             runCatching {
-                conn.sendMessage(
-                    Properties.PropertiesChanged(
-                        OBJECT_PATH,
-                        IFACE_PLAYER,
-                        playerProperties(),
-                        emptyList(),
-                    )
-                )
+                signalExecutor.execute {
+                    if (connection !== conn || exported !== this) return@execute
+                    runCatching {
+                        conn.sendMessage(
+                            Properties.PropertiesChanged(
+                                OBJECT_PATH,
+                                IFACE_PLAYER,
+                                playerProperties(),
+                                emptyList(),
+                            ),
+                        )
+                    }
+                }
             }
         }
 
@@ -549,8 +559,10 @@ class DesktopPlatformUiActions(
                 onResult(null)
                 return@invokeLater
             }
-            val result = runCatching { DesktopImageHelper.decodeCenteredSquareJpeg(filePath) }
-            onResult(result)
+            java.util.concurrent.ForkJoinPool.commonPool().execute {
+                val result = runCatching { DesktopImageHelper.decodeCenteredSquareJpeg(filePath) }
+                onResult(result)
+            }
         }
     }
 

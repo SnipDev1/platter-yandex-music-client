@@ -10,6 +10,8 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.SecureRandom
 import java.util.Base64
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import javax.crypto.Cipher
@@ -29,14 +31,22 @@ private data class KeyValueSnapshot(
 
 class DesktopKeyValueStore(
     private val file: File,
+    private val debounceMs: Long = 0L,
 ) : KeyValueStore {
     private val json = Json {
         ignoreUnknownKeys = true
-        prettyPrint = true
+        prettyPrint = false
         encodeDefaults = false
     }
     private val lock = ReentrantReadWriteLock()
     private var snapshot: KeyValueSnapshot = loadFromDisk()
+    private var dirty: Boolean = false
+    private var pendingFlush: ScheduledFuture<*>? = null
+    private val flushExecutor by lazy {
+        Executors.newSingleThreadScheduledExecutor { runnable ->
+            Thread(runnable, "platter-kv-flush").apply { isDaemon = true }
+        }
+    }
 
     private fun loadFromDisk(): KeyValueSnapshot {
         if (!file.isFile) return KeyValueSnapshot()
@@ -45,8 +55,7 @@ class DesktopKeyValueStore(
         }.getOrDefault(KeyValueSnapshot())
     }
 
-    private fun persistLocked(next: KeyValueSnapshot) {
-        snapshot = next
+    private fun writeSnapshotToDisk(next: KeyValueSnapshot) {
         file.parentFile?.mkdirs()
         val tmp = File(file.parentFile, "${file.name}.tmp")
         tmp.writeText(json.encodeToString(next), Charsets.UTF_8)
@@ -57,11 +66,33 @@ class DesktopKeyValueStore(
         }
     }
 
+    private fun persistLocked(next: KeyValueSnapshot) {
+        if (next == snapshot) return
+        snapshot = next
+        if (debounceMs <= 0L) {
+            dirty = false
+            writeSnapshotToDisk(next)
+            return
+        }
+        dirty = true
+        pendingFlush?.cancel(false)
+        pendingFlush = flushExecutor.schedule({ flushSync() }, debounceMs, TimeUnit.MILLISECONDS)
+    }
+
+    fun flushSync() = lock.write {
+        pendingFlush?.cancel(false)
+        pendingFlush = null
+        if (!dirty) return@write
+        dirty = false
+        runCatching { writeSnapshotToDisk(snapshot) }
+    }
+
     override fun getString(key: String, defaultValue: String?): String? = lock.read {
         snapshot.strings[key] ?: defaultValue
     }
 
     override fun putString(key: String, value: String) = lock.write {
+        if (snapshot.strings[key] == value) return@write
         val next = snapshot.strings.toMutableMap()
         next[key] = value
         persistLocked(snapshot.copy(strings = next))
@@ -72,6 +103,7 @@ class DesktopKeyValueStore(
     }
 
     override fun putBoolean(key: String, value: Boolean) = lock.write {
+        if (snapshot.booleans[key] == value) return@write
         val next = snapshot.booleans.toMutableMap()
         next[key] = value
         persistLocked(snapshot.copy(booleans = next))
@@ -82,6 +114,7 @@ class DesktopKeyValueStore(
     }
 
     override fun putLong(key: String, value: Long) = lock.write {
+        if (snapshot.longs[key] == value) return@write
         val next = snapshot.longs.toMutableMap()
         next[key] = value
         persistLocked(snapshot.copy(longs = next))
@@ -92,12 +125,22 @@ class DesktopKeyValueStore(
     }
 
     override fun putStringSet(key: String, value: Set<String>) = lock.write {
+        val nextList = value.toList()
+        if (snapshot.stringSets[key] == nextList) return@write
         val next = snapshot.stringSets.toMutableMap()
-        next[key] = value.toList()
+        next[key] = nextList
         persistLocked(snapshot.copy(stringSets = next))
     }
 
     override fun remove(key: String) = lock.write {
+        if (
+            key !in snapshot.strings &&
+            key !in snapshot.booleans &&
+            key !in snapshot.longs &&
+            key !in snapshot.stringSets
+        ) {
+            return@write
+        }
         persistLocked(
             snapshot.copy(
                 strings = snapshot.strings - key,
@@ -133,6 +176,8 @@ class DesktopSecureTokenStore(
     }
 
     override fun getToken(): String? = readPayload().token
+
+    override fun hasStoredToken(): Boolean = cached?.let { !it.token.isNullOrBlank() } ?: !getToken().isNullOrBlank()
 
     override fun clearToken() {
         updatePayload { it.copy(token = null, statsUid = null, statsJwt = null) }
@@ -191,7 +236,10 @@ class DesktopSecureTokenStore(
                 "--label=Platter Yandex Music Credentials",
                 "application", "com.platter.music",
                 "account", "default",
-            ).start()
+            )
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .start()
             proc = started
             started.outputStream.use { it.write(encoded.toByteArray(Charsets.UTF_8)) }
             if (!started.waitFor(2, TimeUnit.SECONDS)) {
@@ -217,7 +265,9 @@ class DesktopSecureTokenStore(
                 "secret-tool", "lookup",
                 "application", "com.platter.music",
                 "account", "default",
-            ).start()
+            )
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .start()
             proc = started
             if (!started.waitFor(2, TimeUnit.SECONDS)) {
                 started.destroyForcibly()
@@ -247,7 +297,10 @@ class DesktopSecureTokenStore(
                 "secret-tool", "clear",
                 "application", "com.platter.music",
                 "account", "default",
-            ).start()
+            )
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .start()
             proc = started
             if (!started.waitFor(2, TimeUnit.SECONDS)) {
                 started.destroyForcibly()

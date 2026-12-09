@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -86,6 +87,7 @@ import com.platter.music.ui.components.VinylTrackCover
 import com.platter.music.ui.components.likedPulseBorderAndTint
 import com.platter.music.ui.components.rememberLikedPulseAlphaState
 import com.platter.music.ui.components.trackCoverDragToQueue
+import com.platter.music.ui.components.trackTextInputFocus
 import com.platter.music.ui.theme.GlassCircleButton
 import com.platter.music.ui.theme.LocalGlassBgBackdrop
 import com.platter.music.ui.theme.LocalPlatterDeckColors
@@ -217,7 +219,7 @@ fun SearchScreen(
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                items(results.artists, key = { it.id }, contentType = { "searchArtist" }) { artist ->
+                                itemsIndexed(results.artists, key = { idx, item -> "${item.id}_$idx" }, contentType = { _, _ -> "searchArtist" }) { _, artist ->
                                     Column(
                                         modifier = Modifier
                                             .width(86.dp)
@@ -276,7 +278,7 @@ fun SearchScreen(
                                 color = colorScheme.primary,
                             )
                         }
-                        items(results.tracks, key = { it.id }, contentType = { "searchTrackRow" }) { track ->
+                        itemsIndexed(results.tracks, key = { idx, item -> "${item.id}_$idx" }, contentType = { _, _ -> "searchTrackRow" }) { _, track ->
                             val isLiked = likedTrackIds.contains(track.id)
                             val pulseAlphaState = rememberLikedPulseAlphaState(enabled = isLiked)
                             Surface(
@@ -382,6 +384,7 @@ fun SearchScreen(
                                                     size = 38.dp,
                                                     tint = colorScheme.primary,
                                                     strong = true,
+                                                    useSurfaceFallback = true,
                                                 ) {
                                                     Icon(
                                                         Icons.Rounded.GraphicEq,
@@ -395,6 +398,7 @@ fun SearchScreen(
                                                     size = 38.dp,
                                                     tint = if (isLiked) LikedPink else Color.Transparent,
                                                     strong = true,
+                                                    useSurfaceFallback = true,
                                                 ) {
                                                     Icon(
                                                         imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
@@ -420,7 +424,7 @@ fun SearchScreen(
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                items(results.albums, key = { it.id }, contentType = { "searchAlbum" }) { album ->
+                                itemsIndexed(results.albums, key = { idx, item -> "${item.id}_$idx" }, contentType = { _, _ -> "searchAlbum" }) { _, album ->
                                     CollectionCard(
                                         crate = album,
                                         isLiked = album.isLiked || likedAlbumIds.contains(album.id),
@@ -446,7 +450,7 @@ fun SearchScreen(
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                items(results.playlists, key = { it.id }, contentType = { "searchPlaylist" }) { pl ->
+                                itemsIndexed(results.playlists, key = { idx, item -> "${item.id}_$idx" }, contentType = { _, _ -> "searchPlaylist" }) { _, pl ->
                                     CollectionCard(
                                         crate = pl,
                                         isLiked = false,
@@ -531,7 +535,9 @@ fun SearchScreen(
                     },
                     singleLine = true,
                     shape = CircleShape,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .trackTextInputFocus(),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.72f),
                         unfocusedContainerColor = Color.White.copy(alpha = if (deckColors.isDark) 0.10f else 0.60f),

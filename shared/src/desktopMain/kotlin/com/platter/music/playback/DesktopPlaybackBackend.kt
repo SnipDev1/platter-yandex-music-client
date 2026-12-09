@@ -98,6 +98,9 @@ class DesktopPlaybackBackend(
 
         private val nextAvioSessionId = AtomicLong(1L)
         private val avioSessions = ConcurrentHashMap<Long, AvioSession>()
+        private val sharedPrefetchExecutor: ExecutorService = Executors.newFixedThreadPool(2) { r ->
+            Thread(r, "PlatterHttpPrefetch").apply { isDaemon = true }
+        }
 
         // Retain one native read/seek callback pair for the process lifetime: JavaCPP allocates
         // a small fixed pool of global callback slots and clears a slot via Cleaner/GC if a local
@@ -229,9 +232,12 @@ class DesktopPlaybackBackend(
         val artist: String,
         val album: String?,
         val artworkUrl: String?,
+        val cacheKey: String? = null,
     )
 
     private val mediaCacheDir = File(cacheDir, "media_cache").apply { mkdirs() }
+    private val activeCacheKeys = ConcurrentHashMap.newKeySet<String>()
+    private val lastPruneAtMs = AtomicLong(0L)
     private val listeners = CopyOnWriteArrayList<PlaybackBackend.Listener>()
     private val metadataListeners = CopyOnWriteArrayList<(DesktopTrackMetadata?) -> Unit>()
     private val commandLock = Object()
@@ -332,6 +338,10 @@ class DesktopPlaybackBackend(
         listeners.addIfAbsent(listener)
     }
 
+    override fun removeListener(listener: PlaybackBackend.Listener) {
+        listeners.remove(listener)
+    }
+
     fun addMetadataListener(listener: (DesktopTrackMetadata?) -> Unit) {
         metadataListeners.addIfAbsent(listener)
         listener(buildMetadataSnapshot())
@@ -352,10 +362,13 @@ class DesktopPlaybackBackend(
         artist: String,
         album: String?,
         artworkUrl: String?,
+        cacheKey: String?,
     ) {
+        var lineToClose: SourceDataLine? = null
+        var notifyPlayingChanged: Boolean? = null
         synchronized(commandLock) {
-            stopCurrentWorkerLocked()
-            val item = QueuedTrack(mediaId, url, title, artist, album, artworkUrl)
+            lineToClose = stopCurrentWorkerLocked()
+            val item = QueuedTrack(mediaId, url, title, artist, album, artworkUrl, cacheKey)
             currentItem = item
             nextItem = null
             pendingSeekMs.set(-1L)
@@ -363,84 +376,131 @@ class DesktopPlaybackBackend(
             durationMsState = 0L
             readyState = false
             bufferingState = false
-            setPlayingLocked(false)
+            notifyPlayingChanged = updatePlayingFlagLocked(false)
             timelineSamples.set(0L)
             resetAudioMetrics()
-            notifyMetadataChanged()
         }
+        closeLineQuietly(lineToClose)
+        notifyPlayingChanged?.let { playing -> listeners.forEach { it.onIsPlayingChanged(playing) } }
+        notifyMetadataChanged()
     }
 
     override fun prepare() {
+        var startItem: QueuedTrack? = null
+        var startGen = 0L
+        var startSeek = 0L
+        var startStop: AtomicBoolean? = null
         synchronized(commandLock) {
             val item = currentItem ?: return
             if (playbackThread?.isAlive == true) return
-            val initialSeek = pendingSeekMs.getAndSet(-1L).takeIf { it >= 0L } ?: 0L
-            startWorkerLocked(item, initialSeekMs = initialSeek)
+            startSeek = pendingSeekMs.getAndSet(-1L).takeIf { it >= 0L } ?: 0L
+            val started = prepareWorkerLocked(item, initialSeekMs = startSeek)
+            startItem = item
+            startGen = started.first
+            startStop = started.second
+        }
+        if (startItem != null && startStop != null) {
+            emitState(isBuffering = true, isReady = false, isEnded = false)
+            spawnWorkerThread(startItem!!, startSeek, startGen, startStop!!)
         }
     }
 
     override fun play() {
+        var startItem: QueuedTrack? = null
+        var startGen = 0L
+        var startSeek = 0L
+        var startStop: AtomicBoolean? = null
+        var notifyPlayingChanged: Boolean? = null
         synchronized(commandLock) {
             playWhenReadyState = true
             val item = currentItem ?: return
             if (playbackThread?.isAlive != true) {
-                val initialSeek = pendingSeekMs.getAndSet(-1L).takeIf { it >= 0L } ?: positionMsState
-                startWorkerLocked(item, initialSeekMs = initialSeek)
+                startSeek = pendingSeekMs.getAndSet(-1L).takeIf { it >= 0L } ?: positionMsState
+                val started = prepareWorkerLocked(item, initialSeekMs = startSeek)
+                startItem = item
+                startGen = started.first
+                startStop = started.second
             } else if (readyState) {
-                setPlayingLocked(true)
+                notifyPlayingChanged = updatePlayingFlagLocked(true)
             }
             commandLock.notifyAll()
         }
+        if (startItem != null && startStop != null) {
+            emitState(isBuffering = true, isReady = false, isEnded = false)
+            spawnWorkerThread(startItem!!, startSeek, startGen, startStop!!)
+        }
+        notifyPlayingChanged?.let { playing -> listeners.forEach { it.onIsPlayingChanged(playing) } }
     }
 
     override fun pause() {
+        var notifyPlayingChanged: Boolean? = null
         synchronized(commandLock) {
             playWhenReadyState = false
-            setPlayingLocked(false)
+            notifyPlayingChanged = updatePlayingFlagLocked(false)
             commandLock.notifyAll()
         }
+        notifyPlayingChanged?.let { playing -> listeners.forEach { it.onIsPlayingChanged(playing) } }
     }
 
     override fun stop() {
+        var lineToClose: SourceDataLine? = null
+        var notifyPlayingChanged: Boolean? = null
         synchronized(commandLock) {
             playWhenReadyState = false
-            stopCurrentWorkerLocked()
+            lineToClose = stopCurrentWorkerLocked()
             readyState = false
             bufferingState = false
-            setPlayingLocked(false)
+            notifyPlayingChanged = updatePlayingFlagLocked(false)
         }
+        closeLineQuietly(lineToClose)
+        notifyPlayingChanged?.let { playing -> listeners.forEach { it.onIsPlayingChanged(playing) } }
     }
 
     override fun seekTo(positionMs: Long) {
         val clamped = positionMs.coerceAtLeast(0L)
+        var startItem: QueuedTrack? = null
+        var startGen = 0L
+        var startStop: AtomicBoolean? = null
         synchronized(commandLock) {
             pendingSeekMs.set(clamped)
             positionMsState = clamped
             timelineSamples.set((clamped * OUTPUT_SAMPLE_RATE) / 1000L)
             if (currentItem != null && playbackThread?.isAlive != true && playWhenReadyState) {
                 pendingSeekMs.set(-1L)
-                startWorkerLocked(currentItem!!, initialSeekMs = clamped)
+                val item = currentItem!!
+                val started = prepareWorkerLocked(item, initialSeekMs = clamped)
+                startItem = item
+                startGen = started.first
+                startStop = started.second
             }
             commandLock.notifyAll()
+        }
+        if (startItem != null && startStop != null) {
+            emitState(isBuffering = true, isReady = false, isEnded = false)
+            spawnWorkerThread(startItem!!, clamped, startGen, startStop!!)
         }
     }
 
     override fun setPlayWhenReady(playWhenReady: Boolean) {
+        var notifyPlayingChanged: Boolean? = null
         synchronized(commandLock) {
             playWhenReadyState = playWhenReady
             if (!playWhenReady) {
-                setPlayingLocked(false)
+                notifyPlayingChanged = updatePlayingFlagLocked(false)
             } else if (readyState && playbackThread?.isAlive == true) {
-                setPlayingLocked(true)
+                notifyPlayingChanged = updatePlayingFlagLocked(true)
             }
             commandLock.notifyAll()
         }
+        notifyPlayingChanged?.let { playing -> listeners.forEach { it.onIsPlayingChanged(playing) } }
     }
 
     override fun clearMediaItems() {
+        var lineToClose: SourceDataLine? = null
+        var notifyPlayingChanged: Boolean? = null
         synchronized(commandLock) {
             playWhenReadyState = false
-            stopCurrentWorkerLocked()
+            lineToClose = stopCurrentWorkerLocked()
             currentItem = null
             nextItem = null
             pendingSeekMs.set(-1L)
@@ -448,9 +508,11 @@ class DesktopPlaybackBackend(
             durationMsState = 0L
             readyState = false
             bufferingState = false
-            setPlayingLocked(false)
-            notifyMetadataChanged()
+            notifyPlayingChanged = updatePlayingFlagLocked(false)
         }
+        closeLineQuietly(lineToClose)
+        notifyPlayingChanged?.let { playing -> listeners.forEach { it.onIsPlayingChanged(playing) } }
+        notifyMetadataChanged()
     }
 
     override fun setNextMediaItem(
@@ -460,8 +522,9 @@ class DesktopPlaybackBackend(
         artist: String,
         album: String?,
         artworkUrl: String?,
+        cacheKey: String?,
     ) {
-        nextItem = QueuedTrack(mediaId, url, title, artist, album, artworkUrl)
+        nextItem = QueuedTrack(mediaId, url, title, artist, album, artworkUrl, cacheKey)
     }
 
     override fun clearUpcomingMediaItems() {
@@ -492,26 +555,32 @@ class DesktopPlaybackBackend(
     }
 
     fun release() {
+        var lineToClose: SourceDataLine? = null
         synchronized(commandLock) {
             playWhenReadyState = false
-            stopCurrentWorkerLocked()
+            lineToClose = stopCurrentWorkerLocked()
         }
+        closeLineQuietly(lineToClose)
     }
 
-    private fun stopCurrentWorkerLocked() {
+    private fun closeLineQuietly(ln: SourceDataLine?) {
+        if (ln == null) return
+        runCatching { ln.stop() }
+        runCatching { ln.flush() }
+        runCatching { ln.close() }
+    }
+
+    private fun stopCurrentWorkerLocked(): SourceDataLine? {
         val prevGen = sessionGeneration
         sessionGeneration++
         stopSignal.set(true)
-        activeLine?.let { ln ->
-            runCatching { ln.stop() }
-            runCatching { ln.flush() }
-            runCatching { ln.close() }
-        }
+        val lineToClose = activeLine
         activeLine = null
         cancelCallsForGeneration(prevGen)
         playbackThread?.interrupt()
         playbackThread = null
         commandLock.notifyAll()
+        return lineToClose
     }
 
     private fun cancelCallsForGeneration(gen: Long) {
@@ -527,13 +596,13 @@ class DesktopPlaybackBackend(
         }
     }
 
-    private fun setPlayingLocked(playing: Boolean) {
-        if (playingState == playing) return
+    private fun updatePlayingFlagLocked(playing: Boolean): Boolean? {
+        if (playingState == playing) return null
         playingState = playing
         if (!playing) {
             scrubAudioBuffer.updateAudioMetrics(0f, 0f)
         }
-        listeners.forEach { it.onIsPlayingChanged(playing) }
+        return playing
     }
 
     private fun emitState(isBuffering: Boolean, isReady: Boolean, isEnded: Boolean) {
@@ -571,11 +640,19 @@ class DesktopPlaybackBackend(
         scrubAudioBuffer.updateAudioMetrics(0f, 0f)
     }
 
-    private fun startWorkerLocked(item: QueuedTrack, initialSeekMs: Long) {
+    private fun prepareWorkerLocked(item: QueuedTrack, initialSeekMs: Long): Pair<Long, AtomicBoolean> {
         val gen = ++sessionGeneration
         val localStop = AtomicBoolean(false)
         stopSignal = localStop
-        emitState(isBuffering = true, isReady = false, isEnded = false)
+        return gen to localStop
+    }
+
+    private fun spawnWorkerThread(
+        item: QueuedTrack,
+        initialSeekMs: Long,
+        gen: Long,
+        localStop: AtomicBoolean,
+    ) {
         playbackThread = thread(isDaemon = true, name = "PlatterFFmpeg-${item.mediaId}") {
             runPlaybackSession(item, initialSeekMs, gen, localStop)
         }
@@ -593,14 +670,18 @@ class DesktopPlaybackBackend(
 
         try {
             line = openStereoOutputLine()
-            if (localStop.get() || sessionGeneration != gen) {
-                line?.let {
-                    runCatching { it.stop() }
-                    runCatching { it.close() }
+            val aborted = synchronized(commandLock) {
+                if (localStop.get() || sessionGeneration != gen) {
+                    true
+                } else {
+                    activeLine = line
+                    false
                 }
+            }
+            if (aborted) {
+                closeLineQuietly(line)
                 return
             }
-            activeLine = line
 
             while (!localStop.get() && sessionGeneration == gen) {
                 val endedNaturally = decodeAndPlaySingleItem(
@@ -630,38 +711,45 @@ class DesktopPlaybackBackend(
                     positionMsState = 0L
                     durationMsState = 0L
                     timelineSamples.set(0L)
+                    scrubAudioBuffer.reset(upcoming.mediaId, OUTPUT_SAMPLE_RATE)
                     resetAudioMetrics()
                     notifyMetadataChanged()
                     listeners.forEach { it.onAutoTransition(upcoming.mediaId) }
                 } else {
+                    var notifyEndedPlaying: Boolean? = null
+                    var emitEnded = false
                     synchronized(commandLock) {
                         if (sessionGeneration == gen) {
                             playWhenReadyState = false
-                            setPlayingLocked(false)
-                            emitState(isBuffering = false, isReady = false, isEnded = true)
+                            notifyEndedPlaying = updatePlayingFlagLocked(false)
+                            emitEnded = true
                         }
+                    }
+                    notifyEndedPlaying?.let { playing -> listeners.forEach { it.onIsPlayingChanged(playing) } }
+                    if (emitEnded) {
+                        emitState(isBuffering = false, isReady = false, isEnded = true)
                     }
                     break
                 }
             }
         } catch (t: Throwable) {
             if (!localStop.get() && sessionGeneration == gen) {
+                var notifyErrPlaying: Boolean? = null
                 synchronized(commandLock) {
                     playWhenReadyState = false
-                    setPlayingLocked(false)
+                    notifyErrPlaying = updatePlayingFlagLocked(false)
                     bufferingState = false
                 }
+                notifyErrPlaying?.let { playing -> listeners.forEach { it.onIsPlayingChanged(playing) } }
                 listeners.forEach { it.onPlayerError(t.message ?: t.javaClass.simpleName) }
             }
         } finally {
-            if (activeLine === line) {
-                activeLine = null
+            synchronized(commandLock) {
+                if (activeLine === line) {
+                    activeLine = null
+                }
             }
-            runCatching {
-                line?.stop()
-                line?.flush()
-                line?.close()
-            }
+            closeLineQuietly(line)
         }
     }
 
@@ -691,7 +779,7 @@ class DesktopPlaybackBackend(
         val outChannelLayout = AVChannelLayout()
 
         try {
-            source = openSeekableSource(item.url, gen) { localStop.get() || sessionGeneration != gen }
+            source = openSeekableSource(item.url, item.cacheKey, gen) { localStop.get() || sessionGeneration != gen }
             val src = source
 
             val mallocPtr = avutil.av_malloc(AVIO_BUFFER_SIZE.toLong())
@@ -784,17 +872,26 @@ class DesktopPlaybackBackend(
                 durationMsState = durMs
             }
 
+            var seekSkipTargetMs = -1L
             if (initialSeekMs > 0L) {
                 performSeek(fmtCtx, codecCtx, swrCtx, streamIdx, initialSeekMs)
                 positionMsState = initialSeekMs
                 timelineSamples.set((initialSeekMs * OUTPUT_SAMPLE_RATE) / 1000L)
+                seekSkipTargetMs = initialSeekMs
             }
 
-            synchronized(commandLock) {
-                if (localStop.get() || sessionGeneration != gen) return false
-                emitState(isBuffering = false, isReady = true, isEnded = false)
-                setPlayingLocked(playWhenReadyState)
+            var readyPlayingNotify: Boolean? = null
+            val abortedReady = synchronized(commandLock) {
+                if (localStop.get() || sessionGeneration != gen) {
+                    true
+                } else {
+                    readyPlayingNotify = updatePlayingFlagLocked(playWhenReadyState)
+                    false
+                }
             }
+            if (abortedReady) return false
+            emitState(isBuffering = false, isReady = true, isEnded = false)
+            readyPlayingNotify?.let { playing -> listeners.forEach { it.onIsPlayingChanged(playing) } }
 
             packet = avcodec.av_packet_alloc() ?: error("Failed to allocate AVPacket")
             frame = avutil.av_frame_alloc() ?: error("Failed to allocate AVFrame")
@@ -815,24 +912,32 @@ class DesktopPlaybackBackend(
 
             fun waitWhilePaused(): Boolean {
                 var wasPaused = false
-                synchronized(commandLock) {
-                    while (!playWhenReadyState && pendingSeekMs.get() < 0L && !localStop.get() && sessionGeneration == gen) {
-                        if (!wasPaused) {
-                            wasPaused = true
-                            setPlayingLocked(false)
-                            runCatching { line?.stop() }
+                while (true) {
+                    var notifyChanged: Boolean? = null
+                    var resultReady: Boolean? = null
+                    synchronized(commandLock) {
+                        if (localStop.get() || sessionGeneration != gen) {
+                            resultReady = false
+                        } else if (!playWhenReadyState && pendingSeekMs.get() < 0L) {
+                            if (!wasPaused) {
+                                wasPaused = true
+                                notifyChanged = updatePlayingFlagLocked(false)
+                                runCatching { line?.stop() }
+                            }
+                            runCatching { commandLock.wait(250L) }
+                        } else {
+                            if (wasPaused && playWhenReadyState) {
+                                runCatching { line?.start() }
+                                notifyChanged = updatePlayingFlagLocked(true)
+                            } else if (!playingState && playWhenReadyState) {
+                                notifyChanged = updatePlayingFlagLocked(true)
+                            }
+                            resultReady = true
                         }
-                        runCatching { commandLock.wait(250L) }
                     }
-                    if (localStop.get() || sessionGeneration != gen) return false
-                    if (wasPaused && playWhenReadyState) {
-                        runCatching { line?.start() }
-                        setPlayingLocked(true)
-                    } else if (!playingState && playWhenReadyState) {
-                        setPlayingLocked(true)
-                    }
+                    notifyChanged?.let { playing -> listeners.forEach { it.onIsPlayingChanged(playing) } }
+                    resultReady?.let { return it }
                 }
-                return true
             }
 
             while (!localStop.get() && sessionGeneration == gen) {
@@ -843,6 +948,7 @@ class DesktopPlaybackBackend(
                     performSeek(fmtCtx, codecCtx, swrCtx, streamIdx, pending)
                     positionMsState = pending
                     timelineSamples.set((pending * OUTPUT_SAMPLE_RATE) / 1000L)
+                    seekSkipTargetMs = pending
                     fractionalFramePos = 0.0
                 }
 
@@ -886,11 +992,25 @@ class DesktopPlaybackBackend(
                     if (recvRes < 0) break
 
                     val framePts = frame.best_effort_timestamp()
-                    if (framePts != avutil.AV_NOPTS_VALUE && streamTimeBase.num() > 0 && streamTimeBase.den() > 0) {
-                        val ptsMs = avutil.av_rescale(framePts, streamTimeBase.num().toLong() * 1000L, streamTimeBase.den().toLong())
-                        if (ptsMs >= 0L) {
-                            positionMsState = ptsMs
+                    val framePtsMs = if (framePts != avutil.AV_NOPTS_VALUE && streamTimeBase.num() > 0 && streamTimeBase.den() > 0) {
+                        avutil.av_rescale(framePts, streamTimeBase.num().toLong() * 1000L, streamTimeBase.den().toLong())
+                    } else {
+                        -1L
+                    }
+                    if (seekSkipTargetMs >= 0L && framePtsMs >= 0L) {
+                        val frameDurMs = (frame.nb_samples().toLong() * 1000L) /
+                            codecCtx.sample_rate().toLong().coerceAtLeast(8_000L)
+                        if (framePtsMs + frameDurMs < seekSkipTargetMs) {
+                            avutil.av_frame_unref(frame)
+                            continue
                         }
+                        seekSkipTargetMs = -1L
+                        timelineSamples.set((framePtsMs * OUTPUT_SAMPLE_RATE) / 1000L)
+                    } else if (seekSkipTargetMs >= 0L) {
+                        seekSkipTargetMs = -1L
+                    }
+                    if (framePtsMs >= 0L) {
+                        positionMsState = framePtsMs
                     }
 
                     val delaySamples = swresample.swr_get_delay(swrCtx, codecCtx.sample_rate().toLong().coerceAtLeast(8000L))
@@ -1036,9 +1156,20 @@ class DesktopPlaybackBackend(
                     prevR = pcmShorts[(convertedFrames - 1) * 2 + 1].toInt()
 
                     if (line != null && outBytesToWrite > 0) {
-                        val written = line.write(writeBuffer, 0, outBytesToWrite)
-                        if (written == 0 && !localStop.get() && sessionGeneration == gen && playWhenReadyState) {
-                            Thread.sleep(10L)
+                        var writtenTotal = 0
+                        while (writtenTotal < outBytesToWrite &&
+                            !localStop.get() &&
+                            sessionGeneration == gen &&
+                            pendingSeekMs.get() < 0L
+                        ) {
+                            val written = line.write(writeBuffer, writtenTotal, outBytesToWrite - writtenTotal)
+                            if (written <= 0) {
+                                if (!waitWhilePaused()) return false
+                                if (pendingSeekMs.get() >= 0L) break
+                                Thread.sleep(10L)
+                            } else {
+                                writtenTotal += written
+                            }
                         }
                     } else if (line == null && outBytesToWrite > 0) {
                         val sleepMs = (outBytesToWrite * 1000L) / (OUTPUT_SAMPLE_RATE * OUTPUT_CHANNELS * 2L)
@@ -1130,16 +1261,20 @@ class DesktopPlaybackBackend(
 
     private fun openSeekableSource(
         url: String,
+        cacheKey: String?,
         gen: Long,
         shouldStop: () -> Boolean,
     ): SeekableByteSource {
         if (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)) {
-            pruneMediaCacheIfNeeded()
+            scheduleAsyncCachePrune()
             return HttpBlockCachedSource(
                 url = url,
+                cacheKey = cacheKey,
                 httpClient = httpClient,
                 cacheDir = mediaCacheDir,
                 callTag = gen,
+                prefetchExecutor = sharedPrefetchExecutor,
+                activeKeys = activeCacheKeys,
                 shouldStop = shouldStop,
             )
         }
@@ -1151,17 +1286,37 @@ class DesktopPlaybackBackend(
         return LocalFileSeekableSource(localFile)
     }
 
+    private fun scheduleAsyncCachePrune() {
+        val now = System.currentTimeMillis()
+        val prev = lastPruneAtMs.get()
+        if (now - prev < 30_000L || !lastPruneAtMs.compareAndSet(prev, now)) return
+        runCatching {
+            sharedPrefetchExecutor.execute {
+                pruneMediaCacheIfNeeded()
+            }
+        }
+    }
+
     private fun pruneMediaCacheIfNeeded() {
         runCatching {
-            val files = mediaCacheDir.listFiles()?.toList().orEmpty()
-            var total = files.sumOf { it.length() }
+            val allFiles = mediaCacheDir.listFiles()?.toList().orEmpty()
+            var total = allFiles.sumOf { it.length() }
             if (total <= MAX_CACHE_BYTES) return
-            val ordered = files.sortedBy { it.lastModified() }
-            for (f in ordered) {
+            val binFiles = allFiles
+                .filter { it.extension == "bin" && !activeCacheKeys.contains(it.nameWithoutExtension) }
+                .sortedBy { it.lastModified() }
+            for (bin in binFiles) {
                 if (total <= (MAX_CACHE_BYTES * 3) / 4) break
-                val sz = f.length()
-                if (f.delete()) {
-                    total -= sz
+                val stem = bin.nameWithoutExtension
+                if (activeCacheKeys.contains(stem)) continue
+                val meta = File(mediaCacheDir, "$stem.meta")
+                val binSize = bin.length()
+                val metaSize = if (meta.isFile) meta.length() else 0L
+                if (bin.delete()) {
+                    total -= binSize
+                    if (meta.delete()) {
+                        total -= metaSize
+                    }
                 }
             }
         }
@@ -1201,9 +1356,12 @@ private class LocalFileSeekableSource(private val file: File) : SeekableByteSour
  */
 private class HttpBlockCachedSource(
     private val url: String,
+    cacheKey: String?,
     private val httpClient: OkHttpClient,
     cacheDir: File,
     private val callTag: Long,
+    private val prefetchExecutor: ExecutorService,
+    private val activeKeys: MutableSet<String>,
     private val shouldStop: () -> Boolean,
 ) : SeekableByteSource {
     companion object {
@@ -1211,16 +1369,13 @@ private class HttpBlockCachedSource(
         private const val FETCH_BLOCKS = 2        // 512 KB per HTTP range fetch
     }
 
-    private val key = sha256Hex(url)
+    private val key = sha256Hex(cacheKey?.trim()?.takeIf { it.isNotEmpty() } ?: url)
     private val cacheFile = File(cacheDir, "$key.bin")
     private val metaFile = File(cacheDir, "$key.meta")
-    private val lock = Any()
-    private val raf = RandomAccessFile(cacheFile, "rw")
+    private val lock = Object()
+    private val raf: RandomAccessFile
     private val completedBlocks = BitSet()
     private val inFlightBlocks = BitSet()
-    private val prefetchExecutor: ExecutorService = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "PlatterHttpPrefetch").apply { isDaemon = true }
-    }
 
     @Volatile
     private var closed = false
@@ -1232,6 +1387,8 @@ private class HttpBlockCachedSource(
     private var rangeSupported = true
 
     init {
+        activeKeys.add(key)
+        raf = RandomAccessFile(cacheFile, "rw")
         try {
             loadOrProbeInitial()
         } catch (t: Throwable) {
@@ -1290,10 +1447,28 @@ private class HttpBlockCachedSource(
     }
 
     private fun ensureBlock(blockIdx: Int) {
-        synchronized(lock) {
-            if (closed || completedBlocks.get(blockIdx)) return
+        var claimed = false
+        while (!closed && !shouldStop()) {
+            synchronized(lock) {
+                if (closed || completedBlocks.get(blockIdx)) return
+                if (!inFlightBlocks.get(blockIdx)) {
+                    inFlightBlocks.set(blockIdx)
+                    claimed = true
+                } else {
+                    runCatching { lock.wait(50L) }
+                }
+            }
+            if (claimed) break
         }
-        fetchBlockRange(startBlock = blockIdx, blockCount = FETCH_BLOCKS)
+        if (!claimed) return
+        try {
+            fetchBlockRange(startBlock = blockIdx, blockCount = FETCH_BLOCKS)
+        } finally {
+            synchronized(lock) {
+                inFlightBlocks.clear(blockIdx)
+                lock.notifyAll()
+            }
+        }
     }
 
     private fun schedulePrefetch(blockIdx: Int) {
@@ -1312,13 +1487,19 @@ private class HttpBlockCachedSource(
                     }
                 } catch (_: Throwable) {
                 } finally {
-                    synchronized(lock) { inFlightBlocks.clear(blockIdx) }
+                    synchronized(lock) {
+                        inFlightBlocks.clear(blockIdx)
+                        lock.notifyAll()
+                    }
                 }
             }
             true
         }.getOrDefault(false)
         if (!submitted) {
-            synchronized(lock) { inFlightBlocks.clear(blockIdx) }
+            synchronized(lock) {
+                inFlightBlocks.clear(blockIdx)
+                lock.notifyAll()
+            }
         }
     }
 
@@ -1438,8 +1619,9 @@ private class HttpBlockCachedSource(
 
     override fun close() {
         closed = true
-        runCatching { prefetchExecutor.shutdownNow() }
+        activeKeys.remove(key)
         synchronized(lock) {
+            lock.notifyAll()
             runCatching { raf.close() }
         }
     }

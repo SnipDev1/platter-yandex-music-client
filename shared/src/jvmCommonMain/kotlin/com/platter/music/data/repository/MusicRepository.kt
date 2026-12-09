@@ -603,11 +603,9 @@ class MusicRepository(
         prefs.clearCachedArtistAvatars()
         prefs.clearPlaybackResumeSnapshot()
         offlineManager.clearAll()
-        dao.clearAllTrackLyrics()
-        dao.clearPlayEvents()
-        dao.clearAllCrateRefs()
-        dao.clearAllCrates()
-        dao.clearAllTracks()
+        withContext(Dispatchers.IO) {
+            dao.clearAllUserData()
+        }
     }
 
     suspend fun refreshLocalDeviceTracks(): List<Track> = withContext(Dispatchers.IO) {
@@ -996,7 +994,7 @@ class MusicRepository(
             val targetLiked = !currentlyLiked
 
             _likedTrackIds.update { if (targetLiked) it + track.id else it - track.id }
-            if (dao.getTrackById(track.id) == null) {
+            if (!dao.trackExists(track.id)) {
                 dao.upsertTracks(
                     listOf(
                         track.copy(
@@ -1022,7 +1020,7 @@ class MusicRepository(
                     api.unlikeTrack(uid, track.id)
                 }
                 // Keep Likes crate in sync locally.
-                val currentLikeIds = dao.getTracksForCrate(LIKES_CRATE_ID).mapTo(mutableListOf()) { it.id }
+                val currentLikeIds = dao.getTrackIdsForCrate(LIKES_CRATE_ID).toMutableList()
                 if (targetLiked) {
                     if (track.id !in currentLikeIds) {
                         currentLikeIds.add(0, track.id)
@@ -1035,31 +1033,34 @@ class MusicRepository(
             } catch (t: Throwable) {
                 _likedTrackIds.update { if (currentlyLiked) it + track.id else it - track.id }
                 dao.updateLikeState(track.id, currentlyLiked)
+                dao.updateDislikeState(track.id, track.isDisliked)
                 throw t
             }
         }
     }
 
-    suspend fun toggleLikeAlbum(crate: Crate): Crate {
-        val albumId = crate.ownerUid ?: error("No album ID")
-        val uid = prefs.settings.value.accountInfo?.uid ?: api.getAccountStatus().uid
-        val currentlyLiked = crate.isLiked || dao.observeLikedAlbumIds().first().contains(crate.id)
-        val targetLiked = !currentlyLiked
-        dao.updateCrateLikeState(crate.id, targetLiked)
-        return try {
-            if (targetLiked) {
-                api.likeAlbum(uid, albumId)
-                val updated = crate.copy(isLiked = true)
-                dao.upsertCrates(listOf(updated.toEntity(sortOrder = 30)))
-                updated
-            } else {
-                api.unlikeAlbum(uid, albumId)
-                dao.deleteCrateById(crate.id)
-                crate.copy(isLiked = false)
+    suspend fun toggleLikeAlbum(crate: Crate): Crate = withContext(Dispatchers.IO) {
+        likeMutex.withLock {
+            val albumId = crate.ownerUid ?: error("No album ID")
+            val uid = prefs.settings.value.accountInfo?.uid ?: api.getAccountStatus().uid
+            val currentlyLiked = crate.isLiked || dao.observeLikedAlbumIds().first().contains(crate.id)
+            val targetLiked = !currentlyLiked
+            dao.updateCrateLikeState(crate.id, targetLiked)
+            try {
+                if (targetLiked) {
+                    api.likeAlbum(uid, albumId)
+                    val updated = crate.copy(isLiked = true)
+                    dao.upsertCrates(listOf(updated.toEntity(sortOrder = 30)))
+                    updated
+                } else {
+                    api.unlikeAlbum(uid, albumId)
+                    dao.deleteCrateById(crate.id)
+                    crate.copy(isLiked = false)
+                }
+            } catch (t: Throwable) {
+                dao.updateCrateLikeState(crate.id, currentlyLiked)
+                throw t
             }
-        } catch (t: Throwable) {
-            dao.updateCrateLikeState(crate.id, currentlyLiked)
-            throw t
         }
     }
 
@@ -1078,7 +1079,7 @@ class MusicRepository(
                         api.unlikeTrack(uid, track.id)
                         _likedTrackIds.update { it - track.id }
                         dao.updateLikeState(track.id, false)
-                        val currentLikeIds = dao.getTracksForCrate(LIKES_CRATE_ID).mapTo(mutableListOf()) { it.id }
+                        val currentLikeIds = dao.getTrackIdsForCrate(LIKES_CRATE_ID).toMutableList()
                         if (currentLikeIds.removeAll { it == track.id }) {
                             dao.replaceCrateRefsOnly(LIKES_CRATE_ID, currentLikeIds)
                         }
@@ -1089,6 +1090,10 @@ class MusicRepository(
                 track.copy(isDisliked = targetDisliked, isLiked = if (targetDisliked) false else wasLiked)
             } catch (t: Throwable) {
                 dao.updateDislikeState(track.id, track.isDisliked)
+                if (wasLiked) {
+                    _likedTrackIds.update { it + track.id }
+                    dao.updateLikeState(track.id, true)
+                }
                 throw t
             }
         }
@@ -1121,8 +1126,8 @@ class MusicRepository(
                     syncedToCloud = false,
                 ),
             )
-            val currentIds = dao.getTracksForCrate(HISTORY_CRATE_ID)
-                .mapTo(mutableListOf()) { it.id }
+            val currentIds = dao.getTrackIdsForCrate(HISTORY_CRATE_ID)
+                .toMutableList()
                 .apply {
                     removeAll { it == track.id }
                     add(0, track.id)
@@ -1148,11 +1153,7 @@ class MusicRepository(
     suspend fun removeFromHistory(trackId: String): Unit = withContext(Dispatchers.IO) {
         runCatching {
             prefs.hideHistoryTrack(trackId)
-            dao.removeTrackFromCrate(HISTORY_CRATE_ID, trackId)
-            val remaining = dao.getTracksForCrate(HISTORY_CRATE_ID).size
-            dao.updateCrateTrackCount(HISTORY_CRATE_ID, remaining)
-            dao.deletePlayEventsForTrack(trackId)
-            dao.resetTrackPlayCount(trackId)
+            dao.removeTrackFromHistoryDb(HISTORY_CRATE_ID, trackId)
             lastRemoteHistoryCounts = lastRemoteHistoryCounts - trackId
             lastRemoteDatedRecords = lastRemoteDatedRecords.filterNot { it.trackId == trackId }
             val tzId = ZoneId.systemDefault().id
@@ -1191,7 +1192,7 @@ class MusicRepository(
             if (fetched.isNotEmpty()) {
                 val likedIds = _likedTrackIds.value
                 val enriched = fetched.map { it.copy(isLiked = likedIds.contains(it.id)) }
-                dao.upsertTracks(enriched.map { it.toEntity() })
+                dao.upsertTracksPreservingFlags(enriched.map { it.toEntity() })
                 enriched.forEach { resultMap[it.id] = it }
             }
         }
@@ -1202,9 +1203,7 @@ class MusicRepository(
 
     suspend fun clearCloudStats(): Unit = withContext(Dispatchers.IO) {
         withStatsJwt { jwt, _ -> statsApi.clearAccountStats(jwt) }
-        dao.clearPlayEvents()
-        dao.clearCrateRefs(HISTORY_CRATE_ID)
-        dao.updateCrateTrackCount(HISTORY_CRATE_ID, 0)
+        dao.clearHistoryData(HISTORY_CRATE_ID)
         prefs.clearHiddenHistoryTracks()
         prefs.clearCachedCloudStats()
         prefs.clearCachedArtistAvatars()
@@ -1292,8 +1291,7 @@ class MusicRepository(
         api.deletePlaylist(uid, kind)
         deleteLocalCustomCoverFile(crate.id)
         prefs.clearCustomPlaylistCover(crate.id)
-        dao.clearCrateRefs(crate.id)
-        dao.deleteCrateById(crate.id)
+        dao.deleteCrateAndRefs(crate.id)
     }
 
     suspend fun addTrackToPlaylist(crate: Crate, track: Track): Crate = withContext(Dispatchers.IO) {
@@ -1597,36 +1595,38 @@ class MusicRepository(
         like: Boolean,
     ): Boolean = withContext(Dispatchers.IO) {
         if (artistId <= 0L) return@withContext false
-        val uid = prefs.settings.value.accountInfo?.uid ?: api.getAccountStatus().uid
-        val prevLiked = _likedArtistIds.value
-        val prevDisliked = _dislikedArtistIds.value
-        _likedArtistIds.update { if (like) it + artistId else it - artistId }
-        if (like) _dislikedArtistIds.update { it - artistId }
-        runCatching {
-            if (like) {
-                api.likeArtist(uid, artistId)
-                if (prevDisliked.contains(artistId)) {
-                    runCatching { api.undislikeArtist(uid, artistId) }
+        likeMutex.withLock {
+            val uid = prefs.settings.value.accountInfo?.uid ?: api.getAccountStatus().uid
+            val prevLiked = _likedArtistIds.value
+            val prevDisliked = _dislikedArtistIds.value
+            _likedArtistIds.update { if (like) it + artistId else it - artistId }
+            if (like) _dislikedArtistIds.update { it - artistId }
+            runCatching {
+                if (like) {
+                    api.likeArtist(uid, artistId)
+                    if (prevDisliked.contains(artistId)) {
+                        runCatching { api.undislikeArtist(uid, artistId) }
+                    }
+                    val crate = Crate(
+                        id = "art_$artistId",
+                        type = CrateType.ARTIST,
+                        title = name.ifBlank { "Исполнитель" },
+                        subtitle = "Исполнитель",
+                        coverUri = coverUri,
+                        ownerUid = artistId,
+                        seeds = listOf("artist:$artistId"),
+                        isLiked = true,
+                    )
+                    upsertCratePreservingOrder(crate, defaultSortOrder = 40)
+                } else {
+                    api.unlikeArtist(uid, artistId)
+                    dao.deleteCrateById("art_$artistId")
                 }
-                val crate = Crate(
-                    id = "art_$artistId",
-                    type = CrateType.ARTIST,
-                    title = name.ifBlank { "Исполнитель" },
-                    subtitle = "Исполнитель",
-                    coverUri = coverUri,
-                    ownerUid = artistId,
-                    seeds = listOf("artist:$artistId"),
-                    isLiked = true,
-                )
-                upsertCratePreservingOrder(crate, defaultSortOrder = 40)
-            } else {
-                api.unlikeArtist(uid, artistId)
-                dao.deleteCrateById("art_$artistId")
-            }
-        }.onFailure {
-            _likedArtistIds.value = prevLiked
-            _dislikedArtistIds.value = prevDisliked
-        }.isSuccess
+            }.onFailure {
+                _likedArtistIds.value = prevLiked
+                _dislikedArtistIds.value = prevDisliked
+            }.isSuccess
+        }
     }
 
     suspend fun setArtistDisliked(
@@ -1634,27 +1634,29 @@ class MusicRepository(
         dislike: Boolean,
     ): Boolean = withContext(Dispatchers.IO) {
         if (artistId <= 0L) return@withContext false
-        val uid = prefs.settings.value.accountInfo?.uid ?: api.getAccountStatus().uid
-        val prevLiked = _likedArtistIds.value
-        val prevDisliked = _dislikedArtistIds.value
-        _dislikedArtistIds.update { if (dislike) it + artistId else it - artistId }
-        if (dislike) _likedArtistIds.update { it - artistId }
-        runCatching {
-            if (dislike) {
-                api.dislikeArtist(uid, artistId)
-                if (prevLiked.contains(artistId)) {
-                    runCatching {
-                        api.unlikeArtist(uid, artistId)
-                        dao.deleteCrateById("art_$artistId")
+        likeMutex.withLock {
+            val uid = prefs.settings.value.accountInfo?.uid ?: api.getAccountStatus().uid
+            val prevLiked = _likedArtistIds.value
+            val prevDisliked = _dislikedArtistIds.value
+            _dislikedArtistIds.update { if (dislike) it + artistId else it - artistId }
+            if (dislike) _likedArtistIds.update { it - artistId }
+            runCatching {
+                if (dislike) {
+                    api.dislikeArtist(uid, artistId)
+                    if (prevLiked.contains(artistId)) {
+                        runCatching {
+                            api.unlikeArtist(uid, artistId)
+                            dao.deleteCrateById("art_$artistId")
+                        }
                     }
+                } else {
+                    api.undislikeArtist(uid, artistId)
                 }
-            } else {
-                api.undislikeArtist(uid, artistId)
-            }
-        }.onFailure {
-            _likedArtistIds.value = prevLiked
-            _dislikedArtistIds.value = prevDisliked
-        }.isSuccess
+            }.onFailure {
+                _likedArtistIds.value = prevLiked
+                _dislikedArtistIds.value = prevDisliked
+            }.isSuccess
+        }
     }
 
     suspend fun saveWavePreset(name: String, tuning: WaveTuning): WavePreset = withContext(Dispatchers.IO) {

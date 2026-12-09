@@ -272,7 +272,7 @@ fun ListeningRecapOverlay(
                         contentAlignment = Alignment.Center,
                     ) {
                         when {
-                            isLoading && recap.totalPlays == 0 -> {
+                            isLoading && (recap.totalPlays == 0 || recap.period != selectedPeriod) -> {
                                 CircularProgressIndicator(color = colorScheme.primary)
                             }
                             recap.totalPlays == 0 -> {

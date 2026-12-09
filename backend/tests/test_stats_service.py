@@ -206,3 +206,56 @@ def test_wave_preset_validation_and_routes(monkeypatch: pytest.MonkeyPatch) -> N
         del_res = client.delete("/v1/wave/presets/night_run", headers=headers)
         assert del_res.status_code == 200
         assert del_res.json() == {"presets": []}
+
+
+def test_future_dated_events_excluded_from_summary() -> None:
+    from datetime import timedelta
+    from app.stats_service import StoredArtistRef, StoredPlayEvent, compute_stats_summary
+
+    now = datetime.now(timezone.utc)
+    future_ms = int((now + timedelta(days=3)).timestamp() * 1000)
+    today_ms = int(now.timestamp() * 1000)
+    summary = compute_stats_summary(
+        uid=1,
+        events=[
+            StoredPlayEvent(
+                track_id="t_future",
+                played_at_ms=future_ms,
+                source="platter",
+                artists=(StoredArtistRef(10, "Future"),),
+            ),
+            StoredPlayEvent(
+                track_id="t_today",
+                played_at_ms=today_ms,
+                source="platter",
+                artists=(StoredArtistRef(11, "Today"),),
+            ),
+        ],
+        baselines={},
+        artist_avatars={},
+        artist_names_lookup={10: "Future", 11: "Today"},
+        hidden_map={},
+        tz_name="UTC",
+    )
+    assert "t_future" not in summary.track_stats
+    assert summary.track_stats["t_today"].all_time_count == 1
+    assert summary.play_scores == {"t_today": 1}
+
+
+def test_rate_limiter_evicts_oldest_seen_not_first_inserted(monkeypatch) -> None:
+    import app.rate_limit as rl
+
+    now = [100.0]
+    monkeypatch.setattr(rl.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(rl, "MAX_TRACKED_KEYS", 4)
+    limiter = rl.SlidingWindowLimiter(limit=5, window_sec=60.0)
+    for idx, key in enumerate(["k0", "k1", "k2", "k3"]):
+        now[0] = 100.0 + idx
+        limiter.check(key)
+    # Refresh k0 so k1 is now the least recently seen key
+    now[0] = 105.0
+    limiter.check("k0")
+    now[0] = 106.0
+    limiter.check("k4")
+    assert "k0" in limiter._hits
+    assert "k1" not in limiter._hits

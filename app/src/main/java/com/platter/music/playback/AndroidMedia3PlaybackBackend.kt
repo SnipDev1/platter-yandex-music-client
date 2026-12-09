@@ -3,14 +3,17 @@ package com.platter.music.playback
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.platter.music.PlatterApp
@@ -66,15 +69,20 @@ class AndroidMedia3PlaybackBackend(
         isConnectingService = true
         val token = SessionToken(context, ComponentName(context, PlatterPlaybackService::class.java))
         val future = MediaController.Builder(context, token)
+            .setConnectionHints(
+                Bundle().apply {
+                    putBoolean(PlatterPlaybackService.EXTRA_INTERNAL_CONTROLLER, true)
+                },
+            )
             .setListener(
                 object : MediaController.Listener {
                     override fun onDisconnected(controller: MediaController) {
                         if (mediaController === controller) {
+                            controller.removeListener(playerListener)
                             mediaController = null
                             if (controllerReady.isCompleted) {
                                 controllerReady = CompletableDeferred()
                             }
-                            connectService()
                         }
                     }
                 },
@@ -147,6 +155,10 @@ class AndroidMedia3PlaybackBackend(
         listeners.addIfAbsent(listener)
     }
 
+    override fun removeListener(listener: PlaybackBackend.Listener) {
+        listeners.remove(listener)
+    }
+
     override suspend fun awaitReady() {
         val current = mediaController
         if (current != null && current.isConnected) return
@@ -164,9 +176,10 @@ class AndroidMedia3PlaybackBackend(
         artist: String,
         album: String?,
         artworkUrl: String?,
+        cacheKey: String?,
     ) {
         val controller = mediaController ?: return
-        controller.setMediaItem(buildMediaItem(mediaId, url, title, artist, album, artworkUrl))
+        controller.setMediaItem(buildMediaItem(mediaId, url, title, artist, album, artworkUrl, cacheKey))
     }
 
     override fun prepare() {
@@ -204,10 +217,11 @@ class AndroidMedia3PlaybackBackend(
         artist: String,
         album: String?,
         artworkUrl: String?,
+        cacheKey: String?,
     ) {
         val controller = mediaController ?: return
         clearUpcomingMediaItems()
-        controller.addMediaItem(buildMediaItem(mediaId, url, title, artist, album, artworkUrl))
+        controller.addMediaItem(buildMediaItem(mediaId, url, title, artist, album, artworkUrl, cacheKey))
     }
 
     override fun clearUpcomingMediaItems() {
@@ -236,6 +250,7 @@ class AndroidMedia3PlaybackBackend(
         mediaController?.playbackParameters = PlaybackParameters(speed, pitch)
     }
 
+    @OptIn(UnstableApi::class)
     private fun buildMediaItem(
         mediaId: String,
         url: String,
@@ -243,9 +258,16 @@ class AndroidMedia3PlaybackBackend(
         artist: String,
         album: String?,
         artworkUrl: String?,
+        cacheKey: String? = null,
     ): MediaItem = MediaItem.Builder()
         .setMediaId(mediaId)
         .setUri(url)
+        .apply {
+            val cleanCacheKey = cacheKey?.trim()?.takeIf { it.isNotEmpty() }
+            if (cleanCacheKey != null) {
+                setCustomCacheKey(cleanCacheKey)
+            }
+        }
         .setMediaMetadata(
             MediaMetadata.Builder()
                 .setTitle(title)

@@ -72,7 +72,10 @@ fun Track.toEntity(nowMs: Long = currentEpochMs()): TrackEntity = TrackEntity(
     updatedAtMs = nowMs,
 )
 
-@Entity(tableName = "crates")
+@Entity(
+    tableName = "crates",
+    indices = [Index("sortOrder"), Index(value = ["type", "isLiked"])],
+)
 data class CrateEntity(
     @PrimaryKey val id: String,
     val type: String,
@@ -129,6 +132,7 @@ fun Crate.toEntity(sortOrder: Int = 0): CrateEntity = CrateEntity(
 @Entity(
     tableName = "crate_tracks",
     primaryKeys = ["crateId", "position"],
+    indices = [Index("trackId")],
 )
 data class CrateTrackCrossRef(
     val crateId: String,
@@ -136,7 +140,10 @@ data class CrateTrackCrossRef(
     val position: Int,
 )
 
-@Entity(tableName = "offline_files")
+@Entity(
+    tableName = "offline_files",
+    indices = [Index("coverPath")],
+)
 data class OfflineFileEntity(
     @PrimaryKey val trackId: String,
     val localPath: String,

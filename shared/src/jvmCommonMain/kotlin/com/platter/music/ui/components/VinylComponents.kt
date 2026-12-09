@@ -141,8 +141,8 @@ private val ZeroPulseAlphaState: State<Float> = mutableFloatStateOf(0f)
 val LocalLikedPulseAlpha = staticCompositionLocalOf<State<Float>> { ZeroPulseAlphaState }
 
 @Composable
-fun rememberSharedLikedPulseAlphaState(): State<Float> {
-    if (!LocalPlatterAnimationsActive.current) return ZeroPulseAlphaState
+fun rememberSharedLikedPulseAlphaState(enabled: Boolean = true): State<Float> {
+    if (!enabled || !LocalPlatterAnimationsActive.current) return ZeroPulseAlphaState
     val transition = rememberInfiniteTransition(label = "likedPulseShared")
     return transition.animateFloat(
         initialValue = 0.22f,
@@ -321,7 +321,6 @@ fun RealisticFireOverlay(
     subtle: Boolean = false,
     featherBottom: Boolean = true,
     edgeToEdge: Boolean = false,
-    circularOverflow: Boolean = false,
     animate: Boolean = true,
 ) {
     when {
@@ -338,7 +337,6 @@ fun RealisticFireOverlay(
             subtle = subtle,
             featherBottom = featherBottom,
             edgeToEdge = edgeToEdge,
-            circularOverflow = circularOverflow,
         )
     }
 }
@@ -406,7 +404,6 @@ internal fun FallbackCanvasFireOverlay(
     subtle: Boolean,
     featherBottom: Boolean,
     edgeToEdge: Boolean,
-    circularOverflow: Boolean,
 ) {
     val animationsActive = LocalPlatterAnimationsActive.current
     var timeSec by remember { mutableFloatStateOf(0f) }
@@ -419,7 +416,7 @@ internal fun FallbackCanvasFireOverlay(
             withFrameNanos { nanos ->
                 val dt = if (lastNanos == 0L) 0.016f else ((nanos - lastNanos) / 1_000_000_000.0f).coerceIn(0f, 0.05f)
                 lastNanos = nanos
-                timeSec = ((nanos - startNanos) / 1_000_000_000.0).toFloat()
+                timeSec = (((nanos - startNanos) / 1_000_000_000.0) % 3600.0).toFloat()
                 val raw = energyProvider().coerceIn(0f, 1f)
                 smoothedEnergy = smoothExp(smoothedEnergy, raw, ratePerSec = 9.0f, dtSec = dt)
             }
@@ -436,51 +433,6 @@ internal fun FallbackCanvasFireOverlay(
         val h = size.height
         val energyBoost = 0.88f + 0.52f * smoothedEnergy
         val flicker = (0.90f + 0.12f * sin(timeSec * 4.2f)) * energyBoost
-        if (circularOverflow) {
-            val radius = w / 2.48f
-            val centerPt = Offset(w * 0.5f, h * 0.5f)
-            val glowCenter = Offset(centerPt.x, centerPt.y + radius * 0.88f)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    0.0f to baseColor.copy(alpha = (0.72f * flicker * scale).coerceAtMost(0.88f)),
-                    0.55f to midColor.copy(alpha = (0.48f * flicker * scale).coerceAtMost(0.68f)),
-                    1.0f to Color.Transparent,
-                    center = glowCenter,
-                    radius = radius * 0.72f,
-                ),
-                radius = radius * 0.72f,
-                center = glowCenter,
-            )
-            val arcCount = 7
-            for (i in 0 until arcCount) {
-                val useBlue = when (style) {
-                    FireStyle.PERSONAL_BLUE -> true
-                    FireStyle.POPULAR_RED -> false
-                    FireStyle.BOTH_MIXED -> i % 2 == 1
-                }
-                val tMid = if (useBlue) Color(0x882979FF) else Color(0x88FF3D1A)
-                val tCore = if (useBlue) Color(0xDDE0F7FF) else Color(0xDDFFE484)
-                val frac = i.toFloat() / (arcCount - 1)
-                val angleDeg = 52f + frac * 76f
-                val rad = Math.toRadians(angleDeg.toDouble())
-                val phase = timeSec * (1.45f + i * 0.24f) + i * 1.15f
-                val tongueR = radius * (0.24f + 0.04f * sin(phase * 1.15f)) * energyBoost.coerceIn(0.85f, 1.25f)
-                val cx = centerPt.x + cos(rad).toFloat() * radius * 0.90f + w * 0.015f * sin(phase)
-                val cy = centerPt.y + sin(rad).toFloat() * radius * 0.90f
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        0.0f to tCore.copy(alpha = (0.74f * energyBoost * scale).coerceAtMost(1.0f)),
-                        0.50f to tMid.copy(alpha = 0.54f * scale),
-                        1.0f to Color.Transparent,
-                        center = Offset(cx, cy),
-                        radius = tongueR,
-                    ),
-                    radius = tongueR,
-                    center = Offset(cx, cy),
-                )
-            }
-            return@Canvas
-        }
         drawRect(
             brush = if (featherBottom) {
                 Brush.verticalGradient(
@@ -511,7 +463,7 @@ internal fun FallbackCanvasFireOverlay(
             val phase = timeSec * (1.45f + i * 0.24f) + i * 1.15f
             val baseX = 0.14f + 0.72f * i.toFloat() / (count - 1)
             val cx = w * baseX + w * 0.025f * sin(phase)
-            val tongueR = w * ((if (subtle) 0.18f else 0.22f) + 0.03f * sin(phase * 1.15f)) * energyBoost.coerceIn(0.85f, 1.25f)
+            val tongueR = (w * ((if (subtle) 0.18f else 0.22f) + 0.03f * sin(phase * 1.15f)) * energyBoost.coerceIn(0.85f, 1.25f)).coerceAtLeast(1f)
             val cy = if (featherBottom) h * 0.90f else h * 0.92f
             drawCircle(
                 brush = Brush.radialGradient(
@@ -536,7 +488,6 @@ uniform float iPalette;
 uniform float iIntensity;
 uniform float iFeatherBottom;
 uniform float iEdgeFeather;
-uniform float iCircularOverflow;
 
 float hash(float2 p) {
     float3 p3 = fract(float3(p.xyx) * 0.1031);
@@ -573,55 +524,6 @@ half4 main(float2 fragCoord) {
     float hFeather = smoothstep(0.0, ef, uv.x) * smoothstep(1.0, 1.0 - ef, uv.x);
     float bFeather = mix(1.0, smoothstep(1.0, 0.965, uv.y), clamp(iFeatherBottom, 0.0, 1.0));
     float centerWeight = smoothstep(1.0, 0.60, abs(uv.x - 0.5) * 2.0);
-
-    if (iCircularOverflow > 0.5) {
-        // High-detail domain-warped flame filaments along the bottom circular arc (<= 33% area, no hard rect clip)
-        float radiusPx = iResolution.x / 2.48;
-        float2 p = (fragCoord - iResolution * 0.5) / max(radiusPx, 1.0);
-        if (p.y < 0.19 || abs(p.x) > 0.98) {
-            return half4(0.0);
-        }
-        float r = length(p);
-        float clampedX = clamp(p.x, -0.999, 0.999);
-        float bottomRimY = sqrt(max(0.0, 1.0 - clampedX * clampedX));
-        float riseAboveRim = bottomRimY - p.y;
-        if (r > 1.16 || riseAboveRim < -0.12) {
-            return half4(0.0);
-        }
-
-        float2 q = float2(p.x * 6.4, -p.y * 4.4 - iTime * 2.15);
-        float n1 = fbm(q);
-        float n2 = fbm(q * 2.15 + float2(n1 * 1.4 - 0.5, -iTime * 1.65));
-        float wisps = fbm(float2(p.x * 11.5 + n1 * 1.2, -p.y * 5.8 - iTime * 2.8));
-
-        float inten = clamp(iIntensity, 0.0, 1.0);
-        float energyBoost = 0.92 + 0.55 * clamp(iEnergy, 0.0, 1.0);
-        float horizTaper = smoothstep(0.97, 0.68, abs(p.x));
-
-        // Sharp flame tongues with uneven flickering heights capped within the lower ~33%
-        float maxRise = (0.58 + (n1 * 0.30 + n2 * 0.18 - 0.22)) * (0.94 + 0.14 * clamp(iEnergy, 0.0, 1.0));
-        float tongueProfile = 1.0 - smoothstep(0.0, max(maxRise, 0.14), max(riseAboveRim, 0.0));
-        float capMask = smoothstep(0.20, 0.50, p.y);
-        float outerLick = r <= 1.0 ? 1.0 : smoothstep(1.09 + n1 * 0.06, 0.985, r);
-        float belowRimFade = smoothstep(-0.07 - wisps * 0.04, 0.025, riseAboveRim);
-
-        float shapeMask = horizTaper * tongueProfile * capMask * outerLick * belowRimFade;
-        float turbulence = 0.52 + 0.72 * n1 + 0.44 * n2 + 0.26 * wisps;
-        float rawFlame = shapeMask * turbulence * energyBoost * mix(0.86, 1.0, inten);
-        float intensity = clamp(smoothstep(0.24, 0.92, rawFlame), 0.0, 1.0);
-
-        float dualMix = iPalette > 1.5
-            ? smoothstep(0.26, 0.74, 0.5 + 0.5 * sin(p.x * 4.5 - iTime * 1.4 + n1 * 2.6))
-            : clamp(iPalette, 0.0, 1.0);
-        float3 lowCol = mix(float3(0.94, 0.12, 0.02), float3(0.08, 0.32, 0.98), dualMix);
-        float3 midCol = mix(float3(1.00, 0.44, 0.06), float3(0.20, 0.70, 1.00), dualMix);
-        float3 highCol = mix(float3(1.00, 0.92, 0.48), float3(0.84, 0.98, 1.00), dualMix);
-        float coreMask = smoothstep(0.54, 0.96, intensity) * smoothstep(0.22, 0.0, abs(riseAboveRim));
-        float3 col = mix(lowCol, midCol, smoothstep(0.08, 0.48, intensity));
-        col = mix(col, highCol, clamp(smoothstep(0.48, 0.92, intensity) + coreMask * 0.45, 0.0, 1.0));
-        float alpha = clamp(intensity * mix(0.76, 0.96, inten), 0.0, 0.96);
-        return half4(col * alpha, alpha);
-    }
 
     float inten = clamp(iIntensity, 0.0, 1.0);
     float energyBoost = 0.90 + 0.58 * clamp(iEnergy, 0.0, 1.0);
@@ -788,7 +690,7 @@ internal fun FallbackVinylRimFireRing(
             withFrameNanos { nanos ->
                 val dt = if (lastNanos == 0L) 0.016f else ((nanos - lastNanos) / 1_000_000_000.0f).coerceIn(0.001f, 0.05f)
                 lastNanos = nanos
-                timeSec += dt
+                timeSec = (timeSec + dt) % 3600f
 
                 val curAngle = latestAngleProvider()
                 val deltaDeg = ((curAngle - lastAngle + 540f) % 360f) - 180f
@@ -820,7 +722,7 @@ internal fun FallbackVinylRimFireRing(
             val rOut = platterRadius * (1.03f + 0.03f * upBias)
             val cx = platterCenter.x + cos(theta + sway) * rOut
             val cy = platterCenter.y + sin(theta + sway) * rOut
-            val tongueR = platterRadius * (0.095f + 0.025f * upBias) * energyBoost
+            val tongueR = (platterRadius * (0.095f + 0.025f * upBias) * energyBoost).coerceAtLeast(1f)
             drawCircle(
                 brush = Brush.radialGradient(
                     0.0f to tCore.copy(alpha = 0.72f),

@@ -13,7 +13,7 @@
 -keep class com.platter.music.data.local.PlatterDatabaseConstructor { *; }
 
 # Keep domain enums used with .entries / .valueOf / prefs serialization
--keepclassmembers class * extends java.lang.Enum {
+-keepclassmembers class com.platter.music.** extends java.lang.Enum {
     public static **[] values();
     public static ** valueOf(java.lang.String);
 }

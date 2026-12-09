@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -78,6 +79,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
@@ -103,6 +105,7 @@ import com.platter.music.playback.RoomPermission
 import com.platter.music.playback.RoomPermissions
 import com.platter.music.playback.RoomPlaybackStatus
 import com.platter.music.playback.RoomSyncRules
+import com.platter.music.ui.components.trackTextInputFocus
 import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.platform.PlatformBackHandler
 import com.platter.music.ui.theme.LocalPlatterDeckColors
@@ -173,14 +176,6 @@ fun ListeningRoomSheet(
         }
     }
 
-    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(roomState.isActive, roomState.hostOffline, roomState.hostCloseDeadlineMs) {
-        while (roomState.isActive && roomState.hostOffline && roomState.hostCloseDeadlineMs != null) {
-            nowMs = System.currentTimeMillis()
-            delay(400L)
-        }
-    }
-
     LaunchedEffect(copiedBanner) {
         if (copiedBanner) {
             delay(1_800L)
@@ -204,7 +199,7 @@ fun ListeningRoomSheet(
     var isExiting by remember { mutableStateOf(false) }
     val swipeState = rememberVerticalSheetSwipeState(
         isAtTop = { scrollState.value == 0 },
-        isScrollInProgress = scrollState.isScrollInProgress,
+        isScrollInProgress = { scrollState.isScrollInProgress },
         onDismiss = onDismiss,
     )
     val triggerDismiss: () -> Unit = {
@@ -253,6 +248,7 @@ fun ListeningRoomSheet(
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
+                .imePadding()
                 .navigationBarsPadding()
                 .displayCutoutPadding()
                 .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
@@ -286,6 +282,10 @@ fun ListeningRoomSheet(
                         glareFactor = 0.16f,
                         fresnelFactor = 0.06f,
                         shapeOverride = islandShape,
+                        translationOffsetProvider = {
+                            val f = sheetProgress.value.coerceIn(0f, 1f)
+                            Offset(0f, (1f - f) * slideHeightPx + swipeState.dragOffsetY.value.coerceAtLeast(0f))
+                        },
                     )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -377,7 +377,9 @@ fun ListeningRoomSheet(
                         onValueChange = { nicknameInput = it.take(40) },
                         label = { Text(strings.roomNicknameLabel) },
                         singleLine = true,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .trackTextInputFocus(),
                     )
                     if (nicknameInput.trim().isNotEmpty() && nicknameInput.trim() != roomState.myNickname) {
                         TextButton(
@@ -644,21 +646,11 @@ fun ListeningRoomSheet(
                         }
 
                         if (roomState.hostOffline && roomState.hostCloseDeadlineMs != null) {
-                            val secLeft = (((roomState.hostCloseDeadlineMs - nowMs) + 999L) / 1000L).coerceIn(0L, 30L).toInt()
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = Color(0xFFFFA000).copy(alpha = 0.18f),
-                            ) {
-                                Text(
-                                    text = strings.roomHostOfflineBannerMsg(secLeft),
-                                    color = Color(0xFFFFB74D),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                                )
-                            }
+                            HostOfflineCountdownBanner(
+                                deadlineMs = roomState.hostCloseDeadlineMs,
+                                isDark = deckColors.isDark,
+                                messageBuilder = strings::roomHostOfflineBannerMsg,
+                            )
                         }
 
                         // Room-wide guest permissions (host) or my effective permissions summary (participant)
@@ -1194,7 +1186,9 @@ private fun RoomCodeSixCellInput(
                 if (value.length == 6) onSubmit()
             },
         ),
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .trackTextInputFocus(),
         decorationBox = { innerTextField ->
             Box(modifier = Modifier.fillMaxWidth()) {
                 Row(
@@ -1267,4 +1261,34 @@ private fun normalizeRoomCodeDraft(raw: String): String {
         return linkMatch.groupValues[1].uppercase()
     }
     return raw.filter { it.isLetterOrDigit() }.uppercase().take(6)
+}
+
+@Composable
+private fun HostOfflineCountdownBanner(
+    deadlineMs: Long,
+    isDark: Boolean,
+    messageBuilder: (Int) -> String,
+) {
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(deadlineMs) {
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            delay(400L)
+        }
+    }
+    val secLeft = (((deadlineMs - nowMs) + 999L) / 1000L).coerceIn(0L, 30L).toInt()
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = Color(0xFFFFA000).copy(alpha = if (isDark) 0.18f else 0.14f),
+    ) {
+        Text(
+            text = messageBuilder(secLeft),
+            color = if (isDark) Color(0xFFFFB74D) else Color(0xFF9A5B00),
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+        )
+    }
 }

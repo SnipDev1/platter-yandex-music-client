@@ -31,6 +31,7 @@ class DesktopShadersTest {
         assertNotNull("LIQUID_GLASS_AGSL_SHADER failed SkSL compilation", DesktopShaderCache.liquidGlassEffect)
         assertNotNull("FIRE_AGSL_SHADER failed SkSL compilation", DesktopShaderCache.fireEffect)
         assertNotNull("DISC_RIM_FIRE_AGSL_SHADER failed SkSL compilation", DesktopShaderCache.discRimFireEffect)
+        assertFalse("Unexpected SkSL shader compile failure", DesktopShaderCache.hasShaderCompileFailure)
     }
 
     @Test
@@ -48,7 +49,6 @@ class DesktopShadersTest {
                 uniform("iIntensity", 1.0f)
                 uniform("iFeatherBottom", 1f)
                 uniform("iEdgeFeather", 0.02f)
-                uniform("iCircularOverflow", 0f)
             }
             val fireShader = fireBuilder.makeShader()
             val firePaint = Paint().apply { shader = fireShader }
@@ -74,7 +74,8 @@ class DesktopShadersTest {
 
             val glassBuilder = RuntimeShaderBuilder(glassEffect).apply {
                 uniform("u_resolution", 96f, 96f)
-                uniform("u_cornerRadius", 20f)
+                uniform("u_cornerRadii", 20f, 20f, 20f, 20f)
+                uniform("u_density", 1f)
                 uniform("u_tint", 1f, 1f, 1f, 0.2f)
                 uniform("u_refThickness", 14f)
                 uniform("u_refFactor", 1.42f)

@@ -11,22 +11,35 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.Request
+import okhttp3.Response
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlin.math.abs
 
 /**
@@ -45,6 +58,8 @@ class OfflineDownloadManager(
     private val offlineCoversBasePath by lazy { offlineCoversDir.canonicalFile.toPath() }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeTrackIds = ConcurrentHashMap.newKeySet<String>()
+    private val downloadSemaphore = Semaphore(3)
+    private val coverFileCache = ConcurrentHashMap<String, File>()
     private val lyricsJson = Json { ignoreUnknownKeys = true }
 
     private val _progress = MutableStateFlow<Map<String, Float>>(emptyMap())
@@ -64,7 +79,9 @@ class OfflineDownloadManager(
         if (!activeTrackIds.add(track.id)) return
         scope.launch {
             try {
-                downloadSingleTrack(track, prefs.settings.value.audioQuality)
+                downloadSemaphore.withPermit {
+                    downloadSingleTrack(track, prefs.settings.value.audioQuality)
+                }
             } finally {
                 activeTrackIds.remove(track.id)
             }
@@ -74,15 +91,20 @@ class OfflineDownloadManager(
     fun enqueueCrate(tracks: List<Track>) {
         scope.launch {
             val quality = prefs.settings.value.audioQuality
-            tracks.forEach { track ->
-                if (SAFE_TRACK_ID_REGEX.matches(track.id) &&
-                    getLocalFileIfReady(track.id) == null &&
-                    activeTrackIds.add(track.id)
-                ) {
-                    try {
-                        downloadSingleTrack(track, quality)
-                    } finally {
-                        activeTrackIds.remove(track.id)
+            coroutineScope {
+                tracks.forEach { track ->
+                    if (SAFE_TRACK_ID_REGEX.matches(track.id) && activeTrackIds.add(track.id)) {
+                        launch {
+                            try {
+                                if (getLocalFileIfReady(track.id) == null) {
+                                    downloadSemaphore.withPermit {
+                                        downloadSingleTrack(track, quality)
+                                    }
+                                }
+                            } finally {
+                                activeTrackIds.remove(track.id)
+                            }
+                        }
                     }
                 }
             }
@@ -96,13 +118,12 @@ class OfflineDownloadManager(
             dao.deleteOfflineFile(trackId)
             val coverPath = existing.coverPath
             if (!coverPath.isNullOrBlank()) {
-                val stillReferenced = dao.getAllOfflineFiles().any {
-                    it.trackId != trackId && it.coverPath == coverPath
-                }
+                val stillReferenced = dao.hasOtherOfflineCover(coverPath, trackId)
                 if (!stillReferenced) {
                     runCatching {
                         val f = File(coverPath).canonicalFile
                         if (f.toPath().startsWith(offlineCoversBasePath)) {
+                            coverFileCache.remove(f.nameWithoutExtension)
                             f.delete()
                         }
                     }
@@ -114,6 +135,7 @@ class OfflineDownloadManager(
     suspend fun clearAll() = withContext(Dispatchers.IO) {
         scope.coroutineContext.cancelChildren()
         activeTrackIds.clear()
+        coverFileCache.clear()
         _progress.value = emptyMap()
         offlineDir.listFiles()?.forEach { it.delete() }
         offlineCoversDir.listFiles()?.forEach { it.delete() }
@@ -121,13 +143,22 @@ class OfflineDownloadManager(
         dao.clearAllTrackLyrics()
     }
 
-    fun findOfflineCoverFile(rawUrlOrUri: String): File? {
+    fun resolveOfflineCoverFile(rawUrlOrUri: String): File? {
         val key = canonicalCoverKey(rawUrlOrUri) ?: return null
+        coverFileCache[key]?.let { cached ->
+            if (cached === MISSING_COVER_FILE) return null
+            if (cached.isFile && cached.length() > 0L) return cached
+            coverFileCache.remove(key, cached)
+        }
         val candidate = File(offlineCoversDir, "$key.img")
         val canonical = runCatching { candidate.canonicalFile }.getOrNull() ?: return null
         if (!canonical.toPath().startsWith(offlineCoversBasePath)) return null
-        return canonical.takeIf { it.isFile && it.length() > 0L }
+        val found = canonical.takeIf { it.isFile && it.length() > 0L }
+        coverFileCache[key] = found ?: MISSING_COVER_FILE
+        return found
     }
+
+    fun findOfflineCoverFile(rawUrlOrUri: String): File? = resolveOfflineCoverFile(rawUrlOrUri)
 
     suspend fun cacheTrackLyrics(trackId: String, result: LyricsResult) {
         if (!SAFE_TRACK_ID_REGEX.matches(trackId)) return
@@ -173,17 +204,37 @@ class OfflineDownloadManager(
         return candidate
     }
 
-    private fun downloadCoverForTrack(track: Track): String? {
+    private suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutine { cont ->
+        cont.invokeOnCancellation { cancel() }
+        enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (!cont.isCancelled) cont.resumeWithException(e)
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                if (!cont.isCancelled) {
+                    cont.resume(response)
+                } else {
+                    response.close()
+                }
+            }
+        })
+    }
+
+    private suspend fun downloadCoverForTrack(track: Track): String? {
         val url = track.coverUrl(600) ?: return null
         val key = canonicalCoverKey(url) ?: return null
         val target = File(offlineCoversDir, "$key.img")
         val canonical = runCatching { target.canonicalFile }.getOrNull() ?: return null
         if (!canonical.toPath().startsWith(offlineCoversBasePath)) return null
-        if (canonical.isFile && canonical.length() > 0L) return canonical.absolutePath
-        val tmp = File(offlineCoversDir, "$key.tmp")
-        return runCatching {
+        if (canonical.isFile && canonical.length() > 0L) {
+            coverFileCache[key] = canonical
+            return canonical.absolutePath
+        }
+        val tmp = File(offlineCoversDir, "$key.${UUID.randomUUID()}.tmp")
+        return try {
             val req = Request.Builder().url(url).get().build()
-            api.httpClient.newCall(req).execute().use { resp ->
+            api.httpClient.newCall(req).awaitResponse().use { resp ->
                 if (!resp.isSuccessful) error("HTTP ${resp.code}")
                 val body = resp.body ?: error("Empty cover body")
                 body.byteStream().use { input ->
@@ -191,9 +242,17 @@ class OfflineDownloadManager(
                 }
             }
             if (tmp.length() <= 0L) error("Zero-byte cover")
-            Files.move(tmp.toPath(), canonical.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            runCatching {
+                Files.move(tmp.toPath(), canonical.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            }.onFailure {
+                Files.move(tmp.toPath(), canonical.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+            coverFileCache[key] = canonical
             canonical.absolutePath
-        }.getOrElse {
+        } catch (ce: CancellationException) {
+            tmp.delete()
+            throw ce
+        } catch (_: Throwable) {
             tmp.delete()
             null
         }
@@ -205,6 +264,7 @@ class OfflineDownloadManager(
         var tmpFile: File? = null
         try {
             dao.insertTracksIgnore(listOf(track.toEntity()))
+            val prevOffline = dao.getOfflineFile(track.id)
             val source = api.resolveStreamSource(track.id, quality)
             val ext = when {
                 source.codec.contains("flac", ignoreCase = true) && !source.codec.contains("mp4") -> "flac"
@@ -216,7 +276,7 @@ class OfflineDownloadManager(
             val finalFile = resolveOfflineFile("${track.id}.$ext")
 
             val request = Request.Builder().url(source.url).get().build()
-            api.httpClient.newCall(request).execute().use { response ->
+            api.httpClient.newCall(request).awaitResponse().use { response ->
                 if (!response.isSuccessful) error("HTTP ${response.code}")
                 val body = response.body ?: error("Empty download body")
                 val total = body.contentLength()
@@ -227,6 +287,7 @@ class OfflineDownloadManager(
                     FileOutputStream(tmp).use { output ->
                         val buffer = ByteArray(16 * 1024)
                         while (true) {
+                            currentCoroutineContext().ensureActive()
                             val read = input.read(buffer)
                             if (read <= 0) break
                             output.write(buffer, 0, read)
@@ -246,7 +307,13 @@ class OfflineDownloadManager(
                 if (total > 0L && copied != total) error("Incomplete offline download ($copied/$total)")
             }
 
+            if (tmp.length() <= 0L) error("Zero-byte offline download")
             Files.move(tmp.toPath(), finalFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            val finalSize = finalFile.length()
+            if (finalSize <= 0L) error("Zero-byte offline file")
+            if (prevOffline != null && prevOffline.localPath != finalFile.absolutePath) {
+                runCatching { File(prevOffline.localPath).delete() }
+            }
             val coverPath = runCatching { downloadCoverForTrack(track) }.getOrNull()
             runCatching {
                 if (dao.getTrackLyrics(track.id) == null) {
@@ -259,7 +326,7 @@ class OfflineDownloadManager(
                     trackId = track.id,
                     localPath = finalFile.absolutePath,
                     codec = source.codec,
-                    sizeBytes = finalFile.length(),
+                    sizeBytes = finalSize,
                     downloadedAtMs = System.currentTimeMillis(),
                     coverPath = coverPath,
                 ),
@@ -275,6 +342,7 @@ class OfflineDownloadManager(
     }
 
     internal companion object {
+        private val MISSING_COVER_FILE = File("")
         val SAFE_TRACK_ID_REGEX = Regex("^[A-Za-z0-9:_-]{1,64}$")
         val SIZE_SUFFIX_REGEX = Regex("/(?:%%|orig|m?\\d+x\\d+)$", RegexOption.IGNORE_CASE)
 
