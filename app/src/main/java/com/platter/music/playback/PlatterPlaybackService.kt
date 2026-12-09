@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -90,7 +92,7 @@ class PlatterPlaybackService : MediaSessionService() {
         val exoPlayer = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(DefaultMediaSourceFactory(cacheFactory))
             .setLoadControl(loadControl)
-            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
             .setHandleAudioBecomingNoisy(true)
             .setPauseAtEndOfMediaItems(false)
             .build()
@@ -189,19 +191,27 @@ class PlatterPlaybackService : MediaSessionService() {
             .build()
         mediaSession = session
 
+        val mainHandler = Handler(Looper.getMainLooper())
         app.onServiceSyncTrackState = { isLiked, isDisliked, hasNext, hasPrev ->
-            playerWrapper.queueHasNext = hasNext
-            playerWrapper.queueHasPrev = hasPrev
-            val buttonsKey = Triple(isLiked, isDisliked, app.preferences.settings.value.appLanguage.ordinal)
-            if (lastSyncedButtonsKey != buttonsKey) {
-                lastSyncedButtonsKey = buttonsKey
-                val buttons = buildCustomButtons(isLiked, isDisliked)
-                // Media3 1.5+ builds notification & system media widget buttons from mediaButtonPreferences.
-                session.setMediaButtonPreferences(buttons)
-                session.setCustomLayout(buttons)
-                session.mediaNotificationControllerInfo?.let { notifCtrl ->
-                    session.setMediaButtonPreferences(notifCtrl, buttons)
+            val updateBlock = {
+                playerWrapper.queueHasNext = hasNext
+                playerWrapper.queueHasPrev = hasPrev
+                val buttonsKey = Triple(isLiked, isDisliked, app.preferences.settings.value.appLanguage.ordinal)
+                if (lastSyncedButtonsKey != buttonsKey) {
+                    lastSyncedButtonsKey = buttonsKey
+                    val buttons = buildCustomButtons(isLiked, isDisliked)
+                    // Media3 1.5+ builds notification & system media widget buttons from mediaButtonPreferences.
+                    session.setMediaButtonPreferences(buttons)
+                    session.setCustomLayout(buttons)
+                    session.mediaNotificationControllerInfo?.let { notifCtrl ->
+                        session.setMediaButtonPreferences(notifCtrl, buttons)
+                    }
                 }
+            }
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                updateBlock()
+            } else {
+                mainHandler.post(updateBlock)
             }
         }
         app.onServiceTimelineReset = { posMs ->
@@ -238,9 +248,11 @@ class PlatterPlaybackService : MediaSessionService() {
             .setCustomIconResId(if (isLiked) R.drawable.ic_media_heart_filled else R.drawable.ic_media_heart_outline)
             .setSessionCommand(CMD_TOGGLE_LIKE)
             .build()
-        val dislikeBtn = CommandButton.Builder()
+        val dislikeBtn = CommandButton.Builder(
+            if (isDisliked) CommandButton.ICON_THUMB_DOWN_FILLED else CommandButton.ICON_THUMB_DOWN_UNFILLED,
+        )
             .setDisplayName(if (isDisliked) s.removeDislikeDesc else s.dislikeDesc)
-            .setIconResId(if (isDisliked) R.drawable.ic_media_dislike_filled else R.drawable.ic_media_dislike_outline)
+            .setCustomIconResId(if (isDisliked) R.drawable.ic_media_dislike_filled else R.drawable.ic_media_dislike_outline)
             .setSessionCommand(CMD_TOGGLE_DISLIKE)
             .build()
         return listOf(dislikeBtn, likeBtn)
@@ -286,7 +298,8 @@ class PlatterPlaybackService : MediaSessionService() {
 
         private fun isInternalController(): Boolean {
             val ctrl = sessionProvider()?.controllerForCurrentRequest ?: return false
-            return ctrl.connectionHints.getBoolean(EXTRA_INTERNAL_CONTROLLER, false)
+            return ctrl.packageName == app.packageName &&
+                ctrl.connectionHints.getBoolean(EXTRA_INTERNAL_CONTROLLER, false)
         }
 
         override fun getAvailableCommands(): Player.Commands {
@@ -340,9 +353,16 @@ class PlatterPlaybackService : MediaSessionService() {
             }
         }
 
+        override fun stop() {
+            if (isInternalController()) {
+                super.stop()
+            } else {
+                app.playbackController.liftTonearm()
+            }
+        }
+
         override fun seekTo(positionMs: Long) {
             if (isInternalController()) {
-                processor.syncTimelineMs(positionMs)
                 super.seekTo(positionMs)
             } else {
                 app.playbackController.seekToMs(positionMs)

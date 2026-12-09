@@ -90,6 +90,8 @@ fun ListeningRecapOverlay(
     selectedPeriod: PlayStatsPeriod,
     recap: ListeningRecap,
     isLoading: Boolean,
+    errorMessage: String? = null,
+    onRetry: () -> Unit = {},
     personalTopTrackIds: Set<String>,
     audioEnergyProvider: () -> Float = { 0f },
     onSelectPeriod: (PlayStatsPeriod) -> Unit,
@@ -274,6 +276,23 @@ fun ListeningRecapOverlay(
                         when {
                             isLoading && (recap.totalPlays == 0 || recap.period != selectedPeriod) -> {
                                 CircularProgressIndicator(color = colorScheme.primary)
+                            }
+                            !isLoading && !errorMessage.isNullOrBlank() && recap.totalPlays == 0 -> {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 24.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Text(
+                                        text = errorMessage,
+                                        color = colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center,
+                                        fontSize = 14.sp,
+                                    )
+                                    OutlinedButton(onClick = onRetry, shape = CircleShape) {
+                                        Text(strings.retryAction, color = colorScheme.primary)
+                                    }
+                                }
                             }
                             recap.totalPlays == 0 -> {
                                 RecapEmptyState(

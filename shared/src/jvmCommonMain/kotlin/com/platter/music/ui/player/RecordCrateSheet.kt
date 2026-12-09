@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -51,6 +52,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -97,12 +100,15 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -110,13 +116,17 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.zIndex
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import kotlin.math.roundToInt
 import com.platter.music.domain.ListeningStatsSnapshot
 import com.platter.music.domain.PersonalTopCalculator
@@ -130,6 +140,7 @@ import com.platter.music.ui.components.FloatingHeartsOverlay
 import com.platter.music.ui.components.LikeHeartButton
 import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.VinylTrackCover
+import com.platter.music.ui.components.rememberVerticalSheetSwipeState
 import com.platter.music.ui.components.trackCoverDragToQueue
 import com.platter.music.ui.components.trackTextInputFocus
 import com.platter.music.ui.theme.GlassCircleButton
@@ -217,8 +228,18 @@ fun RecordCrateSheet(
     val dragOffsetY = remember { Animatable(0f) }
     val sheetProgress = remember { Animatable(0f) }
     var isDismissing by remember { mutableStateOf(false) }
+    var isBottomListAtTop by remember { mutableStateOf(true) }
+    var isBottomListScrolling by remember { mutableStateOf(false) }
+    val bottomSwipeState = rememberVerticalSheetSwipeState(
+        isAtTop = { isBottomListAtTop },
+        isScrollInProgress = { isBottomListScrolling },
+        onDismiss = {
+            onWillDismiss()
+            onDismiss()
+        },
+    )
     val triggerDismiss: () -> Unit = {
-        if (!isDismissing) {
+        if (!isDismissing && !bottomSwipeState.isDismissing) {
             isDismissing = true
             onWillDismiss()
             scope.launch {
@@ -245,40 +266,43 @@ fun RecordCrateSheet(
         onDispose { onOpenProgressChanged?.invoke(0f) }
     }
 
-    val sheetDragModifier = Modifier.pointerInput(fromTop) {
-        val velTracker = VelocityTracker()
-        detectVerticalDragGestures(
-            onDragStart = { velTracker.resetTracking() },
-            onDragEnd = {
-                val vy = velTracker.calculateVelocity().y
-                val offset = dragOffsetY.value
-                val shouldClose = if (fromTop) {
-                    offset < -115f || (vy < -750f && offset < -24f)
-                } else {
-                    offset > 130f || (vy > 750f && offset > 24f)
-                }
-                if (shouldClose) {
-                    triggerDismiss()
-                } else {
-                    scope.launch {
-                        dragOffsetY.animateTo(
-                            targetValue = 0f,
-                            animationSpec = spring(dampingRatio = 0.84f, stiffness = 400f),
-                            initialVelocity = vy,
-                        )
+    val sheetDensity = LocalDensity.current
+    val topDismissThresholdPx = with(sheetDensity) { 64.dp.toPx() }
+    val topFlingVelThresholdPx = with(sheetDensity) { 380.dp.toPx() }
+    val topMinFlingOffsetPx = with(sheetDensity) { 12.dp.toPx() }
+    val sheetDragModifier = if (!fromTop) {
+        bottomSwipeState.handleDragModifier
+    } else {
+        Modifier.pointerInput(fromTop, topDismissThresholdPx) {
+            val velTracker = VelocityTracker()
+            detectVerticalDragGestures(
+                onDragStart = { velTracker.resetTracking() },
+                onDragEnd = {
+                    val vy = velTracker.calculateVelocity().y
+                    val offset = dragOffsetY.value
+                    val shouldClose = offset < -topDismissThresholdPx || (vy < -topFlingVelThresholdPx && offset < -topMinFlingOffsetPx)
+                    if (shouldClose) {
+                        triggerDismiss()
+                    } else {
+                        scope.launch {
+                            dragOffsetY.animateTo(
+                                targetValue = 0f,
+                                animationSpec = spring(dampingRatio = 0.84f, stiffness = 400f),
+                                initialVelocity = vy,
+                            )
+                        }
                     }
-                }
-            },
-            onDragCancel = {
-                scope.launch {
-                    dragOffsetY.animateTo(0f, spring(dampingRatio = 0.84f, stiffness = 400f))
-                }
-            },
-        ) { change, dragAmount ->
-            velTracker.addPosition(change.uptimeMillis, change.position)
-            val next = dragOffsetY.value + dragAmount
-            val clamped = if (fromTop) next.coerceAtMost(0f) else next.coerceAtLeast(0f)
-            scope.launch(start = CoroutineStart.UNDISPATCHED) { dragOffsetY.snapTo(clamped) }
+                },
+                onDragCancel = {
+                    scope.launch {
+                        dragOffsetY.animateTo(0f, spring(dampingRatio = 0.84f, stiffness = 400f))
+                    }
+                },
+            ) { change, dragAmount ->
+                velTracker.addPosition(change.uptimeMillis, change.position)
+                val next = (dragOffsetY.value + dragAmount).coerceAtMost(0f)
+                scope.launch(start = CoroutineStart.UNDISPATCHED) { dragOffsetY.snapTo(next) }
+            }
         }
     }
 
@@ -320,9 +344,17 @@ fun RecordCrateSheet(
             else -> 0.91f
         }
         val sheetHeightPx = with(density) { (maxHeight * sheetFraction).toPx().coerceAtLeast(1f) }
+        LaunchedEffect(sheetHeightPx, fromTop) {
+            if (!fromTop) {
+                bottomSwipeState.sheetHeightPx = sheetHeightPx
+            }
+        }
+        val activeDragOffsetY: () -> Float = {
+            if (!fromTop) bottomSwipeState.dragOffsetY.value else dragOffsetY.value
+        }
         val latestOnOpenProgressChanged by rememberUpdatedState(onOpenProgressChanged)
         val effectiveOpenProvider = {
-            val dragCloseFrac = (kotlin.math.abs(dragOffsetY.value) / sheetHeightPx).coerceIn(0f, 1f)
+            val dragCloseFrac = (kotlin.math.abs(activeDragOffsetY()) / sheetHeightPx).coerceIn(0f, 1f)
             (sheetProgress.value * (1f - dragCloseFrac)).coerceIn(0f, 1f)
         }
         LaunchedEffect(sheetHeightPx) {
@@ -330,7 +362,7 @@ fun RecordCrateSheet(
                 latestOnOpenProgressChanged?.invoke(it)
             }
         }
-        val listBottomPadding = if (fromTop && !isLandscape) 4.dp else navBottom + bottomContentPadding
+        val listBottomPadding = if (fromTop && !isLandscape) 4.dp else bottomContentPadding
         val sheetShape = when {
             isLandscape -> RoundedCornerShape(24.dp)
             fromTop -> RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
@@ -356,7 +388,11 @@ fun RecordCrateSheet(
                 ),
         )
 
-        Box(modifier = Modifier.align(sheetAlignment)) {
+        Box(
+            modifier = Modifier
+                .align(sheetAlignment)
+                .then(if (!fromTop) Modifier.nestedScroll(bottomSwipeState.nestedScrollConnection) else Modifier),
+        ) {
             val baseSizeModifier = if (isLandscape) {
                 Modifier
                     .fillMaxWidth(0.76f)
@@ -374,7 +410,7 @@ fun RecordCrateSheet(
                     .graphicsLayer {
                         val openFactor = sheetProgress.value.coerceIn(0f, 1f)
                         val baseSlide = if (fromTop) -(1f - openFactor) * sheetHeightPx else (1f - openFactor) * sheetHeightPx
-                        val y = baseSlide + dragOffsetY.value
+                        val y = baseSlide + activeDragOffsetY()
                         translationY = if (fromTop) y.coerceAtMost(0f) else y.coerceAtLeast(0f)
                         alpha = openFactor.coerceIn(0f, 1f)
                     }
@@ -393,7 +429,7 @@ fun RecordCrateSheet(
                         translationOffsetProvider = {
                             val openFactor = sheetProgress.value.coerceIn(0f, 1f)
                             val baseSlide = if (fromTop) -(1f - openFactor) * sheetHeightPx else (1f - openFactor) * sheetHeightPx
-                            val y = baseSlide + dragOffsetY.value
+                            val y = baseSlide + activeDragOffsetY()
                             Offset(0f, if (fromTop) y.coerceAtMost(0f) else y.coerceAtLeast(0f))
                         },
                     )
@@ -407,9 +443,17 @@ fun RecordCrateSheet(
                 contentColor = colorScheme.onBackground,
                 shadowElevation = 0.dp,
             ) {
+                val searchFocusRequester = remember { FocusRequester() }
+                val keyboardController = LocalSoftwareKeyboardController.current
+                LaunchedEffect(isSearchOpen) {
+                    if (isSearchOpen) {
+                        searchFocusRequester.requestFocus()
+                    }
+                }
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
+                        .imePadding()
                         .then(
                             when {
                                 fromTop && !isLandscape -> Modifier.statusBarsPadding()
@@ -466,9 +510,12 @@ fun RecordCrateSheet(
                                             )
                                         },
                                         singleLine = true,
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                        keyboardActions = KeyboardActions(onSearch = { keyboardController?.hide() }),
                                         shape = CircleShape,
                                         modifier = Modifier
                                             .weight(1f)
+                                            .focusRequester(searchFocusRequester)
                                             .trackTextInputFocus(),
                                         colors = OutlinedTextFieldDefaults.colors(
                                             focusedContainerColor = Color.White.copy(alpha = if (deckColors.isDark) 0.10f else 0.56f),
@@ -828,7 +875,10 @@ fun RecordCrateSheet(
                             }
                             filteredIndexedTracks.isEmpty() -> {
                                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    Text(strings.noTracksHereYet, color = colorScheme.onSurfaceVariant)
+                                    Text(
+                                        text = if (searchQuery.isNotBlank()) strings.nothingFound else strings.noTracksHereYet,
+                                        color = colorScheme.onSurfaceVariant,
+                                    )
                                 }
                             }
                             else -> {
@@ -856,6 +906,10 @@ fun RecordCrateSheet(
                                     audioEnergyProvider = audioEnergyProvider,
                                     beatPulseProvider = beatPulseProvider,
                                     bottomContentPadding = listBottomPadding,
+                                    onListScrollStateChanged = { atTop, scrolling ->
+                                        isBottomListAtTop = atTop
+                                        isBottomListScrolling = scrolling
+                                    },
                                     onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                                     onOpenTrackStats = onOpenTrackStats,
                                     onSelect = { origIdx, target ->
@@ -1004,6 +1058,7 @@ private fun TrackCardsList(
     audioEnergyProvider: () -> Float,
     beatPulseProvider: () -> Float,
     bottomContentPadding: Dp,
+    onListScrollStateChanged: (atTop: Boolean, isScrolling: Boolean) -> Unit = { _, _ -> },
     onCyclePlayStatsPeriod: () -> Unit,
     onOpenTrackStats: (Track) -> Unit,
     onSelect: (Int, Track) -> Unit,
@@ -1038,6 +1093,15 @@ private fun TrackCardsList(
     val haptics = LocalHapticFeedback.current
     val animationsActive = LocalPlatterAnimationsActive.current
     val isListScrolling by remember { derivedStateOf { listState.isScrollInProgress } }
+    val isListAtTop by remember {
+        derivedStateOf { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 }
+    }
+    val latestOnScrollStateChanged by rememberUpdatedState(onListScrollStateChanged)
+    LaunchedEffect(listState) {
+        snapshotFlow { isListAtTop to isListScrolling }.collect { (atTop, scrolling) ->
+            latestOnScrollStateChanged(atTop, scrolling)
+        }
+    }
 
     LaunchedEffect(listState) {
         var lastIdx = -1
@@ -1087,7 +1151,7 @@ private fun TrackCardsList(
                 isQueueMode = isQueueMode,
                 isDragging = true,
                 playStatsPeriod = playStatsPeriod,
-                listeningStats = listeningStats,
+                allTimePlays = listeningStats.countFor(overlayTrack.id, PlayStatsPeriod.ALL_TIME, overlayTrack.playCount),
                 hapticsEnabled = hapticsEnabled,
                 audioEnergyProvider = audioEnergyProvider,
                 beatPulseProvider = beatPulseProvider,
@@ -1170,14 +1234,14 @@ private fun TrackCardsList(
                             isQueueMode = isQueueMode,
                             isDragging = false,
                             playStatsPeriod = playStatsPeriod,
-                            listeningStats = listeningStats,
+                            allTimePlays = listeningStats.countFor(track.id, PlayStatsPeriod.ALL_TIME, track.playCount),
                             hapticsEnabled = hapticsEnabled,
                             audioEnergyProvider = audioEnergyProvider,
                             beatPulseProvider = beatPulseProvider,
                             showReorderHandle = onMove != null,
                             dragInteractionActive = draggedKey != null,
-                            marqueeActive = animationsActive && draggedKey == null && !isListScrolling,
-                            animateFire = animationsActive,
+                            marqueeActive = isCurrent && animationsActive && draggedKey == null && !isListScrolling,
+                            animateFire = animationsActive && !isListScrolling,
                             onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                             onOpenTrackStats = onOpenTrackStats,
                             onSelect = { onSelect(origIdx, track) },
@@ -1219,6 +1283,7 @@ internal fun VerticalQueueReorderContainer(
 ) {
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     var previewEntries by remember { mutableStateOf(buildIndexedQueueDragEntries(indexedTracks)) }
     var draggedKey by remember { mutableStateOf<String?>(null) }
     var dragStartIndex by remember { mutableIntStateOf(-1) }
@@ -1353,12 +1418,14 @@ internal fun VerticalQueueReorderContainer(
     Box(
         modifier = modifier
             .clipToBounds()
-            .pointerInput(handleStartOffsetFromRight, handleEndOffsetFromRight) {
+            .pointerInput(handleStartOffsetFromRight, handleEndOffsetFromRight, isRtl) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     if (!latestCanReorder || draggedKey != null) return@awaitEachGesture
-                    val handleLeftX = size.width - with(density) { handleStartOffsetFromRight.toPx() }
-                    val handleRightX = size.width - with(density) { handleEndOffsetFromRight.toPx() }
+                    val startFromRightPx = with(density) { handleStartOffsetFromRight.toPx() }
+                    val endFromRightPx = with(density) { handleEndOffsetFromRight.toPx() }
+                    val handleLeftX = if (isRtl) endFromRightPx else size.width - startFromRightPx
+                    val handleRightX = if (isRtl) startFromRightPx else size.width - endFromRightPx
                     if (down.position.x < handleLeftX || down.position.x > handleRightX) return@awaitEachGesture
 
                     val layoutInfo = listState.layoutInfo
@@ -1436,7 +1503,7 @@ private fun QueueTrackRowCard(
     isQueueMode: Boolean,
     isDragging: Boolean,
     playStatsPeriod: PlayStatsPeriod,
-    listeningStats: ListeningStatsSnapshot,
+    allTimePlays: Int,
     hapticsEnabled: Boolean,
     audioEnergyProvider: () -> Float,
     beatPulseProvider: () -> Float,
@@ -1477,7 +1544,6 @@ private fun QueueTrackRowCard(
         isCurrent -> colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.22f else 0.16f)
         else -> if (deckColors.isDark) Color.White.copy(alpha = 0.05f) else Color.White.copy(alpha = 0.24f)
     }
-    val allTimePlays = listeningStats.countFor(track.id, PlayStatsPeriod.ALL_TIME, track.playCount)
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -1620,9 +1686,16 @@ private fun QueueTrackRowCard(
                             fontWeight = FontWeight.SemiBold,
                             color = colorScheme.onSurface,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .basicMarquee(iterations = if (marqueeActive) Int.MAX_VALUE else 0),
+                                .then(
+                                    if (isCurrent && marqueeActive) {
+                                        Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
                         )
 
                         Text(
@@ -1631,9 +1704,16 @@ private fun QueueTrackRowCard(
                             lineHeight = 14.sp,
                             color = colorScheme.onSurfaceVariant,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .basicMarquee(iterations = if (marqueeActive) Int.MAX_VALUE else 0),
+                                .then(
+                                    if (isCurrent && marqueeActive) {
+                                        Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
                         )
                     }
 
@@ -1781,15 +1861,19 @@ private fun SwipeToDeleteTrackWrapper(
     }
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val dirSign = if (isRtl) 1f else -1f
     val triggerThresholdPx = with(density) { 104.dp.toPx() }
     val maxSwipePx = with(density) { 260.dp.toPx() }
     val excludedEndPx = with(density) { excludedEndWidth.toPx() }
+    val flingVelThresholdPx = with(density) { 400.dp.toPx() }
+    val minFlingDistancePx = with(density) { 14.dp.toPx() }
     val offsetX = remember(itemKey) { Animatable(0f) }
     var didHaptic by remember(itemKey) { mutableStateOf(false) }
     var allowSwipe by remember(itemKey) { mutableStateOf(false) }
     val latestOnRemove by rememberUpdatedState(onRemove)
     val latestSwipeBlocked by rememberUpdatedState(swipeBlocked)
-    val showDeleteBackdrop by remember(itemKey) { derivedStateOf { offsetX.value < -6f } }
+    val showDeleteBackdrop by remember(itemKey, dirSign) { derivedStateOf { (offsetX.value * dirSign) > 6f } }
 
     Box(
         modifier = Modifier
@@ -1801,7 +1885,7 @@ private fun SwipeToDeleteTrackWrapper(
                 modifier = Modifier
                     .matchParentSize()
                     .drawBehind {
-                        val revealAlpha = ((-offsetX.value - 6f) / 68f).coerceIn(0f, 1f)
+                        val revealAlpha = (((offsetX.value * dirSign) - 6f) / 68f).coerceIn(0f, 1f)
                         drawRect(Color(0xFFE53935).copy(alpha = revealAlpha * 0.86f))
                     },
                 contentAlignment = Alignment.CenterEnd,
@@ -1814,7 +1898,7 @@ private fun SwipeToDeleteTrackWrapper(
                         .padding(end = 22.dp)
                         .size(22.dp)
                         .graphicsLayer {
-                            alpha = ((-offsetX.value - 6f) / 68f).coerceIn(0f, 1f)
+                            alpha = (((offsetX.value * dirSign) - 6f) / 68f).coerceIn(0f, 1f)
                         },
                 )
             }
@@ -1824,21 +1908,33 @@ private fun SwipeToDeleteTrackWrapper(
             modifier = Modifier
                 .fillMaxWidth()
                 .graphicsLayer { translationX = offsetX.value }
-                .pointerInput(itemKey, excludedEndPx) {
+                .pointerInput(itemKey, excludedEndPx, isRtl) {
                     detectHorizontalDragGestures(
                         onDragStart = { startOffset ->
-                            allowSwipe = !latestSwipeBlocked && (excludedEndPx <= 0f || startOffset.x < size.width - excludedEndPx)
+                            allowSwipe = !latestSwipeBlocked && (
+                                excludedEndPx <= 0f ||
+                                    if (isRtl) startOffset.x > excludedEndPx else startOffset.x < size.width - excludedEndPx
+                                )
                             didHaptic = false
                             velTracker.resetTracking()
                         },
                         onHorizontalDrag = { change, dragAmount ->
                             if (!allowSwipe || latestSwipeBlocked) return@detectHorizontalDragGestures
                             velTracker.addPosition(change.uptimeMillis, change.position)
-                            val next = (offsetX.value + dragAmount).coerceIn(-maxSwipePx, 0f)
-                            if (offsetX.value < -2f || dragAmount < -1f) {
+                            val next = if (isRtl) {
+                                (offsetX.value + dragAmount).coerceIn(0f, maxSwipePx)
+                            } else {
+                                (offsetX.value + dragAmount).coerceIn(-maxSwipePx, 0f)
+                            }
+                            val movedTowardDelete = if (isRtl) {
+                                offsetX.value > 2f || dragAmount > 1f
+                            } else {
+                                offsetX.value < -2f || dragAmount < -1f
+                            }
+                            if (movedTowardDelete) {
                                 change.consume()
                                 scope.launch { offsetX.snapTo(next) }
-                                if (!didHaptic && -next >= triggerThresholdPx) {
+                                if (!didHaptic && (next * dirSign) >= triggerThresholdPx) {
                                     didHaptic = true
                                     if (hapticsEnabled) {
                                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -1852,12 +1948,16 @@ private fun SwipeToDeleteTrackWrapper(
                                 return@detectHorizontalDragGestures
                             }
                             val vx = velTracker.calculateVelocity().x
-                            if (-offsetX.value >= triggerThresholdPx || (vx < -800f && -offsetX.value > 28f)) {
+                            val swipedDist = offsetX.value * dirSign
+                            val towardDeleteVel = vx * dirSign
+                            if (swipedDist >= triggerThresholdPx ||
+                                (towardDeleteVel > flingVelThresholdPx && swipedDist > minFlingDistancePx)
+                            ) {
                                 scope.launch {
                                     offsetX.animateTo(
-                                        targetValue = -maxSwipePx,
+                                        targetValue = dirSign * maxSwipePx,
                                         animationSpec = spring(dampingRatio = 0.9f, stiffness = 480f),
-                                        initialVelocity = vx.coerceAtMost(-400f),
+                                        initialVelocity = (towardDeleteVel.coerceAtLeast(200f)) * dirSign,
                                     )
                                     latestOnRemove()
                                 }

@@ -8,12 +8,13 @@ import com.platter.music.platform.AppConfig
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
+import kotlin.random.Random
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -96,6 +97,7 @@ class CloudPlaybackSyncClient(
 
     private val json = Json {
         ignoreUnknownKeys = true
+        coerceInputValues = true
         encodeDefaults = true
         explicitNulls = false
     }
@@ -138,6 +140,7 @@ class CloudPlaybackSyncClient(
         intentionalStop = true
         loopJob?.cancel()
         loopJob = null
+        publishScope.coroutineContext.cancelChildren()
         activeSocket?.close(1000, "stop")
         activeSocket = null
         onConnectedCallback = null
@@ -177,7 +180,7 @@ class CloudPlaybackSyncClient(
     }
 
     private suspend fun runLoop() {
-        val backoffs = longArrayOf(1_000L, 2_000L, 4_000L, 8_000L, 15_000L)
+        val backoffs = longArrayOf(1_000L, 2_000L, 4_000L, 8_000L, 15_000L, 30_000L)
         var attempt = 0
         var forceRefresh = false
         while (scope.isActive && !intentionalStop) {
@@ -188,10 +191,10 @@ class CloudPlaybackSyncClient(
                 continue
             }
             val outcome = openSession(jwt)
-            if (intentionalStop) break
+            if (intentionalStop || outcome.stopLoop) break
             attempt = if (outcome.resetBackoff) 0 else (attempt + 1).coerceAtMost(backoffs.lastIndex)
             if (outcome.refreshJwt) forceRefresh = true
-            val waitMs = maxOf(backoffs[attempt], outcome.minDelayMs)
+            val waitMs = maxOf(backoffs[attempt], outcome.minDelayMs) + Random.nextLong(0L, 450L)
             delay(waitMs)
         }
     }
@@ -200,6 +203,7 @@ class CloudPlaybackSyncClient(
         val refreshJwt: Boolean = false,
         val resetBackoff: Boolean = false,
         val minDelayMs: Long = 0L,
+        val stopLoop: Boolean = false,
     )
 
     private suspend fun openSession(jwt: String): Outcome {
@@ -213,7 +217,6 @@ class CloudPlaybackSyncClient(
             .header("Authorization", "Bearer $jwt")
             .build()
 
-        val pingJob = AtomicReference<Job?>(null)
         var openedAtNano = 0L
         fun hasStableSession(): Boolean =
             openedAtNano > 0L && (System.nanoTime() - openedAtNano) >= 20_000_000_000L
@@ -223,25 +226,16 @@ class CloudPlaybackSyncClient(
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     if (intentionalStop) {
                         webSocket.close(1000, "cancelled")
-                        done.complete(Outcome())
+                        done.complete(Outcome(stopLoop = true))
                         return
                     }
                     openedAtNano = System.nanoTime()
                     activeSocket = webSocket
-                    pingJob.getAndSet(
-                        scope.launch {
-                            while (isActive && activeSocket === webSocket) {
-                                delay(25_000L)
-                                if (activeSocket === webSocket) {
-                                    runCatching { webSocket.send("""{"type":"ping"}""") }
-                                }
-                            }
-                        },
-                    )?.cancel()
                     onConnectedCallback?.invoke()
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
+                    if (activeSocket !== webSocket || intentionalStop) return
                     parseIncomingFrame(text)?.let { state ->
                         if (state.deviceId != deviceIdProvider()) {
                             onRemoteStateCallback?.invoke(state)
@@ -259,6 +253,7 @@ class CloudPlaybackSyncClient(
                             refreshJwt = code == 4401,
                             resetBackoff = hasStableSession(),
                             minDelayMs = if (code == 4429) 15_000L else 0L,
+                            stopLoop = code == 4403,
                         ),
                     )
                 }
@@ -269,6 +264,7 @@ class CloudPlaybackSyncClient(
                             refreshJwt = response?.code == 401,
                             resetBackoff = hasStableSession(),
                             minDelayMs = if (response?.code == 429) 15_000L else 0L,
+                            stopLoop = response?.code == 403,
                         ),
                     )
                 }
@@ -277,7 +273,6 @@ class CloudPlaybackSyncClient(
         return try {
             done.await()
         } finally {
-            pingJob.getAndSet(null)?.cancel()
             if (activeSocket === ws) activeSocket = null
             ws.cancel()
         }

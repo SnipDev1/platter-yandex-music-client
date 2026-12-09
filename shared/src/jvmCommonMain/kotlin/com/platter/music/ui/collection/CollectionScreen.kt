@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -43,6 +44,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.Add
@@ -75,6 +78,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -99,7 +103,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -215,6 +221,9 @@ fun CollectionScreen(
     onChangePlaylistCover: (Crate) -> Unit = {},
     onStartWaveFromCrate: (Crate) -> Unit = {},
     onDeletePlaylist: (Crate) -> Unit = {},
+    accountUid: Long? = null,
+    isRefreshing: Boolean = false,
+    onRefresh: () -> Unit = {},
     bottomContentPadding: Dp = 0.dp,
     modifier: Modifier = Modifier,
 ) {
@@ -328,10 +337,15 @@ fun CollectionScreen(
         userPlaylists.chunked(playlistCols)
     }
 
-    LazyColumn(
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
         modifier = Modifier
             .fillMaxSize()
             .widthIn(max = 1040.dp),
+    ) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             start = 16.dp,
             top = statusTop + 10.dp,
@@ -610,6 +624,7 @@ fun CollectionScreen(
         item(contentType = "bottomSpacer") { Spacer(modifier = Modifier.height(24.dp)) }
     }
     }
+    }
 
     if (showAllTopArtistsSheet) {
         AllTopArtistsSheet(
@@ -630,6 +645,17 @@ fun CollectionScreen(
                     onValueChange = { newPlaylistTitle = it },
                     label = { Text(strings.playlistNameLabel) },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            val title = newPlaylistTitle.trim()
+                            if (title.isNotEmpty()) {
+                                onCreatePlaylist(title)
+                                newPlaylistTitle = ""
+                                showCreateDialog = false
+                            }
+                        },
+                    ),
                     modifier = Modifier.trackTextInputFocus(),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = colorScheme.primary,
@@ -827,30 +853,35 @@ fun CollectionScreen(
                             onChangePlaylistCover(target)
                         },
                     )
-                    PlaylistMenuActionRow(
-                        icon = Icons.Rounded.Edit,
-                        label = strings.renameAction,
-                        tint = colorScheme.onSurface,
-                        iconTint = colorScheme.onSurfaceVariant,
-                        isDark = deckColors.isDark,
-                        onClick = {
-                            playlistActionTarget = null
-                            renamePlaylistDraft = target.title
-                            playlistRenameTarget = target
-                        },
-                    )
-                    PlaylistMenuActionRow(
-                        icon = Icons.Rounded.DeleteOutline,
-                        label = strings.deletePlaylistAction,
-                        tint = colorScheme.error,
-                        iconTint = colorScheme.error,
-                        isDark = deckColors.isDark,
-                        accentTint = colorScheme.error,
-                        onClick = {
-                            playlistActionTarget = null
-                            playlistDeleteTarget = target
-                        },
-                    )
+                    val canManagePlaylist = target.ownerUid == null ||
+                        accountUid == null ||
+                        target.ownerUid == accountUid
+                    if (canManagePlaylist) {
+                        PlaylistMenuActionRow(
+                            icon = Icons.Rounded.Edit,
+                            label = strings.renameAction,
+                            tint = colorScheme.onSurface,
+                            iconTint = colorScheme.onSurfaceVariant,
+                            isDark = deckColors.isDark,
+                            onClick = {
+                                playlistActionTarget = null
+                                renamePlaylistDraft = target.title
+                                playlistRenameTarget = target
+                            },
+                        )
+                        PlaylistMenuActionRow(
+                            icon = Icons.Rounded.DeleteOutline,
+                            label = strings.deletePlaylistAction,
+                            tint = colorScheme.error,
+                            iconTint = colorScheme.error,
+                            isDark = deckColors.isDark,
+                            accentTint = colorScheme.error,
+                            onClick = {
+                                playlistActionTarget = null
+                                playlistDeleteTarget = target
+                            },
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(8.dp))
@@ -869,6 +900,16 @@ fun CollectionScreen(
                     onValueChange = { renamePlaylistDraft = it },
                     label = { Text(strings.playlistNameLabel) },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            val trimmed = renamePlaylistDraft.trim()
+                            if (trimmed.isNotEmpty() && trimmed != target.title) {
+                                onRenamePlaylist(target, trimmed)
+                            }
+                            playlistRenameTarget = null
+                        },
+                    ),
                     modifier = Modifier.trackTextInputFocus(),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = colorScheme.primary,
@@ -1027,6 +1068,7 @@ internal fun AllAlbumsSheet(
                     .fillMaxWidth()
                     .widthIn(max = 580.dp)
                     .heightIn(max = maxSheetH)
+                    .imePadding()
                     .navigationBarsPadding()
                     .displayCutoutPadding()
                     .padding(horizontal = 12.dp, vertical = 10.dp)
@@ -1095,6 +1137,7 @@ internal fun AllAlbumsSheet(
                             .then(swipeState.handleDragModifier),
                     )
                     Spacer(modifier = Modifier.height(10.dp))
+                    val keyboardController = LocalSoftwareKeyboardController.current
                     OutlinedTextField(
                         value = query,
                         onValueChange = { query = it },
@@ -1108,6 +1151,8 @@ internal fun AllAlbumsSheet(
                             }
                         },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { keyboardController?.hide() }),
                         shape = CircleShape,
                         modifier = Modifier
                             .fillMaxWidth()

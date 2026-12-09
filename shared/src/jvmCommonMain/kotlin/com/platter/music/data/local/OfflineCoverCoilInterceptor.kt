@@ -14,7 +14,7 @@ class OfflineCoverCoilInterceptor(
     override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
         val rawUrl = chain.request.data as? String
         if (!rawUrl.isNullOrBlank() && (rawUrl.startsWith("http://") || rawUrl.startsWith("https://"))) {
-            val localFile = offlineManager.resolveOfflineCoverFile(rawUrl)
+            val localFile = runCatching { offlineManager.resolveOfflineCoverFile(rawUrl) }.getOrNull()
             if (localFile != null) {
                 return chain.withRequest(
                     chain.request.newBuilder()
@@ -28,7 +28,7 @@ class OfflineCoverCoilInterceptor(
         if (result is ErrorResult && !rawUrl.isNullOrBlank() &&
             (rawUrl.startsWith("http://") || rawUrl.startsWith("https://"))
         ) {
-            val localFile = offlineManager.resolveOfflineCoverFile(rawUrl)
+            val localFile = runCatching { offlineManager.resolveOfflineCoverFile(rawUrl) }.getOrNull()
             if (localFile != null) {
                 return chain.withRequest(
                     chain.request.newBuilder()

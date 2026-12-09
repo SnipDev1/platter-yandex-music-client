@@ -16,6 +16,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -137,6 +138,7 @@ class YnisonSyncClient(
         intentionalStop = true
         syncJob?.cancel()
         syncJob = null
+        publishScope.coroutineContext.cancelChildren()
         activeStateSocket?.close(1000, "logout")
         activeStateSocket = null
         onConnectedCallback = null
@@ -228,9 +230,9 @@ class YnisonSyncClient(
             when (result) {
                 SessionOutcome.Stop -> break
                 is SessionOutcome.Reconnect -> {
-                    val waitMs = result.delayMs ?: backoffSteps[attempt.coerceAtMost(backoffSteps.lastIndex)]
+                    val baseWait = result.delayMs ?: backoffSteps[attempt.coerceAtMost(backoffSteps.lastIndex)]
                     if (result.resetBackoff) attempt = 0 else attempt = (attempt + 1).coerceAtMost(backoffSteps.lastIndex)
-                    delay(waitMs)
+                    delay(baseWait + Random.nextLong(0L, 450L))
                 }
             }
         }
@@ -289,6 +291,7 @@ class YnisonSyncClient(
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
+                    if (activeStateSocket !== webSocket || intentionalStop) return
                     when (val parsed = parseIncomingStateFrame(text)) {
                         is YnisonParsedFrame.State -> {
                             onRemoteStateCallback?.invoke(parsed.state)

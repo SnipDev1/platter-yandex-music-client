@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.focus.onFocusChanged
+import com.platter.music.platform.tracksKeyboardShortcutFocus
 import java.util.concurrent.atomic.AtomicInteger
 
 object TextInputFocusRegistry {
@@ -25,24 +26,27 @@ object TextInputFocusRegistry {
     }
 }
 
-fun Modifier.trackTextInputFocus(): Modifier = composed {
-    var wasFocused by remember { mutableStateOf(false) }
-    DisposableEffect(Unit) {
-        onDispose {
-            if (wasFocused) {
-                wasFocused = false
-                TextInputFocusRegistry.decrement()
+fun Modifier.trackTextInputFocus(): Modifier {
+    if (!tracksKeyboardShortcutFocus()) return this
+    return composed {
+        var wasFocused by remember { mutableStateOf(false) }
+        DisposableEffect(Unit) {
+            onDispose {
+                if (wasFocused) {
+                    wasFocused = false
+                    TextInputFocusRegistry.decrement()
+                }
             }
         }
-    }
-    onFocusChanged { state ->
-        val now = state.isFocused
-        if (now != wasFocused) {
-            wasFocused = now
-            if (now) {
-                TextInputFocusRegistry.increment()
-            } else {
-                TextInputFocusRegistry.decrement()
+        onFocusChanged { state ->
+            val now = state.isFocused
+            if (now != wasFocused) {
+                wasFocused = now
+                if (now) {
+                    TextInputFocusRegistry.increment()
+                } else {
+                    TextInputFocusRegistry.decrement()
+                }
             }
         }
     }

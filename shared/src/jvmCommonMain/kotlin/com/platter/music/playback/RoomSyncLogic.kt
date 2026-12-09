@@ -160,7 +160,6 @@ sealed class DriftAction {
  */
 class ClockSyncTracker {
     private val samples = ArrayDeque<Pair<Long, Long>>() // (rttMs, offsetMs)
-    private var bestRttMs: Long = Long.MAX_VALUE
 
     @Volatile
     var offsetMs: Long = 0L
@@ -172,16 +171,14 @@ class ClockSyncTracker {
         val midpoint = clientSendMs + rtt / 2L
         val sampleOffset = serverNowMs - midpoint
         if (samples.isEmpty()) {
-            bestRttMs = rtt
             samples.addLast(rtt to sampleOffset)
             offsetMs = sampleOffset
             return offsetMs
         }
-        if (rtt < bestRttMs) {
-            bestRttMs = rtt
-        }
-        // Reject inflated outlier pings once we have baseline RTT measurements.
-        val maxAcceptedRtt = maxOf(bestRttMs * 2L + 60L, 450L)
+        // Compute acceptance threshold from the live sliding window so network switches
+        // (e.g., Wi-Fi -> cellular) do not get permanently rejected by an earlier low RTT.
+        val windowBestRtt = samples.minOf { it.first }
+        val maxAcceptedRtt = maxOf(windowBestRtt * 2L + 60L, 450L)
         if (samples.size < 2 || rtt <= maxAcceptedRtt) {
             samples.addLast(rtt to sampleOffset)
             while (samples.size > 6) {
@@ -196,7 +193,6 @@ class ClockSyncTracker {
     @Synchronized
     fun reset() {
         samples.clear()
-        bestRttMs = Long.MAX_VALUE
         offsetMs = 0L
     }
 

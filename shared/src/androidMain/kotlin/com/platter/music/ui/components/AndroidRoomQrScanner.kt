@@ -1,12 +1,16 @@
 package com.platter.music.ui.components
 
 import android.Manifest
+import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.ActivityCompat
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
@@ -91,11 +95,19 @@ actual fun RoomQrScanDialog(
     }
     var scanError by remember { mutableStateOf<String?>(null) }
     var handled by remember { mutableStateOf(false) }
+    var deniedPermanently by remember { mutableStateOf(false) }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
         hasCameraPermission = granted
+        if (granted) {
+            deniedPermanently = false
+        } else {
+            val activity = context as? Activity
+            deniedPermanently = activity != null &&
+                !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.CAMERA)
+        }
     }
 
     val galleryPickerLauncher = rememberLauncherForActivityResult(
@@ -224,11 +236,24 @@ actual fun RoomQrScanDialog(
                             textAlign = TextAlign.Center,
                         )
                         Button(
-                            onClick = { cameraPermissionLauncher.launch(Manifest.permission.CAMERA) },
+                            onClick = {
+                                if (deniedPermanently) {
+                                    val intent = Intent(
+                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.fromParts("package", context.packageName, null),
+                                    )
+                                    runCatching { context.startActivity(intent) }
+                                } else {
+                                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                }
+                            },
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text(strings.roomQrAllowCameraAction, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = if (deniedPermanently) strings.settingsTitle else strings.roomQrAllowCameraAction,
+                                fontWeight = FontWeight.SemiBold,
+                            )
                         }
                     }
                 }

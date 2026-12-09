@@ -24,6 +24,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,6 +34,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -189,6 +193,14 @@ fun TurntableDeck(
         }
     }
 
+    LaunchedEffect(coverUrl, durationMs, controlsLocked) {
+        isCoastingScrub = false
+        coastVelocityDegPerSec = 0f
+        if (dragMode == DragMode.NONE && liveSwipeOffset.value == 0f) {
+            settleUsesPreviousCover = false
+        }
+    }
+
     // Frame-rate-independent inertial spin, coast, and audio-reactive smoothing.
     // Suspends cleanly via snapshotFlow whenever paused and settled so idle windows consume 0 FPS.
     LaunchedEffect(animationsActive) {
@@ -280,6 +292,8 @@ fun TurntableDeck(
         val platterRadius = minOf(widthPx, heightPx) * 0.455f
 
         val touchSlopPx = with(density) { 10.dp.toPx() }
+        val swipeVelThresholdPx = with(density) { 180.dp.toPx() }
+        val snapInitVelPx = with(density) { 140.dp.toPx() }
         val slideStepPx = widthPx * 1.04f
 
         Box(
@@ -330,8 +344,8 @@ fun TurntableDeck(
                                                 if (abs(dx) >= abs(dy) * 1.1f) {
                                                     enteredSwipe = true
                                                     change.consume()
-                                                    break
                                                 }
+                                                break
                                             } else {
                                                 if (abs(dx) >= abs(dy) * 0.85f) {
                                                     enteredSwipe = true
@@ -379,8 +393,8 @@ fun TurntableDeck(
                                         hasPrev = canSwipePrev,
                                         slideStepPx = slideStepPx,
                                     )
-                                    val commitNext = (clamped < -slideStepPx * 0.22f || vx < -540f) && canSwipeNext
-                                    val commitPrev = (clamped > slideStepPx * 0.22f || vx > 540f) && canSwipePrev
+                                    val commitNext = (clamped < -slideStepPx * 0.22f || vx < -swipeVelThresholdPx) && canSwipeNext
+                                    val commitPrev = (clamped > slideStepPx * 0.22f || vx > swipeVelThresholdPx) && canSwipePrev
                                     dragMode = DragMode.NONE
                                     swipeSnapJob?.cancel()
                                     when {
@@ -388,24 +402,32 @@ fun TurntableDeck(
                                             latestOnCommitLiveSwipeNext()
                                             settleUsesPreviousCover = true
                                             swipeSnapJob = scope.launch {
-                                                liveSwipeOffset.snapTo((clamped + slideStepPx).coerceIn(0f, slideStepPx))
-                                                liveSwipeOffset.animateTo(
-                                                    targetValue = 0f,
-                                                    animationSpec = spring(dampingRatio = 0.88f, stiffness = 520f),
-                                                    initialVelocity = vx.coerceAtMost(-420f),
-                                                )
+                                                try {
+                                                    liveSwipeOffset.snapTo((clamped + slideStepPx).coerceIn(0f, slideStepPx))
+                                                    liveSwipeOffset.animateTo(
+                                                        targetValue = 0f,
+                                                        animationSpec = spring(dampingRatio = 0.88f, stiffness = 520f),
+                                                        initialVelocity = vx.coerceAtMost(-snapInitVelPx),
+                                                    )
+                                                } finally {
+                                                    settleUsesPreviousCover = false
+                                                }
                                             }
                                         }
                                         commitPrev -> {
                                             latestOnCommitLiveSwipePrev()
                                             settleUsesPreviousCover = true
                                             swipeSnapJob = scope.launch {
-                                                liveSwipeOffset.snapTo((clamped - slideStepPx).coerceIn(-slideStepPx, 0f))
-                                                liveSwipeOffset.animateTo(
-                                                    targetValue = 0f,
-                                                    animationSpec = spring(dampingRatio = 0.88f, stiffness = 520f),
-                                                    initialVelocity = vx.coerceAtLeast(420f),
-                                                )
+                                                try {
+                                                    liveSwipeOffset.snapTo((clamped - slideStepPx).coerceIn(-slideStepPx, 0f))
+                                                    liveSwipeOffset.animateTo(
+                                                        targetValue = 0f,
+                                                        animationSpec = spring(dampingRatio = 0.88f, stiffness = 520f),
+                                                        initialVelocity = vx.coerceAtLeast(snapInitVelPx),
+                                                    )
+                                                } finally {
+                                                    settleUsesPreviousCover = false
+                                                }
                                             }
                                         }
                                     }
@@ -443,9 +465,9 @@ fun TurntableDeck(
                                     if (!change.pressed) {
                                         val vxPxPerSec = velocityTracker.calculateVelocity().x
                                         val currentOffset = trackedDx
-                                        val commitNext = (currentOffset < -slideStepPx * 0.22f || vxPxPerSec < -560f) &&
+                                        val commitNext = (currentOffset < -slideStepPx * 0.22f || vxPxPerSec < -swipeVelThresholdPx) &&
                                             canSwipeNext
-                                        val commitPrev = (currentOffset > slideStepPx * 0.22f || vxPxPerSec > 560f) &&
+                                        val commitPrev = (currentOffset > slideStepPx * 0.22f || vxPxPerSec > swipeVelThresholdPx) &&
                                             canSwipePrev
 
                                         dragMode = DragMode.NONE
@@ -456,30 +478,38 @@ fun TurntableDeck(
                                                 latestOnCommitLiveSwipeNext()
                                                 settleUsesPreviousCover = true
                                                 swipeSnapJob = scope.launch {
-                                                    liveSwipeOffset.snapTo((currentOffset + slideStepPx).coerceIn(0f, slideStepPx))
-                                                    liveSwipeOffset.animateTo(
-                                                        targetValue = 0f,
-                                                        animationSpec = spring(
-                                                            dampingRatio = 0.88f,
-                                                            stiffness = 520f,
-                                                        ),
-                                                        initialVelocity = vxPxPerSec.coerceAtMost(-420f),
-                                                    )
+                                                    try {
+                                                        liveSwipeOffset.snapTo((currentOffset + slideStepPx).coerceIn(0f, slideStepPx))
+                                                        liveSwipeOffset.animateTo(
+                                                            targetValue = 0f,
+                                                            animationSpec = spring(
+                                                                dampingRatio = 0.88f,
+                                                                stiffness = 520f,
+                                                            ),
+                                                            initialVelocity = vxPxPerSec.coerceAtMost(-snapInitVelPx),
+                                                        )
+                                                    } finally {
+                                                        settleUsesPreviousCover = false
+                                                    }
                                                 }
                                             }
                                             commitPrev -> {
                                                 latestOnCommitLiveSwipePrev()
                                                 settleUsesPreviousCover = true
                                                 swipeSnapJob = scope.launch {
-                                                    liveSwipeOffset.snapTo((currentOffset - slideStepPx).coerceIn(-slideStepPx, 0f))
-                                                    liveSwipeOffset.animateTo(
-                                                        targetValue = 0f,
-                                                        animationSpec = spring(
-                                                            dampingRatio = 0.88f,
-                                                            stiffness = 520f,
-                                                        ),
-                                                        initialVelocity = vxPxPerSec.coerceAtLeast(420f),
-                                                    )
+                                                    try {
+                                                        liveSwipeOffset.snapTo((currentOffset - slideStepPx).coerceIn(-slideStepPx, 0f))
+                                                        liveSwipeOffset.animateTo(
+                                                            targetValue = 0f,
+                                                            animationSpec = spring(
+                                                                dampingRatio = 0.88f,
+                                                                stiffness = 520f,
+                                                            ),
+                                                            initialVelocity = vxPxPerSec.coerceAtLeast(snapInitVelPx),
+                                                        )
+                                                    } finally {
+                                                        settleUsesPreviousCover = false
+                                                    }
                                                 }
                                             }
                                             else -> {
@@ -647,7 +677,7 @@ fun TurntableDeck(
                     .liquidGlass(
                         cornerRadius = plinthDiameterDp / 2f,
                         isDark = deckColors.isDark,
-                        tint = if (coverUrl != null) animatedAccentState.value.copy(alpha = 0.16f) else Color.Transparent,
+                        tint = if (coverUrl != null) accentColor.copy(alpha = 0.16f) else Color.Transparent,
                         strong = false,
                         useContentBackdrop = false,
                         blurRadius = 0.dp,
@@ -963,13 +993,21 @@ private fun VinylDiscVisual(
                 .background(surfaceVariant),
             contentAlignment = Alignment.Center,
         ) {
+            Icon(
+                imageVector = Icons.Rounded.Album,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                modifier = Modifier.size(labelDiameterDp * 0.42f),
+            )
             if (!coverUrl.isNullOrBlank()) {
-                AsyncImage(
-                    model = coverUrl,
-                    contentDescription = com.platter.music.ui.theme.LocalPlatterStrings.current.coverDesc,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                key(coverUrl) {
+                    AsyncImage(
+                        model = coverUrl,
+                        contentDescription = com.platter.music.ui.theme.LocalPlatterStrings.current.coverDesc,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
         }
     }

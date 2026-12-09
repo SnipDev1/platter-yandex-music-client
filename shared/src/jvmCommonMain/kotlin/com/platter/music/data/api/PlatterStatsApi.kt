@@ -10,17 +10,24 @@ import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.Track
 import java.io.IOException
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 
 class StatsApiException(val code: Int, override val message: String) : IOException(message)
 
@@ -334,12 +341,16 @@ fun Track.toCloudPlaybackDto(): CloudPlaybackTrackDto = CloudPlaybackTrackDto(
 )
 
 class PlatterStatsApi(
-    private val httpClient: OkHttpClient,
+    httpClient: OkHttpClient,
     baseUrl: String = AppConfig.STATS_SERVER_URL,
 ) {
     private val normalizedBaseUrl = baseUrl.trimEnd('/')
+    private val statsClient = httpClient.newBuilder()
+        .callTimeout(30, TimeUnit.SECONDS)
+        .build()
     val json = Json {
         ignoreUnknownKeys = true
+        coerceInputValues = true
         encodeDefaults = true
     }
 
@@ -417,13 +428,13 @@ class PlatterStatsApi(
         executeAndDecode(req)
     }
 
-    suspend fun clearAccountStats(jwt: String) = withContext(Dispatchers.IO) {
+    suspend fun clearAccountStats(jwt: String): Unit = withContext(Dispatchers.IO) {
         val req = Request.Builder()
             .url("$normalizedBaseUrl/v1/stats/account")
             .header("Authorization", "Bearer $jwt")
             .delete()
             .build()
-        httpClient.newCall(req).execute().use { resp ->
+        statsClient.newCall(req).await().use { resp ->
             if (!resp.isSuccessful) {
                 throw StatsApiException(resp.code, "HTTP ${resp.code}")
             }
@@ -492,14 +503,33 @@ class PlatterStatsApi(
         executeAndDecode(req)
     }
 
-    private inline fun <reified T> executeAndDecode(request: Request): T {
-        httpClient.newCall(request).execute().use { resp ->
+    private suspend inline fun <reified T> executeAndDecode(request: Request): T {
+        statsClient.newCall(request).await().use { resp ->
             val raw = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
                 throw StatsApiException(resp.code, "Stats API HTTP ${resp.code}")
             }
             return json.decodeFromString(raw)
         }
+    }
+
+    private suspend fun Call.await(): Response = suspendCancellableCoroutine { cont ->
+        cont.invokeOnCancellation { cancel() }
+        enqueue(
+            object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) cont.resumeWithException(e)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    if (cont.isActive) {
+                        cont.resume(response) { _, _, _ -> response.close() }
+                    } else {
+                        response.close()
+                    }
+                }
+            },
+        )
     }
 
     private companion object {

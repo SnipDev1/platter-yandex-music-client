@@ -170,7 +170,7 @@ class YandexMusicApiTest {
                 val path = request.path.orEmpty()
                 recordedPaths.add(path)
                 return when {
-                    path == "/artists/42/brief-info" -> MockResponse().setBody(briefJson)
+                    path.startsWith("/artists/42/brief-info") -> MockResponse().setBody(briefJson)
                     path.startsWith("/artists/42/direct-albums") -> MockResponse().setBody("""{"result": {"albums": []}}""")
                     else -> MockResponse().setResponseCode(404)
                 }
@@ -178,7 +178,7 @@ class YandexMusicApiTest {
         }
 
         val info = api.getArtistBriefInfo(42L)
-        assertTrue(recordedPaths.contains("/artists/42/brief-info"))
+        assertTrue(recordedPaths.any { it.startsWith("/artists/42/brief-info") })
         assertEquals("Тестовый Артист", info.name)
         assertEquals(1, info.albums.size)
         assertEquals(1, info.popularTracks.size)
@@ -655,7 +655,7 @@ class YandexMusicApiTest {
                 val path = request.path.orEmpty()
                 recordedPaths.add(path)
                 return when {
-                    path == "/artists/55/brief-info" -> MockResponse().setBody(briefJson)
+                    path.startsWith("/artists/55/brief-info") -> MockResponse().setBody(briefJson)
                     path.startsWith("/artists/55/direct-albums") -> MockResponse().setBody(directAlbumsJson)
                     path == "/users/100/likes/artists/add-multiple" -> MockResponse().setBody("""{"result": true}""")
                     path == "/users/100/dislikes/artists" -> MockResponse().setBody("""{"result": [{"id": 99, "name": "Disliked"}]}""")
@@ -698,5 +698,45 @@ class YandexMusicApiTest {
         )
         val secondBatch = api.getLikedArtists(100L)
         assertEquals(listOf(33L, 44L), secondBatch.mapNotNull { it.ownerUid })
+    }
+
+    @Test
+    fun `getArtistTracksPage sends languageProvider param and filters unavailable tracks with fallback`() = runTest {
+        api.languageProvider = { "ru" }
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {
+                  "result": {
+                    "tracks": [
+                      {"id": "1", "title": "Доступный", "available": true, "durationMs": 120000, "artists": [{"id": 9, "name": "Art"}]},
+                      {"id": "2", "title": "Недоступный", "available": false, "durationMs": 120000, "artists": [{"id": 9, "name": "Art"}]}
+                    ]
+                  }
+                }
+                """.trimIndent(),
+            ),
+        )
+        val filtered = api.getArtistTracksPage(artistId = 9L, page = 0, pageSize = 20)
+        val req = server.takeRequest()
+        assertTrue(req.path.orEmpty().contains("language=ru"))
+        assertEquals("ru", req.getHeader("Accept-Language"))
+        assertEquals(listOf("1"), filtered.map { it.id })
+
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {
+                  "result": {
+                    "tracks": [
+                      {"id": "3", "title": "AllFlaggedUnavailable", "available": false, "durationMs": 120000, "artists": [{"id": 9, "name": "Art"}]}
+                    ]
+                  }
+                }
+                """.trimIndent(),
+            ),
+        )
+        val fallback = api.getArtistTracksPage(artistId = 9L, page = 1, pageSize = 20)
+        assertEquals(listOf("3"), fallback.map { it.id })
     }
 }

@@ -142,330 +142,6 @@ data class PlayerState(
     }
 }
 
-data class QueueRemovalResult(
-    val queue: List<Track>,
-    val newCurrentIndex: Int,
-    val removedWasCurrent: Boolean,
-)
-
-fun computeQueueAfterRemoval(
-    queue: List<Track>,
-    currentIndex: Int,
-    removeIndex: Int,
-): QueueRemovalResult? {
-    if (removeIndex !in queue.indices) return null
-    val updated = queue.toMutableList().apply { removeAt(removeIndex) }
-    if (updated.isEmpty()) {
-        return QueueRemovalResult(
-            queue = emptyList(),
-            newCurrentIndex = -1,
-            removedWasCurrent = removeIndex == currentIndex,
-        )
-    }
-    val removedCurrent = removeIndex == currentIndex
-    val nextCurrent = when {
-        removeIndex < currentIndex -> currentIndex - 1
-        removedCurrent -> removeIndex.coerceAtMost(updated.lastIndex)
-        else -> currentIndex
-    }
-    return QueueRemovalResult(
-        queue = updated,
-        newCurrentIndex = nextCurrent,
-        removedWasCurrent = removedCurrent,
-    )
-}
-
-fun computeQueueWithPlayNext(
-    queue: List<Track>,
-    currentIndex: Int,
-    track: Track,
-): Pair<List<Track>, Int> {
-    if (queue.isEmpty() || currentIndex !in queue.indices) {
-        return listOf(track) to 0
-    }
-    val insertAt = (currentIndex + 1).coerceIn(0, queue.size)
-    val updated = queue.toMutableList().apply { add(insertAt, track) }
-    return updated to currentIndex
-}
-
-fun computeQueueWithAddToQueue(
-    queue: List<Track>,
-    currentIndex: Int,
-    track: Track,
-): Pair<List<Track>, Int> {
-    if (queue.isEmpty() || currentIndex !in queue.indices) {
-        return listOf(track) to 0
-    }
-    return (queue + track) to currentIndex
-}
-
-fun computeQueueWithMovedIndex(
-    queue: List<Track>,
-    currentIndex: Int,
-    fromIndex: Int,
-    toIndex: Int,
-): Pair<List<Track>, Int> {
-    if (fromIndex !in queue.indices || toIndex !in queue.indices || fromIndex == toIndex) {
-        return queue to currentIndex
-    }
-    val updated = queue.toMutableList().apply {
-        val moved = removeAt(fromIndex)
-        add(toIndex, moved)
-    }
-    val newCurrentIndex = when {
-        currentIndex == fromIndex -> toIndex
-        fromIndex < currentIndex && toIndex >= currentIndex -> currentIndex - 1
-        fromIndex > currentIndex && toIndex <= currentIndex -> currentIndex + 1
-        else -> currentIndex
-    }
-    return updated to newCurrentIndex
-}
-
-fun computeShuffledQueueKeepingCurrent(
-    queue: List<Track>,
-    currentIndex: Int,
-    shuffledRest: List<Track>? = null,
-): Pair<List<Track>, Int> {
-    if (queue.size <= 1 || currentIndex !in queue.indices) {
-        return queue to currentIndex.coerceIn(0, (queue.size - 1).coerceAtLeast(0))
-    }
-    val current = queue[currentIndex]
-    val rest = queue.filterIndexed { idx, _ -> idx != currentIndex }
-    val nextRest = shuffledRest ?: rest.shuffled()
-    return (listOf(current) + nextRest) to 0
-}
-
-fun computeReversedQueue(
-    queue: List<Track>,
-    currentIndex: Int,
-): Pair<List<Track>, Int> {
-    if (queue.size <= 1 || currentIndex !in queue.indices) {
-        return queue to currentIndex.coerceIn(0, (queue.size - 1).coerceAtLeast(0))
-    }
-    return queue.asReversed() to (queue.lastIndex - currentIndex)
-}
-
-internal enum class QueueOrderAction {
-    TOGGLE_SHUFFLE,
-    TOGGLE_REVERSE,
-}
-
-internal data class QueueOrderTransition(
-    val queue: List<Track>,
-    val currentIndex: Int,
-    val originalQueue: List<Track>,
-    val isShuffleEnabled: Boolean,
-    val isReverseOrderEnabled: Boolean,
-)
-
-internal fun computeQueueOrderTransition(
-    queue: List<Track>,
-    originalQueue: List<Track>,
-    currentIndex: Int,
-    isShuffleEnabled: Boolean,
-    isReverseOrderEnabled: Boolean,
-    action: QueueOrderAction,
-    shuffledRest: List<Track>? = null,
-): QueueOrderTransition {
-    val activeUnique = queue.distinctBy { it.id }
-    val safeActiveIdx = currentIndex.coerceIn(0, (queue.size - 1).coerceAtLeast(0))
-    val currentTrack = queue.getOrNull(safeActiveIdx)
-    val activeById = activeUnique.associateBy { it.id }
-
-    // Canonical baseline keeps pre-shuffle / pre-reverse order while preserving reaction updates.
-    val baseOriginal = when {
-        originalQueue.isNotEmpty() && (isShuffleEnabled || isReverseOrderEnabled) -> {
-            val base = originalQueue.distinctBy { it.id }.map { activeById[it.id] ?: it }
-            val seenIds = base.mapTo(HashSet()) { it.id }
-            base + activeUnique.filter { seenIds.add(it.id) }
-        }
-        isReverseOrderEnabled -> activeUnique.asReversed()
-        else -> activeUnique
-    }
-
-    if (baseOriginal.size <= 1) {
-        return QueueOrderTransition(
-            queue = baseOriginal,
-            currentIndex = if (baseOriginal.isEmpty()) -1 else 0,
-            originalQueue = baseOriginal,
-            isShuffleEnabled = action == QueueOrderAction.TOGGLE_SHUFFLE && !isShuffleEnabled,
-            isReverseOrderEnabled = action == QueueOrderAction.TOGGLE_REVERSE && !isReverseOrderEnabled,
-        )
-    }
-
-    fun indexOfCurrent(list: List<Track>): Int {
-        val id = currentTrack?.id ?: return 0
-        return list.indexOfFirst { it.id == id }.takeIf { it >= 0 } ?: 0
-    }
-
-    return when (action) {
-        QueueOrderAction.TOGGLE_SHUFFLE -> {
-            if (isShuffleEnabled) {
-                QueueOrderTransition(
-                    queue = baseOriginal,
-                    currentIndex = indexOfCurrent(baseOriginal),
-                    originalQueue = baseOriginal,
-                    isShuffleEnabled = false,
-                    isReverseOrderEnabled = false,
-                )
-            } else {
-                val (shuffled, nextIdx) = computeShuffledQueueKeepingCurrent(
-                    queue = baseOriginal,
-                    currentIndex = indexOfCurrent(baseOriginal),
-                    shuffledRest = shuffledRest,
-                )
-                QueueOrderTransition(
-                    queue = shuffled,
-                    currentIndex = nextIdx,
-                    originalQueue = baseOriginal,
-                    isShuffleEnabled = true,
-                    isReverseOrderEnabled = false,
-                )
-            }
-        }
-        QueueOrderAction.TOGGLE_REVERSE -> {
-            if (isReverseOrderEnabled) {
-                QueueOrderTransition(
-                    queue = baseOriginal,
-                    currentIndex = indexOfCurrent(baseOriginal),
-                    originalQueue = baseOriginal,
-                    isShuffleEnabled = false,
-                    isReverseOrderEnabled = false,
-                )
-            } else {
-                val (reversed, nextIdx) = computeReversedQueue(
-                    queue = baseOriginal,
-                    currentIndex = indexOfCurrent(baseOriginal),
-                )
-                QueueOrderTransition(
-                    queue = reversed,
-                    currentIndex = nextIdx,
-                    originalQueue = baseOriginal,
-                    isShuffleEnabled = false,
-                    isReverseOrderEnabled = true,
-                )
-            }
-        }
-    }
-}
-
-internal fun isWaveCrate(crate: Crate?): Boolean =
-    crate?.type == CrateType.MY_WAVE || crate?.type == CrateType.CUSTOM_WAVE
-
-internal data class WaveContinuationSpec(
-    val seeds: List<String>,
-    val waveCrate: Crate,
-    val keepExistingSession: Boolean,
-)
-
-internal fun resolveWaveContinuationSpec(
-    crate: Crate?,
-    queue: List<Track>,
-    currentTrack: Track?,
-    waveTuning: WaveTuning,
-    waveTitlePrefix: String = "",
-    waveSubtitle: String = "",
-): WaveContinuationSpec? {
-    if (queue.isEmpty() && crate == null) return null
-    if (isWaveCrate(crate)) {
-        val currentCrate = crate!!
-        val seeds = currentCrate.seeds.takeIf { it.isNotEmpty() } ?: waveTuning.toSeeds("user:onyourwave")
-        return WaveContinuationSpec(
-            seeds = seeds,
-            waveCrate = currentCrate.copy(seeds = seeds),
-            keepExistingSession = true,
-        )
-    }
-    val nonLocalAnchor = currentTrack?.takeIf { !it.id.startsWith("local_") }
-        ?: queue.lastOrNull { !it.id.startsWith("local_") }
-    val seeds: List<String> = when {
-        crate?.type == CrateType.ALBUM && (crate.ownerUid ?: 0L) > 0L ->
-            listOf("album:${crate.ownerUid}")
-        crate?.type == CrateType.ARTIST && (crate.ownerUid ?: 0L) > 0L ->
-            listOf("artist:${crate.ownerUid}")
-        (crate?.type == CrateType.USER_PLAYLIST || crate?.type == CrateType.SMART_PLAYLIST) &&
-            (crate.ownerUid ?: 0L) > 0L && crate.kind != null ->
-            listOf("playlist:${crate.ownerUid}_${crate.kind}")
-        nonLocalAnchor != null ->
-            listOf("track:${nonLocalAnchor.id}")
-        else -> waveTuning.toSeeds("user:onyourwave")
-    }
-    val rawTitle = crate?.title?.takeIf { it.isNotBlank() } ?: nonLocalAnchor?.title ?: "My Wave"
-    val waveTitle = if (waveTitlePrefix.isNotEmpty() && !rawTitle.startsWith(waveTitlePrefix)) {
-        "$waveTitlePrefix$rawTitle"
-    } else {
-        rawTitle
-    }
-    val waveCrate = Crate(
-        id = "wave_auto_${seeds.joinToString("_").hashCode()}",
-        type = CrateType.CUSTOM_WAVE,
-        title = waveTitle,
-        subtitle = waveSubtitle,
-        coverUri = crate?.coverUri ?: nonLocalAnchor?.coverUri,
-        trackCount = queue.size,
-        seeds = seeds,
-    )
-    return WaveContinuationSpec(
-        seeds = seeds,
-        waveCrate = waveCrate,
-        keepExistingSession = false,
-    )
-}
-
-internal fun buildWavePlayedIds(
-    queue: List<Track>,
-    excludedCompositeIds: Set<String>,
-    maxCount: Int = 30,
-): List<String> = (excludedCompositeIds.filterNot { it.startsWith("local_") } +
-    queue.filterNot { it.id.startsWith("local_") }.map { it.compositeId })
-    .distinct()
-    .takeLast(maxCount)
-
-internal fun filterFreshWaveTracks(
-    incoming: List<Track>,
-    existingQueue: List<Track>,
-    excludedCompositeIds: Set<String>,
-): List<Track> {
-    val seenIds = existingQueue.mapTo(HashSet()) { it.id }
-    return incoming.filter { track ->
-        !excludedCompositeIds.contains(track.compositeId) && seenIds.add(track.id)
-    }
-}
-
-internal fun buildWaveRecoveryAttempts(
-    primarySeeds: List<String>,
-    playedIds: List<String>,
-    currentTrackCompositeId: String?,
-    fallbackWaveSeeds: List<String>,
-): List<Pair<List<String>, List<String>>> {
-    val cleanPrimary = primarySeeds.ifEmpty { listOf("user:onyourwave") }
-    val cleanFallback = fallbackWaveSeeds.ifEmpty { listOf("user:onyourwave") }
-    val cleanTrackId = currentTrackCompositeId
-        ?.substringBefore(":")
-        ?.takeIf { it.isNotBlank() && !it.startsWith("local_") }
-    val attempts = ArrayList<Pair<List<String>, List<String>>>(6)
-    fun addUnique(seeds: List<String>, queue: List<String>) {
-        val pair = seeds to queue
-        if (pair !in attempts) attempts += pair
-    }
-    addUnique(cleanPrimary, playedIds)
-    if (playedIds.isNotEmpty()) {
-        addUnique(cleanPrimary, emptyList())
-    }
-    if (cleanTrackId != null) {
-        val trackSeeds = listOf("track:$cleanTrackId")
-        if (trackSeeds != cleanPrimary) {
-            addUnique(trackSeeds, playedIds)
-        }
-        addUnique(trackSeeds, emptyList())
-    }
-    if (cleanFallback != cleanPrimary) {
-        addUnique(cleanFallback, playedIds)
-    }
-    addUnique(cleanFallback, emptyList())
-    return attempts
-}
-
 class PlaybackController(
     private val backend: PlaybackBackend,
     private val repository: MusicRepository,
@@ -565,6 +241,7 @@ class PlaybackController(
     }
 
     private var loadJob: Job? = null
+    private var dropTonearmJob: Job? = null
     private var waveStartJob: Job? = null
     private var bootRestoreJob: Job? = null
     private var volumePersistJob: Job? = null
@@ -575,6 +252,10 @@ class PlaybackController(
     private var waveAdvanceJob: Job? = null
     private var retryPlaybackJob: Job? = null
     private var autoRetryCount: Int = 0
+    private var lastSyncedServiceTuple: List<Any?>? = null
+    @Volatile
+    private var appInForeground: Boolean = true
+    private var pausedSyncsForBackground: Boolean = false
     private data class CachedStreamSource(
         val source: StreamSource,
         val cachedAtMs: Long,
@@ -646,15 +327,17 @@ class PlaybackController(
                 }
             }
             scope.launch {
-                _state.update { it.copy(isBuffering = isBuffering) }
+                val dur = if (isReady) backend.durationMs else 0L
+                if (isReady && backend.isPlaying) {
+                    autoRetryCount = 0
+                }
+                _state.update { cur ->
+                    cur.copy(
+                        isBuffering = isBuffering,
+                        durationMs = if (dur > 0L) dur else cur.durationMs,
+                    )
+                }
                 if (isReady) {
-                    if (backend.isPlaying) {
-                        autoRetryCount = 0
-                    }
-                    val dur = backend.durationMs
-                    if (dur > 0L) {
-                        _state.update { it.copy(durationMs = dur) }
-                    }
                     syncServiceTrackState()
                 } else if (isEnded) {
                     handleTrackCompleted()
@@ -672,7 +355,7 @@ class PlaybackController(
                 val cur = _state.value
                 val curTrack = cur.currentTrack
                 if (curTrack != null && cur.isTonearmOnRecord && cur.currentIndex in cur.queue.indices && autoRetryCount < 2) {
-                    prefetchedSources.remove(curTrack.id)
+                    prefetchedSources.remove(streamCacheKeyFor(curTrack))
                     val attempt = ++autoRetryCount
                     val resumePos = livePositionMs()
                     val idx = cur.currentIndex
@@ -681,13 +364,20 @@ class PlaybackController(
                         delay(1_200L * attempt)
                         val latest = _state.value
                         if (latest.isTonearmOnRecord && latest.currentIndex == idx && latest.currentTrack?.id == curTrack.id) {
-                            loadAndPlayIndex(
-                                index = idx,
-                                playNeedleDrop = false,
-                                animateSwap = false,
-                                initialPositionMs = resumePos,
-                                keepRetryCount = true,
-                            )
+                            if (isRoomParticipant) {
+                                val latestWire = lastRoomWire
+                                if (latestWire != null && _roomState.value.isActive) {
+                                    loadSyncedRoomTrack(curTrack, idx, latestWire)
+                                }
+                            } else {
+                                loadAndPlayIndex(
+                                    index = idx,
+                                    playNeedleDrop = false,
+                                    animateSwap = false,
+                                    initialPositionMs = resumePos,
+                                    keepRetryCount = true,
+                                )
+                            }
                         }
                     }
                     return@launch
@@ -752,7 +442,84 @@ class PlaybackController(
         restoreLocalSnapshotOnBoot()
         startPositionTicker()
         observeSettingsForCrackle()
+        observeAudioQualityChanges()
         observeAuthoritativeLikes()
+    }
+
+    private fun observeAudioQualityChanges() {
+        scope.launch {
+            prefs.settings
+                .map { it.audioQuality }
+                .distinctUntilChanged()
+                .collect {
+                    if (prefetchedSources.isNotEmpty()) {
+                        prefetchedSources.clear()
+                    }
+                    syncUpcomingExoPlayerItem()
+                }
+        }
+    }
+
+    fun setAppInForeground(inForeground: Boolean) {
+        if (appInForeground == inForeground) return
+        appInForeground = inForeground
+        if (!inForeground) {
+            val s = _state.value
+            if (!_roomState.value.isActive && !s.isPlaying && !s.isBuffering) {
+                pausedSyncsForBackground = true
+                ynisonClient.stop()
+                cloudSyncClient?.stop()
+            }
+        } else if (pausedSyncsForBackground) {
+            pausedSyncsForBackground = false
+            if (!_roomState.value.isActive &&
+                prefs.settings.value.accountInfo != null &&
+                prefs.settings.value.autoSyncAcrossDevices
+            ) {
+                startRemoteSync()
+            }
+        }
+    }
+
+    fun resetForLogout() {
+        persistJob?.cancel()
+        loadJob?.cancel()
+        dropTonearmJob?.cancel()
+        waveStartJob?.cancel()
+        waveAdvanceJob?.cancel()
+        prefetchJob?.cancel()
+        prefetchNextJob?.cancel()
+        retryPlaybackJob?.cancel()
+        lyricsJob?.cancel()
+        paletteJob?.cancel()
+        roomStartJob?.cancel()
+        guestLoadJob?.cancel()
+        remoteSyncJob?.cancel()
+        bootRestoreJob?.cancel()
+        abortScrubIfActive()
+        stopRemoteSync()
+        roomClient.disconnect(sendLeave = true)
+        if (backend.isConnected) {
+            backend.setPlaybackParams(1.0f, 1.0f)
+            backend.pause()
+            backend.stop()
+            backend.clearMediaItems()
+        }
+        vinylSound.setCrackleActive(false)
+        prefetchedSources.clear()
+        excludedWaveIds.clear()
+        originalQueue = emptyList()
+        pendingAutoWave = null
+        currentPlayId = null
+        milestoneScrobbleSent = false
+        accumulatedPlayedMs = 0L
+        lastPlayingTickMs = 0L
+        lastFlushedPlayedMs = 0L
+        lastSyncedServiceTuple = null
+        userPlaybackInitiated = false
+        _positionMs.value = 0L
+        _state.value = PlayerState()
+        _roomState.value = ListeningRoomState()
     }
 
     private fun restoreLocalSnapshotOnBoot() {
@@ -1510,7 +1277,16 @@ class PlaybackController(
         val uniqueSafeIdx = uniqueTracks.indexOfFirst { it.id == pickedOriginal.id }
             .takeIf { it >= 0 } ?: 0
         pendingAutoWave = null
+        dropTonearmJob?.cancel()
+        loadJob?.cancel()
         waveStartJob?.cancel()
+        waveAdvanceJob?.cancel()
+        prefetchJob?.cancel()
+        prefetchNextJob?.cancel()
+        abortScrubIfActive()
+        if (backend.isConnected) {
+            backend.pause()
+        }
         markLocalTakeoverAndClearMirror()
         originalQueue = uniqueTracks
         excludedWaveIds.clear()
@@ -1561,9 +1337,16 @@ class PlaybackController(
         }
         userPlaybackInitiated = true
         bootRestoreJob?.cancel()
+        dropTonearmJob?.cancel()
         waveStartJob?.cancel()
         loadJob?.cancel()
         waveAdvanceJob?.cancel()
+        prefetchJob?.cancel()
+        prefetchNextJob?.cancel()
+        abortScrubIfActive()
+        if (!isRoomParticipant && backend.isConnected) {
+            backend.pause()
+        }
         waveStartJob = scope.launch {
             _state.update { it.copy(isBuffering = true, errorMessage = null, waveTuning = tuning) }
             runPlaybackCatching {
@@ -1649,7 +1432,8 @@ class PlaybackController(
         }
         val mirrorSnapshotPos = if (_state.value.isRemoteMirror && progress == null) livePositionMs() else null
         markLocalTakeoverAndClearMirror()
-        scope.launch {
+        dropTonearmJob?.cancel()
+        dropTonearmJob = scope.launch {
             val s = _state.value
             val track = s.currentTrack ?: return@launch
             val controller = awaitController()
@@ -1707,6 +1491,9 @@ class PlaybackController(
             )
             return
         }
+        dropTonearmJob?.cancel()
+        loadJob?.cancel()
+        abortScrubIfActive()
         scope.launch {
             val s = _state.value
             if (!backend.isConnected) return@launch
@@ -1726,6 +1513,9 @@ class PlaybackController(
                 val posSec = livePos / 1000.0
                 val playedSec = accumulatedPlayedMs / 1000.0
                 launch {
+                    if (milestoneScrobbleSent) {
+                        repository.updatePlayEventListenedMs(pid, accumulatedPlayedMs)
+                    }
                     repository.reportPlayAudio(
                         track = track,
                         totalPlayedSeconds = playedSec,
@@ -1741,7 +1531,7 @@ class PlaybackController(
             _positionMs.value = livePos
             _state.update { it.copy(isTonearmOnRecord = false, isPlaying = false) }
             updateCracklePlayback()
-            persistPlaybackSnapshot(pushRemote = true)
+            persistPlaybackSnapshot(pushRemote = true, debounceMs = 600L)
             if (notifyYnison) {
                 broadcastHostRoomUpdate(positionMs = livePos, isPlaying = false, barrier = false)
                 publishPlaybackToRemotes(
@@ -1750,6 +1540,19 @@ class PlaybackController(
                     pausedOverride = true,
                 )
             }
+        }
+    }
+
+    private fun abortScrubIfActive() {
+        grainBurstJob?.cancel()
+        if (_state.value.isScrubbing) {
+            vinylSound.stopScrubAudio()
+            if (backend.isConnected) {
+                backend.setPlaybackParams(1.0f, 1.0f)
+                backend.volume = volumeBeforeScrub
+            }
+            _state.update { it.copy(isScrubbing = false) }
+            updateCracklePlayback()
         }
     }
 
@@ -1769,6 +1572,7 @@ class PlaybackController(
 
     fun seekToMs(positionMs: Long) {
         if (!guardRoomPermission(RoomPermission.PLAYBACK)) return
+        abortScrubIfActive()
         val s = _state.value
         val dur = s.durationMs.takeIf { it > 0L } ?: s.currentTrack?.durationMs ?: return
         val clamped = positionMs.coerceIn(0L, dur)
@@ -1785,7 +1589,7 @@ class PlaybackController(
         backend.resetTimeline(clamped)
         backend.seekTo(clamped)
         _positionMs.value = clamped
-        persistPlaybackSnapshot(pushRemote = true)
+        persistPlaybackSnapshot(pushRemote = true, debounceMs = 600L)
         broadcastHostRoomUpdate(positionMs = clamped, isPlaying = s.isPlaying, barrier = false)
         publishPlaybackToRemotes(
             fullQueue = false,
@@ -2251,7 +2055,7 @@ class PlaybackController(
     }
 
     fun shuffleQueue() {
-        applyQueueOrderAction(QueueOrderAction.TOGGLE_SHUFFLE, roomAction = "shuffle_queue")
+        applyQueueOrderAction(QueueOrderAction.TOGGLE_SHUFFLE, roomAction = "toggle_shuffle")
     }
 
     fun reverseQueue() {
@@ -2363,6 +2167,15 @@ class PlaybackController(
     private fun syncServiceTrackState() {
         val s = _state.value
         val t = s.currentTrack
+        val key = listOf(
+            t?.id,
+            t?.isLiked == true,
+            t?.isDisliked == true,
+            s.hasNextTrack,
+            s.queue.isNotEmpty(),
+        )
+        if (lastSyncedServiceTuple == key) return
+        lastSyncedServiceTuple = key
         backend.syncTrackState(
             t?.isLiked == true,
             t?.isDisliked == true,
@@ -2381,7 +2194,22 @@ class PlaybackController(
         val s = _state.value
         when {
             s.repeatMode == RepeatMode.ONE && s.currentIndex in s.queue.indices -> {
-                loadAndPlayIndex(s.currentIndex, playNeedleDrop = false, animateSwap = false)
+                val curTrack = s.currentTrack
+                if (curTrack != null && backend.isConnected && backend.currentMediaId == curTrack.id) {
+                    currentPlayId = UUID.randomUUID().toString()
+                    milestoneScrobbleSent = false
+                    accumulatedPlayedMs = 0L
+                    lastPlayingTickMs = monotonicMs()
+                    lastFlushedPlayedMs = 0L
+                    backend.resetTimeline(0L)
+                    backend.seekTo(0L)
+                    _positionMs.value = 0L
+                    backend.play()
+                    _state.update { it.copy(isPlaying = true, isTonearmOnRecord = true, isBuffering = false) }
+                    updateCracklePlayback()
+                } else {
+                    loadAndPlayIndex(s.currentIndex, playNeedleDrop = false, animateSwap = false)
+                }
             }
             else -> {
                 val nextIdx = s.nextTrackIndex()
@@ -2418,6 +2246,7 @@ class PlaybackController(
         val pid = currentPlayId ?: UUID.randomUUID().toString()
         currentPlayId = null
         milestoneScrobbleSent = false
+        val prevFlushedMs = lastFlushedPlayedMs
         accumulatedPlayedMs = 0L
         lastFlushedPlayedMs = 0L
 
@@ -2430,6 +2259,8 @@ class PlaybackController(
                     playId = pid,
                     listenedMs = actualPlayedMs,
                 )
+            } else if (wasMilestoneSent && actualPlayedMs > prevFlushedMs && !track.id.startsWith("local_")) {
+                repository.updatePlayEventListenedMs(pid, actualPlayedMs)
             }
             if (wasMilestoneSent || qualifiesAsPlay) {
                 repository.reportPlayAudio(
@@ -2456,28 +2287,30 @@ class PlaybackController(
     private fun streamCacheKeyFor(track: Track): String =
         "${track.id}:${prefs.settings.value.audioQuality.apiValue}"
 
-    private fun cachePrefetchedSource(trackId: String, source: StreamSource) {
+    private fun cachePrefetchedSource(track: Track, source: StreamSource) {
         val nowMs = monotonicMs()
+        val key = streamCacheKeyFor(track)
         prefetchedSources.entries.removeIf { (_, entry) -> nowMs - entry.cachedAtMs > PREFETCH_SOURCE_TTL_MS }
-        prefetchedSources.remove(trackId)
-        prefetchedSources[trackId] = CachedStreamSource(source = source, cachedAtMs = nowMs)
+        prefetchedSources.remove(key)
+        prefetchedSources[key] = CachedStreamSource(source = source, cachedAtMs = nowMs)
         if (prefetchedSources.size > 4) {
             val eldest = prefetchedSources.keys.firstOrNull()
             if (eldest != null) prefetchedSources.remove(eldest)
         }
     }
 
-    private fun getValidPrefetchedSource(trackId: String): StreamSource? {
-        val entry = prefetchedSources[trackId] ?: return null
+    private fun getValidPrefetchedSource(track: Track): StreamSource? {
+        val key = streamCacheKeyFor(track)
+        val entry = prefetchedSources[key] ?: return null
         if (monotonicMs() - entry.cachedAtMs > PREFETCH_SOURCE_TTL_MS) {
-            prefetchedSources.remove(trackId)
+            prefetchedSources.remove(key)
             return null
         }
         return entry.source
     }
 
     private suspend fun resolvePlayableSourceWithRetry(track: Track): StreamSource {
-        getValidPrefetchedSource(track.id)?.let { return it }
+        getValidPrefetchedSource(track)?.let { return it }
         return try {
             repository.resolvePlayableSource(track)
         } catch (ce: CancellationException) {
@@ -2510,8 +2343,8 @@ class PlaybackController(
             prefetchNextJob = scope.launch {
                 delay(1_500L)
                 val source = runPlaybackCatching {
-                    getValidPrefetchedSource(nextTrack.id) ?: repository.resolvePlayableSource(nextTrack).also {
-                        cachePrefetchedSource(nextTrack.id, it)
+                    getValidPrefetchedSource(nextTrack) ?: repository.resolvePlayableSource(nextTrack).also {
+                        cachePrefetchedSource(nextTrack, it)
                     }
                 }.getOrNull() ?: return@launch
 
@@ -2580,7 +2413,7 @@ class PlaybackController(
                 resolvedSource = source,
             )
             pendingAutoWave = pending
-            cachePrefetchedSource(firstTrack.id, source)
+            cachePrefetchedSource(firstTrack, source)
             backend.setNextMediaItem(
                 mediaId = firstTrack.id,
                 url = source.url,
@@ -2650,11 +2483,17 @@ class PlaybackController(
                 return
             }
         }
-        if (targetIdx !in workingQueue.indices) return
+        if (targetIdx !in workingQueue.indices || (targetIdx == s.currentIndex && prevTrack?.id == workingQueue[targetIdx].id)) return
 
         reportCurrentFinishedOrSkipped(skipped = false)
-        val nextTrack = applyAuthoritativeReactions(workingQueue[targetIdx])
-        val cachedSource = getValidPrefetchedSource(nextTrack.id)
+        abortScrubIfActive()
+        val (trimmedQueue, finalIdx) = if (isWaveCrate(promotedCrate)) {
+            trimWaveQueueHead(workingQueue, targetIdx)
+        } else {
+            workingQueue to targetIdx
+        }
+        val nextTrack = applyAuthoritativeReactions(trimmedQueue[finalIdx])
+        val cachedSource = getValidPrefetchedSource(nextTrack)
         autoRetryCount = 0
         currentPlayId = UUID.randomUUID().toString()
         milestoneScrobbleSent = false
@@ -2663,15 +2502,13 @@ class PlaybackController(
         lastYnisonHeartbeatClockMs = lastPlayingTickMs
         lastFlushedPlayedMs = 0L
 
-        grainBurstJob?.cancel()
-        vinylSound.stopScrubAudio()
         val prevCover = prevTrack?.coverUrl(600)
         _positionMs.value = 0L
         _state.update {
             it.copy(
                 activeCrate = promotedCrate,
-                queue = workingQueue.mapIndexed { idx, tr -> if (idx == targetIdx) nextTrack else applyAuthoritativeReactions(tr) },
-                currentIndex = targetIdx,
+                queue = trimmedQueue.mapIndexed { idx, tr -> if (idx == finalIdx) nextTrack else applyAuthoritativeReactions(tr) },
+                currentIndex = finalIdx,
                 currentTrack = nextTrack,
                 waveSessionId = promotedSessionId,
                 waveBatchId = promotedBatchId,
@@ -2698,9 +2535,9 @@ class PlaybackController(
             _state.update { it.copy(isLyricsLoading = false, lyricsResult = LyricsResult.Unavailable) }
         }
         extractCoverAccent(nextTrack.coverUrl(300))
-        maybePrefetchWave(targetIdx)
-        persistPlaybackSnapshot(pushRemote = true)
-        cloudQueueId?.let { qid -> scope.launch { repository.updateQueuePosition(qid, targetIdx) } }
+        maybePrefetchWave(finalIdx)
+        persistPlaybackSnapshot(pushRemote = true, debounceMs = 600L)
+        cloudQueueId?.let { qid -> scope.launch { repository.updateQueuePosition(qid, finalIdx) } }
         broadcastHostRoomUpdate(
             includeCrate = true,
             includeQueue = true,
@@ -2736,12 +2573,18 @@ class PlaybackController(
         keepRetryCount: Boolean = false,
     ) {
         val s = _state.value
-        val track = s.queue.getOrNull(index)?.let(::applyAuthoritativeReactions) ?: return
+        val (trimmedQueue, safeLoadIdx) = if (s.isWaveMode) {
+            trimWaveQueueHead(s.queue, index)
+        } else {
+            s.queue to index
+        }
+        val track = trimmedQueue.getOrNull(safeLoadIdx)?.let(::applyAuthoritativeReactions) ?: return
         if (isRoomHost && !RoomSyncRules.isSupportedTrack(track)) {
             emitRoomNotice(RoomNoticeType.LOCAL_TRACK_BLOCKED)
             return
         }
         pendingAutoWave = null
+        dropTonearmJob?.cancel()
         waveStartJob?.cancel()
         markLocalTakeoverAndClearMirror()
         lastYnisonHeartbeatClockMs = monotonicMs()
@@ -2757,17 +2600,21 @@ class PlaybackController(
         lastPlayingTickMs = 0L
         lastFlushedPlayedMs = 0L
 
-        grainBurstJob?.cancel()
-        vinylSound.stopScrubAudio()
+        abortScrubIfActive()
+        if (backend.isConnected) {
+            backend.pause()
+        }
         scrubAudioBuffer.reset(track.id)
         backend.resetTimeline(0L)
         _positionMs.value = initialPositionMs.coerceAtLeast(0L)
         _state.update {
             it.copy(
-                currentIndex = index,
+                queue = trimmedQueue,
+                currentIndex = safeLoadIdx,
                 currentTrack = track,
                 durationMs = track.durationMs,
                 isBuffering = true,
+                isPlaying = false,
                 isScrubbing = false,
                 isTonearmOnRecord = true,
                 isRemoteMirror = false,
@@ -2786,7 +2633,7 @@ class PlaybackController(
         loadJob?.cancel()
         loadJob = scope.launch {
             cloudQueueId?.let { qid ->
-                launch { repository.updateQueuePosition(qid, index) }
+                launch { repository.updateQueuePosition(qid, safeLoadIdx) }
             }
 
             if (playNeedleDrop && prefs.settings.value.needleSoundEnabled) {
@@ -2799,8 +2646,8 @@ class PlaybackController(
                 _state.update { it.copy(isLyricsLoading = false, lyricsResult = LyricsResult.Unavailable) }
             }
             extractCoverAccent(track.coverUrl(300))
-            maybePrefetchWave(index)
-            persistPlaybackSnapshot(pushRemote = true)
+            maybePrefetchWave(safeLoadIdx)
+            persistPlaybackSnapshot(pushRemote = true, debounceMs = 600L)
 
             val useBarrier = isRoomHost && _roomState.value.onlineCount > 1
             if (isRoomHost) {
@@ -2849,13 +2696,16 @@ class PlaybackController(
                     awaitMediaControllerReady(track.id)
                     val liveRoom = _roomState.value
                     val liveWire = lastRoomWire
+                    val barrierTrackMatches = liveWire?.queue?.getOrNull(liveWire.currentIndex)?.id == track.id &&
+                        liveRoom.syncSeq >= lastHostBarrierSyncSeq
                     if (liveRoom.status == RoomPlaybackStatus.PLAYING &&
                         pendingHostBarrierPlay &&
-                        pendingHostBarrierTrackId == track.id
+                        pendingHostBarrierTrackId == track.id &&
+                        barrierTrackMatches
                     ) {
                         pendingHostBarrierPlay = false
                         pendingHostBarrierTrackId = null
-                        if (liveWire != null && liveWire.isPlaying) {
+                        if (liveWire.isPlaying) {
                             val expected = RoomSyncRules.expectedPositionMs(
                                 anchorPosMs = liveWire.anchorPositionMs,
                                 anchorServerMs = liveWire.anchorServerMs,
@@ -2870,7 +2720,8 @@ class PlaybackController(
                         controller.play()
                     } else if (liveRoom.status == RoomPlaybackStatus.PREPARING &&
                         pendingHostBarrierPlay &&
-                        pendingHostBarrierTrackId == track.id
+                        pendingHostBarrierTrackId == track.id &&
+                        controller.isReady
                     ) {
                         roomClient.sendClientReady(liveRoom.syncSeq)
                     }
@@ -3248,8 +3099,7 @@ class PlaybackController(
         if (!rs.isActive) return
         val wasHost = rs.isHost
         if (wasHost) {
-            roomClient.sendCloseRoom()
-            roomClient.disconnect(sendLeave = false)
+            roomClient.disconnect(sendLeave = false, closeRoom = true)
         } else {
             roomClient.disconnect(sendLeave = true)
         }
@@ -3295,7 +3145,7 @@ class PlaybackController(
     ) {
         val devId = prefs.getOrCreateDeviceId()
         val nick = defaultRoomNickname()
-        ynisonClient.stop()
+        stopRemoteSync()
         lastRoomWire = null
         lastReadySentSyncSeq = 0L
         lastHostBarrierSyncSeq = 0L
@@ -3343,8 +3193,8 @@ class PlaybackController(
             myDeviceId = prefs.getOrCreateDeviceId(),
             myNickname = defaultRoomNickname(),
         )
-        if (prefs.settings.value.accountInfo != null) {
-            ynisonClient.start { remote -> scope.launch { applyRemoteYnisonState(remote) } }
+        if (prefs.settings.value.accountInfo != null && prefs.settings.value.autoSyncAcrossDevices && appInForeground) {
+            startRemoteSync()
         }
     }
 
@@ -3533,13 +3383,29 @@ class PlaybackController(
                 pendingRemoteBarrierSyncSeq = 0L
             }
             if (wire.event == "guest_enqueued") {
-                val remoteQueue = wire.queue.map { it.toDomain() }
+                val remoteQueue = wire.queue.map { applyAuthoritativeReactions(it.toDomain()) }
                 if (remoteQueue.isNotEmpty()) {
-                    val idx = wire.currentIndex.coerceIn(0, remoteQueue.lastIndex)
-                    originalQueue = remoteQueue
-                    _state.update { it.copy(queue = remoteQueue, currentIndex = idx) }
+                    val curState = _state.value
+                    val curQueue = curState.queue
+                    if (curQueue.size <= 100) {
+                        val idx = wire.currentIndex.coerceIn(0, remoteQueue.lastIndex)
+                        originalQueue = remoteQueue
+                        _state.update { it.copy(queue = remoteQueue, currentIndex = idx) }
+                    } else {
+                        val existingIds = curQueue.mapTo(HashSet()) { it.id }
+                        val additions = remoteQueue.filter { existingIds.add(it.id) }
+                        if (additions.isNotEmpty()) {
+                            val spliced = if (wire.eventDetail == "next" && curState.currentIndex in curQueue.indices) {
+                                curQueue.toMutableList().apply { addAll(curState.currentIndex + 1, additions) }
+                            } else {
+                                curQueue + additions
+                            }
+                            originalQueue = if (!curState.isShuffleEnabled && !curState.isReverseOrderEnabled) spliced else originalQueue + additions
+                            _state.update { it.copy(queue = spliced) }
+                        }
+                    }
                     syncServiceTrackState()
-                    maybePrefetchWave(idx)
+                    maybePrefetchWave(_state.value.currentIndex)
                     syncUpcomingExoPlayerItem()
                 }
                 return
@@ -3600,7 +3466,7 @@ class PlaybackController(
     }
 
     private fun applyRoomSynchronizedWire(wire: RoomStateWireResponse) {
-        val remoteQueue = wire.queue.map { it.toDomain() }
+        val remoteQueue = wire.queue.map { applyAuthoritativeReactions(it.toDomain()) }
         val remoteCrate = wire.crate?.toDomain()
         val remoteIdx = if (remoteQueue.isEmpty()) -1 else wire.currentIndex.coerceIn(0, remoteQueue.lastIndex)
         val remoteTrack = remoteQueue.getOrNull(remoteIdx)
@@ -3723,6 +3589,14 @@ class PlaybackController(
     private fun loadSyncedRoomTrack(track: Track, index: Int, wire: RoomStateWireResponse) {
         roomStartJob?.cancel()
         guestLoadJob?.cancel()
+        abortScrubIfActive()
+        reportCurrentFinishedOrSkipped(skipped = true)
+        currentPlayId = UUID.randomUUID().toString()
+        milestoneScrobbleSent = false
+        accumulatedPlayedMs = 0L
+        lastPlayingTickMs = 0L
+        lastFlushedPlayedMs = 0L
+        autoRetryCount = 0
         guestLoadingTrackId = track.id
         val prevCover = _state.value.currentTrack?.coverUrl(600)
         val initialExpected = RoomSyncRules.expectedPositionMs(
@@ -3921,68 +3795,4 @@ class PlaybackController(
             "remote_queue_edited",
         )
     }
-}
-
-internal fun matchesTrackCoverUrl(track: Track?, coverUrl: String?): Boolean =
-    track != null && coverUrl != null && (track.coverUrl(300) == coverUrl || track.coverUrl(600) == coverUrl)
-
-/**
- * Pure RGB->HSL->RGB saturation/lightness booster for album cover backdrops.
- * Keeps achromatic (near-grayscale) covers neutral instead of inventing random hues.
- */
-internal fun boostCoverColorRgb(
-    argb: Int,
-    saturationBoost: Float = 1.35f,
-    minSaturation: Float = 0.55f,
-    lightnessMin: Float = 0.35f,
-    lightnessMax: Float = 0.60f,
-): Int {
-    val alpha = (argb ushr 24) and 0xFF
-    val r = ((argb ushr 16) and 0xFF) / 255f
-    val g = ((argb ushr 8) and 0xFF) / 255f
-    val b = (argb and 0xFF) / 255f
-
-    val max = maxOf(r, g, b)
-    val min = minOf(r, g, b)
-    val delta = max - min
-    val l = (max + min) * 0.5f
-
-    if (delta < 0.001f) {
-        val clampedL = l.coerceIn(lightnessMin, lightnessMax)
-        val gray = (clampedL * 255f).toInt().coerceIn(0, 255)
-        return (alpha shl 24) or (gray shl 16) or (gray shl 8) or gray
-    }
-
-    val sat = if (l > 0.5f) delta / (2f - max - min) else delta / (max + min)
-    val hue = when (max) {
-        r -> ((g - b) / delta + (if (g < b) 6f else 0f)) / 6f
-        g -> ((b - r) / delta + 2f) / 6f
-        else -> ((r - g) / delta + 4f) / 6f
-    }
-
-    val newSat = if (sat < 0.06f) {
-        sat
-    } else {
-        maxOf(sat * saturationBoost, minSaturation).coerceIn(0f, 1f)
-    }
-    val newL = l.coerceIn(lightnessMin, lightnessMax)
-
-    fun hueToRgb(p: Float, q: Float, tRaw: Float): Float {
-        var t = tRaw
-        if (t < 0f) t += 1f
-        if (t > 1f) t -= 1f
-        return when {
-            t < 1f / 6f -> p + (q - p) * 6f * t
-            t < 0.5f -> q
-            t < 2f / 3f -> p + (q - p) * (2f / 3f - t) * 6f
-            else -> p
-        }
-    }
-
-    val q = if (newL < 0.5f) newL * (1f + newSat) else newL + newSat - newL * newSat
-    val p = 2f * newL - q
-    val nr = (hueToRgb(p, q, hue + 1f / 3f) * 255f).toInt().coerceIn(0, 255)
-    val ng = (hueToRgb(p, q, hue) * 255f).toInt().coerceIn(0, 255)
-    val nb = (hueToRgb(p, q, hue - 1f / 3f) * 255f).toInt().coerceIn(0, 255)
-    return (alpha shl 24) or (nr shl 16) or (ng shl 8) or nb
 }

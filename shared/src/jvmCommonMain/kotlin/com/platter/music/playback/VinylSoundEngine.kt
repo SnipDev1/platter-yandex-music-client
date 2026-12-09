@@ -176,15 +176,22 @@ class VinylSoundEngine(
             synchronized(crackleLock) {
                 val target = desiredCrackleActive
                 if (target == crackleActive) return@synchronized
-                crackleActive = target
-                if (target) {
-                    val vol = (0.18f * volumeProvider().coerceIn(0f, 1f)).coerceIn(0f, 1f)
-                    audioOutput.startCrackleLoop(crackleLoopSamples, sampleRate, volume = vol)
-                } else {
-                    audioOutput.stopCrackleLoop()
+                runCatching {
+                    if (target) {
+                        val vol = (0.18f * volumeProvider().coerceIn(0f, 1f)).coerceIn(0f, 1f)
+                        audioOutput.startCrackleLoop(crackleLoopSamples, sampleRate, volume = vol)
+                    } else {
+                        audioOutput.stopCrackleLoop()
+                    }
+                    crackleActive = target
                 }
             }
         }
+    }
+
+    fun updateVolume(volume: Float) {
+        val crackleVol = (0.18f * volume.coerceIn(0f, 1f)).coerceIn(0f, 1f)
+        runCatching { audioOutput.updateCrackleVolume(crackleVol) }
     }
 
     private fun buildNeedleDropPcm(): ShortArray {

@@ -35,8 +35,10 @@ import com.platter.music.domain.ListeningStatsCalculator
 import com.platter.music.domain.ListeningStatsSnapshot
 import com.platter.music.domain.MonthlyBucket
 import com.platter.music.domain.PersonalTopCalculator
+import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.domain.TrackListeningStats
 import com.platter.music.domain.model.AccountInfo
+import com.platter.music.domain.model.AppLanguage
 import com.platter.music.domain.model.ArtistRef
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
@@ -50,16 +52,23 @@ import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -134,6 +143,16 @@ class MusicRepository(
 
     private val attemptedAvatarHydrationIds: MutableSet<Long> =
         java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private val negativeArtistAvatarIds: MutableSet<Long> =
+        java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private val sessionEpoch = AtomicInteger(0)
+    private var initJob: Job? = null
+
+    private val _authInvalidated = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val authInvalidated: SharedFlow<Unit> = _authInvalidated.asSharedFlow()
+
+    @Volatile
+    private var localTrackIndex: LocalAudioScanner.LocalTrackIndex? = null
 
     @Volatile
     private var cachedCloudSummary: CloudStatsSummaryDto? = null
@@ -164,7 +183,19 @@ class MusicRepository(
         .flowOn(Dispatchers.IO)
 
     init {
-        repoScope.launch {
+        api.onAuthInvalidated = {
+            if (tokenStore.hasStoredToken()) {
+                _authInvalidated.tryEmit(Unit)
+            }
+        }
+        api.languageProvider = {
+            when (prefs.settings.value.appLanguage) {
+                AppLanguage.ENGLISH -> "en"
+                AppLanguage.RUSSIAN, AppLanguage.UKRAINIAN -> "ru"
+                AppLanguage.SYSTEM -> if (Locale.getDefault().language.equals("en", ignoreCase = true)) "en" else "ru"
+            }
+        }
+        initJob = repoScope.launch {
             runCatching { tokenStore.getToken() }
             runCatching { dao.observeLikedTrackIds().first().toSet() }
                 .onSuccess { cached ->
@@ -198,6 +229,7 @@ class MusicRepository(
     }
 
     suspend fun getOrRefreshStatsJwt(forceRefresh: Boolean = false): String? {
+        if (!prefs.settings.value.cloudStatsEnabled) return null
         val uid = prefs.settings.value.accountInfo?.uid ?: return null
         val yandexToken = tokenStore.getToken()?.takeIf { it.isNotBlank() } ?: return null
         if (forceRefresh) {
@@ -206,13 +238,21 @@ class MusicRepository(
                 fetchAndSaveStatsJwtLocked(uid, yandexToken)
             }
         }
-        return tokenStore.getStatsJwt(uid) ?: refreshStatsJwt(uid, yandexToken)
+        val cached = getValidCachedStatsJwt(uid)
+        return cached ?: refreshStatsJwt(uid, yandexToken)
+    }
+
+    private fun getValidCachedStatsJwt(uid: Long): String? {
+        val jwt = tokenStore.getStatsJwt(uid) ?: return null
+        val expMs = tokenStore.getStatsJwtExpiresAtMs(uid)
+        return if (expMs > 0L && System.currentTimeMillis() + 60_000L >= expMs) null else jwt
     }
 
     private suspend fun <T> withStatsJwt(block: suspend (jwt: String, uid: Long) -> T): T? {
+        if (!prefs.settings.value.cloudStatsEnabled) return null
         val uid = prefs.settings.value.accountInfo?.uid ?: return null
         val yandexToken = tokenStore.getToken()?.takeIf { it.isNotBlank() } ?: return null
-        val jwt = tokenStore.getStatsJwt(uid) ?: refreshStatsJwt(uid, yandexToken) ?: return null
+        val jwt = getValidCachedStatsJwt(uid) ?: refreshStatsJwt(uid, yandexToken) ?: return null
         return try {
             block(jwt, uid)
         } catch (ce: CancellationException) {
@@ -223,7 +263,7 @@ class MusicRepository(
                     if (tokenStore.getStatsJwt(uid) == jwt) {
                         tokenStore.clearStatsSession()
                     }
-                    tokenStore.getStatsJwt(uid) ?: fetchAndSaveStatsJwtLocked(uid, yandexToken)
+                    getValidCachedStatsJwt(uid) ?: fetchAndSaveStatsJwtLocked(uid, yandexToken)
                 } ?: return null
                 try {
                     block(fresh, uid)
@@ -241,7 +281,7 @@ class MusicRepository(
     }
 
     private suspend fun refreshStatsJwt(uid: Long, yandexToken: String): String? = statsAuthMutex.withLock {
-        tokenStore.getStatsJwt(uid)?.let { return it }
+        getValidCachedStatsJwt(uid)?.let { return it }
         fetchAndSaveStatsJwtLocked(uid, yandexToken)
     }
 
@@ -254,7 +294,7 @@ class MusicRepository(
             null
         } ?: return null
         if (auth.uid != uid) return null
-        tokenStore.saveStatsSession(auth.uid, auth.accessToken)
+        tokenStore.saveStatsSession(auth.uid, auth.accessToken, auth.expiresAtMs)
         return auth.accessToken
     }
 
@@ -267,6 +307,7 @@ class MusicRepository(
     }
 
     private suspend fun flushUnsyncedEventsToCloud(): Boolean = statsSyncMutex.withLock {
+        if (!prefs.settings.value.cloudStatsEnabled) return true
         while (true) {
             val batch = runCatching { dao.getUnsyncedPlayEvents(200) }.getOrDefault(emptyList())
             if (batch.isEmpty()) return true
@@ -298,6 +339,7 @@ class MusicRepository(
         artistNamesById: Map<Long, String>,
         artistAvatars: Map<Long, String>,
     ): CloudStatsSummaryDto? = withContext(Dispatchers.IO) {
+        if (!prefs.settings.value.cloudStatsEnabled) return@withContext null
         flushUnsyncedEventsToCloud()
         val tzId = ZoneId.systemDefault().id
 
@@ -424,22 +466,12 @@ class MusicRepository(
                 mergedTrackStats[tid] = if (prev == null) {
                     dStats
                 } else {
-                    val bucketCount = maxOf(prev.monthlyBuckets.size, dStats.monthlyBuckets.size)
-                    val mergedBuckets = (0 until bucketCount).map { idx ->
-                        val p = prev.monthlyBuckets.getOrNull(idx)
-                        val q = dStats.monthlyBuckets.getOrNull(idx)
-                        MonthlyBucket(
-                            monthIndex = (p?.monthIndex ?: q?.monthIndex ?: (idx + 1)),
-                            monthName = p?.monthName ?: q?.monthName ?: "",
-                            count = (p?.count ?: 0.0) + (q?.count ?: 0.0),
-                        )
-                    }
                     TrackListeningStats(
                         trackId = tid,
                         monthCount = prev.monthCount + dStats.monthCount,
                         yearCount = prev.yearCount + dStats.yearCount,
                         allTimeCount = prev.allTimeCount + dStats.allTimeCount,
-                        monthlyBuckets = mergedBuckets,
+                        monthlyBuckets = mergeMonthlyBuckets(prev.monthlyBuckets, dStats.monthlyBuckets),
                     )
                 }
                 mergedScores[tid] = (mergedScores[tid] ?: 0) + dStats.yearCount.coerceAtLeast(dStats.allTimeCount)
@@ -451,20 +483,10 @@ class MusicRepository(
                 artistMap[da.artistId] = if (prev == null) {
                     da
                 } else {
-                    val bucketCount = maxOf(prev.monthlyBuckets.size, da.monthlyBuckets.size)
-                    val mergedBuckets = (0 until bucketCount).map { idx ->
-                        val p = prev.monthlyBuckets.getOrNull(idx)
-                        val q = da.monthlyBuckets.getOrNull(idx)
-                        MonthlyBucket(
-                            monthIndex = p?.monthIndex ?: q?.monthIndex ?: (idx + 1),
-                            monthName = p?.monthName ?: q?.monthName ?: "",
-                            count = (p?.count ?: 0.0) + (q?.count ?: 0.0),
-                        )
-                    }
                     prev.copy(
                         weightedStreams = prev.weightedStreams + da.weightedStreams,
                         coverUri = prev.coverUri ?: da.coverUri,
-                        monthlyBuckets = mergedBuckets,
+                        monthlyBuckets = mergeMonthlyBuckets(prev.monthlyBuckets, da.monthlyBuckets),
                     )
                 }
             }
@@ -523,13 +545,32 @@ class MusicRepository(
         }
     }
 
+    private fun mergeMonthlyBuckets(
+        first: List<MonthlyBucket>,
+        second: List<MonthlyBucket>,
+    ): List<MonthlyBucket> {
+        val byMonthFirst = first.associateBy { it.monthIndex }
+        val byMonthSecond = second.associateBy { it.monthIndex }
+        return (byMonthFirst.keys + byMonthSecond.keys).sorted().map { mIdx ->
+            val p = byMonthFirst[mIdx]
+            val q = byMonthSecond[mIdx]
+            MonthlyBucket(
+                monthIndex = mIdx,
+                monthName = p?.monthName?.takeIf { it.isNotBlank() } ?: q?.monthName.orEmpty(),
+                count = (p?.count ?: 0.0) + (q?.count ?: 0.0),
+            )
+        }
+    }
+
     private fun applyKnownArtistAvatars(
         snapshot: ListeningStatsSnapshot,
         avatars: Map<Long, String>,
     ): ListeningStatsSnapshot = sanitizeTopArtistAvatars(snapshot, avatars)
 
     private fun scheduleMissingArtistAvatarHydration() {
+        if (!prefs.settings.value.cloudStatsEnabled) return
         val uid = prefs.settings.value.accountInfo?.uid ?: return
+        val epoch = sessionEpoch.get()
         val known = lastArtistAvatars
         val missingIds = _listeningStats.value.topArtists
             .take(50)
@@ -540,7 +581,7 @@ class MusicRepository(
 
         repoScope.launch {
             val fetched = runCatching { api.getArtistAvatars(missingIds) }.getOrDefault(emptyMap())
-            if (fetched.isEmpty()) return@launch
+            if (fetched.isEmpty() || sessionEpoch.get() != epoch) return@launch
             val newUris = fetched.mapValues { it.value.second }
             lastArtistAvatars = lastArtistAvatars + newUris
             prefs.saveCachedArtistAvatars(uid, lastArtistAvatars)
@@ -581,6 +622,8 @@ class MusicRepository(
     }
 
     suspend fun logout() {
+        sessionEpoch.incrementAndGet()
+        repoScope.coroutineContext.cancelChildren()
         tokenStore.clearToken()
         tokenStore.clearStatsSession()
         runCatching { onClearOAuthSession() }
@@ -598,25 +641,38 @@ class MusicRepository(
         lastRemoteDatedRecords = emptyList()
         lastArtistAvatars = emptyMap()
         attemptedAvatarHydrationIds.clear()
+        negativeArtistAvatarIds.clear()
+        localTrackIndex = null
         cachedCloudSummary = null
         _localDeviceTracks.value = emptyList()
         prefs.clearHiddenHistoryTracks()
         prefs.clearCachedCloudStats()
         prefs.clearCachedArtistAvatars()
         prefs.clearPlaybackResumeSnapshot()
+        prefs.clearAllCustomPlaylistCovers()
         offlineManager.clearAll()
         withContext(Dispatchers.IO) {
+            runCatching { File(paths.filesDir, "playlist_covers").deleteRecursively() }
+            runCatching {
+                paths.filesDir.listFiles { _, name ->
+                    name.startsWith("wave_presets_") && name.endsWith(".json")
+                }?.forEach { it.delete() }
+            }
             dao.clearAllUserData()
         }
     }
 
     suspend fun refreshLocalDeviceTracks(): List<Track> = withContext(Dispatchers.IO) {
         val scanned = localAudioProvider.scanDeviceAudio()
+        localTrackIndex = LocalAudioScanner.buildIndex(scanned)
         _localDeviceTracks.value = scanned
         scanned
     }
 
-    suspend fun syncLibrary(): AccountInfo = withContext(Dispatchers.IO) { coroutineScope {
+    suspend fun syncLibrary(): AccountInfo = withContext(Dispatchers.IO) {
+        initJob?.join()
+        val epoch = sessionEpoch.get()
+        coroutineScope {
         val account = api.getAccountStatus()
         prefs.setAccountInfo(account)
 
@@ -630,7 +686,8 @@ class MusicRepository(
         val likedArtistsDeferred = async { runCatching { api.getLikedArtists(account.uid) }.getOrNull() }
         val dislikedArtistsDeferred = async { runCatching { api.getDislikedArtistIds(account.uid) }.getOrNull() }
         val wavePresetsDeferred = async {
-            withStatsJwt { jwt, _ -> statsApi.getWavePresets(jwt).presets.map { it.toDomain() } }
+            if (!prefs.settings.value.cloudStatsEnabled) null
+            else withStatsJwt { jwt, _ -> statsApi.getWavePresets(jwt).presets.map { it.toDomain() } }
         }
 
         val existingCrates = runCatching { dao.observeCrates().first().map { it.toDomain() } }.getOrDefault(emptyList())
@@ -639,7 +696,8 @@ class MusicRepository(
             if (!short.albumId.isNullOrBlank()) "${short.id}:${short.albumId}" else short.id
         }
         val playCountById = likedItems?.associate { it.id to it.playCount } ?: lastLikesPlayCounts
-        val dislikedIds = dislikedIdsDeferred.await() ?: emptySet()
+        val dislikedIdsResult = dislikedIdsDeferred.await()
+        val dislikedIds = dislikedIdsResult ?: emptySet()
         val hiddenHistoryIds = prefs.getHiddenHistoryTrackIds()
         val historyTriple = historyDeferred.await()
         val historyTracks = historyTriple?.first.orEmpty().filterNot { it.id in hiddenHistoryIds }
@@ -774,6 +832,7 @@ class MusicRepository(
         }
 
         // Hydrate initial liked tracks so the Likes list works right away offline too.
+        if (sessionEpoch.get() != epoch) return@coroutineScope account
         if (likedShortIds != null) {
             if (likedShortIds.isNotEmpty()) {
                 runCatching {
@@ -784,11 +843,23 @@ class MusicRepository(
                             playCount = playCountById[track.id] ?: track.playCount,
                         )
                     }
-                    dao.replaceCrateTracks(LIKES_CRATE_ID, tracks.map { it.toEntity() })
+                    if (dao.getCrateTrackCount(LIKES_CRATE_ID) <= 100) {
+                        dao.replaceCrateTracks(LIKES_CRATE_ID, tracks.map { it.toEntity() })
+                    } else {
+                        dao.upsertTracksPreservingFlags(tracks.map { it.toEntity() })
+                    }
                 }
             } else {
                 dao.replaceCrateTracks(LIKES_CRATE_ID, emptyList())
             }
+        }
+        dao.syncLikedAndDislikedFlags(
+            likedIds = if (likedShortIds != null) likedNumericIds else null,
+            dislikedIds = dislikedIdsResult,
+        )
+        runCatching {
+            dao.pruneOldSyncedPlayEvents(System.currentTimeMillis() - 400L * 24L * 60L * 60L * 1000L)
+            dao.trimUncachedLyrics(200)
         }
 
         account
@@ -1070,7 +1141,8 @@ class MusicRepository(
         if (track.id.startsWith("local_")) return@withContext track
         likeMutex.withLock {
             val uid = prefs.settings.value.accountInfo?.uid ?: api.getAccountStatus().uid
-            val targetDisliked = !track.isDisliked
+            val currentDisliked = dao.getTrackById(track.id)?.isDisliked ?: track.isDisliked
+            val targetDisliked = !currentDisliked
             val wasLiked = _likedTrackIds.value.contains(track.id)
             dao.insertTracksIgnore(listOf(track.toEntity()))
             dao.updateDislikeState(track.id, targetDisliked)
@@ -1091,7 +1163,7 @@ class MusicRepository(
                 }
                 track.copy(isDisliked = targetDisliked, isLiked = if (targetDisliked) false else wasLiked)
             } catch (t: Throwable) {
-                dao.updateDislikeState(track.id, track.isDisliked)
+                dao.updateDislikeState(track.id, currentDisliked)
                 if (wasLiked) {
                     _likedTrackIds.update { it + track.id }
                     dao.updateLikeState(track.id, true)
@@ -1114,29 +1186,17 @@ class MusicRepository(
             val liked = _likedTrackIds.value.contains(track.id)
             val existingDisliked = dao.getTrackById(track.id)?.isDisliked ?: track.isDisliked
             val entity = track.copy(isLiked = liked, isDisliked = existingDisliked).toEntity()
-            dao.upsertTracksPreservingFlags(listOf(entity))
-            dao.incrementTrackPlayCount(track.id)
-            dao.insertPlayEvent(
-                PlayEventEntity(
-                    trackId = track.id,
-                    albumId = track.albumId,
-                    playedAtMs = System.currentTimeMillis(),
-                    artistsJson = entity.artistsJson,
-                    coverUri = track.coverUri,
-                    playId = resolvedPlayId,
-                    listenedMs = listenedMs.coerceAtLeast(0L),
-                    syncedToCloud = false,
-                ),
+            val playEvent = PlayEventEntity(
+                trackId = track.id,
+                albumId = track.albumId,
+                playedAtMs = System.currentTimeMillis(),
+                artistsJson = entity.artistsJson,
+                coverUri = track.coverUri,
+                playId = resolvedPlayId,
+                listenedMs = listenedMs.coerceAtLeast(0L),
+                syncedToCloud = false,
             )
-            val currentIds = dao.getTrackIdsForCrate(HISTORY_CRATE_ID)
-                .toMutableList()
-                .apply {
-                    removeAll { it == track.id }
-                    add(0, track.id)
-                }
-            val trimmedIds = currentIds.take(100)
-            dao.replaceCrateRefsOnly(HISTORY_CRATE_ID, trimmedIds)
-            dao.updateCrateTrackCount(HISTORY_CRATE_ID, trimmedIds.size)
+            dao.recordPlayedInHistoryDb(entity, playEvent, HISTORY_CRATE_ID)
             recomputePersonalTop()
         }
         repoScope.launch {
@@ -1150,6 +1210,11 @@ class MusicRepository(
                 }
             }
         }
+    }
+
+    suspend fun updatePlayEventListenedMs(playId: String, listenedMs: Long): Unit = withContext(Dispatchers.IO) {
+        if (playId.isBlank() || listenedMs <= 0L) return@withContext
+        runCatching { dao.updatePlayEventListenedMs(playId, listenedMs) }
     }
 
     suspend fun removeFromHistory(trackId: String): Unit = withContext(Dispatchers.IO) {
@@ -1180,6 +1245,7 @@ class MusicRepository(
     suspend fun loadRecapContext(
         trackIds: Collection<String>,
         priorityTrackIds: List<String> = emptyList(),
+        period: PlayStatsPeriod = PlayStatsPeriod.YEAR,
     ): Pair<Map<String, Track>, List<PlayEventEntity>> = withContext(Dispatchers.IO) {
         val uniqueIds = trackIds.filter { it.isNotBlank() }.distinct()
         val resultMap = HashMap<String, Track>(uniqueIds.size)
@@ -1198,8 +1264,12 @@ class MusicRepository(
                 enriched.forEach { resultMap[it.id] = it }
             }
         }
-        val yearAgoMs = System.currentTimeMillis() - 366L * 24L * 60L * 60L * 1000L
-        val events = runCatching { dao.getPlayEventsSince(yearAgoMs) }.getOrDefault(emptyList())
+        val sinceMs = if (period == PlayStatsPeriod.ALL_TIME) {
+            0L
+        } else {
+            System.currentTimeMillis() - 366L * 24L * 60L * 60L * 1000L
+        }
+        val events = runCatching { dao.getPlayEventsSince(sinceMs) }.getOrDefault(emptyList())
         resultMap to events
     }
 
@@ -1311,7 +1381,11 @@ class MusicRepository(
         )
         upsertCratePreservingOrder(updated, defaultSortOrder = 20)
         val existing = dao.getTracksForCrate(crate.id)
-        dao.replaceCrateTracks(crate.id, listOf(track.toEntity()) + existing)
+        if (existing.isNotEmpty()) {
+            dao.replaceCrateTracks(crate.id, listOf(track.toEntity()) + existing)
+        } else {
+            dao.upsertTracksPreservingFlags(listOf(track.toEntity()))
+        }
         updated
     }
 
@@ -1503,9 +1577,9 @@ class MusicRepository(
         batchId: String? = null,
     ) = api.sendRotorFeedback(sessionId, type, trackCompositeId, totalPlayedSeconds, batchId)
 
-    suspend fun resolvePlayableSource(track: Track): StreamSource {
+    suspend fun resolvePlayableSource(track: Track): StreamSource = withContext(Dispatchers.IO) {
         if (!track.localUri.isNullOrBlank()) {
-            return StreamSource(
+            return@withContext StreamSource(
                 url = track.localUri,
                 codec = "local",
                 bitrate = 0,
@@ -1515,7 +1589,7 @@ class MusicRepository(
         }
         val offline = offlineManager.getLocalFileIfReady(track.id)
         if (offline != null) {
-            return StreamSource(
+            return@withContext StreamSource(
                 url = "file://${offline.localPath}",
                 codec = offline.codec,
                 bitrate = 0,
@@ -1523,9 +1597,15 @@ class MusicRepository(
                 isOffline = true,
             )
         }
-        val localMatch = LocalAudioScanner.findMatchingLocalTrack(track, _localDeviceTracks.value)
+        val currentLocalTracks = _localDeviceTracks.value
+        val index = if (currentLocalTracks.isEmpty()) {
+            null
+        } else {
+            localTrackIndex ?: LocalAudioScanner.buildIndex(currentLocalTracks).also { localTrackIndex = it }
+        }
+        val localMatch = index?.findMatch(track)
         if (localMatch?.localUri != null) {
-            return StreamSource(
+            return@withContext StreamSource(
                 url = localMatch.localUri,
                 codec = "local",
                 bitrate = 0,
@@ -1533,7 +1613,7 @@ class MusicRepository(
                 isOffline = true,
             )
         }
-        return api.resolveStreamSource(track.id, prefs.settings.value.audioQuality)
+        api.resolveStreamSource(track.id, prefs.settings.value.audioQuality)
     }
 
     fun warmTrackCover(track: Track) {
@@ -1565,19 +1645,34 @@ class MusicRepository(
     suspend fun search(query: String, type: String = "all"): GlobalSearchResults =
         api.search(query, type)
 
-    suspend fun getArtistBriefInfo(artistId: Long): ArtistPageData = coroutineScope {
-        val uid = prefs.settings.value.accountInfo?.uid
-        val infoDeferred = async { api.getArtistBriefInfo(artistId) }
-        val likedArtistsDeferred = uid?.let { u ->
-            async { runCatching { api.getLikedArtists(u) }.getOrNull() }
+    suspend fun getArtistAvatar(artistId: Long): String? = withContext(Dispatchers.IO) {
+        if (artistId <= 0L) return@withContext null
+        lastArtistAvatars[artistId]?.takeIf { it.isNotBlank() }?.let { return@withContext it }
+        if (negativeArtistAvatarIds.contains(artistId)) return@withContext null
+        val epoch = sessionEpoch.get()
+        val fetched = runCatching { api.getArtistAvatarOnly(artistId) }.getOrNull()
+        val avatar = fetched?.second?.takeIf { it.isNotBlank() }
+        if (avatar == null) {
+            negativeArtistAvatarIds.add(artistId)
+            return@withContext null
         }
-        val info = infoDeferred.await()
-        likedArtistsDeferred?.await()?.let { syncedArtists ->
-            _likedArtistIds.value = syncedArtists.mapNotNull { it.ownerUid }.toSet()
+        if (sessionEpoch.get() == epoch) {
+            lastArtistAvatars = lastArtistAvatars + (artistId to avatar)
+            prefs.settings.value.accountInfo?.uid?.let { cachedUid ->
+                prefs.saveCachedArtistAvatars(cachedUid, lastArtistAvatars)
+            }
+            _listeningStats.update { cur -> applyKnownArtistAvatars(cur, lastArtistAvatars) }
         }
+        avatar
+    }
+
+    suspend fun getArtistBriefInfo(artistId: Long): ArtistPageData = withContext(Dispatchers.IO) {
+        val epoch = sessionEpoch.get()
+        val info = api.getArtistBriefInfo(artistId)
         val resolvedId = info.artistId.takeIf { it > 0L } ?: artistId
         val avatar = info.coverUri?.takeIf { it.isNotBlank() }
-        if (avatar != null) {
+        if (avatar != null && sessionEpoch.get() == epoch) {
+            negativeArtistAvatarIds.remove(resolvedId)
             lastArtistAvatars = lastArtistAvatars + (resolvedId to avatar)
             prefs.settings.value.accountInfo?.uid?.let { cachedUid ->
                 prefs.saveCachedArtistAvatars(cachedUid, lastArtistAvatars)

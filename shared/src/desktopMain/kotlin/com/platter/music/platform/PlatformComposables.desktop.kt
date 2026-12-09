@@ -204,6 +204,11 @@ internal object DesktopShaderCache {
 private class CachedDesktopGlassEffect(
     var w: Int = -1,
     var h: Int = -1,
+    var lastBackdropVersion: Int = -1,
+    var lastDx: Float = Float.NaN,
+    var lastDy: Float = Float.NaN,
+    var lastRecordedW: Int = -1,
+    var lastRecordedH: Int = -1,
     val cornerRadii: FloatArray = FloatArray(4) { -1f },
     val liveCornerRadii: FloatArray = FloatArray(4),
     var densityValue: Float = -1f,
@@ -285,10 +290,23 @@ actual fun rememberPlatformLiquidGlassModifier(
                 val dx = livePos.x - backdrop.rootPosition.x
                 val dy = livePos.y - backdrop.rootPosition.y
 
-                panelLayer.record(size = IntSize(w, h)) {
-                    translate(left = -dx, top = -dy) {
-                        drawLayer(backdrop.layer)
+                if (
+                    cachedEffect.lastBackdropVersion != backdropVersion ||
+                    cachedEffect.lastRecordedW != w ||
+                    cachedEffect.lastRecordedH != h ||
+                    kotlin.math.abs(dx - cachedEffect.lastDx) > 0.25f ||
+                    kotlin.math.abs(dy - cachedEffect.lastDy) > 0.25f
+                ) {
+                    panelLayer.record(size = IntSize(w, h)) {
+                        translate(left = -dx, top = -dy) {
+                            drawLayer(backdrop.layer)
+                        }
                     }
+                    cachedEffect.lastBackdropVersion = backdropVersion
+                    cachedEffect.lastRecordedW = w
+                    cachedEffect.lastRecordedH = h
+                    cachedEffect.lastDx = dx
+                    cachedEffect.lastDy = dy
                 }
 
                 resolveLiquidGlassCornerRadii(
@@ -567,7 +585,7 @@ actual fun PlatformVinylRimFireRing(
 
     Canvas(modifier = modifier) {
         if (size.width <= 1f || size.height <= 1f || platterRadius <= 1f) return@Canvas
-        val bleed = platterRadius * 0.25f
+        val bleed = platterRadius * 0.16f
         val totalW = size.width + bleed * 2f
         val totalH = size.height + bleed * 2f
         val cx = platterCenter.x + bleed
@@ -584,10 +602,10 @@ actual fun PlatformVinylRimFireRing(
         val shader = builder.makeShader()
         try {
             skiaPaint.shader = shader
-            skiaPaint.strokeWidth = platterRadius * 0.30f
+            skiaPaint.strokeWidth = platterRadius * 0.20f
             translate(left = -bleed, top = -bleed) {
                 drawIntoCanvas { canvas ->
-                    canvas.nativeCanvas.drawCircle(cx, cy, platterRadius * 1.08f, skiaPaint)
+                    canvas.nativeCanvas.drawCircle(cx, cy, platterRadius * 1.045f, skiaPaint)
                 }
             }
         } finally {
@@ -906,3 +924,5 @@ actual fun PlatformOAuthWebView(
         }
     }
 }
+
+actual fun tracksKeyboardShortcutFocus(): Boolean = true

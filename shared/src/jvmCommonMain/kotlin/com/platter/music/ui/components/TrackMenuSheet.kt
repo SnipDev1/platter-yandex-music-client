@@ -31,6 +31,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -172,6 +174,7 @@ fun TrackMenuSheet(
     var showArtistPicker by remember(track.id) { mutableStateOf(false) }
     var showLyricsModal by remember(track.id) { mutableStateOf(false) }
     var isLyricsLoading by remember(track.id) { mutableStateOf(false) }
+    var lyricsReloadSeq by remember(track.id) { mutableStateOf(0) }
     var fetchedLyrics by remember(track.id) { mutableStateOf<LyricsResult>(LyricsResult.Unavailable) }
 
     var entered by remember { mutableStateOf(false) }
@@ -193,10 +196,18 @@ fun TrackMenuSheet(
             }
         }
     }
-    PlatformBackHandler(onBack = triggerDismiss)
+    PlatformBackHandler(
+        onBack = {
+            when {
+                showLyricsModal -> showLyricsModal = false
+                showArtistPicker -> showArtistPicker = false
+                else -> triggerDismiss()
+            }
+        },
+    )
     LaunchedEffect(Unit) { entered = true }
 
-    LaunchedEffect(showLyricsModal, track.id) {
+    LaunchedEffect(showLyricsModal, track.id, lyricsReloadSeq) {
         if (showLyricsModal && !track.id.startsWith("local_")) {
             isLyricsLoading = true
             fetchedLyrics = runCatching { onFetchLyrics(track.id) }.getOrDefault(LyricsResult.Unavailable)
@@ -207,13 +218,14 @@ fun TrackMenuSheet(
     val cardFill = if (deckColors.isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.44f)
     val cardBorder = BorderStroke(0.8.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.56f))
     val hairlineColor = Color.White.copy(alpha = if (deckColors.isDark) 0.10f else 0.34f)
+    val isLocalTrack = track.id.startsWith("local_")
 
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.BottomCenter,
     ) {
         AnimatedVisibility(
-            visible = entered,
+            visible = entered && !showLyricsModal,
             enter = fadeIn(tween(180)),
             exit = fadeOut(tween(150)),
             modifier = Modifier.fillMaxSize(),
@@ -231,7 +243,7 @@ fun TrackMenuSheet(
         }
 
         AnimatedVisibility(
-            visible = entered,
+            visible = entered && !showLyricsModal,
             enter = slideInVertically(
                 animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
             ) { it / 2 } + fadeIn(tween(180)),
@@ -318,7 +330,7 @@ fun TrackMenuSheet(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
-                                    .clickable(enabled = !track.albumId.isNullOrBlank()) {
+                                    .clickable(enabled = !track.albumId.isNullOrBlank() && !isLocalTrack) {
                                         onDismiss()
                                         onOpenAlbum()
                                     }
@@ -375,7 +387,7 @@ fun TrackMenuSheet(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                                if (!track.albumId.isNullOrBlank()) {
+                                if (!track.albumId.isNullOrBlank() && !isLocalTrack) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                                         contentDescription = strings.openAlbum,
@@ -466,7 +478,7 @@ fun TrackMenuSheet(
                             onDismiss()
                             onStartWave()
                         },
-                        enabled = !playbackLocked,
+                        enabled = !playbackLocked && !isLocalTrack,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(18.dp),
                         color = Color.Transparent,
@@ -593,6 +605,7 @@ fun TrackMenuSheet(
                             MenuSheetRow(
                                 icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
                                 title = strings.addToPlaylistAction,
+                                enabled = !isLocalTrack,
                                 onClick = {
                                     onDismiss()
                                     onAddToPlaylist()
@@ -690,6 +703,7 @@ fun TrackMenuSheet(
             track = track,
             lyricsResult = fetchedLyrics,
             isLoading = isLyricsLoading,
+            onRetry = { lyricsReloadSeq++ },
             onDismiss = { showLyricsModal = false },
         )
     }
@@ -865,6 +879,7 @@ private fun TrackLyricsModal(
     track: Track,
     lyricsResult: LyricsResult,
     isLoading: Boolean,
+    onRetry: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -873,8 +888,8 @@ private fun TrackLyricsModal(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = modalGlassContainerColor(deckColors.isDark, LocalModerateGlass.current),
-        scrimColor = glassSheetScrimColor(deckColors.isDark),
+        containerColor = colorScheme.surface,
+        scrimColor = Color.Black.copy(alpha = if (deckColors.isDark) 0.72f else 0.48f),
         contentColor = colorScheme.onSurface,
     ) {
         Column(
@@ -905,7 +920,9 @@ private fun TrackLyricsModal(
                     lyricsResult = lyricsResult,
                     isLoading = isLoading,
                     positionMs = -1L,
-                    onSeekToMs = {},
+                    onSeekToMs = null,
+                    onRetry = onRetry,
+                    containerColor = colorScheme.surfaceVariant.copy(alpha = 0.72f),
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -987,9 +1004,11 @@ fun AddToPlaylistDialog(
         containerColor = colorScheme.surface,
         title = {
             Text(
-                text = "${strings.addTrackToPlaylistTitle}: «${track.title}»",
+                text = "${strings.addTrackToPlaylistTitle}: ${track.title}",
                 color = colorScheme.onSurface,
                 fontSize = 17.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         },
         text = {
@@ -999,13 +1018,14 @@ fun AddToPlaylistDialog(
                     color = colorScheme.onSurfaceVariant,
                 )
             } else {
-                Column(
-                    modifier = Modifier
-                        .heightIn(max = 360.dp)
-                        .verticalScroll(rememberScrollState()),
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 360.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    playlists.forEach { playlist ->
+                    items(
+                        items = playlists,
+                        key = { it.id },
+                    ) { playlist ->
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()

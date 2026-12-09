@@ -22,12 +22,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -65,7 +67,14 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick as semanticsOnClick
+import androidx.compose.ui.semantics.onLongClick as semanticsOnLongClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -184,10 +193,50 @@ fun RepeatHoldContainer(
         menuVisibleState.targetState = menuExpanded
     }
 
+    fun openHoldMenu() {
+        val host = latestOpenHost
+        val bounds = anchorBounds
+        if (host != null && bounds != null) {
+            host(
+                RepeatHoldMenuRequest(
+                    anchorBounds = bounds,
+                    popupAbove = popupAbove,
+                    repeatMode = latestRepeatMode,
+                    isShuffleEnabled = latestIsShuffleEnabled,
+                    isReverseOrderEnabled = latestIsReverseOrderEnabled,
+                    onSetRepeatMode = latestOnSetRepeatMode,
+                    onShuffleQueue = latestOnShuffleQueue,
+                    onReverseQueue = latestOnReverseQueue,
+                ),
+            )
+        } else {
+            menuExpanded = true
+        }
+    }
+
     Box(
         modifier = modifier
             .onGloballyPositioned { coords ->
                 anchorBounds = coords.boundsInRoot()
+            }
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                semanticsOnClick {
+                    if (latestEnabled) {
+                        latestOnCycleRepeat()
+                        true
+                    } else {
+                        false
+                    }
+                }
+                semanticsOnLongClick {
+                    if (latestEnabled) {
+                        openHoldMenu()
+                        true
+                    } else {
+                        false
+                    }
+                }
             }
             .graphicsLayer {
                 val pressScale = pressScaleState.value
@@ -224,24 +273,7 @@ fun RepeatHoldContainer(
                             if (latestHapticsEnabled) {
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             }
-                            val host = latestOpenHost
-                            val bounds = anchorBounds
-                            if (host != null && bounds != null) {
-                                host(
-                                    RepeatHoldMenuRequest(
-                                        anchorBounds = bounds,
-                                        popupAbove = popupAbove,
-                                        repeatMode = latestRepeatMode,
-                                        isShuffleEnabled = latestIsShuffleEnabled,
-                                        isReverseOrderEnabled = latestIsReverseOrderEnabled,
-                                        onSetRepeatMode = latestOnSetRepeatMode,
-                                        onShuffleQueue = latestOnShuffleQueue,
-                                        onReverseQueue = latestOnReverseQueue,
-                                    ),
-                                )
-                            } else {
-                                menuExpanded = true
-                            }
+                            openHoldMenu()
                             while (true) {
                                 val event = awaitPointerEvent(PointerEventPass.Initial)
                                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
@@ -262,6 +294,16 @@ fun RepeatHoldContainer(
         contentAlignment = Alignment.Center,
     ) {
         content()
+        if (enabled) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(3.dp)
+                    .size(4.dp)
+                    .clip(CircleShape)
+                    .background(colorScheme.primary.copy(alpha = 0.72f)),
+            )
+        }
 
         if (menuExpanded || menuVisibleState.currentState) {
             val gapPx = with(density) { 10.dp.roundToPx() }
@@ -343,30 +385,36 @@ fun RepeatHoldOverlayHost(
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val windowW = constraints.maxWidth
         val windowH = constraints.maxHeight
+        val layoutDir = LocalLayoutDirection.current
+        val safeInsets = WindowInsets.safeDrawing
         val gapPx = with(density) { 10.dp.roundToPx() }
         val edgeMarginPx = with(density) { 12.dp.roundToPx() }
+        val minX = safeInsets.getLeft(density, layoutDir) + edgeMarginPx
+        val minY = safeInsets.getTop(density) + edgeMarginPx
+        val endSafePx = safeInsets.getRight(density, layoutDir) + edgeMarginPx
+        val bottomSafePx = safeInsets.getBottom(density) + edgeMarginPx
         val anchor = request.anchorBounds
         val measuredW = menuSize.width.takeIf { it > 0 } ?: with(density) { 226.dp.roundToPx() }
         val measuredH = menuSize.height.takeIf { it > 0 } ?: with(density) { 196.dp.roundToPx() }
-        val maxX = (windowW - measuredW - edgeMarginPx).coerceAtLeast(edgeMarginPx)
+        val maxX = (windowW - measuredW - endSafePx).coerceAtLeast(minX)
         val preferredX = if (anchor.center.x >= windowW / 2f) {
             anchor.right.roundToInt() - measuredW
         } else {
             anchor.left.roundToInt()
         }
-        val x = preferredX.coerceIn(edgeMarginPx, maxX)
+        val x = preferredX.coerceIn(minX, maxX)
         val aboveY = anchor.top.roundToInt() - gapPx - measuredH
         val belowY = anchor.bottom.roundToInt() + gapPx
-        val maxY = (windowH - measuredH - edgeMarginPx).coerceAtLeast(edgeMarginPx)
+        val maxY = (windowH - measuredH - bottomSafePx).coerceAtLeast(minY)
         val resolvedAbove = if (request.popupAbove) {
-            aboveY >= edgeMarginPx
+            aboveY >= minY
         } else {
             belowY > maxY
         }
         val y = if (resolvedAbove) {
-            aboveY.coerceIn(edgeMarginPx, maxY)
+            aboveY.coerceIn(minY, maxY)
         } else {
-            belowY.coerceIn(edgeMarginPx, maxY)
+            belowY.coerceIn(minY, maxY)
         }
 
         Box(
@@ -449,7 +497,7 @@ private fun RepeatHoldMenuCard(
         ),
         shadowElevation = if (useContentBackdrop) 0.dp else 18.dp,
         modifier = Modifier
-            .width(226.dp)
+            .widthIn(min = 210.dp, max = 280.dp)
             .liquidGlass(
                 cornerRadius = 22.dp,
                 isDark = deckColors.isDark,
@@ -564,6 +612,7 @@ private fun RepeatHoldMenuItem(
             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
             color = contentTint,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
         if (active) {

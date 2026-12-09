@@ -37,6 +37,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick as semanticsOnClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.platter.music.platform.LocalPlatformUiActions
@@ -97,6 +103,18 @@ fun HoldReactionButton(
     Box(
         modifier = modifier
             .size(size)
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                toggleableState = if (isActive) ToggleableState.On else ToggleableState.Off
+                semanticsOnClick {
+                    if (latestEnabled) {
+                        latestOnTriggered()
+                        true
+                    } else {
+                        false
+                    }
+                }
+            }
             .pointerInput(enabled) {
                 val maxDriftPx = viewConfig.touchSlop * 2.2f
                 awaitEachGesture {
@@ -125,9 +143,6 @@ fun HoldReactionButton(
                                 val p = (i.toFloat() / steps.toFloat()).coerceIn(0f, 1f)
                                 if (latestHaptics) {
                                     uiActions.vibrateHoldStep(p)
-                                    if (i == 1 || i % 3 == 0) {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    }
                                 }
                             }
                         }
@@ -145,7 +160,6 @@ fun HoldReactionButton(
                             if (latestHaptics) {
                                 if (shouldCelebrate) {
                                     uiActions.vibrateActionBurst()
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 } else {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 }

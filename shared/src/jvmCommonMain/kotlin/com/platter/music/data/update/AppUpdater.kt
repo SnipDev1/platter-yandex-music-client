@@ -3,18 +3,27 @@ package com.platter.music.data.update
 import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlin.math.abs
 
 @Serializable
@@ -55,12 +64,30 @@ object AppUpdater {
 
     private val json = Json { ignoreUnknownKeys = true }
     private val httpClient = OkHttpClient.Builder()
+        .followRedirects(false)
         .followSslRedirects(false)
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
 
-    private fun isAllowedDownloadUrl(rawUrl: String): Boolean {
+    private suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutine { cont ->
+        cont.invokeOnCancellation { cancel() }
+        enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (cont.isActive) cont.resumeWithException(e)
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                if (cont.isActive) {
+                    cont.resume(response) { _, _, _ -> response.close() }
+                } else {
+                    response.close()
+                }
+            }
+        })
+    }
+
+    internal fun isAllowedDownloadUrl(rawUrl: String): Boolean {
         val parsed = rawUrl.toHttpUrlOrNull() ?: return false
         if (!parsed.isHttps) return false
         val host = parsed.host.lowercase()
@@ -106,7 +133,7 @@ object AppUpdater {
             .get()
             .build()
 
-        httpClient.newCall(req).execute().use { resp ->
+        httpClient.newCall(req).awaitResponse().use { resp ->
             if (!resp.isSuccessful) return@withContext null
             val body = resp.body?.string().orEmpty()
             val dto = json.decodeFromString<GitHubReleaseDto>(body)
@@ -120,7 +147,7 @@ object AppUpdater {
             ReleaseUpdate(
                 tagName = dto.tagName,
                 versionName = dto.tagName.removePrefix("v").removePrefix("V"),
-                releaseNotes = dto.body.ifBlank { "Доступна новая версия приложения" },
+                releaseNotes = dto.body,
                 downloadUrl = asset?.browserDownloadUrl ?: "",
                 sizeBytes = asset?.size ?: 0L,
                 assetName = asset?.name ?: "",
@@ -129,17 +156,39 @@ object AppUpdater {
         }
     }
 
+    private suspend fun openValidatedResponse(initialUrl: String): Response {
+        var currentUrl = initialUrl
+        for (hop in 0..5) {
+            require(isAllowedDownloadUrl(currentUrl)) { "Disallowed update URL: $currentUrl" }
+            val call = httpClient.newCall(Request.Builder().url(currentUrl).get().build())
+            val resp = call.awaitResponse()
+            if (resp.code in listOf(301, 302, 303, 307, 308)) {
+                val location = resp.header("Location")?.trim().orEmpty()
+                val resolved = resp.request.url.resolve(location)?.toString().orEmpty()
+                resp.close()
+                require(resolved.isNotBlank() && isAllowedDownloadUrl(resolved)) {
+                    "Disallowed update redirect target"
+                }
+                currentUrl = resolved
+                continue
+            }
+            return resp
+        }
+        error("Too many redirects while downloading update")
+    }
+
     suspend fun downloadFile(
         updatesDir: File,
         fileName: String,
         url: String,
         onProgress: (Float) -> Unit,
+        expectedSizeBytes: Long = 0L,
     ): File = withContext(Dispatchers.IO) {
-        require(isAllowedDownloadUrl(url)) { "Недопустимый URL обновления" }
+        require(isAllowedDownloadUrl(url)) { "Disallowed update URL" }
         updatesDir.mkdirs()
         val safeName = File(fileName).name
         require(safeName.isNotBlank() && safeName != "." && safeName != ".." && !safeName.contains("..")) {
-            "Недопустимое имя файла обновления"
+            "Invalid update file name"
         }
         val basePath = updatesDir.canonicalFile.toPath()
         val tmpFile = File(updatesDir, "$safeName.tmp")
@@ -147,14 +196,14 @@ object AppUpdater {
         require(
             tmpFile.canonicalFile.toPath().startsWith(basePath) &&
                 finalFile.canonicalFile.toPath().startsWith(basePath),
-        ) { "Недопустимый путь файла обновления" }
+        ) { "Invalid update file path" }
 
-        val req = Request.Builder().url(url).get().build()
         try {
-            httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) error("HTTP ${resp.code} при скачивании обновления")
-                val body = resp.body ?: error("Пустой файл обновления")
-                val total = body.contentLength()
+            openValidatedResponse(url).use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code} downloading update")
+                val body = resp.body ?: error("Empty update response")
+                val headerTotal = body.contentLength()
+                val total = if (headerTotal > 0L) headerTotal else expectedSizeBytes
                 var copied = 0L
                 var lastPct = 0f
                 var lastEmitMs = 0L
@@ -162,6 +211,7 @@ object AppUpdater {
                     FileOutputStream(tmpFile).use { output ->
                         val buf = ByteArray(16 * 1024)
                         while (true) {
+                            currentCoroutineContext().ensureActive()
                             val read = input.read(buf)
                             if (read <= 0) break
                             output.write(buf, 0, read)
@@ -178,7 +228,11 @@ object AppUpdater {
                         }
                     }
                 }
-                if (total > 0L && copied != total) error("Файл обновления скачан не полностью ($copied/$total)")
+                if (copied <= 0L || tmpFile.length() <= 0L) error("Downloaded update file is empty")
+                if (total > 0L && copied != total) error("Incomplete update download ($copied/$total)")
+                if (expectedSizeBytes > 0L && copied != expectedSizeBytes) {
+                    error("Update size mismatch ($copied/$expectedSizeBytes)")
+                }
             }
             Files.move(tmpFile.toPath(), finalFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
             finalFile

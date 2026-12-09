@@ -89,3 +89,5 @@ expect fun PlatformOAuthWebView(
     onTokenCaptured: (String) -> Unit,
     onClose: () -> Unit,
 )
+
+expect fun tracksKeyboardShortcutFocus(): Boolean

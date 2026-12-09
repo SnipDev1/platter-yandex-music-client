@@ -50,7 +50,7 @@ data class LikesLibraryDto(
 
 @Serializable
 data class ShortTrackDto(
-    val id: String,
+    val id: String = "",
     val albumId: String? = null,
     val timestamp: String? = null,
     val playCount: Int = 0,
@@ -58,7 +58,7 @@ data class ShortTrackDto(
 
 @Serializable
 data class TrackDto(
-    val id: String,
+    val id: String = "",
     val realId: String? = null,
     val title: String? = null,
     val version: String? = null,

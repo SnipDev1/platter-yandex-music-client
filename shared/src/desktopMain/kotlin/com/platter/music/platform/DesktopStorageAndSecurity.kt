@@ -157,6 +157,7 @@ private data class SecretPayload(
     val token: String? = null,
     val statsUid: Long? = null,
     val statsJwt: String? = null,
+    val statsExpiresAtMs: Long = 0L,
 )
 
 class DesktopSecureTokenStore(
@@ -184,7 +185,11 @@ class DesktopSecureTokenStore(
     }
 
     override fun saveStatsSession(uid: Long, jwt: String) {
-        updatePayload { it.copy(statsUid = uid, statsJwt = jwt) }
+        saveStatsSession(uid, jwt, 0L)
+    }
+
+    override fun saveStatsSession(uid: Long, jwt: String, expiresAtMs: Long) {
+        updatePayload { it.copy(statsUid = uid, statsJwt = jwt, statsExpiresAtMs = expiresAtMs) }
     }
 
     override fun getStatsJwt(expectedUid: Long): String? {
@@ -192,8 +197,13 @@ class DesktopSecureTokenStore(
         return if (payload.statsUid == expectedUid) payload.statsJwt else null
     }
 
+    override fun getStatsJwtExpiresAtMs(expectedUid: Long): Long {
+        val payload = readPayload()
+        return if (payload.statsUid == expectedUid) payload.statsExpiresAtMs else 0L
+    }
+
     override fun clearStatsSession() {
-        updatePayload { it.copy(statsUid = null, statsJwt = null) }
+        updatePayload { it.copy(statsUid = null, statsJwt = null, statsExpiresAtMs = 0L) }
     }
 
     private fun readPayload(): SecretPayload {

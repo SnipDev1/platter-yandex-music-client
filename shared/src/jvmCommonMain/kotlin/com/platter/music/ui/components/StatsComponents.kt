@@ -65,6 +65,11 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
@@ -161,6 +166,10 @@ fun PlayCountCornerRibbon(
     Box(
         modifier = modifier
             .size(size)
+            .semantics {
+                role = Role.Button
+                contentDescription = "$countStr ${strings.statsPeriodShort(period)}"
+            }
             .pointerInput(corner) {
                 val touchSlop = viewConfiguration.touchSlop
                 val longPressTimeoutMs = viewConfiguration.longPressTimeoutMillis
@@ -437,6 +446,7 @@ fun MonthlyStreamsChart(
     val maxBarDp = 88.dp
     val barWidthDp = if (buckets.size >= 11) 18.dp else 22.dp
     val emptyDotColor = colorScheme.outline.copy(alpha = 0.55f)
+    val strings = LocalPlatterStrings.current
 
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
@@ -453,9 +463,14 @@ fun MonthlyStreamsChart(
                     isSelected -> colorScheme.primary
                     else -> colorScheme.primary.copy(alpha = 0.42f)
                 }
+                val weightedText = ListeningStatsCalculator.formatWeightedStreams(bucket.count)
                 Column(
                     modifier = Modifier
                         .weight(1f)
+                        .semantics(mergeDescendants = true) {
+                            selected = isSelected
+                            contentDescription = "${strings.monthFull(bucket.monthIndex)}: $weightedText"
+                        }
                         .clickable(enabled = bucket.count > 0.0) { selectedIdx = idx },
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
@@ -490,7 +505,6 @@ fun MonthlyStreamsChart(
         }
         val highlighted = buckets.getOrNull(selectedIdx)?.takeIf { it.count > 0.0 }
         if (highlighted != null) {
-            val strings = LocalPlatterStrings.current
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = strings.monthFull(highlighted.monthIndex),

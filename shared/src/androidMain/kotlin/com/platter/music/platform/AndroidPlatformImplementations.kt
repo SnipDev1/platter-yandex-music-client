@@ -7,7 +7,9 @@ import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.content.pm.Signature
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -24,7 +26,9 @@ import android.media.AudioTrack
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Size as AndroidSize
@@ -55,7 +59,13 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.UnrecoverableKeyException
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.crypto.AEADBadTagException
+import javax.crypto.BadPaddingException
 import javax.crypto.Cipher
+import javax.crypto.IllegalBlockSizeException
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
@@ -120,6 +130,9 @@ class AndroidSecureTokenStore(context: Context) : SecureTokenStore {
     @Volatile
     private var cachedStatsUid: Long = 0L
 
+    @Volatile
+    private var cachedStatsExpiresAtMs: Long = 0L
+
     override fun saveToken(token: String) {
         val trimmed = token.trim()
         require(trimmed.isNotEmpty()) { "Token cannot be empty" }
@@ -131,13 +144,17 @@ class AndroidSecureTokenStore(context: Context) : SecureTokenStore {
     override fun getToken(): String? {
         cachedToken?.let { return it }
         val encoded = prefs.getString(KEY_TOKEN_ENC, null) ?: return null
-        val decrypted = decryptString(encoded)
-        if (decrypted == null) {
-            prefs.edit().remove(KEY_TOKEN_ENC).apply()
-            return null
+        return when (val result = decryptStringDetailed(encoded)) {
+            is DecryptResult.Ok -> {
+                cachedToken = result.value
+                result.value
+            }
+            DecryptResult.PermanentFailure -> {
+                prefs.edit().remove(KEY_TOKEN_ENC).apply()
+                null
+            }
+            DecryptResult.TransientFailure -> null
         }
-        cachedToken = decrypted
-        return decrypted
     }
 
     override fun hasStoredToken(): Boolean =
@@ -150,15 +167,21 @@ class AndroidSecureTokenStore(context: Context) : SecureTokenStore {
     }
 
     override fun saveStatsSession(uid: Long, jwt: String) {
+        saveStatsSession(uid, jwt, 0L)
+    }
+
+    override fun saveStatsSession(uid: Long, jwt: String, expiresAtMs: Long) {
         val trimmed = jwt.trim()
         if (uid <= 0L || trimmed.isEmpty()) return
         val encoded = encryptString(trimmed)
         prefs.edit()
             .putString(KEY_STATS_JWT_ENC, encoded)
             .putLong(KEY_STATS_UID, uid)
+            .putLong(KEY_STATS_EXPIRES_AT, expiresAtMs)
             .apply()
         cachedStatsUid = uid
         cachedStatsJwt = trimmed
+        cachedStatsExpiresAtMs = expiresAtMs
     }
 
     override fun getStatsJwt(expectedUid: Long): String? {
@@ -169,52 +192,114 @@ class AndroidSecureTokenStore(context: Context) : SecureTokenStore {
         val storedUid = prefs.getLong(KEY_STATS_UID, 0L)
         if (storedUid != expectedUid) return null
         val encoded = prefs.getString(KEY_STATS_JWT_ENC, null) ?: return null
-        val decrypted = decryptString(encoded)
-        if (decrypted == null) {
-            clearStatsSession()
-            return null
+        return when (val result = decryptStringDetailed(encoded)) {
+            is DecryptResult.Ok -> {
+                cachedStatsUid = expectedUid
+                cachedStatsJwt = result.value
+                cachedStatsExpiresAtMs = prefs.getLong(KEY_STATS_EXPIRES_AT, 0L)
+                result.value
+            }
+            DecryptResult.PermanentFailure -> {
+                clearStatsSession()
+                null
+            }
+            DecryptResult.TransientFailure -> null
         }
-        cachedStatsUid = expectedUid
-        cachedStatsJwt = decrypted
-        return decrypted
+    }
+
+    override fun getStatsJwtExpiresAtMs(expectedUid: Long): Long {
+        if (expectedUid <= 0L) return 0L
+        if (cachedStatsUid == expectedUid && cachedStatsExpiresAtMs > 0L) {
+            return cachedStatsExpiresAtMs
+        }
+        val storedUid = prefs.getLong(KEY_STATS_UID, 0L)
+        if (storedUid != expectedUid) return 0L
+        return prefs.getLong(KEY_STATS_EXPIRES_AT, 0L)
     }
 
     override fun clearStatsSession() {
         cachedStatsUid = 0L
         cachedStatsJwt = null
+        cachedStatsExpiresAtMs = 0L
         prefs.edit()
             .remove(KEY_STATS_JWT_ENC)
             .remove(KEY_STATS_UID)
+            .remove(KEY_STATS_EXPIRES_AT)
             .apply()
     }
 
-    private fun encryptString(plaintext: String): String {
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
-        val iv = cipher.iv
-        val encrypted = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
-        val payload = ByteArray(iv.size + encrypted.size).apply {
-            System.arraycopy(iv, 0, this, 0, iv.size)
-            System.arraycopy(encrypted, 0, this, iv.size, encrypted.size)
-        }
-        return Base64.encodeToString(payload, Base64.NO_WRAP)
+    private sealed interface DecryptResult {
+        data class Ok(val value: String) : DecryptResult
+        data object PermanentFailure : DecryptResult
+        data object TransientFailure : DecryptResult
     }
 
-    private fun decryptString(encoded: String): String? = runCatching {
-        val payload = Base64.decode(encoded, Base64.NO_WRAP)
-        if (payload.size <= GCM_IV_LENGTH) return null
+    private fun encryptString(plaintext: String): String {
+        val plainBytes = plaintext.toByteArray(Charsets.UTF_8)
+        for (attempt in 0..1) {
+            try {
+                val key = getOrCreateKey(forceRecreate = attempt > 0)
+                val cipher = Cipher.getInstance(TRANSFORMATION)
+                cipher.init(Cipher.ENCRYPT_MODE, key)
+                val iv = cipher.iv
+                val encrypted = cipher.doFinal(plainBytes)
+                val payload = ByteArray(iv.size + encrypted.size).apply {
+                    System.arraycopy(iv, 0, this, 0, iv.size)
+                    System.arraycopy(encrypted, 0, this, iv.size, encrypted.size)
+                }
+                return Base64.encodeToString(payload, Base64.NO_WRAP)
+            } catch (e: UnrecoverableKeyException) {
+                if (attempt == 1) throw e
+            } catch (e: KeyPermanentlyInvalidatedException) {
+                if (attempt == 1) throw e
+            }
+        }
+        error("Unable to encrypt token")
+    }
+
+    private fun decryptStringDetailed(encoded: String): DecryptResult {
+        val payload = try {
+            Base64.decode(encoded, Base64.NO_WRAP)
+        } catch (_: IllegalArgumentException) {
+            return DecryptResult.PermanentFailure
+        }
+        if (payload.size <= GCM_IV_LENGTH) return DecryptResult.PermanentFailure
         val iv = payload.copyOfRange(0, GCM_IV_LENGTH)
         val ciphertext = payload.copyOfRange(GCM_IV_LENGTH, payload.size)
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
-        String(cipher.doFinal(ciphertext), Charsets.UTF_8)
-    }.getOrNull()
+        return try {
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(forceRecreate = false), GCMParameterSpec(128, iv))
+            DecryptResult.Ok(String(cipher.doFinal(ciphertext), Charsets.UTF_8))
+        } catch (_: AEADBadTagException) {
+            DecryptResult.PermanentFailure
+        } catch (_: BadPaddingException) {
+            DecryptResult.PermanentFailure
+        } catch (_: IllegalBlockSizeException) {
+            DecryptResult.PermanentFailure
+        } catch (_: KeyPermanentlyInvalidatedException) {
+            DecryptResult.PermanentFailure
+        } catch (_: UnrecoverableKeyException) {
+            DecryptResult.PermanentFailure
+        } catch (_: IllegalArgumentException) {
+            DecryptResult.PermanentFailure
+        } catch (_: Throwable) {
+            // Transient Android KeyStore daemon / IPC failure: do not erase encrypted token on disk.
+            DecryptResult.TransientFailure
+        }
+    }
 
     @Synchronized
-    private fun getOrCreateKey(): SecretKey {
+    private fun getOrCreateKey(forceRecreate: Boolean = false): SecretKey {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
-        if (existing != null) return existing
+        if (forceRecreate) {
+            runCatching { keyStore.deleteEntry(KEY_ALIAS) }
+        } else {
+            val existing = runCatching { keyStore.getKey(KEY_ALIAS, null) as? SecretKey }.getOrNull()
+            if (existing != null) return existing
+            if (keyStore.containsAlias(KEY_ALIAS)) {
+                runCatching { keyStore.deleteEntry(KEY_ALIAS) }
+            }
+        }
 
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
         generator.init(
@@ -235,6 +320,7 @@ class AndroidSecureTokenStore(context: Context) : SecureTokenStore {
         const val KEY_TOKEN_ENC = "oauth_token_enc"
         const val KEY_STATS_JWT_ENC = "stats_jwt_enc"
         const val KEY_STATS_UID = "stats_jwt_uid"
+        const val KEY_STATS_EXPIRES_AT = "stats_jwt_expires_at_ms"
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
         const val KEY_ALIAS = "platter_oauth_key"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
@@ -370,36 +456,58 @@ class AndroidVinylAudioOutput : VinylAudioOutput {
     @Volatile
     private var crackleTrack: AudioTrack? = null
 
+    private var oneShotTrack: AudioTrack? = null
+    private var oneShotBufferBytes: Int = 0
+    private var oneShotSampleRate: Int = 0
+
+    @Synchronized
     override fun playOneShot(samples: ShortArray, sampleRate: Int, gain: Float) {
-        var track: AudioTrack? = null
+        if (samples.isEmpty()) return
+        val neededBytes = samples.size * 2
         try {
-            track = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .build(),
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setSampleRate(sampleRate)
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .build(),
-                )
-                .setBufferSizeInBytes(samples.size * 2)
-                .setTransferMode(AudioTrack.MODE_STATIC)
-                .build()
-            track.write(samples, 0, samples.size)
-            track.setVolume(gain)
-            track.play()
-            Thread.sleep((samples.size * 1000L / sampleRate) + 40L)
-        } catch (_: Throwable) {
-        } finally {
-            track?.let {
-                runCatching { it.stop() }
-                runCatching { it.release() }
+            var track = oneShotTrack
+            if (track == null || oneShotBufferBytes != neededBytes || oneShotSampleRate != sampleRate) {
+                track?.let { old ->
+                    runCatching { old.stop() }
+                    runCatching { old.release() }
+                }
+                track = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build(),
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setSampleRate(sampleRate)
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build(),
+                    )
+                    .setBufferSizeInBytes(neededBytes)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build()
+                oneShotTrack = track
+                oneShotBufferBytes = neededBytes
+                oneShotSampleRate = sampleRate
+            } else {
+                if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                    runCatching { track.pause() }
+                }
+                runCatching { track.flush() }
+                runCatching { track.reloadStaticData() }
             }
+            track.write(samples, 0, samples.size)
+            track.setVolume(gain.coerceIn(0f, 1f))
+            track.play()
+        } catch (_: Throwable) {
+            oneShotTrack?.let { old ->
+                runCatching { old.stop() }
+                runCatching { old.release() }
+            }
+            oneShotTrack = null
+            oneShotBufferBytes = 0
         }
     }
 
@@ -427,7 +535,7 @@ class AndroidVinylAudioOutput : VinylAudioOutput {
                 .build()
             track.write(samples, 0, samples.size)
             track.setLoopPoints(0, samples.size, -1)
-            track.setVolume(volume)
+            track.setVolume(volume.coerceIn(0f, 1f))
             track.play()
             crackleTrack = track
             track = null
@@ -438,6 +546,11 @@ class AndroidVinylAudioOutput : VinylAudioOutput {
                 runCatching { it.release() }
             }
         }
+    }
+
+    @Synchronized
+    override fun updateCrackleVolume(volume: Float) {
+        runCatching { crackleTrack?.setVolume(volume.coerceIn(0f, 1f)) }
     }
 
     @Synchronized
@@ -478,14 +591,25 @@ class AndroidVinylAudioOutput : VinylAudioOutput {
                 .build().also { it.play() }
         }.getOrNull() ?: return null
 
+        val closed = AtomicBoolean(false)
+        val writeLock = Any()
         return object : VinylAudioOutput.ScrubStream {
             override fun writePcm16(samples: ShortArray, count: Int) {
-                track.write(samples, 0, count)
+                if (closed.get() || count <= 0) return
+                synchronized(writeLock) {
+                    if (closed.get()) return
+                    runCatching { track.write(samples, 0, count) }
+                }
             }
 
             override fun close() {
-                runCatching { track.stop() }
-                runCatching { track.release() }
+                if (!closed.compareAndSet(false, true)) return
+                runCatching { track.pause() }
+                runCatching { track.flush() }
+                synchronized(writeLock) {
+                    runCatching { track.stop() }
+                    runCatching { track.release() }
+                }
             }
         }
     }
@@ -594,7 +718,7 @@ object AndroidMediaHelper {
         val chooser = Intent.createChooser(sendIntent, title).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(chooser)
+        runCatching { context.startActivity(chooser) }
     }
 
     fun openExternalUrl(context: Context, url: String) {
@@ -757,10 +881,58 @@ object AndroidMediaHelper {
             }
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(chooser)
+        runCatching { context.startActivity(chooser) }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractCertSha256Set(info: PackageInfo?): Set<String> {
+        if (info == null) return emptySet()
+        val sigs: Array<Signature>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.signingInfo?.let { si ->
+                if (si.hasMultipleSigners()) si.apkContentsSigners else si.signingCertificateHistory
+            }
+        } else {
+            info.signatures
+        }
+        if (sigs.isNullOrEmpty()) return emptySet()
+        val md = MessageDigest.getInstance("SHA-256")
+        return sigs.mapTo(HashSet()) { sig ->
+            md.reset()
+            md.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun verifyUpdateApkMatchesApp(context: Context, apkFile: File): Boolean {
+        val pm = context.packageManager
+        val flag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            PackageManager.GET_SIGNATURES
+        }
+        val installedInfo = runCatching { pm.getPackageInfo(context.packageName, flag) }.getOrNull() ?: return false
+        val archiveInfo = runCatching { pm.getPackageArchiveInfo(apkFile.absolutePath, flag) }.getOrNull() ?: return false
+        if (archiveInfo.packageName != context.packageName) return false
+        val installedCerts = extractCertSha256Set(installedInfo)
+        val archiveCerts = extractCertSha256Set(archiveInfo)
+        return installedCerts.isNotEmpty() && archiveCerts.any { it in installedCerts }
     }
 
     fun launchApkInstaller(context: Context, apkFile: File) {
+        if (!verifyUpdateApkMatchesApp(context, apkFile)) {
+            runCatching { apkFile.delete() }
+            throw SecurityException("APK package or signing certificate mismatch")
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+            val settingsIntent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${context.packageName}"),
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { context.startActivity(settingsIntent) }
+            return
+        }
         val uri = FileProvider.getUriForFile(
             context,
             "${context.packageName}.fileprovider",
@@ -771,7 +943,7 @@ object AndroidMediaHelper {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(intent)
+        runCatching { context.startActivity(intent) }
     }
 
     private fun renderRecapPosterBitmap(

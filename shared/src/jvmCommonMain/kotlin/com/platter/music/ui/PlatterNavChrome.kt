@@ -1,0 +1,783 @@
+package com.platter.music.ui
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerScope
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.VerticalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DragHandle
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import kotlin.math.roundToInt
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import com.platter.music.PlatterContainer
+import com.platter.music.data.api.ArtistPageData
+import com.platter.music.data.api.GlobalSearchResults
+import com.platter.music.data.api.YandexMusicDeepLink
+import com.platter.music.data.api.YandexMusicLinkParser
+import com.platter.music.data.repository.MusicRepository
+import com.platter.music.data.update.ReleaseUpdate
+import com.platter.music.domain.ListeningRecap
+import com.platter.music.domain.ListeningRecapCalculator
+import com.platter.music.domain.ListeningStatsSnapshot
+import com.platter.music.domain.PlayStatsPeriod
+import com.platter.music.domain.model.Crate
+import com.platter.music.domain.model.CrateType
+import com.platter.music.domain.model.RepeatMode
+import com.platter.music.domain.model.ThemeMode
+import com.platter.music.domain.model.Track
+import com.platter.music.domain.model.formatYandexCoverUrl
+import com.platter.music.playback.PlayerState
+import com.platter.music.playback.RoomNoticeType
+import com.platter.music.playback.RoomSyncRules
+import com.platter.music.platform.LocalPlatterAnimationsActive
+import com.platter.music.platform.LocalPlatformUiActions
+import com.platter.music.platform.PlatformBackHandler
+import com.platter.music.platform.platformAmbientBlur
+import com.platter.music.platform.platformDisableRgb565
+import com.platter.music.platform.supportsAmbientImageBlur
+import com.platter.music.ui.artist.ArtistScreen
+import com.platter.music.ui.auth.AuthScreen
+import com.platter.music.ui.collection.AllAlbumsSheet
+import com.platter.music.ui.collection.AllAlbumsSheetRequest
+import com.platter.music.ui.collection.CollectionScreen
+import com.platter.music.ui.collection.LocalOpenAllAlbumsSheet
+import com.platter.music.ui.components.AddToPlaylistDialog
+import com.platter.music.ui.components.BeatWaterRipplesBackground
+import com.platter.music.ui.components.CrossedHeartIcon
+import com.platter.music.ui.components.FireworkBurstOverlay
+import com.platter.music.ui.components.HoldReactionButton
+import com.platter.music.ui.components.LikedPink
+import com.platter.music.ui.components.ListeningRecapOverlay
+import com.platter.music.ui.components.ListeningRoomSheet
+import com.platter.music.ui.components.LocalLikedPulseAlpha
+import com.platter.music.ui.components.LocalSharedFireClock
+import com.platter.music.ui.components.TrackMenuSheet
+import com.platter.music.ui.components.TrackStatsSheet
+import com.platter.music.ui.components.VinylTrackCover
+import com.platter.music.ui.components.rememberSharedFireClock
+import com.platter.music.ui.components.rememberSharedLikedPulseAlphaState
+import com.platter.music.ui.components.rememberVerticalSheetSwipeState
+import com.platter.music.ui.player.LocalOpenRepeatHoldMenu
+import com.platter.music.ui.player.PlayerScreen
+import com.platter.music.ui.player.RecordCrateSheet
+import com.platter.music.ui.player.RepeatHoldContainer
+import com.platter.music.ui.player.RepeatHoldMenuRequest
+import com.platter.music.ui.player.RepeatHoldOverlayHost
+import com.platter.music.ui.player.VerticalQueueReorderContainer
+import com.platter.music.ui.player.WaveTunerSheet
+import com.platter.music.ui.search.SearchScreen
+import com.platter.music.ui.settings.SettingsScreen
+import com.platter.music.ui.theme.GlassCircleButton
+import com.platter.music.ui.theme.LocalGlassBgBackdrop
+import com.platter.music.ui.theme.LocalGlassContentBackdrop
+import com.platter.music.ui.theme.LocalModerateGlass
+import com.platter.music.ui.theme.LocalPlatterDeckColors
+import com.platter.music.ui.theme.LocalPlatterStrings
+import com.platter.music.ui.theme.PlatterTheme
+import com.platter.music.ui.theme.adaptColorSchemeForBackdrop
+import com.platter.music.ui.theme.computeEffectiveBackdropColor
+import com.platter.music.ui.theme.deckColorsFor
+import com.platter.music.ui.theme.formatDurationMs
+import com.platter.music.ui.theme.liquidGlass
+import com.platter.music.ui.theme.liquidGlassBackdropSource
+import com.platter.music.ui.theme.rememberLiquidGlassBackdrop
+import com.platter.music.ui.theme.resolveEffectiveDarkTheme
+import kotlin.math.roundToLong
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+
+internal enum class PlatterTab(val icon: ImageVector) {
+    PLAYER(Icons.Rounded.Album),
+    COLLECTION(Icons.Rounded.LibraryMusic),
+}
+
+
+@Composable
+internal fun LandscapeNavRail(
+    selectedTabIndex: Int,
+    isSearchActive: Boolean,
+    glassTint: Color,
+    showLyrics: Boolean = false,
+    repeatMode: RepeatMode = RepeatMode.OFF,
+    isShuffleEnabled: Boolean = false,
+    isReverseOrderEnabled: Boolean = false,
+    hasCurrentTrack: Boolean = false,
+    controlsLocked: Boolean = false,
+    hapticsEnabled: Boolean = true,
+    onSelectTab: (Int) -> Unit,
+    onToggleLyrics: () -> Unit = {},
+    onOpenTrackMenu: () -> Unit = {},
+    onCycleRepeat: () -> Unit = {},
+    onSetRepeatMode: (RepeatMode) -> Unit = {},
+    onShuffleQueue: () -> Unit = {},
+    onReverseQueue: () -> Unit = {},
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
+    val strings = LocalPlatterStrings.current
+    Box(
+        modifier = Modifier
+            .fillMaxHeight()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical))
+            .padding(start = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(32.dp),
+            color = Color.Transparent,
+            shadowElevation = 0.dp,
+            modifier = Modifier
+                .width(74.dp)
+                .liquidGlass(
+                    cornerRadius = 32.dp,
+                    isDark = deckColors.isDark,
+                    tint = glassTint,
+                    useContentBackdrop = false,
+                    blurRadius = 0.dp,
+                    refractionThickness = 16.dp,
+                    dispersion = 4.4f,
+                    shapeOverride = RoundedCornerShape(32.dp),
+                ),
+        ) {
+            val targetTabIndex = selectedTabIndex.coerceIn(0, PlatterTab.entries.lastIndex)
+            val animatedRailIdxState = animateFloatAsState(
+                targetValue = targetTabIndex.toFloat(),
+                animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+                label = "railSlide",
+            )
+            val railIndicatorAlphaState = animateFloatAsState(
+                targetValue = if (isSearchActive) 0f else 1f,
+                animationSpec = tween(200),
+                label = "railAlpha",
+            )
+            val itemHeight = 58.dp
+            val itemSpacing = 6.dp
+            Column(
+                modifier = Modifier.padding(vertical = 6.dp, horizontal = 5.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(itemHeight)
+                            .graphicsLayer {
+                                alpha = railIndicatorAlphaState.value
+                                translationY = (itemHeight + itemSpacing).toPx() * animatedRailIdxState.value
+                            }
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(colorScheme.primary.copy(alpha = 0.88f)),
+                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(itemSpacing),
+                    ) {
+                        PlatterTab.entries.forEachIndexed { index, tab ->
+                            val isSelectedTab = !isSearchActive && index == targetTabIndex
+                            val tabTitle = if (tab == PlatterTab.PLAYER) strings.tabPlayer else strings.tabCollection
+                            val contentColor by animateColorAsState(
+                                targetValue = if (isSelectedTab) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
+                                animationSpec = tween(180),
+                                label = "railTabContentColor",
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(itemHeight)
+                                    .clip(RoundedCornerShape(24.dp))
+                                    .clickable { onSelectTab(index) }
+                                    .padding(horizontal = 4.dp)
+                                    .graphicsLayer {
+                                        val weight = if (isSearchActive) {
+                                            0f
+                                        } else {
+                                            (1f - kotlin.math.abs(animatedRailIdxState.value - index)).coerceIn(0f, 1f)
+                                        }
+                                        val s = 0.96f + 0.05f * weight
+                                        scaleX = s
+                                        scaleY = s
+                                    },
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                            ) {
+                                Icon(
+                                    imageVector = tab.icon,
+                                    contentDescription = tabTitle,
+                                    tint = contentColor,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Text(
+                                    text = tabTitle,
+                                    fontSize = 10.sp,
+                                    fontWeight = if (isSelectedTab) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = contentColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .width(32.dp)
+                        .height(1.dp)
+                        .background(colorScheme.outline.copy(alpha = 0.3f)),
+                )
+
+                val repeatIcon = if (repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = hasCurrentTrack, onClick = onToggleLyrics),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lyrics,
+                            contentDescription = strings.lyricsDesc,
+                            tint = when {
+                                !hasCurrentTrack -> colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                showLyrics -> colorScheme.primary
+                                else -> colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = hasCurrentTrack, onClick = onOpenTrackMenu),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreHoriz,
+                            contentDescription = strings.trackActionsDesc,
+                            tint = if (hasCurrentTrack) colorScheme.onSurfaceVariant else colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
+                }
+                RepeatHoldContainer(
+                    repeatMode = repeatMode,
+                    isShuffleEnabled = isShuffleEnabled,
+                    isReverseOrderEnabled = isReverseOrderEnabled,
+                    enabled = !controlsLocked,
+                    hapticsEnabled = hapticsEnabled,
+                    onCycleRepeat = onCycleRepeat,
+                    onSetRepeatMode = onSetRepeatMode,
+                    onShuffleQueue = onShuffleQueue,
+                    onReverseQueue = onReverseQueue,
+                    popupAbove = true,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = repeatIcon,
+                            contentDescription = strings.repeatOnDesc,
+                            tint = when {
+                                controlsLocked -> colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                repeatMode != RepeatMode.OFF -> colorScheme.primary
+                                else -> colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+internal fun PortraitBottomNavIsland(
+    pagerState: PagerState,
+    showingQueueSheet: Boolean,
+    useLiveContentBackdrop: Boolean,
+    revealProvider: () -> Float,
+    isSearchActive: Boolean,
+    hasCurrentTrack: Boolean,
+    showLyrics: Boolean,
+    repeatMode: RepeatMode,
+    isShuffleEnabled: Boolean,
+    isReverseOrderEnabled: Boolean = false,
+    playbackLocked: Boolean,
+    hapticsEnabled: Boolean,
+    glassTint: Color,
+    onOpenTrackMenu: () -> Unit,
+    onToggleLyrics: () -> Unit,
+    onSelectTab: (Int) -> Unit,
+    onCycleRepeat: () -> Unit,
+    onSetRepeatMode: (RepeatMode) -> Unit,
+    onShuffleQueue: () -> Unit,
+    onReverseQueue: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val revealVisible by remember(showingQueueSheet) {
+        derivedStateOf { revealProvider() > 0.01f }
+    }
+    if (!revealVisible) return
+
+    val navInteractive by remember(showingQueueSheet) {
+        derivedStateOf { revealProvider() > 0.35f }
+    }
+    val isCollectionTab by remember {
+        derivedStateOf { pagerState.currentPage == PlatterTab.COLLECTION.ordinal }
+    }
+    val settledTabIdx by remember {
+        derivedStateOf {
+            (pagerState.currentPage + pagerState.currentPageOffsetFraction).roundToInt()
+        }
+    }
+    val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
+    val strings = LocalPlatterStrings.current
+
+    Box(
+        modifier = modifier
+            .navigationBarsPadding()
+            .padding(bottom = 8.dp)
+            .zIndex(18f)
+            .graphicsLayer {
+                val r = revealProvider()
+                alpha = r
+                translationY = (1f - r) * 72.dp.toPx()
+            },
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 420.dp)
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Surface(
+                onClick = {
+                    if (!navInteractive) return@Surface
+                    if (isCollectionTab) onOpenTrackMenu() else onToggleLyrics()
+                },
+                enabled = navInteractive && hasCurrentTrack,
+                shape = CircleShape,
+                color = Color.Transparent,
+                shadowElevation = 0.dp,
+                modifier = Modifier
+                    .size(44.dp)
+                    .liquidGlass(
+                        cornerRadius = 22.dp,
+                        isDark = deckColors.isDark,
+                        tint = glassTint,
+                        strong = true,
+                        useContentBackdrop = useLiveContentBackdrop,
+                        blurRadius = if (useLiveContentBackdrop) 14.dp else 0.dp,
+                        refractionThickness = 16.dp,
+                        dispersion = 4.4f,
+                        shapeOverride = CircleShape,
+                    ),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Crossfade(targetState = isCollectionTab, label = "bottomLeftBtn") { onCollection ->
+                        Icon(
+                            imageVector = if (onCollection) Icons.Rounded.MoreHoriz else Icons.Rounded.Lyrics,
+                            contentDescription = if (onCollection) strings.trackActionsDesc else strings.lyricsDesc,
+                            tint = when {
+                                !hasCurrentTrack -> colorScheme.onSurfaceVariant.copy(alpha = 0.42f)
+                                !onCollection && showLyrics -> colorScheme.primary
+                                else -> lerp(colorScheme.onSurface, colorScheme.primary, 0.25f)
+                            },
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+
+            Surface(
+                shape = CircleShape,
+                color = Color.Transparent,
+                shadowElevation = 0.dp,
+                modifier = Modifier
+                    .weight(1f)
+                    .liquidGlass(
+                        cornerRadius = 28.dp,
+                        isDark = deckColors.isDark,
+                        tint = glassTint,
+                        strong = true,
+                        useContentBackdrop = useLiveContentBackdrop,
+                        blurRadius = if (useLiveContentBackdrop) 14.dp else 0.dp,
+                        refractionThickness = 18.dp,
+                        dispersion = 4.4f,
+                        shapeOverride = CircleShape,
+                    ),
+            ) {
+                BoxWithConstraints(modifier = Modifier.padding(3.dp)) {
+                    val tabCount = PlatterTab.entries.size
+                    val tabWidth = maxWidth / tabCount
+                    val indicatorAlphaState = animateFloatAsState(
+                        targetValue = if (isSearchActive) 0f else 1f,
+                        animationSpec = tween(200),
+                        label = "navIslandAlpha",
+                    )
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .graphicsLayer { alpha = indicatorAlphaState.value },
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .width(tabWidth)
+                                    .graphicsLayer {
+                                        val livePage = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                                            .coerceIn(0f, (tabCount - 1).toFloat())
+                                        translationX = tabWidth.toPx() * livePage
+                                    }
+                                    .clip(CircleShape)
+                                    .background(colorScheme.primary.copy(alpha = 0.90f)),
+                            )
+                        }
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            PlatterTab.entries.forEachIndexed { index, tab ->
+                                val isSelected = !isSearchActive && settledTabIdx == index
+                                val tabTitle = if (tab == PlatterTab.PLAYER) strings.tabPlayer else strings.tabCollection
+                                val contentColor = if (isSelected) colorScheme.onPrimary else colorScheme.onSurface
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(CircleShape)
+                                        .clickable(enabled = navInteractive) { onSelectTab(index) }
+                                        .padding(vertical = 6.dp, horizontal = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = tab.icon,
+                                        contentDescription = tabTitle,
+                                        tint = contentColor,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = tabTitle,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = contentColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            val repeatIcon = if (repeatMode == RepeatMode.ONE) {
+                Icons.Rounded.RepeatOne
+            } else {
+                Icons.Rounded.Repeat
+            }
+            RepeatHoldContainer(
+                repeatMode = repeatMode,
+                isShuffleEnabled = isShuffleEnabled,
+                isReverseOrderEnabled = isReverseOrderEnabled,
+                enabled = navInteractive && !playbackLocked,
+                hapticsEnabled = hapticsEnabled,
+                onCycleRepeat = { if (navInteractive) onCycleRepeat() },
+                onSetRepeatMode = onSetRepeatMode,
+                onShuffleQueue = onShuffleQueue,
+                onReverseQueue = onReverseQueue,
+                popupAbove = true,
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Transparent,
+                    shadowElevation = 0.dp,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .liquidGlass(
+                            cornerRadius = 22.dp,
+                            isDark = deckColors.isDark,
+                            tint = glassTint,
+                            strong = true,
+                            useContentBackdrop = useLiveContentBackdrop,
+                            blurRadius = if (useLiveContentBackdrop) 14.dp else 0.dp,
+                            refractionThickness = 16.dp,
+                            dispersion = 4.4f,
+                            shapeOverride = CircleShape,
+                        ),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = repeatIcon,
+                            contentDescription = strings.repeatOnDesc,
+                            tint = when {
+                                playbackLocked -> colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                                repeatMode != RepeatMode.OFF -> colorScheme.primary
+                                else -> lerp(colorScheme.onSurfaceVariant, colorScheme.primary, 0.22f)
+                            },
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun DraggedTracksGhostChip(
+    dragged: List<Track>,
+    rootPosProvider: () -> Offset,
+    isHovered: Boolean,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
+    val strings = LocalPlatterStrings.current
+    val firstTrack = dragged.first()
+    Surface(
+        modifier = Modifier
+            .zIndex(50f)
+            .graphicsLayer {
+                val pos = rootPosProvider()
+                translationX = pos.x - 105.dp.toPx()
+                translationY = pos.y - 40.dp.toPx()
+            },
+        shape = CircleShape,
+        color = if (deckColors.isDark) Color(0xFF141923).copy(alpha = 0.94f) else Color.White.copy(alpha = 0.96f),
+        border = BorderStroke(
+            1.5.dp,
+            if (isHovered) colorScheme.primary else Color.White.copy(alpha = 0.45f),
+        ),
+        shadowElevation = 14.dp,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (dragged.size > 1) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(colorScheme.primary),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "+${dragged.size}",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colorScheme.onPrimary,
+                    )
+                }
+                Text(
+                    text = strings.selectedCountLabel(dragged.size),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 170.dp),
+                )
+            } else {
+                val cUrl = firstTrack.coverUrl(120)
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(colorScheme.surfaceVariant),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (cUrl != null) {
+                        AsyncImage(
+                            model = cUrl,
+                            contentDescription = firstTrack.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Icon(Icons.Rounded.Album, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
+                }
+                Text(
+                    text = firstTrack.title,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 170.dp),
+                )
+            }
+        }
+    }
+}

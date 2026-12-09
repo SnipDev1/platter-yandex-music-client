@@ -141,6 +141,16 @@ class PlatterApp : Application() {
                     cookieManager.removeAllCookies(null)
                     cookieManager.flush()
                 }
+                runCatching {
+                    val loader = SingletonImageLoader.get(this@PlatterApp)
+                    loader.memoryCache?.clear()
+                    loader.diskCache?.clear()
+                }
+                runCatching {
+                    mediaSimpleCache.keys.toList().forEach { key ->
+                        runCatching { mediaSimpleCache.removeResource(key) }
+                    }
+                }
             }
 
             override fun vibrateHoldStep(intensity: Float) {
@@ -237,6 +247,7 @@ class PlatterApp : Application() {
                     fileName = "platter-update.apk",
                     url = update.downloadUrl,
                     onProgress = onProgress,
+                    expectedSizeBytes = update.sizeBytes,
                 )
                 AndroidMediaHelper.launchApkInstaller(this@PlatterApp, file)
                 return null

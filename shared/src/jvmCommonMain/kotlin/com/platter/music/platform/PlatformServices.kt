@@ -30,7 +30,11 @@ interface SecureTokenStore {
     fun hasStoredToken(): Boolean = !getToken().isNullOrBlank()
     fun clearToken()
     fun saveStatsSession(uid: Long, jwt: String)
+    fun saveStatsSession(uid: Long, jwt: String, expiresAtMs: Long) {
+        saveStatsSession(uid, jwt)
+    }
     fun getStatsJwt(expectedUid: Long): String?
+    fun getStatsJwtExpiresAtMs(expectedUid: Long): Long = 0L
     fun clearStatsSession()
 }
 
@@ -63,6 +67,7 @@ interface VinylAudioOutput {
 
     fun playOneShot(samples: ShortArray, sampleRate: Int, gain: Float)
     fun startCrackleLoop(samples: ShortArray, sampleRate: Int, volume: Float)
+    fun updateCrackleVolume(volume: Float) = Unit
     fun stopCrackleLoop()
     fun openScrubStream(sampleRate: Int): ScrubStream?
 }

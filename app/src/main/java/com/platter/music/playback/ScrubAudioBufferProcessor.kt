@@ -62,8 +62,10 @@ class ScrubAudioBufferProcessor(
 
     override fun onFlush() {
         bassLp = 0f
+        avgBassRms = 0.05f
         smoothedEnergy = 0f
         beatLevel = 0f
+        scrubBuffer.updateAudioMetrics(0f, 0f)
     }
 
     private fun readNormalizedSample(src: ByteBuffer, offset: Int, encoding: Int): Float = when (encoding) {

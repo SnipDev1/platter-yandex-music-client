@@ -14,12 +14,16 @@ import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Login
@@ -47,6 +51,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -89,6 +95,7 @@ fun AuthScreen(
             .background(colorScheme.background)
             .systemBarsPadding()
             .displayCutoutPadding()
+            .imePadding()
             .padding(24.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -153,7 +160,7 @@ fun AuthScreen(
                     enabled = !isLoading,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(54.dp),
+                        .heightIn(min = 54.dp),
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colorScheme.primary,
@@ -206,6 +213,19 @@ fun AuthScreen(
                                 label = { Text(strings.oauthTokenLabel) },
                                 placeholder = { Text("y0_AgAAA...") },
                                 singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    imeAction = ImeAction.Done,
+                                    autoCorrectEnabled = false,
+                                    keyboardType = KeyboardType.Ascii,
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onDone = {
+                                        if (!isLoading && manualToken.isNotBlank()) {
+                                            val cleaned = extractTokenIfUrl(manualToken)
+                                            if (cleaned.isNotBlank()) onSubmitToken(cleaned)
+                                        }
+                                    },
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .trackTextInputFocus(),
@@ -280,7 +300,9 @@ fun AuthScreen(
 }
 
 internal fun extractTokenFromOAuthRedirect(url: String): String? {
-    val host = runCatching { java.net.URI(url.trim()).host?.lowercase() }.getOrNull().orEmpty()
+    val parsed = runCatching { java.net.URI(url.trim()) }.getOrNull() ?: return null
+    if (!parsed.scheme.equals("https", ignoreCase = true)) return null
+    val host = parsed.host?.lowercase().orEmpty()
     val isAllowedYandexHost = host == "oauth.yandex.ru" ||
         host == "music.yandex.ru" ||
         host == "passport.yandex.ru" ||
@@ -288,6 +310,9 @@ internal fun extractTokenFromOAuthRedirect(url: String): String? {
         host == "ya.ru" ||
         host.endsWith(".yandex.ru") ||
         host.endsWith(".yandex.com") ||
+        host.endsWith(".yandex.by") ||
+        host.endsWith(".yandex.kz") ||
+        host.endsWith(".yandex.uz") ||
         host.endsWith(".ya.ru")
     if (!isAllowedYandexHost) return null
     val match = Regex("""[#&?]access_token=([^&\s]+)""").find(url)

@@ -8,6 +8,8 @@ import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
 import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -17,17 +19,23 @@ import androidx.annotation.RequiresApi
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.Button
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -119,6 +127,11 @@ actual fun ImageRequest.Builder.platformDisableRgb565(): ImageRequest.Builder = 
 private class CachedAndroidGlassEffect(
     var w: Int = -1,
     var h: Int = -1,
+    var lastBackdropVersion: Int = -1,
+    var lastDx: Float = Float.NaN,
+    var lastDy: Float = Float.NaN,
+    var lastRecordedW: Int = -1,
+    var lastRecordedH: Int = -1,
     val cornerRadii: FloatArray = FloatArray(4) { -1f },
     val liveCornerRadii: FloatArray = FloatArray(4),
     var densityValue: Float = -1f,
@@ -203,10 +216,23 @@ actual fun rememberPlatformLiquidGlassModifier(
                 val dx = livePos.x - backdrop.rootPosition.x
                 val dy = livePos.y - backdrop.rootPosition.y
 
-                panelLayer.record(size = IntSize(w, h)) {
-                    translate(left = -dx, top = -dy) {
-                        drawLayer(backdrop.layer)
+                if (
+                    cachedEffect.lastBackdropVersion != backdropVersion ||
+                    cachedEffect.lastRecordedW != w ||
+                    cachedEffect.lastRecordedH != h ||
+                    kotlin.math.abs(dx - cachedEffect.lastDx) > 0.25f ||
+                    kotlin.math.abs(dy - cachedEffect.lastDy) > 0.25f
+                ) {
+                    panelLayer.record(size = IntSize(w, h)) {
+                        translate(left = -dx, top = -dy) {
+                            drawLayer(backdrop.layer)
+                        }
                     }
+                    cachedEffect.lastBackdropVersion = backdropVersion
+                    cachedEffect.lastRecordedW = w
+                    cachedEffect.lastRecordedH = h
+                    cachedEffect.lastDx = dx
+                    cachedEffect.lastDy = dy
                 }
 
                 resolveLiquidGlassCornerRadii(
@@ -543,7 +569,7 @@ private fun AgslVinylRimFireRing(
         @Suppress("UNUSED_VARIABLE")
         val tick = frameTick
         if (size.width <= 1f || size.height <= 1f || platterRadius <= 1f) return@Canvas
-        val bleed = platterRadius * 0.25f
+        val bleed = platterRadius * 0.16f
         val totalW = size.width + bleed * 2f
         val totalH = size.height + bleed * 2f
         val cx = platterCenter.x + bleed
@@ -570,13 +596,12 @@ private fun AgslVinylRimFireRing(
         shader.setFloatUniform("iSpinRad", anim.spinDriftRad)
         shader.setFloatUniform("iSpinVel", anim.smoothedSpinVel)
         shader.setFloatUniform("iEnergy", anim.smoothedEnergy)
-        nativePaint.shader = null
         nativePaint.shader = shader
-        nativePaint.strokeWidth = platterRadius * 0.30f
+        nativePaint.strokeWidth = platterRadius * 0.20f
         translate(left = -bleed, top = -bleed) {
             drawIntoCanvas { canvas ->
                 // Draw as an annular ring over the rim band so GPU skips disc interior & square corners (~80% fewer fragments).
-                canvas.nativeCanvas.drawCircle(cx, cy, platterRadius * 1.08f, nativePaint)
+                canvas.nativeCanvas.drawCircle(cx, cy, platterRadius * 1.045f, nativePaint)
             }
         }
     }
@@ -670,16 +695,33 @@ actual fun PlatformOAuthWebView(
     onTokenCaptured: (String) -> Unit,
     onClose: () -> Unit,
 ) {
-    PlatformBackHandler(onBack = onClose)
     val colorScheme = MaterialTheme.colorScheme
     val strings = LocalPlatterStrings.current
+    val latestOnTokenCaptured by rememberUpdatedState(onTokenCaptured)
+    val latestOnClose by rememberUpdatedState(onClose)
     var captured by remember { mutableStateOf(false) }
+    var loadProgress by remember { mutableIntStateOf(0) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+    PlatformBackHandler(
+        onBack = {
+            val wv = webViewRef
+            if (wv != null && wv.canGoBack()) {
+                loadError = null
+                wv.goBack()
+            } else {
+                latestOnClose()
+            }
+        },
+    )
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(colorScheme.background)
-            .systemBarsPadding(),
+            .systemBarsPadding()
+            .imePadding(),
     ) {
         Row(
             modifier = Modifier
@@ -696,56 +738,131 @@ actual fun PlatformOAuthWebView(
                 fontSize = 15.sp,
                 modifier = Modifier.padding(start = 8.dp),
             )
-            IconButton(onClick = onClose) {
+            IconButton(onClick = latestOnClose) {
                 Icon(Icons.Rounded.Close, contentDescription = strings.close, tint = colorScheme.onSurface)
             }
         }
+        if (loadProgress in 1..99) {
+            LinearProgressIndicator(
+                progress = { loadProgress / 100f },
+                modifier = Modifier.fillMaxWidth().height(2.dp),
+                color = colorScheme.primary,
+                trackColor = colorScheme.surfaceVariant,
+            )
+        }
 
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    CookieManager.getInstance().setAcceptCookie(true)
-                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    webViewClient = object : WebViewClient() {
-                        private fun inspectUrl(url: String?): Boolean {
-                            if (captured || url.isNullOrBlank()) return false
-                            val token = extractTokenFromOAuthRedirect(url)
-                            if (!token.isNullOrBlank()) {
-                                captured = true
-                                onTokenCaptured(token)
-                                return true
+        Box(modifier = Modifier.fillMaxSize()) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        setBackgroundColor(colorScheme.background.toArgb())
+                        CookieManager.getInstance().setAcceptCookie(true)
+                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.allowFileAccess = false
+                        settings.allowContentAccess = false
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                loadProgress = newProgress
                             }
-                            return false
                         }
+                        webViewClient = object : WebViewClient() {
+                            private fun inspectUrl(url: String?): Boolean {
+                                if (captured || url.isNullOrBlank()) return false
+                                val token = extractTokenFromOAuthRedirect(url)
+                                if (!token.isNullOrBlank()) {
+                                    captured = true
+                                    runCatching {
+                                        val cm = CookieManager.getInstance()
+                                        cm.removeAllCookies(null)
+                                        cm.flush()
+                                    }
+                                    latestOnTokenCaptured(token)
+                                    return true
+                                }
+                                return false
+                            }
 
-                        override fun shouldOverrideUrlLoading(
-                            view: WebView?,
-                            request: WebResourceRequest?,
-                        ): Boolean = inspectUrl(request?.url?.toString())
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                            ): Boolean {
+                                val raw = request?.url?.toString() ?: return false
+                                if (inspectUrl(raw)) return true
+                                val scheme = request.url?.scheme?.lowercase()
+                                if (scheme != "https" && scheme != "http") {
+                                    // Swallow non-http custom schemes (yandexauth://, intent://) so Chromium never flashes ERR_UNKNOWN_URL_SCHEME.
+                                    return true
+                                }
+                                return false
+                            }
 
-                        override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                            inspectUrl(url)
+                            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                loadError = null
+                                inspectUrl(url)
+                            }
+
+                            override fun doUpdateVisitedHistory(
+                                view: WebView?,
+                                url: String?,
+                                isReload: Boolean,
+                            ) {
+                                inspectUrl(url)
+                            }
+
+                            override fun onReceivedError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                error: WebResourceError?,
+                            ) {
+                                if (request?.isForMainFrame == true && !captured) {
+                                    loadError = error?.description?.toString()?.takeIf { it.isNotBlank() }
+                                        ?: strings.retryAction
+                                }
+                            }
                         }
-
-                        override fun doUpdateVisitedHistory(
-                            view: WebView?,
-                            url: String?,
-                            isReload: Boolean,
-                        ) {
-                            inspectUrl(url)
-                        }
+                        webViewRef = this
+                        loadUrl(oauthUrl)
                     }
-                    loadUrl(oauthUrl)
+                },
+                onRelease = { view ->
+                    if (webViewRef === view) webViewRef = null
+                    view.stopLoading()
+                    view.webChromeClient = null
+                    view.webViewClient = WebViewClient()
+                    view.destroy()
+                },
+            )
+
+            if (loadError != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(colorScheme.background)
+                        .padding(24.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = loadError.orEmpty(),
+                        color = colorScheme.onSurfaceVariant,
+                        fontSize = 14.sp,
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Button(
+                        onClick = {
+                            loadError = null
+                            webViewRef?.loadUrl(oauthUrl)
+                        },
+                    ) {
+                        Text(strings.retryAction)
+                    }
                 }
-            },
-            onRelease = { view ->
-                view.stopLoading()
-                view.webViewClient = WebViewClient()
-                view.destroy()
-            },
-        )
+            }
+        }
     }
 }
+
+actual fun tracksKeyboardShortcutFocus(): Boolean = false

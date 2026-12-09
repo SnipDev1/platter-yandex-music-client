@@ -128,6 +128,7 @@ import com.platter.music.playback.ListeningRoomState
 import com.platter.music.playback.PlayerState
 import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.platform.LocalPlatterAnimationsActive
+import com.platter.music.platform.supportsAmbientImageBlur
 import com.platter.music.ui.components.ArtistPickerDialog
 import com.platter.music.ui.components.CrossedHeartIcon
 import com.platter.music.ui.components.FireStyle
@@ -274,7 +275,7 @@ fun PlayerScreen(
     }
 
     val upcoming = remember(playerState.queue, playerState.currentIndex, playerState.repeatMode) {
-        playerState.upcomingTracks(24)
+        playerState.upcomingTracks(60)
     }
 
     val openTrackArtist: (List<ArtistRef>) -> Unit = { refs ->
@@ -449,6 +450,7 @@ fun PlayerScreen(
                     ) {
                         TopQueueBar(
                             crate = activeCrate,
+                            crateId = activeCrate?.id,
                             sourceHeader = sourceHeader,
                             currentIndex = playerState.currentIndex,
                             totalCount = playerState.queue.size,
@@ -456,6 +458,8 @@ fun PlayerScreen(
                             personalTopTrackIds = effectivePersonalTopIds,
                             playStatsPeriod = playStatsPeriod,
                             listeningStats = listeningStats,
+                            isReverseOrderEnabled = playerState.isReverseOrderEnabled,
+                            isShuffleEnabled = playerState.isShuffleEnabled,
                             hapticsEnabled = hapticsEnabled,
                             audioEnergyProvider = audioEnergyProvider,
                             onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
@@ -569,6 +573,7 @@ fun PlayerScreen(
             ) {
                 TopQueueBar(
                     crate = activeCrate,
+                    crateId = activeCrate?.id,
                     sourceHeader = sourceHeader,
                     currentIndex = playerState.currentIndex,
                     totalCount = playerState.queue.size,
@@ -576,6 +581,8 @@ fun PlayerScreen(
                     personalTopTrackIds = effectivePersonalTopIds,
                     playStatsPeriod = playStatsPeriod,
                     listeningStats = listeningStats,
+                    isReverseOrderEnabled = playerState.isReverseOrderEnabled,
+                    isShuffleEnabled = playerState.isShuffleEnabled,
                     hapticsEnabled = hapticsEnabled,
                     audioEnergyProvider = audioEnergyProvider,
                     onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
@@ -800,7 +807,7 @@ private fun PlayerDeckStage(
                     modifier = Modifier
                         .fillMaxSize()
                         .then(
-                            if (blurDp > 0.dp) {
+                            if (blurDp > 0.dp && supportsAmbientImageBlur()) {
                                 Modifier.blur(blurDp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
                             } else {
                                 Modifier
@@ -1305,6 +1312,7 @@ private fun LandscapeUtilityRow(
 @Composable
 private fun TopQueueBar(
     crate: Crate?,
+    crateId: String? = null,
     sourceHeader: String,
     currentIndex: Int,
     totalCount: Int,
@@ -1312,6 +1320,8 @@ private fun TopQueueBar(
     personalTopTrackIds: Set<String>,
     playStatsPeriod: PlayStatsPeriod,
     listeningStats: ListeningStatsSnapshot,
+    isReverseOrderEnabled: Boolean = false,
+    isShuffleEnabled: Boolean = false,
     hapticsEnabled: Boolean,
     audioEnergyProvider: () -> Float,
     onCyclePlayStatsPeriod: () -> Unit,
@@ -1431,15 +1441,24 @@ private fun TopQueueBar(
                                 .fillMaxWidth()
                                 .basicMarquee(iterations = if (animationsActive) Int.MAX_VALUE else 0),
                         )
+                        val modeSuffix = when {
+                            isReverseOrderEnabled -> " · ${strings.reverseOrderBadge}"
+                            isShuffleEnabled -> " · ${strings.shuffleOrderBadge}"
+                            else -> ""
+                        }
                         Text(
                             text = if (crate != null && totalCount > 0) {
-                                strings.queuePositionSubline(currentIndex, totalCount)
+                                strings.queuePositionSubline(currentIndex, totalCount) + modeSuffix
                             } else {
                                 strings.tapToEnableRecs
                             },
                             fontSize = if (compact) 9.5.sp else 10.sp,
                             lineHeight = if (compact) 10.5.sp else 11.5.sp,
-                            color = colorScheme.onSurfaceVariant,
+                            color = if (isReverseOrderEnabled || isShuffleEnabled) {
+                                colorScheme.primary
+                            } else {
+                                colorScheme.onSurfaceVariant
+                            },
                             textAlign = TextAlign.Center,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -1491,6 +1510,16 @@ private fun TopQueueBar(
                 }
             }
 
+            LaunchedEffect(currentIndex, crateId, isReverseOrderEnabled, isShuffleEnabled) {
+                if (draggedKey == null && previewUpcoming.isNotEmpty()) {
+                    if (rowState.firstVisibleItemIndex in 1..6) {
+                        rowState.animateScrollToItem(0)
+                    } else if (rowState.firstVisibleItemIndex > 6 || rowState.firstVisibleItemScrollOffset > 0) {
+                        rowState.scrollToItem(0)
+                    }
+                }
+            }
+
             fun upcomingKey(pair: Pair<Int, Track>): String = "${pair.first}_${pair.second.id}"
 
             fun computeOverlayLeftPx(layoutInfo: androidx.compose.foundation.lazy.LazyListLayoutInfo = rowState.layoutInfo): Float {
@@ -1536,6 +1565,7 @@ private fun TopQueueBar(
                 val activeKey = draggedKey ?: return@LaunchedEffect
                 val maxStepPx = with(density) { 12.dp.toPx() }
                 val maxEdgeZonePx = with(density) { 64.dp.toPx() }
+                var lastPointerX = Float.NaN
                 while (draggedKey == activeKey) {
                     withFrameNanos { }
                     val layoutInfo = rowState.layoutInfo
@@ -1547,12 +1577,14 @@ private fun TopQueueBar(
                         edgeZonePx = edgeZonePx,
                         maxStepPx = maxStepPx,
                     )
+                    val pointerMoved = dragPointerX != lastPointerX
+                    lastPointerX = dragPointerX
                     if (scrollSpeed != 0f) {
                         val consumed = rowState.scrollBy(scrollSpeed)
-                        if (consumed != 0f) {
+                        if (consumed != 0f || pointerMoved) {
                             trySwapUpcomingItem(activeKey)
                         }
-                    } else {
+                    } else if (pointerMoved) {
                         trySwapUpcomingItem(activeKey)
                     }
                 }
@@ -1680,16 +1712,17 @@ private fun TopQueueBar(
                                     },
                                 ),
                         ) {
+                            val trackPlays = listeningStats.countFor(nextTrack.id, playStatsPeriod, nextTrack.playCount)
                             TopQueueUpcomingCard(
                                 nextTrack = nextTrack,
                                 compact = compact,
-                                personalTopTrackIds = personalTopTrackIds,
+                                isPersonalTop = personalTopTrackIds.contains(nextTrack.id),
                                 playStatsPeriod = playStatsPeriod,
-                                listeningStats = listeningStats,
+                                allTimePlays = trackPlays,
                                 audioEnergyProvider = audioEnergyProvider,
                                 isDragging = false,
                                 marqueeActive = animationsActive && draggedKey == null && !isRowScrolling,
-                                animateFire = animationsActive,
+                                animateFire = animationsActive && !isRowScrolling,
                                 onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                                 onLongPressPlayStats = { onOpenTrackStats(nextTrack) },
                                 onClick = {
@@ -1713,12 +1746,13 @@ private fun TopQueueBar(
                                 scaleY = 1.07f
                             },
                     ) {
+                        val overlayTrack = activeOverlay.second
                         TopQueueUpcomingCard(
-                            nextTrack = activeOverlay.second,
+                            nextTrack = overlayTrack,
                             compact = compact,
-                            personalTopTrackIds = personalTopTrackIds,
+                            isPersonalTop = personalTopTrackIds.contains(overlayTrack.id),
                             playStatsPeriod = playStatsPeriod,
-                            listeningStats = listeningStats,
+                            allTimePlays = listeningStats.countFor(overlayTrack.id, playStatsPeriod, overlayTrack.playCount),
                             audioEnergyProvider = audioEnergyProvider,
                             isDragging = true,
                             marqueeActive = false,
@@ -1746,9 +1780,9 @@ private fun TopQueueBar(
 private fun TopQueueUpcomingCard(
     nextTrack: Track,
     compact: Boolean,
-    personalTopTrackIds: Set<String>,
+    isPersonalTop: Boolean,
     playStatsPeriod: PlayStatsPeriod,
-    listeningStats: ListeningStatsSnapshot,
+    allTimePlays: Int,
     audioEnergyProvider: () -> Float,
     isDragging: Boolean,
     marqueeActive: Boolean,
@@ -1771,7 +1805,7 @@ private fun TopQueueUpcomingCard(
                 .clip(RoundedCornerShape(8.dp))
                 .background(
                     when {
-                        isDragging -> colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.48f else 0.34f)
+                        isDragging -> colorScheme.primaryContainer.copy(alpha = 0.92f)
                         deckColors.isDark -> Color.Black.copy(alpha = 0.48f)
                         else -> Color.White.copy(alpha = 0.72f)
                     },
@@ -1783,7 +1817,7 @@ private fun TopQueueUpcomingCard(
                 fontSize = if (compact) 8.5.sp else 9.5.sp,
                 lineHeight = if (compact) 10.5.sp else 11.5.sp,
                 fontWeight = if (isDragging) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (isDragging) colorScheme.primary else colorScheme.onSurface,
+                color = if (isDragging) colorScheme.onPrimaryContainer else colorScheme.onSurface,
                 maxLines = 1,
                 modifier = Modifier.basicMarquee(
                     iterations = if (marqueeActive) Int.MAX_VALUE else 0,
@@ -1796,8 +1830,8 @@ private fun TopQueueUpcomingCard(
             size = if (compact) 46.dp else 62.dp,
             isActive = isDragging,
             isPopular = nextTrack.isPopular,
-            isPersonalTop = personalTopTrackIds.contains(nextTrack.id),
-            playCount = listeningStats.countFor(nextTrack.id, playStatsPeriod, nextTrack.playCount),
+            isPersonalTop = isPersonalTop,
+            playCount = allTimePlays,
             playStatsPeriod = playStatsPeriod,
             showCornerRibbon = false,
             onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,

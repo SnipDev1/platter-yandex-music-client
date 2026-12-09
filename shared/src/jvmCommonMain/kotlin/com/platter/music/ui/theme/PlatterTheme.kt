@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.sp
 import com.platter.music.domain.model.AppLanguage
 import com.platter.music.domain.model.ThemeMode
 import com.platter.music.platform.platformDynamicColorScheme
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 
@@ -267,7 +268,7 @@ fun adaptColorSchemeForBackdrop(
         accent = accentOverride ?: base.primary,
         background = effectiveBackdrop,
         preferLightForeground = darkBackdrop,
-        minContrast = 3.8f,
+        minContrast = 4.5f,
     )
     val readableSecondary = ensureReadableAccent(
         accent = secondaryOverride ?: accentOverride ?: base.secondary,
@@ -351,7 +352,7 @@ fun formatDurationMs(ms: Long): String {
     val totalSec = (ms / 1000L).coerceAtLeast(0L)
     val min = totalSec / 60L
     val sec = totalSec % 60L
-    return "%d:%02d".format(min, sec)
+    return String.format(Locale.ROOT, "%d:%02d", min, sec)
 }
 
 fun formatTrackCount(count: Int): String {

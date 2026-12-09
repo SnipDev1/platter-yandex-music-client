@@ -91,6 +91,7 @@ import com.platter.music.ui.collection.AllAlbumsSheet
 import com.platter.music.ui.collection.AllAlbumsSheetRequest
 import com.platter.music.ui.collection.CollectionCard
 import com.platter.music.ui.collection.LocalOpenAllAlbumsSheet
+import com.platter.music.ui.components.CrossedHeartIcon
 import com.platter.music.ui.components.DownloadedTrayIconVector
 import com.platter.music.ui.components.FloatingHeartsOverlay
 import com.platter.music.ui.components.LikeHeartButton
@@ -113,6 +114,8 @@ fun ArtistScreen(
     pageData: ArtistPageData?,
     tracks: List<Track>,
     isLoading: Boolean,
+    errorMessage: String? = null,
+    onRetry: () -> Unit = {},
     isLoadingMore: Boolean,
     hasMoreTracks: Boolean,
     activeTrackId: String?,
@@ -205,6 +208,25 @@ fun ArtistScreen(
             if (isLoading && pageData == null && tracks.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = colorScheme.primary)
+                }
+            } else if (!isLoading && pageData == null && tracks.isEmpty() && !errorMessage.isNullOrBlank()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        text = errorMessage,
+                        color = colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        fontSize = 14.sp,
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedButton(onClick = onRetry, shape = CircleShape) {
+                        Text(strings.retryAction, color = colorScheme.primary)
+                    }
                 }
             } else {
                 LazyColumn(
@@ -305,6 +327,20 @@ fun ArtistScreen(
                                 imageVector = if (isArtistLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                                 contentDescription = strings.artistLikeDesc,
                                 tint = if (isArtistLiked) LikedPink else colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(21.dp),
+                            )
+                        }
+
+                        GlassCircleButton(
+                            onClick = onToggleDislikeArtist,
+                            enabled = artistId > 0L,
+                            size = 44.dp,
+                            tint = if (isArtistDisliked) colorScheme.error else Color.Transparent,
+                            strong = true,
+                        ) {
+                            CrossedHeartIcon(
+                                isDisliked = isArtistDisliked,
+                                tint = if (isArtistDisliked) colorScheme.error else colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(21.dp),
                             )
                         }

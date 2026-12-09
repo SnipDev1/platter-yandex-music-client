@@ -16,6 +16,7 @@ import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -46,6 +47,7 @@ data class AppSettings(
     val vinylCrackleEnabled: Boolean = false,
     val moderateGlassEnabled: Boolean = false,
     val autoSyncAcrossDevices: Boolean = true,
+    val cloudStatsEnabled: Boolean = true,
     val accountInfo: AccountInfo? = null,
 )
 
@@ -55,6 +57,7 @@ class AppPreferences(
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val blobLock = Any()
+    private val prefsWriteLock = Any()
 
     @Volatile
     private var cachedDeviceId: String? = null
@@ -64,52 +67,57 @@ class AppPreferences(
 
     fun setThemeMode(mode: ThemeMode) {
         store.putString(KEY_THEME_MODE, mode.name)
-        _settings.value = _settings.value.copy(themeMode = mode)
+        _settings.update { it.copy(themeMode = mode) }
     }
 
     fun setCoverAccentEnabled(enabled: Boolean) {
         store.putBoolean(KEY_COVER_ACCENT, enabled)
-        _settings.value = _settings.value.copy(coverAccentEnabled = enabled)
+        _settings.update { it.copy(coverAccentEnabled = enabled) }
     }
 
     fun setAutoThemeFromCover(enabled: Boolean) {
         store.putBoolean(KEY_AUTO_THEME_FROM_COVER, enabled)
-        _settings.value = _settings.value.copy(autoThemeFromCover = enabled)
+        _settings.update { it.copy(autoThemeFromCover = enabled) }
     }
 
     fun setAppLanguage(language: AppLanguage) {
         store.putString(KEY_APP_LANGUAGE, language.name)
-        _settings.value = _settings.value.copy(appLanguage = language)
+        _settings.update { it.copy(appLanguage = language) }
     }
 
     fun setAudioQuality(quality: AudioQuality) {
         store.putString(KEY_QUALITY, quality.name)
-        _settings.value = _settings.value.copy(audioQuality = quality)
+        _settings.update { it.copy(audioQuality = quality) }
     }
 
     fun setHapticsEnabled(enabled: Boolean) {
         store.putBoolean(KEY_HAPTICS, enabled)
-        _settings.value = _settings.value.copy(hapticsEnabled = enabled)
+        _settings.update { it.copy(hapticsEnabled = enabled) }
     }
 
     fun setNeedleSoundEnabled(enabled: Boolean) {
         store.putBoolean(KEY_NEEDLE_SOUND, enabled)
-        _settings.value = _settings.value.copy(needleSoundEnabled = enabled)
+        _settings.update { it.copy(needleSoundEnabled = enabled) }
     }
 
     fun setVinylCrackleEnabled(enabled: Boolean) {
         store.putBoolean(KEY_CRACKLE, enabled)
-        _settings.value = _settings.value.copy(vinylCrackleEnabled = enabled)
+        _settings.update { it.copy(vinylCrackleEnabled = enabled) }
     }
 
     fun setModerateGlassEnabled(enabled: Boolean) {
         store.putBoolean(KEY_MODERATE_GLASS, enabled)
-        _settings.value = _settings.value.copy(moderateGlassEnabled = enabled)
+        _settings.update { it.copy(moderateGlassEnabled = enabled) }
     }
 
     fun setAutoSyncAcrossDevicesEnabled(enabled: Boolean) {
         store.putBoolean(KEY_AUTO_SYNC_ACROSS_DEVICES, enabled)
-        _settings.value = _settings.value.copy(autoSyncAcrossDevices = enabled)
+        _settings.update { it.copy(autoSyncAcrossDevices = enabled) }
+    }
+
+    fun setCloudStatsEnabled(enabled: Boolean) {
+        store.putBoolean(KEY_CLOUD_STATS_ENABLED, enabled)
+        _settings.update { it.copy(cloudStatsEnabled = enabled) }
     }
 
     fun setAccountInfo(info: AccountInfo?) {
@@ -118,7 +126,7 @@ class AppPreferences(
         } else {
             store.putString(KEY_ACCOUNT, json.encodeToString(info))
         }
-        _settings.value = _settings.value.copy(accountInfo = info)
+        _settings.update { it.copy(accountInfo = info) }
     }
 
     fun getHiddenHistoryTrackIds(): Set<String> =
@@ -130,18 +138,22 @@ class AppPreferences(
     }
 
     fun hideHistoryTrack(trackId: String, removedAtMs: Long = System.currentTimeMillis()) {
-        val updated = getHiddenHistoryTrackIds().toMutableSet().apply { add(trackId) }
-        val tsMap = getHiddenHistoryTimestamps().toMutableMap().apply { put(trackId, removedAtMs) }
-        store.putStringSet(KEY_HIDDEN_HISTORY, updated)
-        store.putString(KEY_HIDDEN_HISTORY_TS, json.encodeToString(tsMap))
+        synchronized(prefsWriteLock) {
+            val updated = getHiddenHistoryTrackIds().toMutableSet().apply { add(trackId) }
+            val tsMap = getHiddenHistoryTimestamps().toMutableMap().apply { put(trackId, removedAtMs) }
+            store.putStringSet(KEY_HIDDEN_HISTORY, updated)
+            store.putString(KEY_HIDDEN_HISTORY_TS, json.encodeToString(tsMap))
+        }
     }
 
     fun unhideHistoryTrack(trackId: String) {
-        val cur = getHiddenHistoryTrackIds()
-        if (!cur.contains(trackId)) return
-        val tsMap = getHiddenHistoryTimestamps().toMutableMap().apply { remove(trackId) }
-        store.putStringSet(KEY_HIDDEN_HISTORY, cur - trackId)
-        store.putString(KEY_HIDDEN_HISTORY_TS, json.encodeToString(tsMap))
+        synchronized(prefsWriteLock) {
+            val cur = getHiddenHistoryTrackIds()
+            if (!cur.contains(trackId)) return
+            val tsMap = getHiddenHistoryTimestamps().toMutableMap().apply { remove(trackId) }
+            store.putStringSet(KEY_HIDDEN_HISTORY, cur - trackId)
+            store.putString(KEY_HIDDEN_HISTORY_TS, json.encodeToString(tsMap))
+        }
     }
 
     fun clearHiddenHistoryTracks() {
@@ -168,13 +180,15 @@ class AppPreferences(
 
     fun saveCachedArtistAvatars(uid: Long, avatars: Map<Long, String>) {
         if (uid <= 0L) return
-        val existing = getCachedArtistAvatars(uid).toMutableMap()
-        avatars.forEach { (id, uri) ->
-            if (uri.isNotBlank()) existing[id] = uri
+        synchronized(prefsWriteLock) {
+            val existing = getCachedArtistAvatars(uid).toMutableMap()
+            avatars.forEach { (id, uri) ->
+                if (uri.isNotBlank()) existing[id] = uri
+            }
+            val strMap = existing.entries.toList().takeLast(500).associate { it.key.toString() to it.value }
+            store.putLong(KEY_ARTIST_AVATARS_UID, uid)
+            writeBlob(FILE_ARTIST_AVATARS, KEY_ARTIST_AVATARS_JSON, json.encodeToString(strMap))
         }
-        val strMap = existing.entries.toList().takeLast(500).associate { it.key.toString() to it.value }
-        store.putLong(KEY_ARTIST_AVATARS_UID, uid)
-        writeBlob(FILE_ARTIST_AVATARS, KEY_ARTIST_AVATARS_JSON, json.encodeToString(strMap))
     }
 
     fun getCachedArtistAvatars(expectedUid: Long): Map<Long, String> {
@@ -223,7 +237,6 @@ class AppPreferences(
 
     fun savePlaybackResumeSnapshot(snapshot: PlaybackResumeSnapshot) {
         if (snapshot.uid <= 0L || snapshot.queue.isEmpty()) return
-        store.putLong(KEY_RESUME_UID, snapshot.uid)
         writeBlob(FILE_RESUME_SNAPSHOT, KEY_RESUME_JSON, json.encodeToString(snapshot))
     }
 
@@ -236,7 +249,6 @@ class AppPreferences(
     }
 
     fun clearPlaybackResumeSnapshot() {
-        store.remove(KEY_RESUME_UID)
         deleteBlob(FILE_RESUME_SNAPSHOT, KEY_RESUME_JSON)
     }
 
@@ -287,7 +299,6 @@ class AppPreferences(
                 }
             }.onFailure {
                 runCatching { File(dir, "$fileName.tmp").delete() }
-                store.putString(legacyKey, payload)
             }
         }
     }
@@ -323,15 +334,25 @@ class AppPreferences(
     }
 
     fun setCustomPlaylistCover(crateId: String, coverUri: String) {
-        val updated = getCustomPlaylistCovers().toMutableMap().apply { put(crateId, coverUri) }
-        store.putString(KEY_CUSTOM_PLAYLIST_COVERS, json.encodeToString(updated))
+        synchronized(prefsWriteLock) {
+            val updated = getCustomPlaylistCovers().toMutableMap().apply { put(crateId, coverUri) }
+            store.putString(KEY_CUSTOM_PLAYLIST_COVERS, json.encodeToString(updated))
+        }
     }
 
     fun clearCustomPlaylistCover(crateId: String) {
-        val cur = getCustomPlaylistCovers()
-        if (!cur.containsKey(crateId)) return
-        val updated = cur.toMutableMap().apply { remove(crateId) }
-        store.putString(KEY_CUSTOM_PLAYLIST_COVERS, json.encodeToString(updated))
+        synchronized(prefsWriteLock) {
+            val cur = getCustomPlaylistCovers()
+            if (!cur.containsKey(crateId)) return
+            val updated = cur.toMutableMap().apply { remove(crateId) }
+            store.putString(KEY_CUSTOM_PLAYLIST_COVERS, json.encodeToString(updated))
+        }
+    }
+
+    fun clearAllCustomPlaylistCovers() {
+        synchronized(prefsWriteLock) {
+            store.remove(KEY_CUSTOM_PLAYLIST_COVERS)
+        }
     }
 
     fun getLocalMusicFolders(): List<String> {
@@ -385,6 +406,7 @@ class AppPreferences(
             vinylCrackleEnabled = store.getBoolean(KEY_CRACKLE, false),
             moderateGlassEnabled = store.getBoolean(KEY_MODERATE_GLASS, false),
             autoSyncAcrossDevices = store.getBoolean(KEY_AUTO_SYNC_ACROSS_DEVICES, true),
+            cloudStatsEnabled = store.getBoolean(KEY_CLOUD_STATS_ENABLED, true),
             accountInfo = account,
         )
     }
@@ -407,13 +429,13 @@ class AppPreferences(
         const val KEY_ARTIST_AVATARS_UID = "cached_artist_avatars_uid"
         const val KEY_ARTIST_AVATARS_JSON = "cached_artist_avatars_json"
         const val KEY_DEVICE_ID = "platter_device_id"
-        const val KEY_RESUME_UID = "playback_resume_uid"
         const val KEY_RESUME_JSON = "playback_resume_json"
         const val KEY_CUSTOM_PLAYLIST_COVERS = "custom_playlist_covers_json"
         const val KEY_ROOM_NICKNAME = "listening_room_nickname"
         const val KEY_DESKTOP_MUSIC_FOLDERS = "desktop_local_music_folders"
         const val KEY_DESKTOP_MINIMIZE_TO_TRAY = "desktop_minimize_to_tray"
         const val KEY_AUTO_SYNC_ACROSS_DEVICES = "auto_sync_across_devices"
+        const val KEY_CLOUD_STATS_ENABLED = "cloud_stats_enabled"
         const val KEY_DESKTOP_VOLUME_PERMIL = "desktop_volume_permil"
         const val FILE_CLOUD_STATS = "cloud_stats_cache.json"
         const val FILE_ARTIST_AVATARS = "artist_avatars_cache.json"

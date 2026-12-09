@@ -614,7 +614,7 @@ fun ListeningRoomSheet(
                                 ) {
                                     Icon(
                                         imageVector = if (copiedBanner) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                                        contentDescription = strings.roomCopyCodeAction,
+                                        contentDescription = strings.roomCopyCodeDesc,
                                         tint = if (copiedBanner) colorScheme.primary else colorScheme.onSurface,
                                     )
                                 }

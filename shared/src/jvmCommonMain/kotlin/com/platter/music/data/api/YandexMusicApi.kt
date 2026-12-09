@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -32,6 +33,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.Dispatcher
 import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -40,17 +43,21 @@ import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.w3c.dom.Element
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import javax.xml.parsers.DocumentBuilderFactory
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 class YandexApiException(
     val statusCode: Int,
@@ -94,6 +101,12 @@ class YandexMusicApi(
     baseUrl: String = DEFAULT_BASE_URL,
     client: OkHttpClient? = null,
 ) {
+    var onAuthInvalidated: (() -> Unit)? = null
+    var languageProvider: () -> String = { "ru" }
+
+    private fun currentLanguage(): String =
+        languageProvider().trim().lowercase(Locale.ROOT).takeIf { it == "ru" || it == "en" } ?: "ru"
+
     private val normalizedBaseUrl = baseUrl.trimEnd('/')
     private val json = Json {
         ignoreUnknownKeys = true
@@ -120,7 +133,15 @@ class YandexMusicApi(
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
+        .callTimeout(45, TimeUnit.SECONDS)
         .build()
+
+    private val redirectClient: OkHttpClient by lazy {
+        httpClient.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+    }
 
     suspend fun getAccountStatus(): AccountInfo = withContext(Dispatchers.IO) {
         val dto = getJson<AccountStatusDto>("/account/status")
@@ -226,7 +247,12 @@ class YandexMusicApi(
         } catch (ce: CancellationException) {
             throw ce
         } catch (apiEx: YandexApiException) {
-            if (apiEx.statusCode == 401 || apiEx.statusCode == 429 || apiEx.statusCode !in 400..499) {
+            if (
+                apiEx.statusCode == 401 ||
+                apiEx.statusCode == 403 ||
+                apiEx.statusCode == 429 ||
+                apiEx.statusCode !in 400..499
+            ) {
                 throw apiEx
             }
             null
@@ -425,29 +451,69 @@ class YandexMusicApi(
     }
 
     suspend fun resolveExternalRedirectUrl(url: String): String? = withContext(Dispatchers.IO) {
-        val parsed = runCatching { url.toHttpUrl() }.getOrNull() ?: return@withContext null
-        if (parsed.scheme != "https" && parsed.scheme != "http") return@withContext null
-        val req = Request.Builder()
-            .url(parsed)
-            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36")
-            .get()
-            .build()
-        httpClient.newCall(req).execute().use { resp ->
-            val finalUrl = resp.request.url.toString()
-            val parsedFinal = YandexMusicLinkParser.parse(finalUrl)
-            if (finalUrl != url && parsedFinal != null && parsedFinal !is YandexMusicDeepLink.DeferredRedirect) {
-                return@withContext finalUrl
-            }
-            val source = resp.body?.source()
-            val snippet = if (source != null) {
-                source.request(65_536L)
-                val len = minOf(source.buffer.size, 65_536L)
-                source.buffer.clone().readString(len, Charsets.UTF_8)
-            } else {
-                ""
-            }
-            YandexMusicLinkParser.extractEmbeddedYandexUrl(snippet) ?: finalUrl
+        var currentUrl = runCatching { url.toHttpUrl() }.getOrNull() ?: return@withContext null
+        if (currentUrl.scheme != "https" && currentUrl.scheme != "http") return@withContext null
+        if (currentUrl.scheme == "http" && isAllowedRedirectHost(currentUrl.host)) {
+            currentUrl = currentUrl.newBuilder().scheme("https").build()
         }
+        repeat(6) {
+            if (!isAllowedRedirectHost(currentUrl.host)) return@withContext null
+            val req = Request.Builder()
+                .url(currentUrl)
+                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36")
+                .get()
+                .build()
+            redirectClient.newCall(req).await().use { resp ->
+                if (resp.code in 300..399) {
+                    val location = resp.header("Location")?.trim() ?: return@withContext null
+                    val nextUrl = runCatching { currentUrl.resolve(location) }.getOrNull() ?: return@withContext null
+                    if (nextUrl.scheme != "https" && nextUrl.scheme != "http") return@withContext null
+                    val upgraded = if (nextUrl.scheme == "http" && isAllowedRedirectHost(nextUrl.host)) {
+                        nextUrl.newBuilder().scheme("https").build()
+                    } else {
+                        nextUrl
+                    }
+                    if (!isAllowedRedirectHost(upgraded.host)) return@withContext null
+                    val nextStr = upgraded.toString()
+                    val parsedNext = YandexMusicLinkParser.parse(nextStr)
+                    if (parsedNext != null && parsedNext !is YandexMusicDeepLink.DeferredRedirect) {
+                        return@withContext nextStr
+                    }
+                    currentUrl = upgraded
+                } else {
+                    val finalUrl = resp.request.url.toString()
+                    val parsedFinal = YandexMusicLinkParser.parse(finalUrl)
+                    if (finalUrl != url && parsedFinal != null && parsedFinal !is YandexMusicDeepLink.DeferredRedirect) {
+                        return@withContext finalUrl
+                    }
+                    val source = resp.body?.source()
+                    val snippet = if (source != null) {
+                        source.request(65_536L)
+                        val len = minOf(source.buffer.size, 65_536L)
+                        source.buffer.clone().readString(len, Charsets.UTF_8)
+                    } else {
+                        ""
+                    }
+                    return@withContext YandexMusicLinkParser.extractEmbeddedYandexUrl(snippet) ?: finalUrl
+                }
+            }
+        }
+        currentUrl.toString()
+    }
+
+    private fun isAllowedRedirectHost(host: String): Boolean {
+        val h = host.lowercase(Locale.ROOT)
+        return h == "music.onelink.me" ||
+            h == "clck.ru" ||
+            h == "ya.cc" ||
+            h == "yandex.ru" ||
+            h == "ya.ru" ||
+            h.endsWith(".yandex.ru") ||
+            h.endsWith(".yandex.com") ||
+            h.endsWith(".yandex.by") ||
+            h.endsWith(".yandex.kz") ||
+            h.endsWith(".yandex.uz") ||
+            h.endsWith(".ya.ru")
     }
 
     suspend fun createPlaylist(uid: Long, title: String): Crate = withContext(Dispatchers.IO) {
@@ -740,7 +806,8 @@ class YandexMusicApi(
         for (tab in dto.historyTabs) {
             val tabDate = tab.date?.take(10)?.let { raw -> runCatching { LocalDate.parse(raw) }.getOrNull() }
             val inWindow = tabDate == null || !tabDate.isBefore(windowCutoff)
-            val eventMs = tabDate?.atTime(12, 0)?.toInstant(ZoneOffset.UTC)?.toEpochMilli() ?: nowMs
+            val eventMs = tabDate?.atTime(12, 0)?.atZone(ZoneId.systemDefault())?.toInstant()?.toEpochMilli()
+                ?: nowMs
             val tabItems = tab.items
                 .flatMap { it.tracks }
                 .filter { it.type == null || it.type == "track" }
@@ -802,19 +869,30 @@ class YandexMusicApi(
         withContext(Dispatchers.IO) {
             val dto = getJson<ArtistTracksDto>(
                 path = "/artists/$artistId/tracks",
-                query = mapOf("page" to page.toString(), "page-size" to pageSize.toString()),
+                query = mapOf(
+                    "page" to page.toString(),
+                    "page-size" to pageSize.toString(),
+                    "language" to currentLanguage(),
+                ),
             )
-            dto.tracks.map { it.toDomain() }
+            val mapped = dto.tracks.map { it.toDomain() }
+            mapped.filter { it.available }.ifEmpty { mapped }
         }
 
     suspend fun getArtistBriefInfo(artistId: Long): ArtistPageData = withContext(Dispatchers.IO) {
         coroutineScope {
-            val briefDeferred = async { getJson<ArtistBriefInfoDto>("/artists/$artistId/brief-info") }
+            val lang = currentLanguage()
+            val briefDeferred = async {
+                getJson<ArtistBriefInfoDto>(
+                    path = "/artists/$artistId/brief-info",
+                    query = mapOf("language" to lang),
+                )
+            }
             val directDeferred = async {
                 try {
                     getJson<ArtistDirectAlbumsDto>(
                         path = "/artists/$artistId/direct-albums",
-                        query = mapOf("page" to "0", "page-size" to "100", "sort-by" to "year"),
+                        query = mapOf("page" to "0", "page-size" to "100", "sort-by" to "year", "language" to lang),
                     )
                 } catch (ce: CancellationException) {
                     throw ce
@@ -835,15 +913,27 @@ class YandexMusicApi(
                 }
                 .map { it.toCrate() }
                 .sortedWith(::compareAlbumsNewestFirst)
+            val popularMapped = dto.popularTracks.map { it.toDomain() }
             ArtistPageData(
                 artistId = resolvedArtistId,
                 name = dto.artist?.name?.takeIf { it.isNotBlank() } ?: "Исполнитель",
                 coverUri = dto.artist?.resolvedAvatarUri(),
-                popularTracks = dto.popularTracks.map { it.toDomain() },
+                popularTracks = popularMapped.filter { it.available }.ifEmpty { popularMapped },
                 albums = officialAlbums,
                 similarArtists = dto.similarArtists.map { it.toCrate() },
             )
         }
+    }
+
+    suspend fun getArtistAvatarOnly(artistId: Long): Pair<String, String>? = withContext(Dispatchers.IO) {
+        if (artistId <= 0L) return@withContext null
+        val dto = getJson<ArtistBriefInfoDto>(
+            path = "/artists/$artistId/brief-info",
+            query = mapOf("language" to currentLanguage()),
+        )
+        val avatar = dto.artist?.resolvedAvatarUri() ?: return@withContext null
+        val name = dto.artist?.name?.takeIf { it.isNotBlank() } ?: "Исполнитель"
+        name to avatar
     }
 
     /**
@@ -905,10 +995,21 @@ class YandexMusicApi(
         sessionId: String,
         queue: List<String>,
     ): RotorBatch = withContext(Dispatchers.IO) {
+        val cleanSid = validatePathSegment(sessionId, "sessionId")
         val body = json.encodeToString(RotorSessionTracksRequest(queue = queue))
-        val dto = postJsonBody<RotorSessionTracksDto>("/rotor/session/$sessionId/tracks", body)
+        val url = normalizedBaseUrl.toHttpUrl().newBuilder()
+            .addPathSegment("rotor")
+            .addPathSegment("session")
+            .addPathSegment(cleanSid)
+            .addPathSegment("tracks")
+            .build()
+        val reqBuilder = Request.Builder()
+            .url(url)
+            .post(body.toRequestBody(JSON_MEDIA_TYPE))
+        applyStandardHeaders(reqBuilder)
+        val dto = executeAndDecode<RotorSessionTracksDto>(reqBuilder.build())
         RotorBatch(
-            sessionId = sessionId,
+            sessionId = cleanSid,
             batchId = dto.batchId,
             tracks = dto.sequence.mapNotNull { seq ->
                 seq.track?.toDomain()?.let { track ->
@@ -939,7 +1040,18 @@ class YandexMusicApi(
             from = from,
         )
         runCatching {
-            postJsonBodyRaw("/rotor/session/$sessionId/feedback", json.encodeToString(payload))
+            val cleanSid = validatePathSegment(sessionId, "sessionId")
+            val url = normalizedBaseUrl.toHttpUrl().newBuilder()
+                .addPathSegment("rotor")
+                .addPathSegment("session")
+                .addPathSegment(cleanSid)
+                .addPathSegment("feedback")
+                .build()
+            val reqBuilder = Request.Builder()
+                .url(url)
+                .post(json.encodeToString(payload).toRequestBody(JSON_MEDIA_TYPE))
+            applyStandardHeaders(reqBuilder)
+            executeRaw(reqBuilder.build())
         }
     }
 
@@ -1192,7 +1304,11 @@ class YandexMusicApi(
 
     suspend fun updateQueuePosition(queueId: String, currentIndex: Int) = withContext(Dispatchers.IO) {
         runCatching {
-            val url = (normalizedBaseUrl + "/queues/$queueId/update-position").toHttpUrl().newBuilder()
+            val cleanQueueId = validatePathSegment(queueId, "queueId")
+            val url = normalizedBaseUrl.toHttpUrl().newBuilder()
+                .addPathSegment("queues")
+                .addPathSegment(cleanQueueId)
+                .addPathSegment("update-position")
                 .addQueryParameter("currentIndex", currentIndex.coerceAtLeast(0).toString())
                 .addQueryParameter("isInteractive", "true")
                 .build()
@@ -1258,7 +1374,7 @@ class YandexMusicApi(
         return executeAndDecode(requestBuilder.build())
     }
 
-    private fun postFormRaw(
+    private suspend fun postFormRaw(
         path: String,
         form: FormBody,
         extraHeaders: Map<String, String> = emptyMap(),
@@ -1282,24 +1398,12 @@ class YandexMusicApi(
         return executeAndDecode(requestBuilder.build())
     }
 
-    private fun postJsonBodyRaw(
-        path: String,
-        bodyJson: String,
-        extraHeaders: Map<String, String> = emptyMap(),
-    ) {
-        val requestBuilder = Request.Builder()
-            .url(normalizedBaseUrl + path)
-            .post(bodyJson.toRequestBody(JSON_MEDIA_TYPE))
-        applyStandardHeaders(requestBuilder, extraHeaders)
-        executeRaw(requestBuilder.build())
-    }
-
-    private fun fetchTextAbsolute(url: String, authenticated: Boolean): String {
+    private suspend fun fetchTextAbsolute(url: String, authenticated: Boolean): String {
         val builder = Request.Builder().url(url).get()
         if (authenticated) {
             applyStandardHeaders(builder)
         }
-        httpClient.newCall(builder.build()).execute().use { response ->
+        httpClient.newCall(builder.build()).await().use { response ->
             val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 throw YandexApiException(response.code, "HTTP ${response.code}: $body")
@@ -1316,22 +1420,25 @@ class YandexMusicApi(
         if (!token.isNullOrBlank()) {
             builder.header("Authorization", "OAuth $token")
         }
-        builder.header("Accept-Language", "ru")
+        builder.header("Accept-Language", currentLanguage())
         builder.header("X-Yandex-Music-Client", YandexSigner.ANDROID_CLIENT)
         extraHeaders.forEach { (k, v) -> builder.header(k, v) }
     }
 
-    private fun executeRaw(request: Request): String {
-        httpClient.newCall(request).execute().use { response ->
+    private suspend fun executeRaw(request: Request): String {
+        httpClient.newCall(request).await().use { response ->
             val raw = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
+                if (response.code == 401 && request.header("Authorization") != null) {
+                    onAuthInvalidated?.invoke()
+                }
                 throw YandexApiException(response.code, extractErrorMessage(response.code, raw))
             }
             return raw
         }
     }
 
-    private inline fun <reified T> executeAndDecode(request: Request): T {
+    private suspend inline fun <reified T> executeAndDecode(request: Request): T {
         val raw = executeRaw(request)
         val envelope = json.decodeFromString<ApiEnvelope<T>>(raw)
         if (envelope.error != null) {
@@ -1339,6 +1446,31 @@ class YandexMusicApi(
         }
         return envelope.result
             ?: throw YandexApiException(500, "Пустой ответ от сервера для ${request.url.encodedPath}")
+    }
+
+    private suspend fun Call.await(): Response = suspendCancellableCoroutine { cont ->
+        cont.invokeOnCancellation { cancel() }
+        enqueue(
+            object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) cont.resumeWithException(e)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    if (cont.isActive) {
+                        cont.resume(response)
+                    } else {
+                        response.close()
+                    }
+                }
+            },
+        )
+    }
+
+    private fun validatePathSegment(segment: String, fieldName: String): String {
+        val cleaned = segment.trim()
+        require(SAFE_PATH_SEGMENT.matches(cleaned)) { "Invalid $fieldName path segment" }
+        return cleaned
     }
 
     private fun extractErrorMessage(code: Int, raw: String): String {
@@ -1370,12 +1502,14 @@ class YandexMusicApi(
         val root = doc.documentElement
         fun tag(name: String): String =
             root.getElementsByTagName(name).item(0)?.textContent?.trim().orEmpty()
-        return DownloadXml(
-            host = tag("host"),
-            path = tag("path"),
-            ts = tag("ts"),
-            s = tag("s"),
-        )
+        val host = tag("host")
+        val path = tag("path")
+        val ts = tag("ts")
+        val s = tag("s")
+        if (host.isBlank() || path.isBlank() || ts.isBlank() || s.isBlank()) {
+            throw YandexApiException(502, "Неполные параметры загрузки аудиопотока")
+        }
+        return DownloadXml(host = host, path = path, ts = ts, s = s)
     }
 
     private fun TrackDto.toDomain(

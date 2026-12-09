@@ -21,10 +21,14 @@ interface PlatterDao {
     @Query("DELETE FROM crates WHERE type NOT IN ('MY_WAVE', 'OFFLINE', 'LOCAL_DEVICE')")
     suspend fun clearSyncedCrates()
 
+    @Query("DELETE FROM crate_tracks WHERE crateId NOT IN (SELECT id FROM crates)")
+    suspend fun deleteOrphanedCrateRefs()
+
     @Transaction
     suspend fun replaceSyncedCrates(crates: List<CrateEntity>) {
         clearSyncedCrates()
         if (crates.isNotEmpty()) upsertCrates(crates)
+        deleteOrphanedCrateRefs()
     }
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -44,6 +48,8 @@ interface PlatterDao {
             incoming.copy(
                 playCount = maxOf(incoming.playCount, prev.playCount),
                 isPopular = incoming.isPopular || prev.isPopular,
+                isLiked = incoming.isLiked || prev.isLiked,
+                isDisliked = incoming.isDisliked || prev.isDisliked,
             )
         }
         upsertTracks(merged)
@@ -74,6 +80,12 @@ interface PlatterDao {
 
     @Query("UPDATE play_events SET syncedToCloud = 1 WHERE id IN (:ids)")
     suspend fun markPlayEventsSynced(ids: List<Long>)
+
+    @Query("UPDATE play_events SET listenedMs = :listenedMs, syncedToCloud = 0 WHERE playId = :playId AND listenedMs < :listenedMs")
+    suspend fun updatePlayEventListenedMs(playId: String, listenedMs: Long)
+
+    @Query("DELETE FROM play_events WHERE syncedToCloud = 1 AND playedAtMs < :beforeMs")
+    suspend fun pruneOldSyncedPlayEvents(beforeMs: Long)
 
     @Query("DELETE FROM play_events")
     suspend fun clearPlayEvents()
@@ -136,6 +148,50 @@ interface PlatterDao {
     @Query("UPDATE tracks SET isDisliked = :disliked WHERE id = :trackId")
     suspend fun updateDislikeState(trackId: String, disliked: Boolean)
 
+    @Query("UPDATE tracks SET isLiked = 0 WHERE isLiked = 1")
+    suspend fun clearAllLikedTrackFlags()
+
+    @Query("UPDATE tracks SET isLiked = 1 WHERE id IN (:ids)")
+    suspend fun markTracksLiked(ids: List<String>)
+
+    @Query("UPDATE tracks SET isDisliked = 0 WHERE isDisliked = 1")
+    suspend fun clearAllDislikedTrackFlags()
+
+    @Query("UPDATE tracks SET isDisliked = 1 WHERE id IN (:ids)")
+    suspend fun markTracksDisliked(ids: List<String>)
+
+    @Transaction
+    suspend fun syncLikedAndDislikedFlags(likedIds: Set<String>?, dislikedIds: Set<String>?) {
+        if (likedIds != null) {
+            clearAllLikedTrackFlags()
+            likedIds.chunked(500).forEach { markTracksLiked(it) }
+        }
+        if (dislikedIds != null) {
+            clearAllDislikedTrackFlags()
+            dislikedIds.chunked(500).forEach { markTracksDisliked(it) }
+        }
+    }
+
+    @Transaction
+    suspend fun recordPlayedInHistoryDb(
+        entity: TrackEntity,
+        playEvent: PlayEventEntity,
+        historyCrateId: String,
+    ) {
+        upsertTracksPreservingFlags(listOf(entity))
+        incrementTrackPlayCount(entity.id)
+        insertPlayEvent(playEvent)
+        val currentIds = getTrackIdsForCrate(historyCrateId)
+            .toMutableList()
+            .apply {
+                removeAll { it == entity.id }
+                add(0, entity.id)
+            }
+        val trimmedIds = currentIds.take(100)
+        replaceCrateRefsOnly(historyCrateId, trimmedIds)
+        updateCrateTrackCount(historyCrateId, trimmedIds.size)
+    }
+
     @Query("SELECT id FROM tracks WHERE isLiked = 1")
     fun observeLikedTrackIds(): Flow<List<String>>
 
@@ -189,6 +245,12 @@ interface PlatterDao {
 
     @Query("DELETE FROM track_lyrics WHERE trackId = :trackId")
     suspend fun deleteTrackLyrics(trackId: String)
+
+    @Query(
+        "DELETE FROM track_lyrics WHERE trackId NOT IN (SELECT trackId FROM offline_files) " +
+            "AND trackId NOT IN (SELECT trackId FROM track_lyrics ORDER BY updatedAtMs DESC LIMIT :keepLimit)",
+    )
+    suspend fun trimUncachedLyrics(keepLimit: Int = 200)
 
     @Query("DELETE FROM track_lyrics")
     suspend fun clearAllTrackLyrics()

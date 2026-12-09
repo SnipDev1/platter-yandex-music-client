@@ -2,6 +2,7 @@ package com.platter.music.ui.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -47,7 +48,7 @@ object RoomQrCodec {
                 0,
                 0,
                 mapOf(
-                    EncodeHintType.MARGIN to 0,
+                    EncodeHintType.MARGIN to 2,
                     EncodeHintType.CHARACTER_SET to "UTF-8",
                 ),
             )
@@ -113,10 +114,12 @@ fun RoomQrCodeCanvas(
     modifier: Modifier = Modifier,
 ) {
     val qr = remember(content) { RoomQrCodec.encode(content) }
+    val shape = RoundedCornerShape(18.dp)
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
+            .clip(shape)
             .background(Color.White)
+            .border(1.dp, Color.Black.copy(alpha = 0.08f), shape)
             .padding(14.dp),
     ) {
         if (qr != null) {

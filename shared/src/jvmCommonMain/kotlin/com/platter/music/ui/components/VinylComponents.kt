@@ -35,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -73,8 +74,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
@@ -585,7 +589,7 @@ float hash(float2 p) {
 float noise(float2 p) {
     float2 i = floor(p);
     float2 f = fract(p);
-    float2 u = f * f * (3.0 - 2.0 * f);
+    float2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
     float a = hash(i);
     float b = hash(i + float2(1.0, 0.0));
     float c = hash(i + float2(0.0, 1.0));
@@ -593,13 +597,17 @@ float noise(float2 p) {
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
+float2 rotOctave(float2 p) {
+    return float2(0.80 * p.x - 0.60 * p.y, 0.60 * p.x + 0.80 * p.y);
+}
+
 float fbm(float2 p) {
     float v = 0.0;
-    float amp = 0.5;
+    float amp = 0.52;
     for (int i = 0; i < 4; i++) {
         v += amp * noise(p);
-        p = p * 2.02 + float2(1.7, 9.2);
-        amp *= 0.5;
+        p = rotOctave(p) * 2.04 + float2(2.3, 8.7);
+        amp *= 0.48;
     }
     return v;
 }
@@ -609,36 +617,45 @@ half4 main(float2 fragCoord) {
     float fromBottom = clamp(uv.y, 0.0, 1.0);
     float ef = clamp(iEdgeFeather, 0.04, 0.28);
     float hFeather = smoothstep(0.0, ef, uv.x) * smoothstep(1.0, 1.0 - ef, uv.x);
-    float bFeather = mix(1.0, smoothstep(1.0, 0.965, uv.y), clamp(iFeatherBottom, 0.0, 1.0));
-    float centerWeight = smoothstep(1.0, 0.60, abs(uv.x - 0.5) * 2.0);
+    float bFeather = mix(1.0, smoothstep(1.0, 0.96, uv.y), clamp(iFeatherBottom, 0.0, 1.0));
+    float centerWeight = smoothstep(1.0, 0.42, abs(uv.x - 0.5) * 2.0);
 
     float inten = clamp(iIntensity, 0.0, 1.0);
-    float energyBoost = 0.90 + 0.58 * clamp(iEnergy, 0.0, 1.0);
-    float riseBase = pow(fromBottom, 1.50) * mix(0.62, 1.0, centerWeight) * smoothstep(0.02, 0.22, uv.y);
-    float centerSoft = smoothstep(0.04, 0.62, fromBottom);
-    if (riseBase * energyBoost * 2.5 <= 0.08 || centerSoft <= 0.001 || hFeather <= 0.001) {
+    float energy = clamp(iEnergy, 0.0, 1.0);
+    float energyBoost = 0.88 + 0.44 * energy;
+    float heightNorm = 1.0 - fromBottom;
+    // Compact flame height profile: hot dense core at the cover edge tapering into sharp licking tips.
+    float riseBase = pow(fromBottom, 2.05) * mix(0.68, 1.0, centerWeight) * smoothstep(0.08, 0.34, uv.y);
+    float centerSoft = smoothstep(0.12, 0.72, fromBottom);
+    if (riseBase * energyBoost * 2.4 <= 0.07 || centerSoft <= 0.001 || hFeather <= 0.001) {
         return half4(0.0);
     }
 
     float aspect = clamp(iResolution.x / max(iResolution.y, 1.0), 0.8, 3.2);
-    float2 q = float2(uv.x * 2.85 * aspect, (1.0 - uv.y) * 4.5 - iTime * 1.60);
+    float2 pBase = float2(uv.x * 3.4 * aspect, heightNorm * 5.2 - iTime * 1.85);
+    float warp = fbm(pBase * 0.95 + float2(0.0, -iTime * 0.65));
+    float2 q = pBase + float2((warp - 0.5) * (0.85 + 0.55 * heightNorm), -iTime * 0.55);
     float n1 = fbm(q);
-    float n2 = fbm(q * 1.90 + float2(n1 * 1.15, -iTime * 1.15));
-    float flame = riseBase * (0.64 + 1.04 * n1 * (0.72 + 0.48 * n2)) * energyBoost * mix(0.84, 1.0, inten);
-    float intensity = smoothstep(0.12, 0.78, flame) * centerSoft * hFeather;
+    float n2 = fbm(q * 2.15 + float2((n1 - 0.5) * 1.4, -iTime * 1.45));
 
-    // Palette 0 = Vivid Crimson/Orange/Gold; Palette 1 = Vivid Cobalt/Cyan/Ice; Palette 2 = Swirling Mix
+    float tongue = n1 * 0.72 + n2 * 0.44;
+    float flameField = riseBase * (0.50 + 1.18 * tongue) * energyBoost * mix(0.84, 1.0, inten);
+    float body = smoothstep(0.18, 0.76, flameField) * centerSoft * hFeather;
+    float rimCore = pow(fromBottom, 5.2) * (0.65 + 0.35 * n2) * centerWeight * hFeather;
+    float ember = smoothstep(0.80, 0.96, n2) * smoothstep(0.14, 0.46, fromBottom) * (1.0 - smoothstep(0.46, 0.90, fromBottom)) * hFeather * 0.55;
+    float intensity = clamp(body * 0.88 + rimCore * 0.36 + ember, 0.0, 1.0);
+
     float dualMix = iPalette > 1.5
-        ? smoothstep(0.26, 0.74, 0.5 + 0.5 * sin(uv.x * 4.1 * aspect - iTime * 1.4 + n1 * 2.6))
+        ? smoothstep(0.24, 0.76, 0.5 + 0.5 * sin(uv.x * 4.4 * aspect - iTime * 1.55 + warp * 3.1))
         : clamp(iPalette, 0.0, 1.0);
-    float3 lowCol = mix(float3(0.96, 0.14, 0.03), float3(0.10, 0.34, 1.00), dualMix);
-    float3 midCol = mix(float3(1.00, 0.46, 0.08), float3(0.22, 0.72, 1.00), dualMix);
-    float3 highCol = mix(float3(1.00, 0.90, 0.40), float3(0.82, 0.98, 1.00), dualMix);
+    float3 lowCol = mix(float3(0.88, 0.11, 0.02), float3(0.08, 0.28, 0.96), dualMix);
+    float3 midCol = mix(float3(1.00, 0.44, 0.06), float3(0.18, 0.68, 1.00), dualMix);
+    float3 highCol = mix(float3(1.00, 0.91, 0.52), float3(0.86, 0.98, 1.00), dualMix);
 
-    float3 col = mix(lowCol, midCol, smoothstep(0.05, 0.44, intensity));
-    col = mix(col, highCol, smoothstep(0.44, 0.92, intensity));
+    float3 col = mix(lowCol, midCol, smoothstep(0.08, 0.46, intensity));
+    col = mix(col, highCol, smoothstep(0.46, 0.90, intensity));
 
-    float alpha = clamp(intensity * mix(0.68, 0.94, inten) * bFeather, 0.0, 0.94);
+    float alpha = clamp((body * 0.82 + rimCore * 0.45 + ember * 0.70) * mix(0.66, 0.92, inten) * bFeather, 0.0, 0.92);
     return half4(col * alpha, alpha);
 }
 """
@@ -662,7 +679,7 @@ float hash(float2 p) {
 float noise(float2 p) {
     float2 i = floor(p);
     float2 f = fract(p);
-    float2 u = f * f * (3.0 - 2.0 * f);
+    float2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
     float a = hash(i);
     float b = hash(i + float2(1.0, 0.0));
     float c = hash(i + float2(0.0, 1.0));
@@ -670,13 +687,17 @@ float noise(float2 p) {
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
+float2 rotOctave(float2 p) {
+    return float2(0.80 * p.x - 0.60 * p.y, 0.60 * p.x + 0.80 * p.y);
+}
+
 float fbm3(float2 p) {
     float v = 0.0;
-    float amp = 0.5;
+    float amp = 0.52;
     for (int i = 0; i < 3; i++) {
         v += amp * noise(p);
-        p = p * 2.05 + float2(1.9, 7.3);
-        amp *= 0.5;
+        p = rotOctave(p) * 2.05 + float2(1.9, 7.3);
+        amp *= 0.48;
     }
     return v;
 }
@@ -686,44 +707,43 @@ half4 main(float2 fragCoord) {
     float2 rel = fragCoord - iCenter;
     float distFromRim = length(rel) - rSafe;
 
-    // Early-out skips ~80% of off-ring pixels to preserve GPU headroom
-    if (distFromRim < -rSafe * 0.05 || distFromRim > rSafe * 0.21) {
+    // Compact rim band keeps flames crisp and close to the vinyl perimeter while skipping ~85% of fragments.
+    if (distFromRim < -rSafe * 0.032 || distFromRim > rSafe * 0.145) {
         return half4(0.0);
     }
 
-    float radialFrac = clamp(distFromRim / (rSafe * 0.18), 0.0, 1.0);
+    float radialFrac = clamp(distFromRim / (rSafe * 0.115), 0.0, 1.0);
     float upBias = clamp(-rel.y / rSafe, -1.0, 1.0);
     float theta = atan(rel.y, rel.x);
 
-    // Physical buoyancy + rotational aerodynamic drag from spinning vinyl
-    float sway = iSpinRad + clamp(iSpinVel, -7.0, 7.0) * 0.055 * radialFrac;
+    // Physical buoyancy + rotational aerodynamic wake shear from spinning vinyl
+    float sway = iSpinRad + clamp(iSpinVel, -7.0, 7.0) * 0.060 * radialFrac;
     float driftAngle = theta - sway;
-    float2 domeCoord = float2(
-        cos(driftAngle) * 3.1 + sin(driftAngle * 2.0) * 0.45,
-        sin(driftAngle) * 3.1 - radialFrac * 2.4 - iTime * 1.95
-    );
+    float2 unitDir = float2(cos(driftAngle), sin(driftAngle));
+    float2 domeCoord = unitDir * (3.6 - radialFrac * 0.65) + float2(0.0, -radialFrac * 3.1 - iTime * 2.05);
     float n1 = fbm3(domeCoord);
-    float n2 = fbm3(domeCoord * 2.1 + float2(n1 * 1.15, -iTime * 1.55));
+    float n2 = fbm3(domeCoord * 2.15 + float2((n1 - 0.5) * 1.35, -iTime * 1.65));
 
-    float energyBoost = 0.86 + 0.58 * clamp(iEnergy, 0.0, 1.0);
-    float heightLimit = (0.095 + 0.045 * (upBias * 0.5 + 0.5) + (n1 * 0.075 + n2 * 0.035 - 0.04)) * rSafe * energyBoost;
-    float outerEnv = 1.0 - smoothstep(heightLimit * 0.25, max(heightLimit, rSafe * 0.04), max(distFromRim, 0.0));
-    float innerEnv = smoothstep(-rSafe * 0.032, rSafe * 0.014, distFromRim);
+    float energyBoost = 0.86 + 0.46 * clamp(iEnergy, 0.0, 1.0);
+    float heightLimit = (0.052 + 0.026 * (upBias * 0.5 + 0.5) + (n1 * 0.048 + n2 * 0.024 - 0.026)) * rSafe * energyBoost;
+    float outerEnv = 1.0 - smoothstep(heightLimit * 0.22, max(heightLimit, rSafe * 0.024), max(distFromRim, 0.0));
+    float innerEnv = smoothstep(-rSafe * 0.022, rSafe * 0.010, distFromRim);
 
-    float turb = 0.48 + 0.72 * n1 + 0.42 * n2;
-    float raw = outerEnv * innerEnv * turb * energyBoost;
-    float intensity = clamp(smoothstep(0.20, 0.94, raw), 0.0, 1.0);
+    float rimGlow = exp(-pow(distFromRim / (rSafe * 0.016), 2.0)) * (0.55 + 0.45 * n2);
+    float turb = 0.42 + 0.78 * n1 + 0.48 * n2;
+    float raw = outerEnv * innerEnv * turb * energyBoost + rimGlow * 0.42;
+    float intensity = clamp(smoothstep(0.24, 0.94, raw), 0.0, 1.0);
 
     float dualMix = iPalette > 1.5
-        ? smoothstep(0.26, 0.74, 0.5 + 0.5 * sin(driftAngle * 3.0 - iTime * 1.45 + n1 * 2.8))
+        ? smoothstep(0.24, 0.76, 0.5 + 0.5 * sin(driftAngle * 3.0 - iTime * 1.55 + n1 * 2.9))
         : clamp(iPalette, 0.0, 1.0);
-    float3 lowCol = mix(float3(0.95, 0.13, 0.02), float3(0.08, 0.34, 0.98), dualMix);
-    float3 midCol = mix(float3(1.00, 0.48, 0.07), float3(0.22, 0.74, 1.00), dualMix);
-    float3 highCol = mix(float3(1.00, 0.92, 0.50), float3(0.84, 0.98, 1.00), dualMix);
+    float3 lowCol = mix(float3(0.90, 0.12, 0.02), float3(0.08, 0.30, 0.98), dualMix);
+    float3 midCol = mix(float3(1.00, 0.46, 0.06), float3(0.20, 0.72, 1.00), dualMix);
+    float3 highCol = mix(float3(1.00, 0.92, 0.54), float3(0.86, 0.98, 1.00), dualMix);
 
-    float3 col = mix(lowCol, midCol, smoothstep(0.06, 0.48, intensity));
-    col = mix(col, highCol, smoothstep(0.50, 0.94, intensity));
-    float alpha = clamp(intensity * 0.92, 0.0, 0.92);
+    float3 col = mix(lowCol, midCol, smoothstep(0.06, 0.46, intensity));
+    col = mix(col, highCol, smoothstep(0.48, 0.92, intensity));
+    float alpha = clamp(intensity * 0.90, 0.0, 0.90);
     return half4(col * alpha, alpha);
 }
 """
@@ -809,7 +829,7 @@ internal fun FallbackVinylRimFireRing(
             val rOut = platterRadius * (1.03f + 0.03f * upBias)
             val cx = platterCenter.x + cos(theta + sway) * rOut
             val cy = platterCenter.y + sin(theta + sway) * rOut
-            val tongueR = (platterRadius * (0.095f + 0.025f * upBias) * energyBoost).coerceAtLeast(1f)
+            val tongueR = (platterRadius * (0.060f + 0.018f * upBias) * energyBoost).coerceAtLeast(1f)
             drawCircle(
                 brush = Brush.radialGradient(
                     0.0f to tCore.copy(alpha = 0.72f),
@@ -934,6 +954,7 @@ fun VinylTrackCover(
 ) {
     val resolvedFire = resolveFireStyle(isPopular = isPopular, isPersonalTop = isPersonalTop)
     val platformContext = LocalPlatformContext.current
+    val density = LocalDensity.current
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
@@ -944,19 +965,21 @@ fun VinylTrackCover(
     val countText = remember(playCount) {
         if (playCount > 0) formatCompactPlayCount(playCount) else null
     }
-    val textMeasurer = rememberTextMeasurer(cacheSize = 8)
+    val textMeasurer = if (countText != null) rememberTextMeasurer(cacheSize = 8) else null
+    val requestPx = with(density) { (size.toPx() * 1.35f).toInt().coerceIn(96, 360) }
 
-    val imageModel = remember(coverUrl, platformContext) {
-        coverUrl?.let {
-            ImageRequest.Builder(platformContext)
-                .data(it)
-                .size(180)
-                .crossfade(false)
-                .build()
+    val sharedPainter = coverUrl?.let { url ->
+        key(url) {
+            val imageModel = remember(url, requestPx, platformContext) {
+                ImageRequest.Builder(platformContext)
+                    .data(url)
+                    .size(requestPx)
+                    .crossfade(false)
+                    .build()
+            }
+            rememberAsyncImagePainter(model = imageModel)
         }
     }
-
-    val sharedPainter = imageModel?.let { rememberAsyncImagePainter(model = it) }
 
     Box(
         modifier = modifier
@@ -986,10 +1009,10 @@ fun VinylTrackCover(
                     )
                     val textX = c.x + r * 0.72f
                     val textY = c.y
-                    val textLayout = countText?.let { ct ->
+                    val textLayout = if (countText != null && textMeasurer != null) {
                         val fontPx = (r * 0.30f).coerceIn(7.5.dp.toPx(), 11.dp.toPx())
                         textMeasurer.measure(
-                            text = ct,
+                            text = countText,
                             style = TextStyle(
                                 color = Color.White.copy(alpha = 0.90f),
                                 fontSize = fontPx.toSp(),
@@ -1004,6 +1027,8 @@ fun VinylTrackCover(
                             softWrap = false,
                             maxLines = 1,
                         )
+                    } else {
+                        null
                     }
                     onDrawBehind {
                         drawCircle(
@@ -1143,14 +1168,14 @@ fun BoxScope.CoverBottomFireOverlay(
     energyProvider: () -> Float = { 0f },
     animate: Boolean = true,
 ) {
-    val fireHeight = (coverWidth * 0.68f)
-        .coerceAtMost(coverHeight * 0.72f)
-        .coerceAtLeast(24.dp)
+    val fireHeight = (coverWidth * 0.42f)
+        .coerceAtMost(coverHeight * 0.46f)
+        .coerceAtLeast(18.dp)
     Box(
         modifier = Modifier
             .align(Alignment.BottomStart)
-            .offset(x = (-6).dp, y = 2.dp)
-            .size(width = coverWidth + 12.dp, height = fireHeight)
+            .offset(x = (-4).dp, y = 1.dp)
+            .size(width = coverWidth + 8.dp, height = fireHeight)
             .graphicsLayer { clip = false },
     ) {
         RealisticFireOverlay(
@@ -1193,6 +1218,9 @@ fun Modifier.trackCoverDragToQueue(
     val latestDragCancel by rememberUpdatedState(onDragCancel)
 
     return this
+        .semantics(mergeDescendants = true) {
+            role = Role.Button
+        }
         .onGloballyPositioned { coordsRef.value = it }
         .then(
             if (onDragStart != null) {

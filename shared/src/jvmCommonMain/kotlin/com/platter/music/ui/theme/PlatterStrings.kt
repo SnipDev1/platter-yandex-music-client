@@ -574,11 +574,35 @@ interface PlatterStrings {
         else -> "≈ ${formatListeningTime(minutes)} listening"
     }
 
-    fun formatRecapPosterHeroSub(minutes: Int, uniqueTracks: Int, uniqueArtists: Int): String = when (effectiveLanguage) {
-        AppLanguage.RUSSIAN -> "≈ ${formatListeningTime(minutes)} · $uniqueTracks треков · $uniqueArtists артистов"
-        AppLanguage.UKRAINIAN -> "≈ ${formatListeningTime(minutes)} · $uniqueTracks треків · $uniqueArtists артистів"
-        else -> "≈ ${formatListeningTime(minutes)} · $uniqueTracks tracks · $uniqueArtists artists"
+    fun formatArtistCount(count: Int): String {
+        val absCount = abs(count)
+        val mod100 = absCount % 100
+        val mod10 = absCount % 10
+        return when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> {
+                val word = when {
+                    mod100 in 11..14 -> "артистов"
+                    mod10 == 1 -> "артист"
+                    mod10 in 2..4 -> "артиста"
+                    else -> "артистов"
+                }
+                "$count $word"
+            }
+            AppLanguage.UKRAINIAN -> {
+                val word = when {
+                    mod100 in 11..14 -> "артистів"
+                    mod10 == 1 -> "артист"
+                    mod10 in 2..4 -> "артисти"
+                    else -> "артистів"
+                }
+                "$count $word"
+            }
+            else -> if (absCount == 1) "$count artist" else "$count artists"
+        }
     }
+
+    fun formatRecapPosterHeroSub(minutes: Int, uniqueTracks: Int, uniqueArtists: Int): String =
+        "≈ ${formatListeningTime(minutes)} · ${formatTrackCount(uniqueTracks)} · ${formatArtistCount(uniqueArtists)}"
 
     val desktopSettingsSection: String
         get() = when (effectiveLanguage) {
@@ -1012,9 +1036,9 @@ interface PlatterStrings {
             else -> "Skip and select tracks"
         }
         com.platter.music.playback.RoomPermission.EDIT_QUEUE -> when (effectiveLanguage) {
-            AppLanguage.RUSSIAN -> "Редактировать очередь, repeat/shuffle"
-            AppLanguage.UKRAINIAN -> "Редагувати чергу, repeat/shuffle"
-            else -> "Edit queue, repeat/shuffle"
+            AppLanguage.RUSSIAN -> "Редактировать очередь, повтор и перемешивание"
+            AppLanguage.UKRAINIAN -> "Редагувати чергу, повтор і перемішування"
+            else -> "Edit queue, repeat and shuffle"
         }
         com.platter.music.playback.RoomPermission.CHANGE_SOURCE -> when (effectiveLanguage) {
             AppLanguage.RUSSIAN -> "Менять альбом, плейлист или Волну"
@@ -1305,6 +1329,76 @@ interface PlatterStrings {
         AppLanguage.UKRAINIAN -> "Не вдалося відкрити посилання Яндекс Музики"
         else -> "Could not open Yandex Music link"
     }
+
+    val retryAction: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Повторить"
+            AppLanguage.UKRAINIAN -> "Повторити"
+            else -> "Retry"
+        }
+
+    val vibeShortLabel: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Волна"
+            AppLanguage.UKRAINIAN -> "Хвиля"
+            else -> "Vibe"
+        }
+
+    val roomCopyCodeDesc: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Копировать код комнаты"
+            AppLanguage.UKRAINIAN -> "Скопіювати код кімнати"
+            else -> "Copy room code"
+        }
+
+    val cloudStatsSyncTitle: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Облачная статистика и винил-пресеты"
+            AppLanguage.UKRAINIAN -> "Хмарна статистика та пресети Хвилі"
+            else -> "Cloud listening stats & Wave presets"
+        }
+
+    val cloudStatsSyncSubtitle: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Отправлять прослушивания, аватарки артистов и итоги в облако Platter"
+            AppLanguage.UKRAINIAN -> "Надсилати прослуховування, аватарки артистів та підсумки в хмару Platter"
+            else -> "Sync play counts, artist portraits, and year-in-review with Platter cloud"
+        }
+
+    val guestFallback: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Гость"
+            AppLanguage.UKRAINIAN -> "Гість"
+            else -> "Guest"
+        }
+
+    val participantFallback: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Участник"
+            AppLanguage.UKRAINIAN -> "Учасник"
+            else -> "Participant"
+        }
+
+    val reverseOrderBadge: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Обратный порядок"
+            AppLanguage.UKRAINIAN -> "Зворотний порядок"
+            else -> "Reversed"
+        }
+
+    val shuffleOrderBadge: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Перемешано"
+            AppLanguage.UKRAINIAN -> "Перемішано"
+            else -> "Shuffled"
+        }
+
+    val sessionExpiredMsg: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Сессия Яндекс Музыки истекла. Войдите снова в Настройках."
+            AppLanguage.UKRAINIAN -> "Сесія Яндекс Музики завершилася. Увійдіть знову в Налаштуваннях."
+            else -> "Yandex Music session expired. Please sign in again in Settings."
+        }
 }
 
 object EnglishStrings : PlatterStrings {

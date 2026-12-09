@@ -78,16 +78,20 @@ fun rememberVerticalSheetSwipeState(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val dismissThresholdPx = with(density) { dismissThreshold.toPx() }
+    val minFlingDragPx = with(density) { 8.dp.toPx() }
+    val preFlingVelocityPx = with(density) { 260.dp.toPx() }
+    val handleFlingVelocityPx = with(density) { 290.dp.toPx() }
     val fallbackDismissTargetPx = with(density) { 480.dp.toPx() }
     val dragOffsetY = remember { Animatable(0f) }
     val latestOnDismiss by rememberUpdatedState(onDismiss)
     val latestIsAtTop by rememberUpdatedState(isAtTop)
     val latestIsScrollInProgress by rememberUpdatedState(isScrollInProgress)
     var handleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var isFlingSettling by remember { mutableStateOf(false) }
 
     lateinit var state: VerticalSheetSwipeState
 
-    val nestedScrollConnection = remember(dismissThresholdPx) {
+    val nestedScrollConnection = remember(dismissThresholdPx, minFlingDragPx, preFlingVelocityPx) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (source == NestedScrollSource.UserInput && dragOffsetY.value > 0f && available.y < 0f) {
@@ -114,14 +118,21 @@ fun rememberVerticalSheetSwipeState(
 
             override suspend fun onPreFling(available: Velocity): Velocity {
                 if (dragOffsetY.value > 0f) {
-                    if (dragOffsetY.value >= dismissThresholdPx || (available.y > 500f && dragOffsetY.value > 18f)) {
-                        state.dismissFromDrag()
-                    } else {
-                        dragOffsetY.animateTo(
-                            targetValue = 0f,
-                            animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow),
-                            initialVelocity = available.y.coerceAtLeast(0f),
-                        )
+                    isFlingSettling = true
+                    try {
+                        if (dragOffsetY.value >= dismissThresholdPx ||
+                            (available.y > preFlingVelocityPx && dragOffsetY.value > minFlingDragPx)
+                        ) {
+                            state.dismissFromDrag()
+                        } else {
+                            dragOffsetY.animateTo(
+                                targetValue = 0f,
+                                animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow),
+                                initialVelocity = available.y.coerceAtLeast(0f),
+                            )
+                        }
+                    } finally {
+                        isFlingSettling = false
                     }
                     return available
                 }
@@ -130,7 +141,7 @@ fun rememberVerticalSheetSwipeState(
         }
     }
 
-    val handleDragModifier = remember(dismissThresholdPx) {
+    val handleDragModifier = remember(dismissThresholdPx, minFlingDragPx, handleFlingVelocityPx) {
         Modifier
             .onGloballyPositioned { handleCoords = it }
             .pointerInput(dismissThresholdPx) {
@@ -147,7 +158,9 @@ fun rememberVerticalSheetSwipeState(
                     },
                     onDragEnd = {
                         val vy = velTracker.calculateVelocity().y
-                        if (dragOffsetY.value >= dismissThresholdPx || (vy > 550f && dragOffsetY.value > 18f)) {
+                        if (dragOffsetY.value >= dismissThresholdPx ||
+                            (vy > handleFlingVelocityPx && dragOffsetY.value > minFlingDragPx)
+                        ) {
                             state.dismissFromDrag()
                         } else {
                             scope.launch {
@@ -192,7 +205,7 @@ fun rememberVerticalSheetSwipeState(
 
     LaunchedEffect(Unit) {
         snapshotFlow { latestIsScrollInProgress() }.collect { scrolling ->
-            if (!scrolling && !state.isDismissing && dragOffsetY.value > 0f) {
+            if (!scrolling && !state.isDismissing && !isFlingSettling && dragOffsetY.value > 0f) {
                 if (dragOffsetY.value >= dismissThresholdPx) {
                     state.dismissFromDrag()
                 } else {

@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -299,6 +300,7 @@ class RoomSyncClient(
 
     private val json = Json {
         ignoreUnknownKeys = true
+        coerceInputValues = true
         encodeDefaults = true
         explicitNulls = false
     }
@@ -396,80 +398,91 @@ class RoomSyncClient(
         }
     }
 
-    fun disconnect(sendLeave: Boolean = true) {
+    fun disconnect(sendLeave: Boolean = true, closeRoom: Boolean = false) {
         intentionalStop = true
         connectionJob?.cancel()
         connectionJob = null
+        sendScope.coroutineContext.cancelChildren()
         val ws = activeSocket
         activeSocket = null
         currentCode = ""
         if (ws != null) {
-            if (sendLeave) {
+            if (closeRoom) {
+                runCatching {
+                    ws.send(json.encodeToString(SimpleTypeWireRequest(type = "close_room")))
+                }
+            } else if (sendLeave) {
                 runCatching {
                     ws.send(json.encodeToString(SimpleTypeWireRequest(type = "leave")))
                 }
             }
-            runCatching { ws.close(1000, if (sendLeave) "leave" else "disconnect") }
+            runCatching {
+                ws.close(1000, when {
+                    closeRoom -> "close_room"
+                    sendLeave -> "leave"
+                    else -> "disconnect"
+                })
+            }
         }
         clockTracker.reset()
         eventListener?.invoke(RoomClientEvent.ConnectionChanged(RoomConnectionState.DISCONNECTED))
     }
 
     fun sendHostState(request: HostStateWireRequest): Boolean =
-        sendJson(json.encodeToString(request))
+        sendJson { json.encodeToString(request) }
 
     fun sendClientReady(syncSeq: Long): Boolean =
-        sendJson(json.encodeToString(SimpleTypeWireRequest(type = "client_ready", syncSeq = syncSeq)))
+        sendJson { json.encodeToString(SimpleTypeWireRequest(type = "client_ready", syncSeq = syncSeq)) }
 
     fun sendGuestEnqueue(track: CloudPlaybackTrackDto, insertNext: Boolean): Boolean =
-        sendJson(
+        sendJson {
             json.encodeToString(
                 GuestEnqueueWireRequest(
                     track = track,
                     mode = if (insertNext) "next" else "end",
                 ),
-            ),
-        )
+            )
+        }
 
     fun sendTransferHost(targetDeviceId: String): Boolean =
-        sendJson(json.encodeToString(SimpleTypeWireRequest(type = "transfer_host", targetDeviceId = targetDeviceId)))
+        sendJson { json.encodeToString(SimpleTypeWireRequest(type = "transfer_host", targetDeviceId = targetDeviceId)) }
 
     fun sendSetGuestPermissions(permissions: RoomPermissions): Boolean =
-        sendJson(
+        sendJson {
             json.encodeToString(
                 SetGuestPermissionsWireRequest(
                     guestPermissions = RoomPermissionsWire.fromDomain(permissions),
                 ),
-            ),
-        )
+            )
+        }
 
     fun sendSetParticipantPermissions(
         targetDeviceId: String,
         overrides: ParticipantPermissionOverrides,
     ): Boolean =
-        sendJson(
+        sendJson {
             json.encodeToString(
                 SetParticipantPermissionsWireRequest(
                     targetDeviceId = targetDeviceId,
                     overrides = ParticipantPermissionOverridesWire.fromDomain(overrides),
                 ),
-            ),
-        )
+            )
+        }
 
     fun sendRoomAction(request: RoomActionWireRequest): Boolean =
-        sendJson(json.encodeToString(request))
+        sendJson { json.encodeToString(request) }
 
     fun sendUpdateNickname(nickname: String): Boolean =
-        sendJson(json.encodeToString(SimpleTypeWireRequest(type = "update_nickname", nickname = nickname)))
+        sendJson { json.encodeToString(SimpleTypeWireRequest(type = "update_nickname", nickname = nickname)) }
 
     fun sendCloseRoom(): Boolean =
-        sendJson(json.encodeToString(SimpleTypeWireRequest(type = "close_room")))
+        sendJson { json.encodeToString(SimpleTypeWireRequest(type = "close_room")) }
 
-    private fun sendJson(payload: String): Boolean {
+    private inline fun sendJson(crossinline buildPayload: () -> String): Boolean {
         if (activeSocket == null) return false
         sendScope.launch {
             val ws = activeSocket ?: return@launch
-            runCatching { ws.send(payload) }
+            runCatching { ws.send(buildPayload()) }
         }
         return true
     }
@@ -570,6 +583,7 @@ class RoomSyncClient(
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
+                    if (activeSocket !== webSocket || intentionalStop) return
                     val obj = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return
                     when (obj["type"]?.jsonPrimitive?.content) {
                         "pong" -> {

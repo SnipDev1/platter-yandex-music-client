@@ -46,8 +46,9 @@ fun Activity.applyPreferredHighRefreshRate() {
     ) ?: return
 
     val attrs = window.attributes
-    if (attrs.preferredDisplayModeId != best.modeId || attrs.preferredRefreshRate != best.refreshRateHz) {
-        attrs.preferredDisplayModeId = best.modeId
+    if (attrs.preferredDisplayModeId != 0 || attrs.preferredRefreshRate != best.refreshRateHz) {
+        // Hint preferred high refresh rate without forcing a display-mode lock so Android LTPO/VRR scales down cleanly when idle.
+        attrs.preferredDisplayModeId = 0
         attrs.preferredRefreshRate = best.refreshRateHz
         window.attributes = attrs
     }

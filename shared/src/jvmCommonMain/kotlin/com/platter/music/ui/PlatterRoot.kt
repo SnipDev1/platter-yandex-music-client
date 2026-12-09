@@ -109,6 +109,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -141,7 +142,10 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -243,11 +247,6 @@ import kotlinx.coroutines.withContext
 
 private class RootValueRef<T>(var value: T)
 
-private enum class PlatterTab(val icon: ImageVector) {
-    PLAYER(Icons.Rounded.Album),
-    COLLECTION(Icons.Rounded.LibraryMusic),
-}
-
 private inline fun <T> runUiCatching(block: () -> T): Result<T> = try {
     Result.success(block())
 } catch (ce: CancellationException) {
@@ -296,6 +295,7 @@ fun PlatterAppScreen(
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun PlatterRoot(
     app: PlatterContainer,
@@ -312,12 +312,12 @@ fun PlatterRoot(
     var authError by remember { mutableStateOf<String?>(null) }
 
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { PlatterTab.entries.size })
-    var showSearch by remember { mutableStateOf(false) }
-    var showSettings by remember { mutableStateOf(false) }
-    var showWaveTuner by remember { mutableStateOf(false) }
-    var showRecap by remember { mutableStateOf(false) }
-    var showListeningRoom by remember { mutableStateOf(false) }
-    var showLyrics by remember { mutableStateOf(false) }
+    var showSearch by rememberSaveable { mutableStateOf(false) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showWaveTuner by rememberSaveable { mutableStateOf(false) }
+    var showRecap by rememberSaveable { mutableStateOf(false) }
+    var showListeningRoom by rememberSaveable { mutableStateOf(false) }
+    var showLyrics by rememberSaveable { mutableStateOf(false) }
     var isMiniQueueExpanded by remember { mutableStateOf(false) }
     var fireworkBurstEpoch by remember { mutableIntStateOf(0) }
     var fireworkBurstIsLike by remember { mutableStateOf(true) }
@@ -330,9 +330,11 @@ fun PlatterRoot(
     val mainPagerSizeRef = remember { RootValueRef(IntSize.Zero) }
     val playerDiscPage0CenterRef = remember { RootValueRef<Offset?>(null) }
     var roomPrefillCode by remember { mutableStateOf<String?>(null) }
-    var recapPeriod by remember { mutableStateOf(PlayStatsPeriod.MONTH) }
+    var recapPeriod by rememberSaveable { mutableStateOf(PlayStatsPeriod.MONTH) }
     var currentRecap by remember { mutableStateOf<ListeningRecap?>(null) }
     var isRecapLoading by remember { mutableStateOf(false) }
+    var recapErrorMessage by remember { mutableStateOf<String?>(null) }
+    var recapReloadTick by remember { mutableIntStateOf(0) }
     var activeMenuTrack by remember { mutableStateOf<Track?>(null) }
     var activeMenuRemoveAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
     var activeAllAlbumsRequest by remember { mutableStateOf<AllAlbumsSheetRequest?>(null) }
@@ -367,10 +369,13 @@ fun PlatterRoot(
             }
         }
     }
-    var showQueueSheet by remember { mutableStateOf(false) }
+    var showQueueSheet by rememberSaveable { mutableStateOf(false) }
 
-    // Artist Page state
-    var openedArtistId by remember { mutableStateOf<Long?>(null) }
+    // Artist Page stack (supports Artist -> Featured/Related Artist -> Back cleanly)
+    var artistStack by remember { mutableStateOf<List<Pair<Long, String>>>(emptyList()) }
+    val openedArtistId = artistStack.lastOrNull()?.first
+    val openedArtistName = artistStack.lastOrNull()?.second.orEmpty()
+    var artistErrorMessage by remember { mutableStateOf<String?>(null) }
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     LaunchedEffect(openedArtistId, openedCrate, showSearch) {
@@ -379,7 +384,6 @@ fun PlatterRoot(
             keyboardController?.hide()
         }
     }
-    var openedArtistName by remember { mutableStateOf("") }
     var artistPageData by remember { mutableStateOf<ArtistPageData?>(null) }
     var artistTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
     var artistTracksPage by remember { mutableIntStateOf(0) }
@@ -432,11 +436,11 @@ fun PlatterRoot(
                 RoomNoticeType.GUEST_QUEUE_DISABLED -> currentStrings.roomGuestQueueDisabledMsg
                 RoomNoticeType.PERMISSION_DENIED -> currentStrings.roomPermissionDeniedMsg
                 RoomNoticeType.GUEST_ENQUEUED -> currentStrings.roomGuestEnqueuedMsg(
-                    notice.actor ?: "Guest",
+                    notice.actor ?: currentStrings.guestFallback,
                     notice.detail.orEmpty(),
                 )
                 RoomNoticeType.REMOTE_SOURCE_CHANGED -> currentStrings.roomRemoteSourceChangedMsg(
-                    notice.actor ?: "Participant",
+                    notice.actor ?: currentStrings.participantFallback,
                     notice.detail.orEmpty(),
                 )
                 RoomNoticeType.PERMISSIONS_UPDATED -> currentStrings.roomPermissionsUpdatedMsg(
@@ -487,38 +491,47 @@ fun PlatterRoot(
             )
         value = cachedAvatar
         if (cachedAvatar == null) {
-            val fetched = runCatching { app.repository.getArtistBriefInfo(firstArtist.id).coverUri }
+            val fetched = runCatching { app.repository.getArtistAvatar(firstArtist.id) }
                 .getOrNull()
                 ?.let { raw -> formatYandexCoverUrl(raw, 200) }
             if (fetched != null) value = fetched
         }
     }
 
-    LaunchedEffect(showRecap, recapPeriod, listeningStats, personalTopTrackIds) {
+    LaunchedEffect(showRecap, recapPeriod, listeningStats, personalTopTrackIds, recapReloadTick) {
         if (!showRecap) {
             currentRecap = null
             isRecapLoading = false
+            recapErrorMessage = null
             return@LaunchedEffect
         }
         isRecapLoading = true
-        val computed = withContext(Dispatchers.Default) {
-            val priorityIds = listeningStats.trackStats.values
-                .sortedByDescending { it.countFor(recapPeriod) }
-                .take(12)
-                .map { it.trackId }
-            val (tracksMap, events) = app.repository.loadRecapContext(
-                trackIds = listeningStats.trackStats.keys,
-                priorityTrackIds = priorityIds,
-            )
-            ListeningRecapCalculator.compute(
-                period = recapPeriod,
-                snapshot = listeningStats,
-                tracksById = tracksMap,
-                playEvents = events,
-                personalTopTrackIds = personalTopTrackIds,
-            )
+        recapErrorMessage = null
+        val res = runUiCatching {
+            withContext(Dispatchers.Default) {
+                val priorityIds = listeningStats.trackStats.values
+                    .sortedByDescending { it.countFor(recapPeriod) }
+                    .take(12)
+                    .map { it.trackId }
+                val (tracksMap, events) = app.repository.loadRecapContext(
+                    trackIds = listeningStats.trackStats.keys,
+                    priorityTrackIds = priorityIds,
+                    period = recapPeriod,
+                )
+                ListeningRecapCalculator.compute(
+                    period = recapPeriod,
+                    snapshot = listeningStats,
+                    tracksById = tracksMap,
+                    playEvents = events,
+                    personalTopTrackIds = personalTopTrackIds,
+                )
+            }
         }
-        currentRecap = computed
+        res.onSuccess { computed ->
+            currentRecap = computed
+        }.onFailure { err ->
+            recapErrorMessage = err.localizedMessage ?: strings.syncFailedMsg
+        }
         isRecapLoading = false
     }
 
@@ -580,6 +593,36 @@ fun PlatterRoot(
         }
     }
 
+    fun dismissAllOverlays() {
+        showSettings = false
+        showSearch = false
+        showLyrics = false
+        showWaveTuner = false
+        showRecap = false
+        showListeningRoom = false
+        showQueueSheet = false
+        openedCrate = null
+        artistStack = emptyList()
+        artistErrorMessage = null
+        activeMenuTrack = null
+        activeMenuRemoveAction = null
+        activeAllAlbumsRequest = null
+        activeRepeatMenuRequest = null
+        statsTrack = null
+        addToPlaylistTrack = null
+        isMiniQueueExpanded = false
+    }
+
+    LaunchedEffect(app.repository) {
+        app.repository.authInvalidated.collect {
+            dismissAllOverlays()
+            app.playbackController.resetForLogout()
+            app.repository.logout()
+            isAuthenticated = false
+            authError = latestStrings.sessionExpiredMsg
+        }
+    }
+
     LaunchedEffect(playerState.errorMessage) {
         val msg = playerState.errorMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(msg)
@@ -609,11 +652,17 @@ fun PlatterRoot(
         return
     }
 
-    fun openArtist(artistId: Long, name: String) {
+    fun openArtist(artistId: Long, name: String, pushToStack: Boolean = true) {
         openedCrate = null
         showQueueSheet = false
-        openedArtistId = artistId
-        openedArtistName = name
+        if (pushToStack) {
+            artistStack = if (artistStack.lastOrNull()?.first == artistId) {
+                artistStack.dropLast(1) + (artistId to (name.ifBlank { artistStack.last().second }))
+            } else {
+                artistStack + (artistId to name)
+            }
+        }
+        artistErrorMessage = null
         artistPageData = null
         artistTracks = emptyList()
         artistTracksPage = 0
@@ -636,21 +685,28 @@ fun PlatterRoot(
                 val brief = briefRes.getOrNull()
                 if (brief == null && page0Res.isFailure) {
                     val err = briefRes.exceptionOrNull() ?: page0Res.exceptionOrNull()
-                    if (openedArtistId == artistId) {
-                        snackbarHostState.showSnackbar(err?.localizedMessage ?: strings.artistLoadFailedMsg)
+                    val msg = err?.localizedMessage ?: strings.artistLoadFailedMsg
+                    if (artistStack.lastOrNull()?.first == artistId) {
+                        artistErrorMessage = msg
+                        snackbarHostState.showSnackbar(msg)
                     }
                     return@launch
                 }
                 val page0 = page0Res.getOrDefault(emptyList())
-                if (openedArtistId != artistId) return@launch
-                if (brief != null) artistPageData = brief
+                if (artistStack.lastOrNull()?.first != artistId) return@launch
+                if (brief != null) {
+                    artistPageData = brief
+                    if (brief.name.isNotBlank() && artistStack.lastOrNull()?.second.isNullOrBlank()) {
+                        artistStack = artistStack.dropLast(1) + (artistId to brief.name)
+                    }
+                }
                 val initialMerged = if (page0.isNotEmpty()) page0 else brief?.popularTracks.orEmpty()
                 artistTracks = initialMerged
                 artistTracksPage = 0
                 isArtistLoading = false
                 artistHasMore = page0.size >= pageSize
             } finally {
-                if (artistLoadJob === job && openedArtistId == artistId) {
+                if (artistLoadJob === job && artistStack.lastOrNull()?.first == artistId) {
                     isArtistLoading = false
                     isArtistLoadingMore = false
                 }
@@ -659,8 +715,23 @@ fun PlatterRoot(
         artistLoadJob = job
     }
 
+    fun popArtist() {
+        if (artistStack.isEmpty()) return
+        val next = artistStack.dropLast(1)
+        artistStack = next
+        artistErrorMessage = null
+        val prev = next.lastOrNull()
+        if (prev != null) {
+            openArtist(prev.first, prev.second, pushToStack = false)
+        } else {
+            artistLoadJob?.cancel()
+            isArtistLoading = false
+            isArtistLoadingMore = false
+        }
+    }
+
     fun loadMoreArtistTracks() {
-        val aid = openedArtistId ?: return
+        val aid = artistStack.lastOrNull()?.first ?: return
         if (isArtistLoadingMore || !artistHasMore) return
         isArtistLoadingMore = true
         val pageSize = 100
@@ -669,7 +740,7 @@ fun PlatterRoot(
             try {
                 runUiCatching { app.repository.getArtistTracksPage(aid, page = nextPage, pageSize = pageSize) }
                     .onSuccess { more ->
-                        if (openedArtistId == aid) {
+                        if (artistStack.lastOrNull()?.first == aid) {
                             if (more.isNotEmpty()) {
                                 val existing = artistTracks.mapTo(HashSet()) { it.id }
                                 artistTracks = artistTracks + more.filter { existing.add(it.id) }
@@ -875,7 +946,7 @@ fun PlatterRoot(
                         if (albumPair != null && idxInAlbum != null) {
                             showSearch = false
                             openedCrate = null
-                            openedArtistId = null
+                            artistStack = emptyList()
                             showQueueSheet = false
                             app.playbackController.playCrate(albumPair.first, albumPair.second, idxInAlbum)
                             pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal)
@@ -884,7 +955,7 @@ fun PlatterRoot(
                             if (tr != null) {
                                 showSearch = false
                                 openedCrate = null
-                                openedArtistId = null
+                                artistStack = emptyList()
                                 showQueueSheet = false
                                 app.playbackController.playSingleTrack(tr)
                                 pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal)
@@ -898,7 +969,7 @@ fun PlatterRoot(
                 is YandexMusicDeepLink.AlbumLink -> {
                     showSearch = false
                     showQueueSheet = false
-                    openedArtistId = null
+                    artistStack = emptyList()
                     val placeholder = Crate(
                         id = "alb_${link.albumId}",
                         type = CrateType.ALBUM,
@@ -931,7 +1002,7 @@ fun PlatterRoot(
                 is YandexMusicDeepLink.PlaylistLink -> {
                     showSearch = false
                     showQueueSheet = false
-                    openedArtistId = null
+                    artistStack = emptyList()
                     val tempId = "ext_pl_${link.ownerLoginOrUid ?: ""}_${link.kind ?: 0}_${link.playlistUuid ?: ""}"
                     val placeholder = Crate(
                         id = tempId,
@@ -963,7 +1034,7 @@ fun PlatterRoot(
                     if (!changeSourceLocked) {
                         showSearch = false
                         openedCrate = null
-                        openedArtistId = null
+                        artistStack = emptyList()
                         showQueueSheet = false
                         app.playbackController.playWave()
                         pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal)
@@ -1233,11 +1304,28 @@ fun PlatterRoot(
                 }
 
                 PlatformBackHandler(
+                    enabled = showLyrics &&
+                        !showSearch &&
+                        !showSettings &&
+                        !showRecap &&
+                        openedArtistId == null &&
+                        activeSheetCrate == null &&
+                        !showWaveTuner &&
+                        !showListeningRoom &&
+                        activeMenuTrack == null &&
+                        statsTrack == null &&
+                        addToPlaylistTrack == null,
+                ) {
+                    showLyrics = false
+                }
+
+                PlatformBackHandler(
                     enabled = !showSearch &&
                         !showSettings &&
                         !showRecap &&
                         openedArtistId == null &&
                         activeSheetCrate == null &&
+                        !showLyrics &&
                         pagerState.currentPage != PlatterTab.PLAYER.ordinal,
                 ) {
                     scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
@@ -1253,7 +1341,15 @@ fun PlatterRoot(
                         !showSearch &&
                         openedArtistId == null &&
                         !showSettings &&
-                        !showRecap
+                        !showRecap &&
+                        activeSheetCrate == null &&
+                        !showWaveTuner &&
+                        !showListeningRoom &&
+                        activeMenuTrack == null &&
+                        activeAllAlbumsRequest == null &&
+                        statsTrack == null &&
+                        addToPlaylistTrack == null &&
+                        availableUpdate == null
                     CompositionLocalProvider(
                         LocalPlatterAnimationsActive provides (parentAnimationsActive && isPageVisible),
                     ) {
@@ -1378,6 +1474,20 @@ fun PlatterRoot(
                                 },
                                 onStartWaveFromCrate = ::startWaveFromCrate,
                                 onDeletePlaylist = ::handleDeletePlaylist,
+                                accountUid = settings.accountInfo?.uid,
+                                isRefreshing = isSyncing,
+                                onRefresh = {
+                                    if (!isSyncing) {
+                                        scope.launch {
+                                            isSyncing = true
+                                            runUiCatching { app.repository.syncLibrary() }
+                                                .onFailure { err ->
+                                                    snackbarHostState.showSnackbar(err.localizedMessage ?: strings.syncFailedMsg)
+                                                }
+                                            isSyncing = false
+                                        }
+                                    }
+                                },
                                 bottomContentPadding = scrollBottomClearance,
                             )
                         }
@@ -1410,7 +1520,7 @@ fun PlatterRoot(
                 .fillMaxSize()
                 .liquidGlassBackdropSource(contentBackdrop, enabled = needsContentBackdrop),
         ) {
-            val mainAreaOccluded = showSearch || openedArtistId != null || showSettings
+            val mainAreaOccluded = showSearch || openedArtistId != null || showSettings || showRecap
             // Live full-bleed ambient artwork & cover palette gradient recorded into bgBackdrop
             Box(
                 modifier = Modifier
@@ -1539,6 +1649,7 @@ fun PlatterRoot(
                     Modifier
                         .fillMaxSize()
                         .drawWithContent {}
+                        .clearAndSetSemantics { invisibleToUser() }
                 } else {
                     Modifier.fillMaxSize()
                 },
@@ -1716,6 +1827,7 @@ fun PlatterRoot(
                             onToggleNeedleSound = { app.preferences.setNeedleSoundEnabled(it) },
                             onToggleCrackle = { app.preferences.setVinylCrackleEnabled(it) },
                             onToggleAutoSyncDevices = { app.preferences.setAutoSyncAcrossDevicesEnabled(it) },
+                            onToggleCloudStats = { app.preferences.setCloudStatsEnabled(it) },
                             onClearOffline = { scope.launch { app.offlineManager.clearAll() } },
                             onClearCloudStats = {
                                 scope.launch {
@@ -1733,8 +1845,9 @@ fun PlatterRoot(
                             },
                             onLogout = {
                                 scope.launch {
-                                    showSettings = false
-                                    app.playbackController.liftTonearm()
+                                    dismissAllOverlays()
+                                    authError = null
+                                    app.playbackController.resetForLogout()
                                     app.repository.logout()
                                     isAuthenticated = false
                                 }
@@ -1817,6 +1930,8 @@ fun PlatterRoot(
                         pageData = artistPageData,
                         tracks = artistTracks,
                         isLoading = isArtistLoading,
+                        errorMessage = artistErrorMessage,
+                        onRetry = { openArtist(activeArtistId, openedArtistName, pushToStack = false) },
                         isLoadingMore = isArtistLoadingMore,
                         hasMoreTracks = artistHasMore,
                         activeTrackId = playerState.currentTrack?.id,
@@ -1833,7 +1948,7 @@ fun PlatterRoot(
                         beatPulseProvider = beatProvider,
                         onCyclePlayStatsPeriod = cycleStatsPeriod,
                         onOpenTrackStats = { statsTrack = it },
-                        onBack = { openedArtistId = null },
+                        onBack = ::popArtist,
                         onPlayTrack = { idx, list ->
                             val artistCrate = Crate(
                                 id = "art_${openedArtistId}",
@@ -1845,7 +1960,7 @@ fun PlatterRoot(
                             app.playbackController.playCrate(artistCrate, list, idx)
                         },
                         onStartWaveByArtist = { aid, name ->
-                            openedArtistId = null
+                            artistStack = emptyList()
                             showSearch = false
                             app.playbackController.playWave(
                                 seeds = listOf("artist:$aid"),
@@ -1873,7 +1988,7 @@ fun PlatterRoot(
                             }
                         },
                         onOpenAlbum = { album -> openCrate(album) },
-                        onOpenArtist = ::openArtist,
+                        onOpenArtist = { aid, name -> openArtist(aid, name, pushToStack = true) },
                         onToggleLikeTrack = { track -> app.playbackController.toggleLikeTrack(track) },
                         onLongPressTrack = ::handleLongPressTrack,
                         onLoadMoreTracks = ::loadMoreArtistTracks,
@@ -1890,11 +2005,18 @@ fun PlatterRoot(
 
         // Fullscreen Listening Recap overlay
         if (showRecap) {
-            currentRecap?.let { recap ->
-                ListeningRecapOverlay(
-                    selectedPeriod = recapPeriod,
-                    recap = recap,
-                    isLoading = isRecapLoading,
+            val recapToShow = currentRecap ?: ListeningRecapCalculator.compute(
+                period = recapPeriod,
+                snapshot = ListeningStatsSnapshot.EMPTY,
+                tracksById = emptyMap(),
+                playEvents = emptyList(),
+            )
+            ListeningRecapOverlay(
+                selectedPeriod = recapPeriod,
+                recap = recapToShow,
+                isLoading = isRecapLoading,
+                errorMessage = recapErrorMessage,
+                onRetry = { recapReloadTick++ },
                 personalTopTrackIds = personalTopTrackIds,
                 audioEnergyProvider = energyProvider,
                 onSelectPeriod = { recapPeriod = it },
@@ -1909,7 +2031,7 @@ fun PlatterRoot(
                     app.playbackController.playCrate(recapCrate, all, idx)
                     scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
                 },
-                onOpenArtist = ::openArtist,
+                onOpenArtist = { aid, name -> openArtist(aid, name, pushToStack = true) },
                 onStartWaveByArtist = { aid, name ->
                     app.playbackController.playWave(
                         seeds = listOf("artist:$aid"),
@@ -1924,7 +2046,6 @@ fun PlatterRoot(
                 onDismiss = { showRecap = false },
                 modifier = Modifier.zIndex(35f),
             )
-            }
         }
 
         if (activeSheetCrate != null) {
@@ -2079,10 +2200,15 @@ fun PlatterRoot(
                 onStartWaveFromCrate = { c ->
                     openedCrate = null
                     showQueueSheet = false
-                    openedArtistId = null
+                    artistStack = emptyList()
                     startWaveFromCrate(c)
                 },
-                onRenamePlaylist = if (!showingQueueSheet && activeSheetCrate.type == CrateType.USER_PLAYLIST) {
+                onRenamePlaylist = if (!showingQueueSheet &&
+                    activeSheetCrate.type == CrateType.USER_PLAYLIST &&
+                    (activeSheetCrate.ownerUid == null ||
+                        settings.accountInfo?.uid == null ||
+                        activeSheetCrate.ownerUid == settings.accountInfo?.uid)
+                ) {
                     ::handleRenamePlaylist
                 } else {
                     null
@@ -2094,7 +2220,12 @@ fun PlatterRoot(
                 } else {
                     null
                 },
-                onDeletePlaylist = if (!showingQueueSheet && activeSheetCrate.type == CrateType.USER_PLAYLIST) {
+                onDeletePlaylist = if (!showingQueueSheet &&
+                    activeSheetCrate.type == CrateType.USER_PLAYLIST &&
+                    (activeSheetCrate.ownerUid == null ||
+                        settings.accountInfo?.uid == null ||
+                        activeSheetCrate.ownerUid == settings.accountInfo?.uid)
+                ) {
                     ::handleDeletePlaylist
                 } else {
                     null
@@ -2257,7 +2388,7 @@ fun PlatterRoot(
                         isMiniQueueExpanded = false
                         openedCrate = null
                         showQueueSheet = false
-                        openedArtistId = null
+                        artistStack = emptyList()
                         showSearch = false
                         scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
                     },
@@ -2284,7 +2415,7 @@ fun PlatterRoot(
                     val btm = if (showFloatingMiniPlayer) floatingBottomOffsetAnim.value + 72.dp else 16.dp
                     IntOffset(0, -btm.roundToPx())
                 }
-                .zIndex(40f),
+                .zIndex(42f),
         )
 
         if (draggedEnqueueTracks.isNotEmpty()) {
@@ -2363,18 +2494,34 @@ fun PlatterRoot(
             RepeatHoldOverlayHost(
                 request = req,
                 onDismiss = { activeRepeatMenuRequest = null },
-                modifier = Modifier.zIndex(38f),
+                modifier = Modifier.zIndex(40f),
             )
         }
 
         activeMenuTrack?.let { menuTrack ->
+            val liveMenuTrack = remember(
+                menuTrack,
+                playerState.currentTrack,
+                playerState.queue,
+                openedCrateTracks,
+                artistTracks,
+                searchResults,
+            ) {
+                listOfNotNull(
+                    playerState.currentTrack?.takeIf { it.id == menuTrack.id },
+                    playerState.queue.firstOrNull { it.id == menuTrack.id },
+                    openedCrateTracks.firstOrNull { it.id == menuTrack.id },
+                    artistTracks.firstOrNull { it.id == menuTrack.id },
+                    searchResults?.tracks?.firstOrNull { it.id == menuTrack.id },
+                ).firstOrNull() ?: menuTrack
+            }
             val artistAvatar by produceState<String?>(
                 initialValue = null,
-                key1 = menuTrack.artistRefs.firstOrNull()?.id,
+                key1 = liveMenuTrack.artistRefs.firstOrNull()?.id,
                 key2 = listeningStats,
                 key3 = crates,
             ) {
-                val firstArtist = menuTrack.artistRefs.firstOrNull()
+                val firstArtist = liveMenuTrack.artistRefs.firstOrNull()
                 if (firstArtist == null) {
                     value = null
                     return@produceState
@@ -2387,19 +2534,19 @@ fun PlatterRoot(
                     )
                 value = cachedAvatar
                 if (cachedAvatar == null) {
-                    val fetched = runCatching { app.repository.getArtistBriefInfo(firstArtist.id).coverUri }
+                    val fetched = runCatching { app.repository.getArtistAvatar(firstArtist.id) }
                         .getOrNull()
                         ?.let { raw -> formatYandexCoverUrl(raw, 200) }
                     if (fetched != null) value = fetched
                 }
             }
-            val showModePills = playerState.currentTrack?.id == menuTrack.id
+            val showModePills = playerState.currentTrack?.id == liveMenuTrack.id
             TrackMenuSheet(
-                track = menuTrack,
-                isLiked = likedTrackIds.contains(menuTrack.id) || menuTrack.isLiked,
-                isDisliked = menuTrack.isDisliked,
-                isOffline = offlineIds.contains(menuTrack.id),
-                isCurrentTrack = playerState.currentTrack?.id == menuTrack.id,
+                track = liveMenuTrack,
+                isLiked = likedTrackIds.contains(liveMenuTrack.id) || liveMenuTrack.isLiked,
+                isDisliked = liveMenuTrack.isDisliked,
+                isOffline = offlineIds.contains(liveMenuTrack.id),
+                isCurrentTrack = playerState.currentTrack?.id == liveMenuTrack.id,
                 primaryArtistAvatarUrl = artistAvatar,
                 isShuffleEnabled = if (showModePills) playerState.isShuffleEnabled else null,
                 repeatMode = if (showModePills) playerState.repeatMode else null,
@@ -2417,18 +2564,18 @@ fun PlatterRoot(
                 onOpenPlayer = {
                     openedCrate = null
                     showQueueSheet = false
-                    openedArtistId = null
+                    artistStack = emptyList()
                     showSearch = false
-                    if (!changeSourceLocked && playerState.currentTrack?.id != menuTrack.id) {
-                        app.playbackController.playSingleTrack(menuTrack)
+                    if (!changeSourceLocked && playerState.currentTrack?.id != liveMenuTrack.id) {
+                        app.playbackController.playSingleTrack(liveMenuTrack)
                     }
                     scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
                 },
                 onOpenAlbum = {
                     showQueueSheet = false
-                    openedArtistId = null
+                    artistStack = emptyList()
                     showSearch = false
-                    openAlbumForTrack(menuTrack)
+                    openAlbumForTrack(liveMenuTrack)
                 },
                 onOpenArtist = { aid, name ->
                     openedCrate = null
@@ -2439,44 +2586,45 @@ fun PlatterRoot(
                 onStartWave = {
                     openedCrate = null
                     showQueueSheet = false
-                    openedArtistId = null
+                    artistStack = emptyList()
                     showSearch = false
                     app.playbackController.playWave(
-                        seeds = listOf("track:${menuTrack.id}"),
-                        title = "${strings.vibeWavePrefix}${menuTrack.title}",
+                        seeds = listOf("track:${liveMenuTrack.id}"),
+                        title = "${strings.vibeWavePrefix}${liveMenuTrack.title}",
                     )
                     scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
                 },
-                onToggleLike = { app.playbackController.toggleLikeTrack(menuTrack) },
+                onToggleLike = { app.playbackController.toggleLikeTrack(liveMenuTrack) },
                 onDownload = {
-                    app.offlineManager.enqueueTrack(menuTrack)
-                    scope.launch { snackbarHostState.showSnackbar(strings.downloadingNamedMsg(menuTrack.title)) }
+                    app.offlineManager.enqueueTrack(liveMenuTrack)
+                    scope.launch { snackbarHostState.showSnackbar(strings.downloadingNamedMsg(liveMenuTrack.title)) }
                 },
-                onAddToPlaylist = { addToPlaylistTrack = menuTrack },
+                onAddToPlaylist = { addToPlaylistTrack = liveMenuTrack },
                 onPlayNext = {
-                    app.playbackController.playNext(menuTrack)
+                    app.playbackController.playNext(liveMenuTrack)
                     if (!roomState.isActive || roomState.isHost) {
                         scope.launch { snackbarHostState.showSnackbar(strings.playingNextMsg) }
                     }
                 },
                 onAddToQueue = {
-                    app.playbackController.addToQueue(menuTrack)
+                    app.playbackController.addToQueue(liveMenuTrack)
                     if (!roomState.isActive || roomState.isHost) {
                         scope.launch { snackbarHostState.showSnackbar(strings.addedToQueueMsg) }
                     }
                 },
                 canEnqueueInRoom = !roomState.isActive || (
-                    roomState.canEnqueueTracks && RoomSyncRules.isSupportedTrack(menuTrack)
+                    roomState.canEnqueueTracks && RoomSyncRules.isSupportedTrack(liveMenuTrack)
                 ),
                 playbackLocked = changeSourceLocked,
-                onOpenDetails = { statsTrack = menuTrack },
+                onOpenDetails = { statsTrack = liveMenuTrack },
                 onToggleDislike = {
-                    if (playerState.currentTrack?.id == menuTrack.id) {
+                    if (playerState.currentTrack?.id == liveMenuTrack.id) {
                         app.playbackController.toggleDislikeCurrent()
                     } else {
                         scope.launch {
-                            runUiCatching { app.repository.toggleDislike(menuTrack) }
+                            runUiCatching { app.repository.toggleDislike(liveMenuTrack) }
                                 .onSuccess { updated ->
+                                    if (activeMenuTrack?.id == updated.id) activeMenuTrack = updated
                                     openedCrateTracks = openedCrateTracks.map { if (it.id == updated.id) updated else it }
                                     artistTracks = artistTracks.map { if (it.id == updated.id) updated else it }
                                     searchResults = searchResults?.let { res ->
@@ -2493,7 +2641,7 @@ fun PlatterRoot(
                     activeMenuTrack = null
                     activeMenuRemoveAction = null
                 },
-                modifier = Modifier.zIndex(32f),
+                modifier = Modifier.zIndex(38f),
             )
         }
             }
@@ -2601,1318 +2749,3 @@ fun PlatterRoot(
     }
 }
 
-@Composable
-private fun LandscapeNavRail(
-    selectedTabIndex: Int,
-    isSearchActive: Boolean,
-    glassTint: Color,
-    showLyrics: Boolean = false,
-    repeatMode: RepeatMode = RepeatMode.OFF,
-    isShuffleEnabled: Boolean = false,
-    isReverseOrderEnabled: Boolean = false,
-    hasCurrentTrack: Boolean = false,
-    controlsLocked: Boolean = false,
-    hapticsEnabled: Boolean = true,
-    onSelectTab: (Int) -> Unit,
-    onToggleLyrics: () -> Unit = {},
-    onOpenTrackMenu: () -> Unit = {},
-    onCycleRepeat: () -> Unit = {},
-    onSetRepeatMode: (RepeatMode) -> Unit = {},
-    onShuffleQueue: () -> Unit = {},
-    onReverseQueue: () -> Unit = {},
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    val deckColors = LocalPlatterDeckColors.current
-    val strings = LocalPlatterStrings.current
-    Box(
-        modifier = Modifier
-            .fillMaxHeight()
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical))
-            .padding(start = 10.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Surface(
-            shape = RoundedCornerShape(32.dp),
-            color = Color.Transparent,
-            shadowElevation = 0.dp,
-            modifier = Modifier
-                .width(74.dp)
-                .liquidGlass(
-                    cornerRadius = 32.dp,
-                    isDark = deckColors.isDark,
-                    tint = glassTint,
-                    useContentBackdrop = false,
-                    blurRadius = 0.dp,
-                    refractionThickness = 16.dp,
-                    dispersion = 4.4f,
-                    shapeOverride = RoundedCornerShape(32.dp),
-                ),
-        ) {
-            val targetTabIndex = selectedTabIndex.coerceIn(0, PlatterTab.entries.lastIndex)
-            val animatedRailIdxState = animateFloatAsState(
-                targetValue = targetTabIndex.toFloat(),
-                animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
-                label = "railSlide",
-            )
-            val railIndicatorAlphaState = animateFloatAsState(
-                targetValue = if (isSearchActive) 0f else 1f,
-                animationSpec = tween(200),
-                label = "railAlpha",
-            )
-            val itemHeight = 58.dp
-            val itemSpacing = 6.dp
-            Column(
-                modifier = Modifier.padding(vertical = 6.dp, horizontal = 5.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Box {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(itemHeight)
-                            .graphicsLayer {
-                                alpha = railIndicatorAlphaState.value
-                                translationY = (itemHeight + itemSpacing).toPx() * animatedRailIdxState.value
-                            }
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(colorScheme.primary.copy(alpha = 0.88f)),
-                    )
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(itemSpacing),
-                    ) {
-                        PlatterTab.entries.forEachIndexed { index, tab ->
-                            val isSelectedTab = !isSearchActive && index == targetTabIndex
-                            val tabTitle = if (tab == PlatterTab.PLAYER) strings.tabPlayer else strings.tabCollection
-                            val contentColor by animateColorAsState(
-                                targetValue = if (isSelectedTab) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
-                                animationSpec = tween(180),
-                                label = "railTabContentColor",
-                            )
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(itemHeight)
-                                    .clip(RoundedCornerShape(24.dp))
-                                    .clickable { onSelectTab(index) }
-                                    .padding(horizontal = 4.dp)
-                                    .graphicsLayer {
-                                        val weight = if (isSearchActive) {
-                                            0f
-                                        } else {
-                                            (1f - kotlin.math.abs(animatedRailIdxState.value - index)).coerceIn(0f, 1f)
-                                        }
-                                        val s = 0.96f + 0.05f * weight
-                                        scaleX = s
-                                        scaleY = s
-                                    },
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
-                            ) {
-                                Icon(
-                                    imageVector = tab.icon,
-                                    contentDescription = tabTitle,
-                                    tint = contentColor,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                                Text(
-                                    text = tabTitle,
-                                    fontSize = 10.sp,
-                                    fontWeight = if (isSelectedTab) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = contentColor,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .width(32.dp)
-                        .height(1.dp)
-                        .background(colorScheme.outline.copy(alpha = 0.3f)),
-                )
-
-                val repeatIcon = if (repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .clickable(enabled = hasCurrentTrack, onClick = onToggleLyrics),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Lyrics,
-                            contentDescription = strings.lyricsDesc,
-                            tint = when {
-                                !hasCurrentTrack -> colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                                showLyrics -> colorScheme.primary
-                                else -> colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(17.dp),
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .clickable(enabled = hasCurrentTrack, onClick = onOpenTrackMenu),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MoreHoriz,
-                            contentDescription = strings.trackActionsDesc,
-                            tint = if (hasCurrentTrack) colorScheme.onSurfaceVariant else colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
-                            modifier = Modifier.size(17.dp),
-                        )
-                    }
-                }
-                RepeatHoldContainer(
-                    repeatMode = repeatMode,
-                    isShuffleEnabled = isShuffleEnabled,
-                    isReverseOrderEnabled = isReverseOrderEnabled,
-                    enabled = !controlsLocked,
-                    hapticsEnabled = hapticsEnabled,
-                    onCycleRepeat = onCycleRepeat,
-                    onSetRepeatMode = onSetRepeatMode,
-                    onShuffleQueue = onShuffleQueue,
-                    onReverseQueue = onReverseQueue,
-                    popupAbove = true,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = repeatIcon,
-                            contentDescription = strings.repeatOnDesc,
-                            tint = when {
-                                controlsLocked -> colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                                repeatMode != RepeatMode.OFF -> colorScheme.primary
-                                else -> colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MiniPlayerProgressTrack(
-    positionMsFlow: StateFlow<Long>,
-    playerState: PlayerState,
-    enabled: Boolean = true,
-    onSeekPreviewChanged: ((fraction: Float?, previewMs: Long?) -> Unit)? = null,
-    onSeekToMs: (Long) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    val livePosState = positionMsFlow.collectAsStateWithLifecycle()
-    val durationMs = playerState.durationMs.takeIf { it > 0L } ?: playerState.currentTrack?.durationMs ?: 0L
-
-    var isDragging by remember { mutableStateOf(false) }
-    var dragFraction by remember { mutableFloatStateOf(0f) }
-    val latestDurationMs by rememberUpdatedState(durationMs)
-    val latestOnSeek by rememberUpdatedState(onSeekToMs)
-    val latestOnSeekPreview by rememberUpdatedState(onSeekPreviewChanged)
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(11.dp)
-            .pointerInput(enabled, durationMs > 0L) {
-                if (!enabled || durationMs <= 0L) return@pointerInput
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    var frac = (down.position.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
-                    isDragging = true
-                    try {
-                        dragFraction = frac
-                        latestOnSeekPreview?.invoke(frac, (frac * latestDurationMs).roundToLong())
-                        down.consume()
-
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) {
-                                change.consume()
-                                break
-                            }
-                            frac = (change.position.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
-                            dragFraction = frac
-                            latestOnSeekPreview?.invoke(frac, (frac * latestDurationMs).roundToLong())
-                            change.consume()
-                        }
-                        val dur = latestDurationMs
-                        if (dur > 0L) {
-                            latestOnSeek((frac * dur).roundToLong())
-                        }
-                    } finally {
-                        isDragging = false
-                        latestOnSeekPreview?.invoke(null, null)
-                    }
-                }
-            },
-        contentAlignment = Alignment.TopCenter,
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val effectivePos = livePosState.value
-            val progress = if (durationMs > 0L) {
-                (effectivePos.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-            } else {
-                0f
-            }
-            val displayedFraction = if (isDragging) dragFraction else progress
-            val trackH = if (isDragging) 4.dp.toPx() else 2.5.dp.toPx()
-            val yCenter = trackH / 2f + 1.dp.toPx()
-            val corner = CornerRadius(trackH * 0.5f, trackH * 0.5f)
-            drawRoundRect(
-                color = colorScheme.onSurface.copy(alpha = 0.16f),
-                topLeft = Offset(0f, yCenter - trackH / 2f),
-                size = Size(size.width, trackH),
-                cornerRadius = corner,
-            )
-            val fillW = (size.width * displayedFraction).coerceIn(0f, size.width)
-            if (fillW > 0f) {
-                drawRoundRect(
-                    color = colorScheme.primary,
-                    topLeft = Offset(0f, yCenter - trackH / 2f),
-                    size = Size(fillW, trackH),
-                    cornerRadius = corner,
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun CollectionMiniPlayerBar(
-    playerState: PlayerState,
-    positionMsFlow: StateFlow<Long>,
-    isLiked: Boolean,
-    isDisliked: Boolean,
-    personalTopTrackIds: Set<String> = emptySet(),
-    playStatsPeriod: PlayStatsPeriod = PlayStatsPeriod.MONTH,
-    listeningStats: ListeningStatsSnapshot = ListeningStatsSnapshot.EMPTY,
-    audioEnergyProvider: () -> Float = { 0f },
-    hapticsEnabled: Boolean,
-    controlsLocked: Boolean = false,
-    skipLocked: Boolean = controlsLocked,
-    queueEditLocked: Boolean = false,
-    isExpanded: Boolean = false,
-    isDragActive: Boolean = false,
-    isDropTarget: Boolean = false,
-    draggedCount: Int = 0,
-    glassTint: Color,
-    onToggleExpandQueue: () -> Unit,
-    onSelectQueueIndex: (Int) -> Unit,
-    onRemoveQueueIndex: (Int) -> Unit,
-    onMoveQueueTrack: (Int, Int) -> Unit = { _, _ -> },
-    onOpenTrackMenu: (Track) -> Unit = {},
-    onOpenPlayer: () -> Unit,
-    onToggleLike: () -> Unit,
-    onToggleDislike: () -> Unit,
-    onFireworkBurst: (isLike: Boolean) -> Unit,
-    onSeekToMs: (Long) -> Unit,
-    onPrev: () -> Unit,
-    onTogglePlayPause: () -> Unit,
-    onNext: () -> Unit,
-) {
-    val track = playerState.currentTrack ?: return
-    val colorScheme = MaterialTheme.colorScheme
-    val deckColors = LocalPlatterDeckColors.current
-    val strings = LocalPlatterStrings.current
-    val haptics = LocalHapticFeedback.current
-    val density = LocalDensity.current
-    val scope = rememberCoroutineScope()
-    val swipeThresholdPx = with(density) { 52.dp.toPx() }
-    val swipeAnim = remember { Animatable(0f) }
-    var activeDragPx by remember { mutableFloatStateOf(0f) }
-    var isDraggingSwipe by remember { mutableStateOf(false) }
-    var lastSwipeDir by remember { mutableIntStateOf(1) }
-    val latestHasNext by rememberUpdatedState(!skipLocked && playerState.hasNextTrack)
-    val latestSkipLocked by rememberUpdatedState(skipLocked)
-    val latestOnNext by rememberUpdatedState(onNext)
-    val latestOnPrev by rememberUpdatedState(onPrev)
-    val islandShape = RoundedCornerShape(30.dp)
-    val queueListState = rememberLazyListState()
-    var barCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    var trackCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    val seekPreviewState = remember { mutableStateOf<Pair<Float, Long>?>(null) }
-    val dropScaleState = animateFloatAsState(
-        targetValue = if (isDropTarget) 1.035f else 1f,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
-        label = "miniDropScale",
-    )
-    val latestIsExpanded by rememberUpdatedState(isExpanded)
-    val queueSwipeState = rememberVerticalSheetSwipeState(
-        dismissThreshold = 58.dp,
-        isAtTop = { !queueListState.canScrollBackward },
-        isScrollInProgress = { queueListState.isScrollInProgress },
-        onDismiss = { if (latestIsExpanded) onToggleExpandQueue() },
-    )
-
-    LaunchedEffect(isExpanded) {
-        queueSwipeState.reset()
-        if (isExpanded && playerState.currentIndex in playerState.queue.indices) {
-            queueListState.animateScrollToItem((playerState.currentIndex - 1).coerceAtLeast(0))
-        }
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .widthIn(max = 560.dp)
-            .padding(horizontal = 14.dp)
-            .then(
-                if (isExpanded) {
-                    Modifier.nestedScroll(queueSwipeState.nestedScrollConnection)
-                } else {
-                    Modifier
-                },
-            )
-            .onGloballyPositioned {
-                barCoords = it
-                queueSwipeState.sheetHeightPx = it.size.height.toFloat()
-            },
-    ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .graphicsLayer {
-                    val activePx = if (isDraggingSwipe) activeDragPx else swipeAnim.value
-                    translationX = (activePx * 0.44f).coerceIn(-68f, 68f)
-                    if (isExpanded) {
-                        translationY = (queueSwipeState.dragOffsetY.value * 0.35f).coerceAtLeast(0f)
-                    }
-                    val ds = dropScaleState.value
-                    scaleX = ds
-                    scaleY = ds
-                }
-                .liquidGlass(
-                    cornerRadius = 30.dp,
-                    isDark = deckColors.isDark,
-                    tint = glassTint,
-                    strong = true,
-                    useContentBackdrop = true,
-                    blurRadius = 16.dp,
-                    refractionThickness = 18.dp,
-                    dispersion = 4.4f,
-                    shapeOverride = islandShape,
-                    translationOffsetProvider = {
-                        val activePx = if (isDraggingSwipe) activeDragPx else swipeAnim.value
-                        Offset(
-                            x = (activePx * 0.44f).coerceIn(-68f, 68f),
-                            y = if (isExpanded) (queueSwipeState.dragOffsetY.value * 0.35f).coerceAtLeast(0f) else 0f,
-                        )
-                    },
-                ),
-            shape = islandShape,
-            border = when {
-                isDropTarget -> BorderStroke(2.dp, colorScheme.primary)
-                isDragActive -> BorderStroke(1.2.dp, colorScheme.primary.copy(alpha = 0.55f))
-                else -> null
-            },
-            color = Color.Transparent,
-            shadowElevation = 0.dp,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .animateContentSize(
-                        animationSpec = spring(
-                            dampingRatio = 0.84f,
-                            stiffness = Spring.StiffnessMediumLow,
-                        ),
-                    ),
-            ) {
-                if (isDropTarget) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(colorScheme.primary.copy(alpha = 0.16f))
-                            .padding(horizontal = 16.dp, vertical = 5.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = if (draggedCount > 1) {
-                                "${strings.dropToQueueHint} (+$draggedCount)"
-                            } else {
-                                strings.dropToQueueHint
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                if (isExpanded && playerState.queue.isNotEmpty()) {
-                    val animationsActive = LocalPlatterAnimationsActive.current
-                    val indexedQueue = remember(playerState.queue) {
-                        playerState.queue.mapIndexed { idx, qTrack -> idx to qTrack }
-                    }
-
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .then(queueSwipeState.handleDragModifier)
-                                .padding(top = 10.dp, bottom = 8.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(38.dp)
-                                    .height(4.dp)
-                                    .clip(CircleShape)
-                                    .background(colorScheme.onSurfaceVariant.copy(alpha = 0.42f)),
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(1.dp)
-                                .background(colorScheme.outline.copy(alpha = 0.22f)),
-                        )
-
-                        VerticalQueueReorderContainer(
-                            indexedTracks = indexedQueue,
-                            listState = queueListState,
-                            canReorder = !queueEditLocked && playerState.queue.size > 1,
-                            hapticsEnabled = hapticsEnabled,
-                            handleStartOffsetFromRight = 84.dp,
-                            handleEndOffsetFromRight = 38.dp,
-                            overlayHorizontalPadding = 0.dp,
-                            onMove = onMoveQueueTrack,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 260.dp),
-                            overlayContent = { overlayIdx, overlayTrack ->
-                                MiniQueueTrackRow(
-                                    origIndex = overlayIdx,
-                                    track = overlayTrack,
-                                    isCurrent = overlayIdx == playerState.currentIndex,
-                                    isDragging = true,
-                                    canReorder = !queueEditLocked && playerState.queue.size > 1,
-                                    animateFire = true,
-                                    personalTopTrackIds = personalTopTrackIds,
-                                    playStatsPeriod = playStatsPeriod,
-                                    listeningStats = listeningStats,
-                                    audioEnergyProvider = audioEnergyProvider,
-                                    onOpenTrackMenu = {},
-                                    onSelect = {},
-                                    onRemove = {},
-                                )
-                            },
-                        ) { previewEntries, draggedKey ->
-                            LazyColumn(
-                                state = queueListState,
-                                modifier = Modifier.fillMaxWidth(),
-                                contentPadding = PaddingValues(vertical = 4.dp),
-                                userScrollEnabled = draggedKey == null,
-                            ) {
-                                itemsIndexed(
-                                    items = previewEntries,
-                                    key = { _, entry -> entry.key },
-                                    contentType = { _, _ -> "miniQueueRow" },
-                                ) { _, entry ->
-                                    val isDraggingRow = draggedKey == entry.key
-                                    val rowMod = if (isDraggingRow) {
-                                        Modifier.fillMaxWidth().alpha(0f)
-                                    } else {
-                                        Modifier.fillMaxWidth().animateItem(
-                                            fadeInSpec = tween(180),
-                                            fadeOutSpec = tween(150),
-                                            placementSpec = spring(
-                                                dampingRatio = 0.88f,
-                                                stiffness = Spring.StiffnessMediumLow,
-                                            ),
-                                        )
-                                    }
-                                    Box(modifier = rowMod) {
-                                        MiniQueueTrackRow(
-                                            origIndex = entry.origIndex,
-                                            track = entry.track,
-                                            isCurrent = entry.origIndex == playerState.currentIndex,
-                                            isDragging = false,
-                                            canReorder = !queueEditLocked && playerState.queue.size > 1,
-                                            animateFire = animationsActive,
-                                            personalTopTrackIds = personalTopTrackIds,
-                                            playStatsPeriod = playStatsPeriod,
-                                            listeningStats = listeningStats,
-                                            audioEnergyProvider = audioEnergyProvider,
-                                            onOpenTrackMenu = {
-                                                if (draggedKey == null) onOpenTrackMenu(entry.track)
-                                            },
-                                            onSelect = {
-                                                if (draggedKey == null) onSelectQueueIndex(entry.origIndex)
-                                            },
-                                            onRemove = {
-                                                if (draggedKey == null) onRemoveQueueIndex(entry.origIndex)
-                                            },
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-            Box(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .pointerInput(hapticsEnabled, skipLocked) {
-                            var didTickThreshold = false
-                            val velTracker = VelocityTracker()
-                            detectHorizontalDragGestures(
-                                onDragStart = {
-                                    didTickThreshold = false
-                                    velTracker.resetTracking()
-                                    activeDragPx = swipeAnim.value
-                                    isDraggingSwipe = true
-                                },
-                                onDragCancel = {
-                                    val dx = activeDragPx
-                                    isDraggingSwipe = false
-                                    activeDragPx = 0f
-                                    scope.launch {
-                                        swipeAnim.snapTo(dx)
-                                        swipeAnim.animateTo(
-                                            targetValue = 0f,
-                                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 300f),
-                                        )
-                                    }
-                                },
-                                onDragEnd = {
-                                    val dx = activeDragPx
-                                    val vx = velTracker.calculateVelocity().x
-                                    isDraggingSwipe = false
-                                    activeDragPx = 0f
-                                    if (!latestSkipLocked) {
-                                        when {
-                                            (dx <= -swipeThresholdPx || (vx <= -720f && dx <= -16f)) && latestHasNext -> {
-                                                lastSwipeDir = 1
-                                                latestOnNext()
-                                            }
-                                            dx >= swipeThresholdPx || (vx >= 720f && dx >= 16f) -> {
-                                                lastSwipeDir = -1
-                                                latestOnPrev()
-                                            }
-                                        }
-                                    }
-                                    scope.launch {
-                                        swipeAnim.snapTo(dx)
-                                        swipeAnim.animateTo(
-                                            targetValue = 0f,
-                                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 300f),
-                                            initialVelocity = vx * 0.45f,
-                                        )
-                                    }
-                                },
-                                onHorizontalDrag = { change, dragAmount ->
-                                    if (latestSkipLocked) return@detectHorizontalDragGestures
-                                    change.consume()
-                                    velTracker.addPosition(change.uptimeMillis, change.position)
-                                    val nextVal = activeDragPx + dragAmount
-                                    val clamped = if (nextVal < 0f && !latestHasNext) {
-                                        nextVal * 0.25f
-                                    } else {
-                                        nextVal.coerceIn(-swipeThresholdPx * 1.6f, swipeThresholdPx * 1.6f)
-                                    }
-                                    activeDragPx = clamped
-                                    if (hapticsEnabled && !didTickThreshold && kotlin.math.abs(clamped) >= swipeThresholdPx) {
-                                        didTickThreshold = true
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    }
-                                },
-                            )
-                        }
-                        .padding(start = 10.dp, end = 8.dp, top = 11.dp, bottom = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    AnimatedContent(
-                        targetState = track,
-                        contentKey = { it.id },
-                        transitionSpec = {
-                            val dir = lastSwipeDir
-                            (slideInHorizontally(
-                                animationSpec = tween(220, easing = FastOutSlowInEasing),
-                                initialOffsetX = { w -> dir * (w / 5).coerceAtLeast(18) },
-                            ) + fadeIn(tween(190)))
-                                .togetherWith(
-                                    slideOutHorizontally(
-                                        animationSpec = tween(190, easing = FastOutSlowInEasing),
-                                        targetOffsetX = { w -> -dir * (w / 5).coerceAtLeast(18) },
-                                    ) + fadeOut(tween(150)),
-                                )
-                        },
-                        modifier = Modifier.weight(1f),
-                        label = "miniIslandTrackContent",
-                    ) { shownTrack ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(42.dp)
-                                    .clip(CircleShape)
-                                    .background(colorScheme.surfaceVariant)
-                                    .clickable(onClick = onOpenPlayer),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                val coverUrl = shownTrack.coverUrl(200)
-                                if (coverUrl != null) {
-                                    AsyncImage(
-                                        model = coverUrl,
-                                        contentDescription = shownTrack.title,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                } else {
-                                    Icon(
-                                        Icons.Rounded.Album,
-                                        contentDescription = null,
-                                        tint = colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(21.dp),
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable(onClick = onToggleExpandQueue)
-                                    .padding(vertical = 2.dp, horizontal = 2.dp),
-                                verticalArrangement = Arrangement.spacedBy(0.dp),
-                            ) {
-                                val marqueeIter = if (LocalPlatterAnimationsActive.current) Int.MAX_VALUE else 0
-                                Text(
-                                    text = shownTrack.title,
-                                    fontSize = 13.5.sp,
-                                    lineHeight = 16.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = colorScheme.onSurface,
-                                    maxLines = 1,
-                                    modifier = Modifier.basicMarquee(iterations = marqueeIter),
-                                )
-                                Text(
-                                    text = shownTrack.artists,
-                                    fontSize = 11.5.sp,
-                                    lineHeight = 14.sp,
-                                    color = colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    modifier = Modifier.basicMarquee(iterations = marqueeIter),
-                                )
-                            }
-                        }
-                    }
-
-                    val canReact = !track.id.startsWith("local_")
-                    HoldReactionButton(
-                        isActive = isDisliked,
-                        enabled = canReact,
-                        hapticsEnabled = hapticsEnabled,
-                        celebrateOnComplete = false,
-                        activeColor = Color(0xFFFF5252),
-                        inactiveColor = colorScheme.onSurfaceVariant.copy(
-                            alpha = if (canReact) 0.85f else 0.32f,
-                        ),
-                        size = 38.dp,
-                        onTriggered = onToggleDislike,
-                        onBurst = {},
-                    ) { tint ->
-                        CrossedHeartIcon(
-                            isDisliked = isDisliked,
-                            tint = tint,
-                            modifier = Modifier.size(19.dp),
-                        )
-                    }
-
-                    HoldReactionButton(
-                        isActive = isLiked,
-                        enabled = canReact,
-                        hapticsEnabled = hapticsEnabled,
-                        celebrateOnComplete = !isLiked,
-                        activeColor = LikedPink,
-                        inactiveColor = colorScheme.onSurfaceVariant.copy(
-                            alpha = if (canReact) 0.9f else 0.32f,
-                        ),
-                        size = 38.dp,
-                        onTriggered = onToggleLike,
-                        onBurst = { onFireworkBurst(true) },
-                    ) { tint ->
-                        Icon(
-                            imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                            contentDescription = if (isLiked) strings.unlikeDesc else strings.likeDesc,
-                            tint = tint,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-
-                    Surface(
-                        onClick = onTogglePlayPause,
-                        enabled = !controlsLocked,
-                        shape = CircleShape,
-                        color = colorScheme.primary.copy(alpha = if (controlsLocked) 0.38f else 0.92f),
-                        modifier = Modifier.size(44.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = if (playerState.isPlaying) strings.pauseDesc else strings.playDesc,
-                                tint = colorScheme.onPrimary,
-                                modifier = Modifier.size(26.dp),
-                            )
-                        }
-                    }
-                }
-                MiniPlayerProgressTrack(
-                    positionMsFlow = positionMsFlow,
-                    playerState = playerState,
-                    enabled = !controlsLocked,
-                    onSeekPreviewChanged = { frac, ms ->
-                        seekPreviewState.value = if (frac != null && ms != null) frac to ms else null
-                    },
-                    onSeekToMs = onSeekToMs,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(horizontal = 24.dp)
-                        .onGloballyPositioned { trackCoords = it },
-                )
-            }
-        }
-        }
-
-        MiniPlayerSeekPreviewPill(
-            seekPreviewState = seekPreviewState,
-            barCoordsProvider = { barCoords },
-            trackCoordsProvider = { trackCoords },
-        )
-    }
-}
-
-@Composable
-private fun MiniPlayerSeekPreviewPill(
-    seekPreviewState: MutableState<Pair<Float, Long>?>,
-    barCoordsProvider: () -> LayoutCoordinates?,
-    trackCoordsProvider: () -> LayoutCoordinates?,
-) {
-    val activeSeek = seekPreviewState.value ?: return
-    val bc = barCoordsProvider() ?: return
-    val tc = trackCoordsProvider() ?: return
-    if (!bc.isAttached || !tc.isAttached) return
-    val colorScheme = MaterialTheme.colorScheme
-    val deckColors = LocalPlatterDeckColors.current
-    val density = LocalDensity.current
-    var seekPillWidthPx by remember { mutableIntStateOf(0) }
-    val (frac, previewMs) = activeSeek
-    val thumbLocalPos = bc.localPositionOf(tc, Offset(tc.size.width * frac, 0f))
-    val pillHalfW = (seekPillWidthPx / 2f).coerceAtLeast(with(density) { 20.dp.toPx() })
-    val clampedX = (thumbLocalPos.x - pillHalfW)
-        .coerceIn(0f, (bc.size.width.toFloat() - pillHalfW * 2f).coerceAtLeast(0f))
-    val offsetY = (thumbLocalPos.y - with(density) { 28.dp.toPx() }).roundToInt()
-    Surface(
-        shape = CircleShape,
-        color = if (deckColors.isDark) {
-            Color(0xFF0E141E).copy(alpha = 0.56f)
-        } else {
-            Color.White.copy(alpha = 0.62f)
-        },
-        border = BorderStroke(0.75.dp, colorScheme.primary.copy(alpha = 0.52f)),
-        shadowElevation = 4.dp,
-        modifier = Modifier
-            .onGloballyPositioned { seekPillWidthPx = it.size.width }
-            .offset { IntOffset(clampedX.roundToInt(), offsetY) }
-            .liquidGlass(
-                cornerRadius = 50.dp,
-                isDark = deckColors.isDark,
-                tint = colorScheme.primary.copy(alpha = 0.28f),
-                strong = false,
-                useContentBackdrop = true,
-                blurRadius = 10.dp,
-                refractionThickness = 8.dp,
-                dispersion = 2.8f,
-                shapeOverride = CircleShape,
-            ),
-    ) {
-        Text(
-            text = formatDurationMs(previewMs),
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = colorScheme.onSurface,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
-        )
-    }
-}
-
-@Composable
-private fun MiniQueueTrackRow(
-    origIndex: Int,
-    track: Track,
-    isCurrent: Boolean,
-    isDragging: Boolean,
-    canReorder: Boolean,
-    animateFire: Boolean,
-    personalTopTrackIds: Set<String>,
-    playStatsPeriod: PlayStatsPeriod,
-    listeningStats: ListeningStatsSnapshot,
-    audioEnergyProvider: () -> Float,
-    onOpenTrackMenu: () -> Unit,
-    onSelect: () -> Unit,
-    onRemove: () -> Unit,
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    val deckColors = LocalPlatterDeckColors.current
-    val strings = LocalPlatterStrings.current
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(if (!isDragging) Modifier.clickable(onClick = onSelect) else Modifier),
-        shape = RoundedCornerShape(if (isDragging) 14.dp else 0.dp),
-        color = when {
-            isDragging -> colorScheme.primary
-                .copy(alpha = if (deckColors.isDark) 0.24f else 0.18f)
-                .compositeOver(
-                    if (deckColors.isDark) Color(0xFF0E131D).copy(alpha = 0.36f) else Color.White.copy(alpha = 0.44f),
-                )
-            isCurrent -> colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.16f else 0.10f)
-            else -> Color.Transparent
-        },
-        border = if (isDragging) BorderStroke(1.5.dp, colorScheme.primary) else null,
-        shadowElevation = 0.dp,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Box(
-                modifier = Modifier.width(18.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = (origIndex + 1).toString(),
-                    fontSize = 10.sp,
-                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
-                    color = if (isCurrent) colorScheme.primary else colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.rotate(-90f),
-                )
-            }
-            VinylTrackCover(
-                coverUrl = track.coverUrl(200),
-                size = 42.dp,
-                isActive = isCurrent,
-                isPopular = track.isPopular,
-                isPersonalTop = personalTopTrackIds.contains(track.id),
-                playCount = listeningStats.countFor(track.id, PlayStatsPeriod.ALL_TIME, track.playCount),
-                playStatsPeriod = playStatsPeriod,
-                showCornerRibbon = false,
-                audioEnergyProvider = audioEnergyProvider,
-                animateEffects = animateFire,
-                modifier = if (!isDragging) {
-                    Modifier.clickable(onClick = onOpenTrackMenu)
-                } else {
-                    Modifier
-                },
-            )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(0.dp),
-            ) {
-                Text(
-                    text = track.title,
-                    fontSize = 12.5.sp,
-                    lineHeight = 15.sp,
-                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
-                    color = if (isCurrent) colorScheme.primary else colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = track.artists,
-                    fontSize = 11.sp,
-                    lineHeight = 13.sp,
-                    color = colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (canReorder) {
-                Box(
-                    modifier = Modifier.size(28.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DragHandle,
-                        contentDescription = strings.reorderTrackDesc,
-                        tint = if (isDragging) colorScheme.primary else colorScheme.onSurfaceVariant.copy(alpha = 0.68f),
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .then(if (!isDragging) Modifier.clickable(onClick = onRemove) else Modifier),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = strings.removeFromQueueAction,
-                        tint = colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                        modifier = Modifier.size(15.dp),
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PortraitBottomNavIsland(
-    pagerState: PagerState,
-    showingQueueSheet: Boolean,
-    useLiveContentBackdrop: Boolean,
-    revealProvider: () -> Float,
-    isSearchActive: Boolean,
-    hasCurrentTrack: Boolean,
-    showLyrics: Boolean,
-    repeatMode: RepeatMode,
-    isShuffleEnabled: Boolean,
-    isReverseOrderEnabled: Boolean = false,
-    playbackLocked: Boolean,
-    hapticsEnabled: Boolean,
-    glassTint: Color,
-    onOpenTrackMenu: () -> Unit,
-    onToggleLyrics: () -> Unit,
-    onSelectTab: (Int) -> Unit,
-    onCycleRepeat: () -> Unit,
-    onSetRepeatMode: (RepeatMode) -> Unit,
-    onShuffleQueue: () -> Unit,
-    onReverseQueue: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val revealVisible by remember(showingQueueSheet) {
-        derivedStateOf { revealProvider() > 0.01f }
-    }
-    if (!revealVisible) return
-
-    val navInteractive by remember(showingQueueSheet) {
-        derivedStateOf { revealProvider() > 0.35f }
-    }
-    val isCollectionTab by remember {
-        derivedStateOf { pagerState.currentPage == PlatterTab.COLLECTION.ordinal }
-    }
-    val settledTabIdx by remember {
-        derivedStateOf {
-            (pagerState.currentPage + pagerState.currentPageOffsetFraction).roundToInt()
-        }
-    }
-    val colorScheme = MaterialTheme.colorScheme
-    val deckColors = LocalPlatterDeckColors.current
-    val strings = LocalPlatterStrings.current
-
-    Box(
-        modifier = modifier
-            .navigationBarsPadding()
-            .padding(bottom = 8.dp)
-            .zIndex(18f)
-            .graphicsLayer {
-                val r = revealProvider()
-                alpha = r
-                translationY = (1f - r) * 72.dp.toPx()
-            },
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 420.dp)
-                .padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Surface(
-                onClick = {
-                    if (!navInteractive) return@Surface
-                    if (isCollectionTab) onOpenTrackMenu() else onToggleLyrics()
-                },
-                enabled = navInteractive && hasCurrentTrack,
-                shape = CircleShape,
-                color = Color.Transparent,
-                shadowElevation = 0.dp,
-                modifier = Modifier
-                    .size(44.dp)
-                    .liquidGlass(
-                        cornerRadius = 22.dp,
-                        isDark = deckColors.isDark,
-                        tint = glassTint,
-                        strong = true,
-                        useContentBackdrop = useLiveContentBackdrop,
-                        blurRadius = if (useLiveContentBackdrop) 14.dp else 0.dp,
-                        refractionThickness = 16.dp,
-                        dispersion = 4.4f,
-                        shapeOverride = CircleShape,
-                    ),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Crossfade(targetState = isCollectionTab, label = "bottomLeftBtn") { onCollection ->
-                        Icon(
-                            imageVector = if (onCollection) Icons.Rounded.MoreHoriz else Icons.Rounded.Lyrics,
-                            contentDescription = if (onCollection) strings.trackActionsDesc else strings.lyricsDesc,
-                            tint = when {
-                                !hasCurrentTrack -> colorScheme.onSurfaceVariant.copy(alpha = 0.42f)
-                                !onCollection && showLyrics -> colorScheme.primary
-                                else -> lerp(colorScheme.onSurface, colorScheme.primary, 0.25f)
-                            },
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
-            }
-
-            Surface(
-                shape = CircleShape,
-                color = Color.Transparent,
-                shadowElevation = 0.dp,
-                modifier = Modifier
-                    .weight(1f)
-                    .liquidGlass(
-                        cornerRadius = 28.dp,
-                        isDark = deckColors.isDark,
-                        tint = glassTint,
-                        strong = true,
-                        useContentBackdrop = useLiveContentBackdrop,
-                        blurRadius = if (useLiveContentBackdrop) 14.dp else 0.dp,
-                        refractionThickness = 18.dp,
-                        dispersion = 4.4f,
-                        shapeOverride = CircleShape,
-                    ),
-            ) {
-                BoxWithConstraints(modifier = Modifier.padding(3.dp)) {
-                    val tabCount = PlatterTab.entries.size
-                    val tabWidth = maxWidth / tabCount
-                    val indicatorAlphaState = animateFloatAsState(
-                        targetValue = if (isSearchActive) 0f else 1f,
-                        animationSpec = tween(200),
-                        label = "navIslandAlpha",
-                    )
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        Box(
-                            modifier = Modifier
-                                .matchParentSize()
-                                .graphicsLayer { alpha = indicatorAlphaState.value },
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxHeight()
-                                    .width(tabWidth)
-                                    .graphicsLayer {
-                                        val livePage = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
-                                            .coerceIn(0f, (tabCount - 1).toFloat())
-                                        translationX = tabWidth.toPx() * livePage
-                                    }
-                                    .clip(CircleShape)
-                                    .background(colorScheme.primary.copy(alpha = 0.90f)),
-                            )
-                        }
-                        Row(modifier = Modifier.fillMaxWidth()) {
-                            PlatterTab.entries.forEachIndexed { index, tab ->
-                                val isSelected = !isSearchActive && settledTabIdx == index
-                                val tabTitle = if (tab == PlatterTab.PLAYER) strings.tabPlayer else strings.tabCollection
-                                val contentColor = if (isSelected) colorScheme.onPrimary else colorScheme.onSurface
-                                Row(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(CircleShape)
-                                        .clickable(enabled = navInteractive) { onSelectTab(index) }
-                                        .padding(vertical = 6.dp, horizontal = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = tab.icon,
-                                        contentDescription = tabTitle,
-                                        tint = contentColor,
-                                        modifier = Modifier.size(15.dp),
-                                    )
-                                    Spacer(modifier = Modifier.width(5.dp))
-                                    Text(
-                                        text = tabTitle,
-                                        fontSize = 12.sp,
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                        color = contentColor,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            val repeatIcon = if (repeatMode == RepeatMode.ONE) {
-                Icons.Rounded.RepeatOne
-            } else {
-                Icons.Rounded.Repeat
-            }
-            RepeatHoldContainer(
-                repeatMode = repeatMode,
-                isShuffleEnabled = isShuffleEnabled,
-                isReverseOrderEnabled = isReverseOrderEnabled,
-                enabled = navInteractive && !playbackLocked,
-                hapticsEnabled = hapticsEnabled,
-                onCycleRepeat = { if (navInteractive) onCycleRepeat() },
-                onSetRepeatMode = onSetRepeatMode,
-                onShuffleQueue = onShuffleQueue,
-                onReverseQueue = onReverseQueue,
-                popupAbove = true,
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = Color.Transparent,
-                    shadowElevation = 0.dp,
-                    modifier = Modifier
-                        .size(44.dp)
-                        .liquidGlass(
-                            cornerRadius = 22.dp,
-                            isDark = deckColors.isDark,
-                            tint = glassTint,
-                            strong = true,
-                            useContentBackdrop = useLiveContentBackdrop,
-                            blurRadius = if (useLiveContentBackdrop) 14.dp else 0.dp,
-                            refractionThickness = 16.dp,
-                            dispersion = 4.4f,
-                            shapeOverride = CircleShape,
-                        ),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = repeatIcon,
-                            contentDescription = strings.repeatOnDesc,
-                            tint = when {
-                                playbackLocked -> colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-                                repeatMode != RepeatMode.OFF -> colorScheme.primary
-                                else -> lerp(colorScheme.onSurfaceVariant, colorScheme.primary, 0.22f)
-                            },
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DraggedTracksGhostChip(
-    dragged: List<Track>,
-    rootPosProvider: () -> Offset,
-    isHovered: Boolean,
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    val deckColors = LocalPlatterDeckColors.current
-    val strings = LocalPlatterStrings.current
-    val firstTrack = dragged.first()
-    Surface(
-        modifier = Modifier
-            .zIndex(50f)
-            .graphicsLayer {
-                val pos = rootPosProvider()
-                translationX = pos.x - 105.dp.toPx()
-                translationY = pos.y - 40.dp.toPx()
-            },
-        shape = CircleShape,
-        color = if (deckColors.isDark) Color(0xFF141923).copy(alpha = 0.94f) else Color.White.copy(alpha = 0.96f),
-        border = BorderStroke(
-            1.5.dp,
-            if (isHovered) colorScheme.primary else Color.White.copy(alpha = 0.45f),
-        ),
-        shadowElevation = 14.dp,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (dragged.size > 1) {
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(colorScheme.primary),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "+${dragged.size}",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = colorScheme.onPrimary,
-                    )
-                }
-                Text(
-                    text = strings.selectedCountLabel(dragged.size),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 170.dp),
-                )
-            } else {
-                val cUrl = firstTrack.coverUrl(120)
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(colorScheme.surfaceVariant),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (cUrl != null) {
-                        AsyncImage(
-                            model = cUrl,
-                            contentDescription = firstTrack.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
-                        Icon(Icons.Rounded.Album, contentDescription = null, modifier = Modifier.size(16.dp))
-                    }
-                }
-                Text(
-                    text = firstTrack.title,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 170.dp),
-                )
-            }
-        }
-    }
-}

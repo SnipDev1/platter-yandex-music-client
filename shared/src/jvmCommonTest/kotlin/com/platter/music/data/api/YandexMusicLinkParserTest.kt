@@ -63,6 +63,14 @@ class YandexMusicLinkParserTest {
             "<meta property=\"og:url\" content=\"https://music.yandex.ru/album/12/track/34\"/>",
         )
         assertEquals("https://music.yandex.ru/album/12/track/34", extracted)
+        assertEquals(
+            YandexMusicDeepLink.TrackLink(trackId = "38222696", albumId = "4875040"),
+            YandexMusicLinkParser.parse("https://music.yandex.ru/album/4875040/track/38222696)."),
+        )
+        assertEquals(
+            "https://music.yandex.ru/album/12/track/34",
+            YandexMusicLinkParser.extractEmbeddedYandexUrl("Listen: https://music.yandex.ru/album/12/track/34, thanks!"),
+        )
         assertNull(YandexMusicLinkParser.parse("https://passport.yandex.ru/auth"))
         assertNull(YandexMusicLinkParser.parse("https://platter.dmitry.dprits.ru:8443/r/AB23CD"))
     }

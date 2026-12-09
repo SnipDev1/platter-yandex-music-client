@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
-    <exclude domain="sharedpref" path="platter_secure_prefs.xml" />
+    <include domain="sharedpref" path="platter_app_prefs.xml" />
 </full-backup-content>

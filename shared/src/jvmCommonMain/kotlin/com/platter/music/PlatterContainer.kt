@@ -81,9 +81,10 @@ class PlatterContainer(
         deviceNameProvider = { uiActions.deviceDisplayName },
         deviceTypeProvider = { if (uiActions.isDesktop) "DESKTOP" else "ANDROID" },
     )
+    private var logicalVolumeProvider: () -> Float = { 1f }
     val vinylSound = VinylSoundEngine(
         audioOutput = vinylAudioOutput,
-        volumeProvider = { playbackBackend.volume },
+        volumeProvider = { logicalVolumeProvider() },
     )
     val playbackController = PlaybackController(
         backend = playbackBackend,
@@ -96,5 +97,7 @@ class PlatterContainer(
         coverAccentExtractor = coverAccentExtractor,
         cloudSyncClient = cloudSyncClient,
         isDesktop = uiActions.isDesktop,
-    )
+    ).also { controller ->
+        logicalVolumeProvider = { if (uiActions.isDesktop) controller.volumeFlow.value else 1f }
+    }
 }

@@ -39,7 +39,7 @@ object YandexMusicLinkParser {
         if (depth > 3) return null
         val trimmed = rawInput.trim()
         if (trimmed.isEmpty()) return null
-        val candidateUrl = if (
+        val candidateUrl = (if (
             trimmed.startsWith("http://", ignoreCase = true) ||
             trimmed.startsWith("https://", ignoreCase = true) ||
             trimmed.startsWith("yandexmusic://", ignoreCase = true)
@@ -47,7 +47,7 @@ object YandexMusicLinkParser {
             trimmed
         } else {
             URL_SCAN_REGEX.find(trimmed)?.value ?: return null
-        }
+        }).trimEnd('.', ',', '!', '?', ';', ':', ')', ']', '}', '>', '"', '\'')
 
         val uri = runCatching { URI(candidateUrl) }.getOrNull() ?: return null
         val scheme = uri.scheme?.lowercase().orEmpty()
@@ -92,7 +92,10 @@ object YandexMusicLinkParser {
 
     fun extractEmbeddedYandexUrl(htmlOrText: String): String? {
         val raw = HTML_YM_URL_REGEX.find(htmlOrText)?.value ?: return null
-        return raw.replace("&amp;", "&").replace("\\u0026", "&").replace("\\/", "/")
+        return raw.replace("&amp;", "&")
+            .replace("\\u0026", "&")
+            .replace("\\/", "/")
+            .trimEnd('.', ',', '!', '?', ';', ':', ')', ']', '}', '>', '"', '\'')
     }
 
     private fun parseSegments(

@@ -19,6 +19,7 @@ import androidx.media3.session.SessionToken
 import com.platter.music.PlatterApp
 import com.platter.music.platform.PlaybackBackend
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CompletableDeferred
 
 class AndroidMedia3PlaybackBackend(
@@ -26,15 +27,18 @@ class AndroidMedia3PlaybackBackend(
 ) : PlaybackBackend {
     private val context: Context = app
     private val listeners = CopyOnWriteArrayList<PlaybackBackend.Listener>()
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     @Volatile
     private var mediaController: MediaController? = null
 
     @Volatile
-    private var controllerReady = CompletableDeferred<MediaController>()
+    private var cachedVolume: Float = 1f
 
     @Volatile
-    private var isConnectingService = false
+    private var controllerReady = CompletableDeferred<MediaController>()
+
+    private val isConnectingService = AtomicBoolean(false)
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -65,8 +69,12 @@ class AndroidMedia3PlaybackBackend(
     }
 
     private fun connectService() {
-        if (isConnectingService || mediaController?.isConnected == true) return
-        isConnectingService = true
+        if (mediaController?.isConnected == true) return
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { connectService() }
+            return
+        }
+        if (!isConnectingService.compareAndSet(false, true)) return
         val token = SessionToken(context, ComponentName(context, PlatterPlaybackService::class.java))
         val future = MediaController.Builder(context, token)
             .setConnectionHints(
@@ -83,6 +91,10 @@ class AndroidMedia3PlaybackBackend(
                             if (controllerReady.isCompleted) {
                                 controllerReady = CompletableDeferred()
                             }
+                            listeners.forEach {
+                                it.onIsPlayingChanged(false)
+                                it.onPlaybackStateChanged(isBuffering = false, isReady = false, isEnded = false)
+                            }
                         }
                     }
                 },
@@ -90,10 +102,11 @@ class AndroidMedia3PlaybackBackend(
             .buildAsync()
         future.addListener(
             {
-                isConnectingService = false
+                isConnectingService.set(false)
                 runCatching {
                     val controller = future.get()
                     mediaController = controller
+                    cachedVolume = controller.volume.coerceIn(0f, 1f)
                     controller.addListener(playerListener)
                     if (!controllerReady.isCompleted) {
                         controllerReady.complete(controller)
@@ -129,12 +142,18 @@ class AndroidMedia3PlaybackBackend(
         get() = mediaController?.currentPosition ?: 0L
 
     override val durationMs: Long
-        get() = mediaController?.duration ?: 0L
+        get() = mediaController?.duration?.takeIf { it > 0L } ?: 0L
 
     override var volume: Float
-        get() = mediaController?.volume ?: 1f
+        get() = if (Looper.myLooper() == Looper.getMainLooper()) {
+            mediaController?.volume ?: cachedVolume
+        } else {
+            cachedVolume
+        }
         set(value) {
-            mediaController?.volume = value
+            val clamped = value.coerceIn(0f, 1f)
+            cachedVolume = clamped
+            mediaController?.volume = clamped
         }
 
     override var playbackSpeed: Float
@@ -220,6 +239,10 @@ class AndroidMedia3PlaybackBackend(
         cacheKey: String?,
     ) {
         val controller = mediaController ?: return
+        val curIdx = controller.currentMediaItemIndex
+        if (curIdx > 0) {
+            controller.removeMediaItems(0, curIdx)
+        }
         clearUpcomingMediaItems()
         controller.addMediaItem(buildMediaItem(mediaId, url, title, artist, album, artworkUrl, cacheKey))
     }
