@@ -67,6 +67,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
@@ -79,7 +80,7 @@ import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.PlatformVinylDiscSurface
 import com.platter.music.platform.rememberPlatformTiltLightOffset
 import com.platter.music.ui.components.DiscMedalStyle
-import com.platter.music.ui.components.buildEngravingRingText
+import com.platter.music.ui.components.buildEngravingRingUnit
 import com.platter.music.ui.components.medalEngravingInkColor
 import com.platter.music.ui.components.smoothExp
 import com.platter.music.ui.theme.LocalPlatterDeckColors
@@ -92,6 +93,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.sin
 
@@ -119,6 +121,7 @@ fun TurntableDeck(
     medalStyle: DiscMedalStyle? = null,
     engravingArtist: String = "",
     engravingTitle: String = "",
+    engravingPlayCount: Int = 0,
     tiltLightingEnabled: Boolean = true,
     audioEnergyProvider: () -> Float = { 0f },
     durationMs: Long,
@@ -857,6 +860,7 @@ fun TurntableDeck(
                         medalStyle = medalStyle,
                         engravingArtist = engravingArtist,
                         engravingTitle = engravingTitle,
+                        engravingPlayCount = engravingPlayCount,
                         deckColors = deckColors,
                         accentColor = colorScheme.primary,
                         scrubDotRadiusFrac = scrubAnchorRadiusFrac,
@@ -896,6 +900,7 @@ private fun VinylDiscVisual(
     medalStyle: DiscMedalStyle? = null,
     engravingArtist: String = "",
     engravingTitle: String = "",
+    engravingPlayCount: Int = 0,
     scrubDotRadiusFrac: Float = 0.64f,
     scrubDotLocalAngleDeg: Float = 0f,
     scrubDotAlphaProvider: () -> Float = { 0f },
@@ -903,8 +908,8 @@ private fun VinylDiscVisual(
     val density = LocalDensity.current
     val surfaceVariant = MaterialTheme.colorScheme.surfaceVariant
     val scrubDotStroke = remember(density) { Stroke(width = with(density) { 1.8.dp.toPx() }) }
-    val engravingText = remember(medalStyle, engravingArtist, engravingTitle) {
-        if (medalStyle != null) buildEngravingRingText(engravingArtist, engravingTitle) else ""
+    val engravingUnit = remember(medalStyle, engravingArtist, engravingTitle, engravingPlayCount) {
+        if (medalStyle != null) buildEngravingRingUnit(engravingArtist, engravingTitle, engravingPlayCount) else ""
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -919,10 +924,10 @@ private fun VinylDiscVisual(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Recessed circular engraving ("ARTIST ★ TRACK ★") on Gold / Silver / Platinum rim
-        if (medalStyle != null && engravingText.isNotBlank() && platterRadius > 1f) {
+        // Recessed 360° circular engraving ("ARTIST ★ TRACK ★ ♪ N ★") on Gold / Silver / Platinum rim
+        if (medalStyle != null && engravingUnit.isNotBlank() && platterRadius > 1f) {
             EngravedRingTextOverlay(
-                text = engravingText,
+                unitText = engravingUnit,
                 medalStyle = medalStyle,
                 platterCenter = platterCenter,
                 platterRadius = platterRadius,
@@ -1034,7 +1039,7 @@ private fun VinylDiscVisual(
 
 @Composable
 private fun EngravedRingTextOverlay(
-    text: String,
+    unitText: String,
     medalStyle: DiscMedalStyle,
     platterCenter: Offset,
     platterRadius: Float,
@@ -1042,52 +1047,73 @@ private fun EngravedRingTextOverlay(
     modifier: Modifier = Modifier,
 ) {
     val textMeasurer = rememberTextMeasurer(cacheSize = 96)
-    val inkColor = medalEngravingInkColor(medalStyle).copy(alpha = 0.88f)
-    val highlightColor = Color.White.copy(alpha = 0.34f)
+    val inkColor = medalEngravingInkColor(medalStyle).copy(alpha = 0.86f)
+    val highlightColor = Color.White.copy(alpha = 0.36f)
 
-    key(text, medalStyle) {
+    key(unitText, medalStyle) {
         Spacer(
             modifier = modifier
                 .graphicsLayer { rotationZ = platterAngleProvider() }
                 .drawWithCache {
-                    val ringRadius = platterRadius * 0.946f
+                    val ringRadius = platterRadius * 0.948f
                     val circumference = (2.0 * PI * ringRadius).toFloat().coerceAtLeast(1f)
-                    val fontPx = (platterRadius * 0.056f).coerceIn(10f, 24f)
+                    var fontPx = (platterRadius * 0.052f).coerceIn(9.5f, 22f)
                     val baseSpacing = fontPx * 0.14f
-                    val inkStyle = TextStyle(
-                        color = inkColor,
-                        fontSize = fontPx.toSp(),
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.sp,
-                    )
-                    val highlightStyle = inkStyle.copy(color = highlightColor)
+                    val cycle = "$unitText ★ "
 
-                    val measured = text.map { ch ->
-                        val s = ch.toString()
-                        ch to (textMeasurer.measure(s, inkStyle) to textMeasurer.measure(s, highlightStyle))
+                    fun measureUniqueChars(px: Float): Map<Char, Pair<TextLayoutResult, TextLayoutResult>> {
+                        val inkStyle = TextStyle(
+                            color = inkColor,
+                            fontSize = px.toSp(),
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.sp,
+                        )
+                        val hlStyle = inkStyle.copy(color = highlightColor)
+                        val map = HashMap<Char, Pair<TextLayoutResult, TextLayoutResult>>(cycle.length)
+                        for (ch in cycle) {
+                            if (!map.containsKey(ch)) {
+                                val s = ch.toString()
+                                map[ch] = textMeasurer.measure(s, inkStyle) to textMeasurer.measure(s, hlStyle)
+                            }
+                        }
+                        return map
                     }
-                    val rawWidths = measured.sumOf { it.second.first.size.width.toDouble() }.toFloat()
-                    val nChars = measured.size.coerceAtLeast(1)
-                    val spacing = if (rawWidths + baseSpacing * nChars > circumference * 0.95f) {
-                        ((circumference * 0.95f - rawWidths) / nChars).coerceAtLeast(0.5f)
+
+                    var glyphs = measureUniqueChars(fontPx)
+                    var singleCycleRawW = cycle.sumOf { glyphs[it]!!.first.size.width.toDouble() }.toFloat()
+                    var singleCycleTotalW = singleCycleRawW + baseSpacing * cycle.length
+
+                    if (singleCycleTotalW > circumference * 0.96f && singleCycleTotalW > 1f) {
+                        fontPx = (fontPx * (circumference * 0.92f / singleCycleTotalW)).coerceAtLeast(8f)
+                        glyphs = measureUniqueChars(fontPx)
+                        singleCycleRawW = cycle.sumOf { glyphs[it]!!.first.size.width.toDouble() }.toFloat()
+                        singleCycleTotalW = singleCycleRawW + (fontPx * 0.10f) * cycle.length
+                    }
+
+                    val repeatCount = if (singleCycleTotalW > 1f) {
+                        floor((circumference / singleCycleTotalW).toDouble()).toInt().coerceAtLeast(1)
                     } else {
-                        baseSpacing
+                        1
                     }
-                    val maxArcPx = circumference * 0.96f
-                    val step = 1f
-                    val placements = ArrayList<Triple<androidx.compose.ui.text.TextLayoutResult, androidx.compose.ui.text.TextLayoutResult, Float>>(nChars)
+                    val fullText = cycle.repeat(repeatCount)
+                    val totalGlyphW = (singleCycleRawW * repeatCount)
+                    val nChars = fullText.length.coerceAtLeast(1)
+                    val exactSpacing = ((circumference - totalGlyphW) / nChars).coerceAtLeast(0.4f)
+
+                    val placements = ArrayList<Triple<TextLayoutResult, TextLayoutResult, Float>>(nChars)
                     var cursor = 0f
-                    for ((_, pair) in measured) {
-                        val w = pair.first.size.width.toFloat() * step
-                        if (cursor + w > maxArcPx) break
+                    for (ch in fullText) {
+                        val pair = glyphs[ch]!!
+                        val w = pair.first.size.width.toFloat()
+                        if (cursor + w > circumference + 2f) break
                         val centerArc = cursor + w * 0.5f
                         val thetaDeg = -90f + (centerArc / circumference) * 360f
                         placements.add(Triple(pair.first, pair.second, thetaDeg))
-                        cursor += w + spacing
+                        cursor += w + exactSpacing
                     }
 
                     onDrawBehind {
-                        val bezelOffset = 0.55.dp.toPx()
+                        val bezelOffset = 0.5.dp.toPx()
                         for ((inkLayout, hlLayout, thetaDeg) in placements) {
                             val thetaRad = Math.toRadians(thetaDeg.toDouble())
                             val gx = platterCenter.x + cos(thetaRad).toFloat() * ringRadius

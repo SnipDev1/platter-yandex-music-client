@@ -3,6 +3,7 @@ package com.platter.music.data.api
 import com.platter.music.domain.model.Track
 import com.platter.music.platform.AppConfig
 import com.platter.music.platform.readPlatformRztCookies
+import com.platter.music.platform.readPlatformRztUserAgent
 import java.net.URLEncoder
 import java.util.Collections
 import java.util.concurrent.TimeUnit
@@ -109,12 +110,15 @@ internal data class RztBackendLookupResponseDto(
 )
 
 private const val RZT_BASE_URL = "https://risazatvorchestvo.com"
+private const val DEFAULT_MOBILE_USER_AGENT =
+    "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
 class RztClient(
     httpClient: OkHttpClient? = null,
     private val jwtProvider: suspend (Boolean) -> String? = { null },
     private val statsBaseUrl: String = AppConfig.STATS_SERVER_URL,
     private val cookieReader: () -> String? = { readPlatformRztCookies() },
+    private val userAgentReader: () -> String? = { readPlatformRztUserAgent() },
 ) {
     private val client: OkHttpClient = (httpClient ?: OkHttpClient()).newBuilder()
         .connectTimeout(6, TimeUnit.SECONDS)
@@ -136,36 +140,42 @@ class RztClient(
         track: Track,
         forceRefresh: Boolean = false,
     ): RztLookupState = withContext(Dispatchers.IO) {
-        val searchUrl = buildSearchUrl(track.artists, track.title, track.albumTitle)
-        if (track.id.startsWith("local_") || track.title.isBlank()) {
+        val searchUrl = buildPreferredWebUrl(track)
+        if (track.id.startsWith("local_") || (track.title.isBlank() && track.albumTitle.isNullOrBlank())) {
             return@withContext RztLookupState.NotFound(searchUrl)
         }
         val key = "${normalizeQuery(track.artists)}|${normalizeQuery(track.title)}|${normalizeQuery(track.albumTitle)}"
+        val userCookie = cookieReader()?.takeIf { it.isNotBlank() }
         if (forceRefresh) {
             cache.remove(key)
         } else {
-            cache[key]?.let { return@withContext it }
+            cache[key]?.let { cached ->
+                if (!(cached is RztLookupState.CaptchaRequired && userCookie != null)) {
+                    return@withContext cached
+                }
+            }
         }
 
-        val userCookie = cookieReader()?.takeIf { it.isNotBlank() }
         if (userCookie != null) {
             val direct = fetchDirectPublic(track.artists, track.title, track.albumTitle, cookie = userCookie)
             if (direct is RztLookupState.Found || direct is RztLookupState.NotFound || direct is RztLookupState.CaptchaRequired) {
-                cache[key] = direct
+                if (direct !is RztLookupState.CaptchaRequired) {
+                    cache[key] = direct
+                }
                 return@withContext direct
             }
         }
 
         val backendResult = fetchFromBackend(track, searchUrl)
         if (backendResult != null) {
-            if (backendResult !is RztLookupState.Unavailable) {
+            if (backendResult !is RztLookupState.Unavailable && backendResult !is RztLookupState.CaptchaRequired) {
                 cache[key] = backendResult
             }
             return@withContext backendResult
         }
 
         val fallback = fetchDirectPublic(track.artists, track.title, track.albumTitle, cookie = null)
-        if (fallback !is RztLookupState.Unavailable) {
+        if (fallback !is RztLookupState.Unavailable && fallback !is RztLookupState.CaptchaRequired) {
             cache[key] = fallback
         }
         fallback
@@ -191,6 +201,35 @@ class RztClient(
         return parseBackendResponse(res.body, searchUrl)
     }
 
+    private fun buildRztRequest(url: String, cookie: String?): Request {
+        val ua = userAgentReader()?.takeIf { it.isNotBlank() } ?: DEFAULT_MOBILE_USER_AGENT
+        return Request.Builder()
+            .url(url)
+            .header("User-Agent", ua)
+            .header("Accept", "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8")
+            .header("Accept-Language", "ru-RU,ru;q=0.9,en;q=0.8")
+            .header("Referer", "$RZT_BASE_URL/")
+            .apply { if (!cookie.isNullOrBlank()) header("Cookie", cookie) }
+            .get()
+            .build()
+    }
+
+    private suspend fun fetchAndParseReleasePage(
+        url: String,
+        artist: String,
+        title: String,
+        cookie: String?,
+    ): Pair<RztReleaseInfo?, Boolean> {
+        val resp = runCatching { executeRequest(buildRztRequest(url, cookie)) }.getOrNull()
+            ?: return null to false
+        if (detectSmartCaptcha(resp.statusCode, resp.finalUrl, resp.captchaHeader, resp.body)) {
+            return null to true
+        }
+        if (resp.statusCode != 200) return null to false
+        val info = parseReleaseFromNextOrHtml(resp.body, resp.finalUrl.ifBlank { url }, artist, title)
+        return info to false
+    }
+
     private suspend fun fetchDirectPublic(
         artist: String,
         title: String,
@@ -203,45 +242,43 @@ class RztClient(
             if (normAlb.isNotBlank() && normAlb != normalizeQuery(title)) add(RztMatchType.ALBUM to album.orEmpty())
         }
         val baseSearchUrl = buildSearchUrl(artist, title, album)
+        var captchaUrl: String? = null
+
         for ((matchType, targetTitle) in candidates) {
-            val url = buildSearchUrl(artist, targetTitle, null)
-            val req = Request.Builder()
-                .url(url)
-                .header("Accept", "text/html,application/json;q=0.9,*/*;q=0.8")
-                .header("Accept-Language", "ru-RU,ru;q=0.9,en;q=0.8")
-                .apply { if (!cookie.isNullOrBlank()) header("Cookie", cookie) }
-                .get()
-                .build()
-            val resp = runCatching { executeRequest(req) }.getOrNull() ?: return RztLookupState.Unavailable(baseSearchUrl)
-            if (detectSmartCaptcha(resp.statusCode, resp.finalUrl, resp.captchaHeader, resp.body)) {
-                return RztLookupState.CaptchaRequired(url)
-            }
-            if (resp.statusCode != 200) continue
-            val nextJson = extractNextDataJson(resp.body) ?: continue
-            val matchedUrl = findCandidateUrlFromSearchJson(nextJson, artist, targetTitle)
-            if (matchedUrl != null) {
-                val relReq = Request.Builder()
-                    .url(matchedUrl)
-                    .header("Accept", "text/html,application/json;q=0.9,*/*;q=0.8")
-                    .apply { if (!cookie.isNullOrBlank()) header("Cookie", cookie) }
-                    .get()
-                    .build()
-                val relResp = runCatching { executeRequest(relReq) }.getOrNull()
-                if (relResp != null) {
-                    if (detectSmartCaptcha(relResp.statusCode, relResp.finalUrl, relResp.captchaHeader, relResp.body)) {
-                        return RztLookupState.CaptchaRequired(matchedUrl)
-                    }
-                    if (relResp.statusCode == 200) {
-                        val relJson = extractNextDataJson(relResp.body)
-                        val info = relJson?.let { parseReleaseFromJson(it, matchedUrl) }
-                        if (info != null) return RztLookupState.Found(info, matchType)
-                    }
+            // 1. Fast direct release slug probe (e.g. /release/dlya-lyudey-rudolf-strausov)
+            for (directUrl in buildDirectReleaseUrls(artist, targetTitle)) {
+                val (directInfo, hitCaptcha) = fetchAndParseReleasePage(directUrl, artist, targetTitle, cookie)
+                if (hitCaptcha) {
+                    if (captchaUrl == null) captchaUrl = directUrl
+                    return RztLookupState.CaptchaRequired(captchaUrl)
+                }
+                if (directInfo != null) {
+                    return RztLookupState.Found(directInfo, matchType)
                 }
             }
-            val directInfo = parseReleaseFromJson(nextJson, url)
-            if (directInfo != null) return RztLookupState.Found(directInfo, matchType)
+
+            // 2. Fallback to RZT site search (?q= and ?s=)
+            for (searchQueryUrl in buildSearchUrls(artist, targetTitle)) {
+                val resp = runCatching { executeRequest(buildRztRequest(searchQueryUrl, cookie)) }.getOrNull()
+                    ?: return if (captchaUrl != null) RztLookupState.CaptchaRequired(captchaUrl) else RztLookupState.Unavailable(baseSearchUrl)
+                if (detectSmartCaptcha(resp.statusCode, resp.finalUrl, resp.captchaHeader, resp.body)) {
+                    return RztLookupState.CaptchaRequired(captchaUrl ?: searchQueryUrl)
+                }
+                if (resp.statusCode != 200) continue
+
+                val nextJson = extractNextDataJson(resp.body)
+                val matchedUrl = nextJson?.let { findCandidateUrlFromSearchJson(it, artist, targetTitle) }
+                    ?: findCandidateUrlFromHtml(resp.body, artist, targetTitle)
+                if (matchedUrl != null) {
+                    val (info, hitCaptcha) = fetchAndParseReleasePage(matchedUrl, artist, targetTitle, cookie)
+                    if (hitCaptcha) return RztLookupState.CaptchaRequired(matchedUrl)
+                    if (info != null) return RztLookupState.Found(info, matchType)
+                }
+                val directInfo = nextJson?.let { parseReleaseFromJson(it, searchQueryUrl) }
+                if (directInfo != null) return RztLookupState.Found(directInfo, matchType)
+            }
         }
-        return RztLookupState.NotFound(baseSearchUrl)
+        return if (captchaUrl != null) RztLookupState.CaptchaRequired(captchaUrl) else RztLookupState.NotFound(baseSearchUrl)
     }
 
     private data class HttpFetchResult(
@@ -286,12 +323,82 @@ class RztClient(
             "<script[^>]*\\bid=[\"']__NEXT_DATA__[\"'][^>]*>(.*?)</script>",
             setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
         )
+        private val LD_JSON_REGEX = Regex(
+            "<script[^>]*type=[\"']application/ld\\+json[\"'][^>]*>(.*?)</script>",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+        )
+        private val RELEASE_LINK_REGEX = Regex(
+            "<a[^>]+href=[\"']([^\"']*?/release/[a-z0-9-]+[^\"']*)[\"'][^>]*>(.*?)</a>",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+        )
+        private val OG_TITLE_REGEX = Regex(
+            "<meta[^>]+(?:property|name)=[\"']og:title[\"'][^>]+content=[\"']([^\"']+)[\"']|<meta[^>]+content=[\"']([^\"']+)[\"'][^>]+(?:property|name)=[\"']og:title[\"']",
+            RegexOption.IGNORE_CASE,
+        )
+        private val OG_IMAGE_REGEX = Regex(
+            "<meta[^>]+(?:property|name)=[\"']og:image[\"'][^>]+content=[\"']([^\"']+)[\"']|<meta[^>]+content=[\"']([^\"']+)[\"'][^>]+(?:property|name)=[\"']og:image[\"']",
+            RegexOption.IGNORE_CASE,
+        )
+        private val TITLE_TAG_REGEX = Regex("<title[^>]*>(.*?)</title>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+        private val HTML_TAG_REGEX = Regex("<[^>]+>")
+        private val CYRILLIC_TRANSLIT = mapOf(
+            'а' to "a", 'б' to "b", 'в' to "v", 'г' to "g", 'д' to "d",
+            'е' to "e", 'ё' to "e", 'ж' to "zh", 'з' to "z", 'и' to "i",
+            'й' to "y", 'к' to "k", 'л' to "l", 'м' to "m", 'н' to "n",
+            'о' to "o", 'п' to "p", 'р' to "r", 'с' to "s", 'т' to "t",
+            'у' to "u", 'ф' to "f", 'х' to "h", 'ц' to "ts", 'ч' to "ch",
+            'ш' to "sh", 'щ' to "shch", 'ъ' to "", 'ы' to "y", 'ь' to "",
+            'э' to "e", 'ю' to "yu", 'я' to "ya",
+        )
 
         fun normalizeQuery(raw: String?): String {
             if (raw.isNullOrBlank()) return ""
             val noFeat = FEAT_REGEX.replace(raw, " ")
             val noPunct = NON_WORD_REGEX.replace(noFeat, " ")
             return SPACE_REGEX.replace(noPunct, " ").trim().lowercase()
+        }
+
+        fun slugifyForRzt(raw: String?): String {
+            if (raw.isNullOrBlank()) return ""
+            val cleaned = FEAT_REGEX.replace(raw, " ").trim().lowercase()
+            val sb = StringBuilder(cleaned.length + 8)
+            for (ch in cleaned) {
+                val mapped = CYRILLIC_TRANSLIT[ch]
+                when {
+                    mapped != null -> sb.append(mapped)
+                    ch in 'a'..'z' || ch in '0'..'9' -> sb.append(ch)
+                    else -> sb.append('-')
+                }
+            }
+            return sb.toString().replace(Regex("-{2,}"), "-").trim('-')
+        }
+
+        fun buildDirectReleaseUrls(artist: String, targetTitle: String): List<String> {
+            val titleSlug = slugifyForRzt(targetTitle)
+            if (titleSlug.isBlank()) return emptyList()
+            val artistParts = artist.split(',', '&', ';').map { it.trim() }.filter { it.isNotBlank() }
+            val primaryArtistSlug = slugifyForRzt(artistParts.firstOrNull() ?: artist)
+            val fullArtistSlug = slugifyForRzt(artist)
+            return buildList {
+                if (primaryArtistSlug.isNotBlank()) add("$RZT_BASE_URL/release/$titleSlug-$primaryArtistSlug")
+                if (fullArtistSlug.isNotBlank() && fullArtistSlug != primaryArtistSlug) {
+                    add("$RZT_BASE_URL/release/$titleSlug-$fullArtistSlug")
+                }
+            }.distinct()
+        }
+
+        fun buildPreferredWebUrl(track: Track): String {
+            val directAlbum = track.albumTitle?.takeIf { it.isNotBlank() }
+                ?.let { buildDirectReleaseUrls(track.artists, it).firstOrNull() }
+            if (directAlbum != null) return directAlbum
+            return buildSearchUrl(track.artists, track.title, track.albumTitle)
+        }
+
+        fun buildSearchUrls(artist: String, title: String): List<String> {
+            val query = "${normalizeQuery(artist)} ${normalizeQuery(title)}".trim()
+            if (query.isBlank()) return listOf(RZT_BASE_URL)
+            val encoded = URLEncoder.encode(query, Charsets.UTF_8.name())
+            return listOf("$RZT_BASE_URL/search?q=$encoded", "$RZT_BASE_URL/?s=$encoded")
         }
 
         fun buildSearchUrl(artist: String, title: String, album: String? = null): String {
@@ -307,11 +414,144 @@ class RztClient(
             captchaHeader: String?,
             bodySnippet: String,
         ): Boolean {
-            if (statusCode == 403 || statusCode == 429) return true
+            if (statusCode == 307 || statusCode == 403 || statusCode == 429) return true
             if (finalUrl.contains("showcaptcha", ignoreCase = true)) return true
+            if (finalUrl.contains("_ycch=", ignoreCase = true)) return true
             if (captchaHeader.equals("captcha", ignoreCase = true)) return true
             val head = bodySnippet.take(4096).lowercase()
             return head.contains("/tmgrdfrend/showcaptcha") || head.contains("smartcaptcha")
+        }
+
+        fun findCandidateUrlFromHtml(html: String, artist: String, targetTitle: String): String? {
+            val titleSlug = slugifyForRzt(targetTitle)
+            val artistSlug = slugifyForRzt(artist)
+            val titleTokens = normalizeQuery(targetTitle).split(' ').filter { it.length >= 2 }
+            val artistTokens = normalizeQuery(artist).split(' ').filter { it.length >= 2 }
+            var bestScore = -1
+            var bestUrl: String? = null
+            for (match in RELEASE_LINK_REGEX.findAll(html)) {
+                val rawHref = match.groupValues[1].substringBefore('#').substringBefore('?')
+                val abs = absUrl(rawHref) ?: continue
+                val slugLower = rawHref.lowercase()
+                val anchorText = normalizeQuery(HTML_TAG_REGEX.replace(match.groupValues[2], " "))
+                var score = 0
+                if (titleSlug.isNotBlank() && slugLower.contains(titleSlug)) score += 10
+                if (artistSlug.isNotBlank() && slugLower.contains(artistSlug)) score += 6
+                val normTarget = normalizeQuery(targetTitle)
+                if (normTarget.isNotBlank() && anchorText.contains(normTarget)) score += 8
+                else score += titleTokens.count { anchorText.contains(it) || slugLower.contains(slugifyForRzt(it)) } * 3
+                val normArtist = normalizeQuery(artist)
+                if (normArtist.isNotBlank() && anchorText.contains(normArtist)) score += 5
+                else score += artistTokens.count { anchorText.contains(it) || slugLower.contains(slugifyForRzt(it)) } * 2
+                if (score > bestScore && score >= 6) {
+                    bestScore = score
+                    bestUrl = abs
+                }
+            }
+            return bestUrl
+        }
+
+        fun parseReleaseFromNextOrHtml(
+            html: String,
+            pageUrl: String,
+            fallbackArtist: String = "",
+            fallbackTitle: String = "",
+        ): RztReleaseInfo? {
+            extractNextDataJson(html)?.let { nextJson ->
+                parseReleaseFromJson(nextJson, pageUrl)?.let { return it }
+            }
+            return parseReleaseFromHtml(html, pageUrl, fallbackArtist, fallbackTitle)
+        }
+
+        fun parseReleaseFromHtml(
+            html: String,
+            pageUrl: String,
+            fallbackArtist: String = "",
+            fallbackTitle: String = "",
+        ): RztReleaseInfo? {
+            if (html.isBlank()) return null
+            val unescaped = html.replace("\\\"", "\"")
+            var totalScore = Regex("\"(?:totalScore|total_score)\"\\s*:\\s*(\\d{1,3})")
+                .find(unescaped)?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it in 1..90 }
+            val flomasterScore = Regex("\"(?:flomasterScore|flomaster_score|authorScore)\"\\s*:\\s*(\\d{1,3})")
+                .find(unescaped)?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it in 1..90 }
+            val communityScore = Regex("\"(?:communityScore|community_score|usersScore)\"\\s*:\\s*(\\d{1,3})")
+                .find(unescaped)?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it in 1..90 }
+
+            var title = ""
+            var artist = ""
+            var coverUrl: String? = OG_IMAGE_REGEX.find(html)?.let { m ->
+                absUrl(m.groupValues[1].ifBlank { m.groupValues[2] })
+            }
+
+            for (ldMatch in LD_JSON_REGEX.findAll(html)) {
+                val ldObj = runCatching { json.parseToJsonElement(ldMatch.groupValues[1].trim()).jsonObject }.getOrNull()
+                    ?: continue
+                val ldType = strField(ldObj, "@type")
+                if (ldType.contains("Album", ignoreCase = true) || ldType.contains("CreativeWork", ignoreCase = true) || ldType.contains("Music", ignoreCase = true)) {
+                    if (title.isBlank()) title = strField(ldObj, "name", "headline")
+                    if (artist.isBlank()) artist = extractArtistString(ldObj["byArtist"] ?: ldObj["author"])
+                    if (coverUrl == null) coverUrl = absUrl(strField(ldObj, "image"))
+                    if (totalScore == null) {
+                        val agg = ldObj["aggregateRating"] as? JsonObject
+                        if (agg != null) totalScore = intField(agg, "ratingValue")
+                    }
+                }
+            }
+
+            val ogTitle = OG_TITLE_REGEX.find(html)?.let { m ->
+                m.groupValues[1].ifBlank { m.groupValues[2] }.trim()
+            }?.takeIf { it.isNotBlank() }
+            val pageTitleTag = TITLE_TAG_REGEX.find(html)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+            if ((pageTitleTag.contains("404") || pageTitleTag.contains("не найден", ignoreCase = true)) && totalScore == null) {
+                return null
+            }
+
+            val rawHeading = ogTitle ?: pageTitleTag
+            if (title.isBlank() && rawHeading.isNotBlank()) {
+                val cleanHeading = rawHeading.substringBefore('|').substringBefore("— Риса").trim()
+                val dashParts = cleanHeading.split(" — ", " - ", " – ", limit = 2)
+                if (dashParts.size == 2) {
+                    if (artist.isBlank()) artist = dashParts[0].trim()
+                    title = dashParts[1].trim()
+                } else {
+                    title = cleanHeading
+                }
+            }
+
+            val finalTitle = title.ifBlank { fallbackTitle }.trim()
+            val finalArtist = artist.ifBlank { fallbackArtist }.trim()
+            if (finalTitle.isBlank()) return null
+
+            val criteriaDefs = listOf(
+                "Рифмы / образы" to listOf("rhymes", "rhymesImages"),
+                "Структура / ритмика" to listOf("structure", "rhythm"),
+                "Реализация стиля" to listOf("realization", "style"),
+                "Индивидуальность / харизма" to listOf("charisma", "individuality"),
+                "Атмосфера / вайб" to listOf("atmosphere", "vibe"),
+            )
+            val criteria = criteriaDefs.mapNotNull { (label, keys) ->
+                val pat = keys.joinToString("|")
+                val sc = Regex("\"(?:$pat)\"\\s*:\\s*(\\d{1,2})").find(unescaped)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                sc?.takeIf { it in 1..10 }?.let { RztCriterion(label, it, 10) }
+            }
+
+            val isExplicitReleasePage = pageUrl.contains("/release/", ignoreCase = true) && !html.contains("Страница не найдена", ignoreCase = true)
+            if (totalScore == null && flomasterScore == null && communityScore == null && criteria.isEmpty() && !isExplicitReleasePage) {
+                return null
+            }
+
+            return RztReleaseInfo(
+                title = finalTitle,
+                artist = finalArtist,
+                coverUrl = coverUrl,
+                url = pageUrl,
+                totalScore = totalScore,
+                flomasterScore = flomasterScore,
+                communityScore = communityScore,
+                criteria = criteria,
+                reviews = emptyList(),
+            )
         }
 
         fun extractNextDataJson(html: String): JsonObject? {

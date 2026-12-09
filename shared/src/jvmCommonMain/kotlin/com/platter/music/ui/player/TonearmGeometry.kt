@@ -50,7 +50,7 @@ object TonearmGeometry {
     const val INNER_GROOVE_ANGLE_DEG = 30.5f
 
     const val MS_PER_FULL_ROTATION = 20_000L
-    const val RPM_33_DEG_PER_SEC = 200f
+    const val RPM_33_DEG_PER_SEC = 66f
 
     const val SCRUB_FRICTION_PER_SEC = 4.2f
     const val SCRUB_COAST_STOP_DEG_PER_SEC = 26f

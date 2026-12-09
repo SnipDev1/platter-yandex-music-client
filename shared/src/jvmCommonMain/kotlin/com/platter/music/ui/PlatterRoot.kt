@@ -147,6 +147,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -204,6 +205,7 @@ import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.ListeningRecapOverlay
 import com.platter.music.ui.components.ListeningRoomSheet
 import com.platter.music.ui.components.LocalLikedPulseAlpha
+import com.platter.music.ui.components.LocalVinylTextMeasurer
 import com.platter.music.ui.components.RztReleaseScreen
 import com.platter.music.ui.components.TrackMenuSheet
 import com.platter.music.ui.components.TrackStatsSheet
@@ -1185,8 +1187,10 @@ fun PlatterRoot(
     val likedPulseNeeded = !showSettings &&
         !showRecap &&
         activeRztTrack == null &&
+        activeSheetCrate == null &&
         (pagerState.currentPage == PlatterTab.COLLECTION.ordinal || showSearch || openedArtistId != null)
     val sharedLikedPulseAlpha = rememberSharedLikedPulseAlphaState(enabled = likedPulseNeeded)
+    val sharedVinylTextMeasurer = rememberTextMeasurer(cacheSize = 48)
 
     val openAllAlbumsSheet = remember { { req: AllAlbumsSheetRequest -> activeAllAlbumsRequest = req } }
     val openRepeatHoldMenu = remember { { req: RepeatHoldMenuRequest -> activeRepeatMenuRequest = req } }
@@ -1199,6 +1203,7 @@ fun PlatterRoot(
             LocalGlassContentBackdrop provides contentBackdrop,
             LocalModerateGlass provides settings.moderateGlassEnabled,
             LocalLikedPulseAlpha provides sharedLikedPulseAlpha,
+            LocalVinylTextMeasurer provides sharedVinylTextMeasurer,
             LocalOpenAllAlbumsSheet provides openAllAlbumsSheet,
             LocalOpenRepeatHoldMenu provides openRepeatHoldMenu,
         ) {

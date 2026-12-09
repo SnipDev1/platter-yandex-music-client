@@ -90,6 +90,8 @@ expect fun PlatformOAuthWebView(
 
 expect fun readPlatformRztCookies(): String?
 
+expect fun readPlatformRztUserAgent(): String?
+
 @Composable
 expect fun PlatformRztWebView(
     url: String,

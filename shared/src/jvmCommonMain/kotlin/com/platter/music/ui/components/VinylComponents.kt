@@ -68,12 +68,13 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
@@ -93,7 +94,6 @@ import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.loadPlatformMiniVinylBitmap
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
-import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.exp
@@ -129,6 +129,8 @@ fun LikeHeartButton(
 private val ZeroPulseAlphaState: State<Float> = mutableFloatStateOf(0f)
 
 val LocalLikedPulseAlpha = staticCompositionLocalOf<State<Float>> { ZeroPulseAlphaState }
+
+val LocalVinylTextMeasurer = staticCompositionLocalOf<TextMeasurer?> { null }
 
 @Composable
 fun rememberSharedLikedPulseAlphaState(enabled: Boolean = true): State<Float> {
@@ -300,12 +302,6 @@ fun FloatingHeartsOverlay(
     }
 }
 
-private fun formatCompactPlayCount(count: Int): String = when {
-    count >= 10_000 -> "${count / 1000}K"
-    count >= 1_000 -> String.format(Locale.US, "%.1fK", count / 1000f)
-    else -> count.toString()
-}
-
 /**
  * Crisp arrow-into-open-tray vector icon matching the offline downloaded track visual.
  */
@@ -421,7 +417,7 @@ fun VinylTrackCover(
     val countText = remember(playCount) {
         if (playCount > 0) formatCompactPlayCount(playCount) else null
     }
-    val textMeasurer = if (countText != null) rememberTextMeasurer(cacheSize = 8) else null
+    val textMeasurer = if (countText != null) (LocalVinylTextMeasurer.current ?: rememberTextMeasurer(cacheSize = 8)) else null
     val requestPx = with(density) { (size.toPx() * 1.35f).toInt().coerceIn(96, 360) }
 
     val sharedPainter = coverUrl?.let { url ->
@@ -676,7 +672,7 @@ fun Modifier.trackCoverDragToQueue(
         .semantics(mergeDescendants = true) {
             role = Role.Button
         }
-        .onGloballyPositioned { coordsRef.value = it }
+        .onPlaced { coordsRef.value = it }
         .then(
             if (onDragStart != null) {
                 Modifier.pointerInput(track.id) {

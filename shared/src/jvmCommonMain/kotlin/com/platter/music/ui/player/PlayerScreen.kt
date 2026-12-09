@@ -269,6 +269,9 @@ fun PlayerScreen(
     } else {
         null
     }
+    val currentTrackAllTimePlays = track?.let {
+        listeningStats.countFor(it.id, PlayStatsPeriod.ALL_TIME, it.playCount)
+    } ?: 0
 
     val playingSourceTitle = activeCrate?.let { strings.crateTitle(it) }?.trim()?.takeIf { it.isNotBlank() }
     val trackOriginTitle = track?.albumTitle?.trim()?.takeIf { it.isNotBlank() }
@@ -411,6 +414,7 @@ fun PlayerScreen(
                     playerState = playerState,
                     positionMsFlow = positionMsFlow,
                     currentMedalStyle = currentMedalStyle,
+                    totalAllTimePlays = currentTrackAllTimePlays,
                     tiltLightingEnabled = tiltLightingEnabled,
                     playStatsPeriod = playStatsPeriod,
                     listeningStats = listeningStats,
@@ -506,9 +510,7 @@ fun PlayerScreen(
                             PlayerTrackMetaAboveSeekbar(
                                 track = track,
                                 artistAvatarUrl = artistAvatarUrl,
-                                totalAllTimePlays = track?.let {
-                                    listeningStats.countFor(it.id, PlayStatsPeriod.ALL_TIME, it.playCount)
-                                } ?: 0,
+                                totalAllTimePlays = currentTrackAllTimePlays,
                                 durationMs = playerState.durationMs,
                                 seekPreviewMs = seekPreviewMs,
                                 showRoomLockBadge = isGuestLocked,
@@ -637,6 +639,7 @@ fun PlayerScreen(
                     playerState = playerState,
                     positionMsFlow = positionMsFlow,
                     currentMedalStyle = currentMedalStyle,
+                    totalAllTimePlays = currentTrackAllTimePlays,
                     tiltLightingEnabled = tiltLightingEnabled,
                     playStatsPeriod = playStatsPeriod,
                     listeningStats = listeningStats,
@@ -674,9 +677,7 @@ fun PlayerScreen(
                     PlayerTrackMetaAboveSeekbar(
                         track = track,
                         artistAvatarUrl = artistAvatarUrl,
-                        totalAllTimePlays = track?.let {
-                            listeningStats.countFor(it.id, PlayStatsPeriod.ALL_TIME, it.playCount)
-                        } ?: 0,
+                        totalAllTimePlays = currentTrackAllTimePlays,
                         durationMs = playerState.durationMs,
                         seekPreviewMs = seekPreviewMs,
                         showRoomLockBadge = isGuestLocked,
@@ -754,6 +755,7 @@ private fun PlayerDeckStage(
     playerState: PlayerState,
     positionMsFlow: StateFlow<Long>,
     currentMedalStyle: DiscMedalStyle?,
+    totalAllTimePlays: Int,
     tiltLightingEnabled: Boolean,
     playStatsPeriod: PlayStatsPeriod,
     listeningStats: ListeningStatsSnapshot,
@@ -808,6 +810,7 @@ private fun PlayerDeckStage(
                     medalStyle = currentMedalStyle,
                     engravingArtist = track?.artists.orEmpty(),
                     engravingTitle = track?.title.orEmpty(),
+                    engravingPlayCount = totalAllTimePlays,
                     tiltLightingEnabled = tiltLightingEnabled,
                     audioEnergyProvider = audioEnergyProvider,
                     durationMs = playerState.durationMs,
@@ -912,27 +915,35 @@ private fun PlayerTrackMetaAboveSeekbar(
                             )
                         }
 
-                        if (rztState is RztLookupState.Found) {
+                        val showRztFound = rztState is RztLookupState.Found
+                        val showRztCaptcha = rztState is RztLookupState.CaptchaRequired
+                        if (showRztFound || showRztCaptcha) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(3.dp),
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(colorScheme.primary.copy(alpha = 0.14f))
+                                    .background(
+                                        if (showRztFound) {
+                                            colorScheme.primary.copy(alpha = 0.14f)
+                                        } else {
+                                            colorScheme.onSurface.copy(alpha = 0.08f)
+                                        },
+                                    )
                                     .clickable(onClick = onOpenRzt)
                                     .padding(horizontal = 7.dp, vertical = 2.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Star,
                                     contentDescription = null,
-                                    tint = colorScheme.primary,
+                                    tint = if (showRztFound) colorScheme.primary else colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(if (compact) 10.dp else 11.dp),
                                 )
                                 Text(
-                                    text = strings.rztAvailableBadge,
+                                    text = if (showRztFound) strings.rztAvailableBadge else strings.rztVerifyBadge,
                                     fontSize = if (compact) 10.sp else 10.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = colorScheme.primary,
+                                    color = if (showRztFound) colorScheme.primary else colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )

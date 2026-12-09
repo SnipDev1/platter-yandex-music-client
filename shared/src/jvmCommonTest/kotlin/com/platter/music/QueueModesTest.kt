@@ -22,6 +22,7 @@ import com.platter.music.playback.filterFreshWaveTracks
 import com.platter.music.playback.resolveWaveContinuationSpec
 import com.platter.music.ui.components.DiscMedalStyle
 import com.platter.music.ui.components.buildEngravingRingText
+import com.platter.music.ui.components.buildEngravingRingUnit
 import com.platter.music.ui.components.resolveDiscMedalStyle
 import com.platter.music.ui.player.VisibleDragSlot
 import com.platter.music.ui.player.buildQueueDragEntries
@@ -174,13 +175,23 @@ class QueueModesTest {
     }
 
     @Test
-    fun `buildEngravingRingText formats only uppercase artist and track separated by stars`() {
+    fun `buildEngravingRingText formats only uppercase artist, track, and optional play count separated by stars`() {
         val text = buildEngravingRingText(artist = "Монеточка", title = "Атараксия")
         assertTrue(text.contains("МОНЕТОЧКА ★ АТАРАКСИЯ"))
+        assertFalse(text.contains("♪"))
         assertFalse(text.contains("33"))
         assertFalse(text.contains("RPM", ignoreCase = true))
         assertFalse(text.contains("SPECIAL EDITION", ignoreCase = true))
         assertFalse(text.contains("TRACK 5", ignoreCase = true))
+
+        assertEquals(
+            "МОНЕТОЧКА ★ АТАРАКСИЯ ★ ♪ 42",
+            buildEngravingRingUnit(artist = "Монеточка", title = "Атараксия", playCount = 42),
+        )
+        assertEquals(
+            "РУДОЛЬФ СТРАУСОВ ★ НАВЕРНЯКА ★ ♪ 1.2K",
+            buildEngravingRingUnit(artist = "Рудольф Страусов", title = "наверняка", playCount = 1234),
+        )
 
         val truncated = buildEngravingRingText(
             artist = "Very Long Artist Name Exceeding Limit",

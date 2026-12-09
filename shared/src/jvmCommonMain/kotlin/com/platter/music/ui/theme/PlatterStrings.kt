@@ -314,6 +314,7 @@ interface PlatterStrings {
     val trackLastPlayLabel: String
     val trackPeakDayLabel: String
     val rztAvailableBadge: String
+    val rztVerifyBadge: String
     val rztMenuAction: String
     val rztMenuVerifySub: String
     val rztTitle: String
@@ -1724,6 +1725,7 @@ object EnglishStrings : PlatterStrings {
     override val trackLastPlayLabel = "Last heard"
     override val trackPeakDayLabel = "Peak day"
     override val rztAvailableBadge = "Available on RZT"
+    override val rztVerifyBadge = "RZT · Verify"
     override val rztMenuAction = "RZT Rating"
     override val rztMenuVerifySub = "Open to verify"
     override val rztTitle = "RZT"
@@ -2067,6 +2069,7 @@ object RussianStrings : PlatterStrings {
     override val trackLastPlayLabel = "Последнее"
     override val trackPeakDayLabel = "Рекорд за день"
     override val rztAvailableBadge = "Доступен на РЗТ"
+    override val rztVerifyBadge = "РЗТ · Проверка"
     override val rztMenuAction = "Оценка на РЗТ"
     override val rztMenuVerifySub = "Открыть для проверки"
     override val rztTitle = "РЗТ"
@@ -2410,6 +2413,7 @@ object UkrainianStrings : PlatterStrings {
     override val trackLastPlayLabel = "Останнє"
     override val trackPeakDayLabel = "Рекорд за день"
     override val rztAvailableBadge = "Доступний на РЗТ"
+    override val rztVerifyBadge = "РЗТ · Перевірка"
     override val rztMenuAction = "Оцінка на РЗТ"
     override val rztMenuVerifySub = "Відкрити для перевірки"
     override val rztTitle = "РЗТ"

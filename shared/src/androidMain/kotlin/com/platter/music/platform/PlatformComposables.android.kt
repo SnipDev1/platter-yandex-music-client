@@ -18,6 +18,7 @@ import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
@@ -836,6 +837,25 @@ actual fun PlatformOAuthWebView(
     }
 }
 
+@Volatile
+private var androidAppContextRef: Context? = null
+
+@Volatile
+private var cachedRztUserAgent: String? = null
+
+fun initPlatformRztContext(context: Context) {
+    androidAppContextRef = context.applicationContext
+}
+
+actual fun readPlatformRztUserAgent(): String? {
+    cachedRztUserAgent?.takeIf { it.isNotBlank() }?.let { return it }
+    val ctx = androidAppContextRef ?: return null
+    return runCatching { WebSettings.getDefaultUserAgent(ctx) }
+        .getOrNull()
+        ?.takeIf { it.isNotBlank() }
+        ?.also { cachedRztUserAgent = it }
+}
+
 actual fun readPlatformRztCookies(): String? = runCatching {
     CookieManager.getInstance().getCookie("https://risazatvorchestvo.com")?.takeIf { it.isNotBlank() }
 }.getOrNull()
@@ -864,6 +884,7 @@ actual fun PlatformRztWebView(
                     settings.domStorageEnabled = true
                     settings.useWideViewPort = true
                     settings.loadWithOverviewMode = true
+                    settings.userAgentString?.takeIf { it.isNotBlank() }?.let { cachedRztUserAgent = it }
                     runCatching {
                         val cm = CookieManager.getInstance()
                         cm.setAcceptCookie(true)

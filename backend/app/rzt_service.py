@@ -64,6 +64,58 @@ def clear_rzt_cache() -> None:
     _cache.clear()
 
 
+_CYR_TRANSLIT = {
+    "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "e",
+    "ж": "zh", "з": "z", "и": "i", "й": "y", "к": "k", "л": "l", "м": "m",
+    "н": "n", "о": "o", "п": "p", "р": "r", "с": "s", "т": "t", "у": "u",
+    "ф": "f", "х": "h", "ц": "ts", "ч": "ch", "ш": "sh", "щ": "shch",
+    "ъ": "", "ы": "y", "ь": "", "э": "e", "ю": "yu", "я": "ya",
+}
+_LINK_RE = re.compile(
+    r'<a[^>]+href=["\']([^"\']*?/release/[a-z0-9-]+[^"\']*)["\'][^>]*>(.*?)</a>',
+    re.DOTALL | re.IGNORECASE,
+)
+_OG_TITLE_RE = re.compile(
+    r'<meta[^>]+(?:property|name)=["\']og:title["\'][^>]+content=["\']([^"\']+)["\']|<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name)=["\']og:title["\']',
+    re.IGNORECASE,
+)
+_OG_IMAGE_RE = re.compile(
+    r'<meta[^>]+(?:property|name)=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']|<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name)=["\']og:image["\']',
+    re.IGNORECASE,
+)
+_TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.DOTALL | re.IGNORECASE)
+
+
+def slugify_for_rzt(text: str | None) -> str:
+    if not text:
+        return ""
+    cleaned = _FEAT_RE.sub(" ", text).strip().lower()
+    out: list[str] = []
+    for ch in cleaned:
+        if ch in _CYR_TRANSLIT:
+            out.append(_CYR_TRANSLIT[ch])
+        elif ("a" <= ch <= "z") or ("0" <= ch <= "9"):
+            out.append(ch)
+        else:
+            out.append("-")
+    return re.sub(r"-{2,}", "-", "".join(out)).strip("-")
+
+
+def build_direct_release_urls(artist: str, target_title: str) -> list[str]:
+    t_slug = slugify_for_rzt(target_title)
+    if not t_slug:
+        return []
+    parts = [p.strip() for p in re.split(r"[,&;]", artist or "") if p.strip()]
+    primary_a = slugify_for_rzt(parts[0] if parts else artist)
+    full_a = slugify_for_rzt(artist)
+    urls: list[str] = []
+    if primary_a:
+        urls.append(f"{RZT_BASE_URL}/release/{t_slug}-{primary_a}")
+    if full_a and full_a != primary_a:
+        urls.append(f"{RZT_BASE_URL}/release/{t_slug}-{full_a}")
+    return urls
+
+
 def normalize_query(text: str | None) -> str:
     if not text:
         return ""
@@ -85,10 +137,10 @@ def detect_smartcaptcha(
     headers: Mapping[str, str],
     body: str,
 ) -> bool:
-    if status_code in (403, 429):
+    if status_code in (307, 403, 429):
         return True
     lower_url = (final_url or "").lower()
-    if "showcaptcha" in lower_url:
+    if "showcaptcha" in lower_url or "_ycch=" in lower_url:
         return True
     captcha_hdr = (
         headers.get("x-yandex-captcha")
@@ -99,6 +151,83 @@ def detect_smartcaptcha(
         return True
     snippet = (body or "")[:4096].lower()
     return "/tmgrdfrend/showcaptcha" in snippet or "smartcaptcha" in snippet
+
+
+def _find_candidate_url_from_html(html: str, artist: str, target_title: str) -> str | None:
+    title_slug = slugify_for_rzt(target_title)
+    artist_slug = slugify_for_rzt(artist)
+    best_score = -1
+    best_url: str | None = None
+    for href, raw_anchor in _LINK_RE.findall(html or ""):
+        clean_href = href.split("#")[0].split("?")[0]
+        abs_link = _abs_url(clean_href)
+        if not abs_link:
+            continue
+        slug_lower = clean_href.lower()
+        anchor_text = normalize_query(re.sub(r"<[^>]+>", " ", raw_anchor or ""))
+        score = 0
+        if title_slug and title_slug in slug_lower:
+            score += 10
+        if artist_slug and artist_slug in slug_lower:
+            score += 6
+        nt = normalize_query(target_title)
+        na = normalize_query(artist)
+        if nt and nt in anchor_text:
+            score += 8
+        if na and na in anchor_text:
+            score += 5
+        if score > best_score and score >= 6:
+            best_score = score
+            best_url = abs_link
+    return best_url
+
+
+def _parse_release_from_html(html: str, page_url: str, fallback_artist: str, fallback_title: str) -> RztReleaseOut | None:
+    if not html:
+        return None
+    unescaped = html.replace('\\"', '"')
+    m_tot = re.search(r'"(?:totalScore|total_score)"\s*:\s*(\d{1,3})', unescaped)
+    total_score = int(m_tot.group(1)) if m_tot and 1 <= int(m_tot.group(1)) <= 90 else None
+    m_fl = re.search(r'"(?:flomasterScore|flomaster_score|authorScore)"\s*:\s*(\d{1,3})', unescaped)
+    flomaster_score = int(m_fl.group(1)) if m_fl and 1 <= int(m_fl.group(1)) <= 90 else None
+    m_com = re.search(r'"(?:communityScore|community_score|usersScore)"\s*:\s*(\d{1,3})', unescaped)
+    community_score = int(m_com.group(1)) if m_com and 1 <= int(m_com.group(1)) <= 90 else None
+
+    m_og = _OG_TITLE_RE.search(html)
+    og_title = (m_og.group(1) or m_og.group(2)).strip() if m_og else ""
+    m_tag = _TITLE_RE.search(html)
+    title_tag = (m_tag.group(1) or "").strip() if m_tag else ""
+    if ("404" in title_tag or "не найден" in title_tag.lower()) and total_score is None:
+        return None
+
+    heading = og_title or title_tag
+    parsed_artist, parsed_title = "", ""
+    if heading:
+        clean_h = heading.split("|")[0].split("— Риса")[0].strip()
+        parts = re.split(r"\s[—–-]\s", clean_h, maxsplit=1)
+        if len(parts) == 2:
+            parsed_artist, parsed_title = parts[0].strip(), parts[1].strip()
+        else:
+            parsed_title = clean_h
+
+    final_title = parsed_title or fallback_title
+    final_artist = parsed_artist or fallback_artist
+    if not final_title:
+        return None
+    m_img = _OG_IMAGE_RE.search(html)
+    cover = _abs_url((m_img.group(1) or m_img.group(2)).strip()) if m_img else None
+    is_release = "/release/" in page_url.lower() and "страница не найдена" not in html.lower()
+    if total_score is None and flomaster_score is None and community_score is None and not is_release:
+        return None
+    return RztReleaseOut(
+        title=final_title,
+        artist=final_artist,
+        cover_url=cover,
+        url=page_url,
+        total_score=total_score,
+        flomaster_score=flomaster_score,
+        community_score=community_score,
+    )
 
 
 def extract_next_data_json(html: str) -> dict[str, Any] | None:
@@ -337,7 +466,28 @@ async def lookup_rzt(
     if norm_album and norm_album != norm_title:
         candidates.append(("album", album or ""))
 
+    captcha_url: str | None = None
     for match_type, target_name in candidates:
+        for direct_url in build_direct_release_urls(artist, target_name):
+            try:
+                d_resp = await http.get(direct_url, headers=headers, follow_redirects=True, timeout=6.0)
+                if detect_smartcaptcha(d_resp.status_code, str(d_resp.url), d_resp.headers, d_resp.text):
+                    captcha_url = captcha_url or direct_url
+                    res = RztLookupResponse(status="captcha_required", search_url=captcha_url)
+                    if not cookie:
+                        _cache_put(cache_key, res)
+                    return res
+                if d_resp.status_code == 200:
+                    d_data = extract_next_data_json(d_resp.text)
+                    parsed = (parse_release_from_next_data(d_data, str(d_resp.url)) if d_data else None) or _parse_release_from_html(d_resp.text, str(d_resp.url), artist, target_name)
+                    if parsed is not None:
+                        res = RztLookupResponse(status="found", match_type=match_type, release=parsed, search_url=parsed.url)
+                        if not cookie:
+                            _cache_put(cache_key, res)
+                        return res
+            except Exception:
+                pass
+
         cand_url = build_search_url(artist, target_name)
         try:
             resp = await http.get(cand_url, headers=headers, follow_redirects=True, timeout=6.0)
@@ -348,7 +498,7 @@ async def lookup_rzt(
             return res
 
         if detect_smartcaptcha(resp.status_code, str(resp.url), resp.headers, resp.text):
-            res = RztLookupResponse(status="captcha_required", search_url=cand_url)
+            res = RztLookupResponse(status="captcha_required", search_url=captcha_url or cand_url)
             if not cookie:
                 _cache_put(cache_key, res)
             return res
@@ -357,10 +507,9 @@ async def lookup_rzt(
             continue
 
         next_data = extract_next_data_json(resp.text)
-        if not next_data:
-            continue
-
-        item_url, fallback_release = _match_candidate_from_search(next_data, artist, target_name)
+        item_url, fallback_release = _match_candidate_from_search(next_data, artist, target_name) if next_data else (None, None)
+        if not item_url:
+            item_url = _find_candidate_url_from_html(resp.text, artist, target_name)
         if item_url:
             try:
                 rel_resp = await http.get(item_url, headers=headers, follow_redirects=True, timeout=6.0)
@@ -368,7 +517,7 @@ async def lookup_rzt(
                     return RztLookupResponse(status="captcha_required", search_url=item_url)
                 if rel_resp.status_code == 200:
                     rel_data = extract_next_data_json(rel_resp.text)
-                    parsed = parse_release_from_next_data(rel_data or {}, item_url) if rel_data else None
+                    parsed = (parse_release_from_next_data(rel_data, item_url) if rel_data else None) or _parse_release_from_html(rel_resp.text, str(rel_resp.url), artist, target_name)
                     if parsed is not None:
                         res = RztLookupResponse(
                             status="found",

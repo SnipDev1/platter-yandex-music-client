@@ -17,12 +17,59 @@ class RztClientTest {
     }
 
     @Test
-    fun `detectSmartCaptcha recognizes yandex captcha header redirect and 403`() {
+    fun `detectSmartCaptcha recognizes yandex captcha header redirect 307 ycch and 403`() {
         assertTrue(RztClient.detectSmartCaptcha(302, "https://risazatvorchestvo.com/tmgrdfrend/showcaptcha", null, ""))
+        assertTrue(RztClient.detectSmartCaptcha(307, "https://risazatvorchestvo.com/search?q=x&_ycch=2", null, ""))
+        assertTrue(RztClient.detectSmartCaptcha(200, "https://risazatvorchestvo.com/release/x?_ycch=2", null, ""))
         assertTrue(RztClient.detectSmartCaptcha(200, "https://risazatvorchestvo.com/", "captcha", ""))
         assertTrue(RztClient.detectSmartCaptcha(403, "https://risazatvorchestvo.com/", null, ""))
         assertTrue(RztClient.detectSmartCaptcha(200, "https://risazatvorchestvo.com/", null, "<div id='smartcaptcha'></div>"))
         assertFalse(RztClient.detectSmartCaptcha(200, "https://risazatvorchestvo.com/release/123", null, "<html><body>OK</body></html>"))
+    }
+
+    @Test
+    fun `slugifyForRzt and buildDirectReleaseUrls match RZT album release URLs`() {
+        assertEquals("dlya-lyudey", RztClient.slugifyForRzt("для людей"))
+        assertEquals("rudolf-strausov", RztClient.slugifyForRzt("Рудольф Страусов"))
+        val urls = RztClient.buildDirectReleaseUrls("Рудольф Страусов", "для людей")
+        assertTrue(urls.contains("https://risazatvorchestvo.com/release/dlya-lyudey-rudolf-strausov"))
+    }
+
+    @Test
+    fun `findCandidateUrlFromHtml and parseReleaseFromHtml resolve release without __NEXT_DATA__`() {
+        val searchHtml = """
+            <html><body>
+              <a href="/release/dlya-lyudey-rudolf-strausov">Рудольф Страусов - для людей</a>
+            </body></html>
+        """.trimIndent()
+        assertEquals(
+            "https://risazatvorchestvo.com/release/dlya-lyudey-rudolf-strausov",
+            RztClient.findCandidateUrlFromHtml(searchHtml, "Рудольф Страусов", "для людей"),
+        )
+
+        val releaseHtml = """
+            <html>
+              <head>
+                <title>Рудольф Страусов — для людей | Риса за Творчество</title>
+                <meta property="og:title" content="Рудольф Страусов — для людей" />
+              </head>
+              <body>
+                <script>self.__next_f.push([1,"{\"totalScore\":80,\"flomasterScore\":81,\"communityScore\":79}"])</script>
+              </body>
+            </html>
+        """.trimIndent()
+        val parsed = RztClient.parseReleaseFromHtml(
+            releaseHtml,
+            "https://risazatvorchestvo.com/release/dlya-lyudey-rudolf-strausov",
+            fallbackArtist = "Рудольф Страусов",
+            fallbackTitle = "для людей",
+        )
+        assertNotNull(parsed)
+        assertEquals("Рудольф Страусов", parsed!!.artist)
+        assertEquals("для людей", parsed.title)
+        assertEquals(80, parsed.totalScore)
+        assertEquals(81, parsed.flomasterScore)
+        assertEquals(79, parsed.communityScore)
     }
 
     @Test

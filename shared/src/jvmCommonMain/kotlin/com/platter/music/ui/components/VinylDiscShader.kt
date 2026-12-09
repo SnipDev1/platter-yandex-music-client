@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import java.util.Locale
 import kotlin.math.roundToInt
 import org.intellij.lang.annotations.Language
 
@@ -29,22 +30,40 @@ fun resolveDiscMedalStyle(
     else -> null
 }
 
+internal fun formatCompactPlayCount(count: Int): String = when {
+    count >= 10_000 -> "${count / 1000}K"
+    count >= 1_000 -> String.format(Locale.US, "%.1fK", count / 1000f)
+    else -> count.toString()
+}
+
 /**
- * Formats the circular outer-ring engraving for decorated tracks using only uppercase
- * artist name, track title, and ★ star separators (repeated to wrap smoothly 360°).
+ * Formats a single engraving unit for decorated tracks using only uppercase artist name,
+ * track title, and optional compact play count separated by ★.
+ */
+fun buildEngravingRingUnit(
+    artist: String,
+    title: String,
+    playCount: Int = 0,
+): String {
+    val cleanArtist = clipEngravingPart(artist.trim(), 22)
+    val cleanTitle = clipEngravingPart(title.trim(), 26)
+    val countPart = if (playCount > 0) "♪ ${formatCompactPlayCount(playCount)}" else ""
+    return listOf(cleanArtist, cleanTitle, countPart)
+        .filter { it.isNotEmpty() }
+        .joinToString(" ★ ")
+}
+
+/**
+ * Formats the repeated circular outer-ring engraving for decorated tracks using only uppercase
+ * artist name, track title, optional play count, and ★ star separators.
  */
 fun buildEngravingRingText(
     artist: String,
     title: String,
+    playCount: Int = 0,
 ): String {
-    val cleanArtist = clipEngravingPart(artist.trim(), 24)
-    val cleanTitle = clipEngravingPart(title.trim(), 28)
-    val unit = when {
-        cleanArtist.isNotEmpty() && cleanTitle.isNotEmpty() -> "$cleanArtist ★ $cleanTitle"
-        cleanArtist.isNotEmpty() -> cleanArtist
-        cleanTitle.isNotEmpty() -> cleanTitle
-        else -> return ""
-    }
+    val unit = buildEngravingRingUnit(artist, title, playCount)
+    if (unit.isEmpty()) return ""
     val repeatCount = when {
         unit.length >= 44 -> 2
         unit.length >= 24 -> 3
@@ -159,12 +178,12 @@ internal fun DrawScope.drawFallbackVinylDisc(
     )
 
     if (medalStyle != null) {
-        val ringWidth = platterRadius * 0.10f
+        val ringWidth = platterRadius * 0.099f
         drawCircle(
-            color = Color.Black.copy(alpha = 0.42f),
-            radius = platterRadius * 0.892f,
+            color = Color.Black.copy(alpha = 0.45f),
+            radius = platterRadius * 0.896f,
             center = platterCenter,
-            style = Stroke(width = platterRadius * 0.014f),
+            style = Stroke(width = platterRadius * 0.010f),
         )
         if (ringBitmap != null) {
             rotate(degrees = angleDeg, pivot = platterCenter) {
@@ -178,15 +197,15 @@ internal fun DrawScope.drawFallbackVinylDisc(
         } else {
             drawCircle(
                 color = medalRingBaseColor(medalStyle),
-                radius = platterRadius * 0.946f,
+                radius = platterRadius * 0.948f,
                 center = platterCenter,
                 style = Stroke(width = ringWidth),
             )
         }
         val specColor = when (medalStyle) {
-            DiscMedalStyle.GOLD -> Color(0xFFFFEA94).copy(alpha = 0.24f)
-            DiscMedalStyle.SILVER -> Color(0xFFF2F6FA).copy(alpha = 0.16f)
-            DiscMedalStyle.PLATINUM -> Color(0xFFD6EAFF).copy(alpha = 0.30f)
+            DiscMedalStyle.GOLD -> Color(0xFFFFF2B8).copy(alpha = 0.28f)
+            DiscMedalStyle.SILVER -> Color(0xFFFFFFFF).copy(alpha = 0.22f)
+            DiscMedalStyle.PLATINUM -> Color(0xFFD8EEFF).copy(alpha = 0.34f)
         }
         drawCircle(
             brush = Brush.sweepGradient(
@@ -199,7 +218,7 @@ internal fun DrawScope.drawFallbackVinylDisc(
                 1.00f to Color.Transparent,
                 center = platterCenter,
             ),
-            radius = platterRadius * 0.946f,
+            radius = platterRadius * 0.948f,
             center = platterCenter,
             style = Stroke(width = ringWidth),
         )
@@ -265,36 +284,43 @@ half4 main(float2 fragCoord) {
     float3 vinylCol = vRgb * diff + float3(1.0, 0.98, 0.96) * (spec1 + spec2 + bowtie * 0.12);
 
     float hasRing = step(0.5, uRingMode);
-    float innerShadow = smoothstep(0.872, 0.896, r) * (1.0 - smoothstep(0.896, 0.904, r));
-    vinylCol *= mix(1.0, 1.0 - 0.55 * innerShadow, hasRing);
+    float innerShadow = smoothstep(0.884, 0.896, r) * (1.0 - smoothstep(0.896, 0.902, r));
+    vinylCol *= mix(1.0, 1.0 - 0.58 * innerShadow, hasRing);
 
     float3 outCol = vinylCol;
     float rAlpha = 0.0;
-    if (hasRing > 0.5 && r > 0.885) {
+    if (hasRing > 0.5 && r > 0.892) {
         half4 rAlb = uRingAlbedo.eval(uv);
         rAlpha = float(rAlb.a);
         if (rAlpha > 0.004) {
             float3 rnTex = float3(uRingNormal.eval(uv).rgb) * 2.0 - 1.0;
             rnTex.y = -rnTex.y;
             float2 rnRot = float2(rnTex.x * c - rnTex.y * s, rnTex.x * s + rnTex.y * c);
-            float3 Nr = normalize(float3(rnRot.x * 1.25, rnRot.y * 1.25, max(rnTex.z, 0.25)));
+            float3 Nr = normalize(float3(rnRot.x * 1.15, rnRot.y * 1.15, max(rnTex.z, 0.35)));
 
-            float rDiff = 0.68 + 0.42 * max(dot(Nr, L1), 0.0) + 0.16 * max(dot(Nr, L2), 0.0);
-            float specExp = (uRingMode > 2.5) ? 68.0 : ((uRingMode > 1.5) ? 32.0 : 44.0);
-            float specAmp = (uRingMode > 2.5) ? 0.85 : ((uRingMode > 1.5) ? 0.36 : 0.62);
+            float rDiff = 0.66 + 0.24 * max(dot(Nr, L1), 0.0) + 0.10 * max(dot(Nr, L2), 0.0);
+            float specExp = (uRingMode > 2.5) ? 64.0 : ((uRingMode > 1.5) ? 36.0 : 44.0);
+            float specAmp = (uRingMode > 2.5) ? 0.44 : ((uRingMode > 1.5) ? 0.24 : 0.34);
             float rSpec1 = pow(max(dot(Nr, H1), 0.0), specExp) * specAmp;
-            float rSpec2 = pow(max(dot(Nr, H2), 0.0), 26.0) * ((uRingMode > 2.5) ? 0.44 : 0.20);
+            float rSpec2 = pow(max(dot(Nr, H2), 0.0), 30.0) * ((uRingMode > 2.5) ? 0.22 : 0.12);
+
+            // Anisotropic brushed-metal studio sheen anchored to screen light + phone tilt
+            float ringAngle = atan(p.y, p.x);
+            float anisoPhase = ringAngle - (0.62 - uLightTilt.x * 0.85 + uLightTilt.y * 0.45);
+            float anisoBand = 0.5 + 0.5 * cos(2.0 * anisoPhase);
+            float anisoTight = pow(anisoBand, (uRingMode > 2.5) ? 4.0 : 2.5);
 
             float3 baseMetal = float3(rAlb.rgb) / max(rAlpha, 0.004);
             float3 specTint = (uRingMode > 2.5)
-                ? float3(0.84, 0.93, 1.00)
-                : ((uRingMode > 1.5) ? float3(0.94, 0.96, 0.99) : float3(1.00, 0.89, 0.56));
+                ? float3(0.80, 0.92, 1.00)
+                : ((uRingMode > 1.5) ? float3(0.94, 0.96, 0.99) : float3(1.00, 0.90, 0.58));
+            float3 anisoBoost = specTint * anisoTight * ((uRingMode > 2.5) ? 0.22 : ((uRingMode > 1.5) ? 0.12 : 0.16));
 
             if (uRingMode > 2.5) {
                 float iceGlint = pow(max(0.0, 1.0 - abs(dot(safeP, normalize(float2(-0.65, 0.75))) - uLightTilt.x * 0.4)), 6.0);
-                baseMetal = mix(baseMetal, float3(0.86, 0.93, 1.00), 0.24) + float3(0.10, 0.16, 0.24) * iceGlint;
+                baseMetal = mix(baseMetal, float3(0.76, 0.88, 1.00), 0.28) + float3(0.06, 0.12, 0.20) * iceGlint;
             }
-            float3 ringCol = baseMetal * rDiff + specTint * (rSpec1 + rSpec2);
+            float3 ringCol = clamp(baseMetal * rDiff + anisoBoost + specTint * (rSpec1 + rSpec2), 0.0, 1.0);
             outCol = mix(vinylCol, ringCol, rAlpha);
         }
     }

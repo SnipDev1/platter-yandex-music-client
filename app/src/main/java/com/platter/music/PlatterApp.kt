@@ -80,6 +80,7 @@ class PlatterApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        com.platter.music.platform.initPlatformRztContext(this)
         val paths = AndroidPlatformPaths(this)
         val tokenStore = AndroidSecureTokenStore(this)
         val keyValueStore = AndroidKeyValueStore(this)
