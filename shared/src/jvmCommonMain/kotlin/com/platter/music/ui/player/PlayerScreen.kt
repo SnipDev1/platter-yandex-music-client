@@ -180,6 +180,15 @@ internal enum class VerticalSwipeAction {
     TRIGGER_OPEN,
 }
 
+internal enum class PlayerVerticalSwipeAction {
+    IGNORE_HORIZONTAL,
+    WAIT_FOR_SLOP,
+    TRACK_DOWN,
+    TRIGGER_DOWN,
+    TRACK_UP,
+    TRIGGER_UP,
+}
+
 internal fun evaluateDownwardQueueSwipe(
     dx: Float,
     dy: Float,
@@ -197,6 +206,29 @@ internal fun shouldCommitLockedDownwardSwipe(
     triggerDistancePx: Float,
     minFlingDistancePx: Float,
 ): Boolean = dy >= triggerDistancePx || (vyPxPerSec >= 650f && dy >= minFlingDistancePx)
+
+internal fun evaluatePlayerVerticalSwipe(
+    dx: Float,
+    dy: Float,
+    touchSlopPx: Float,
+    triggerDistancePx: Float,
+): PlayerVerticalSwipeAction {
+    if (hypot(dx, dy) <= touchSlopPx) return PlayerVerticalSwipeAction.WAIT_FOR_SLOP
+    if (abs(dy) <= abs(dx) * 1.15f) return PlayerVerticalSwipeAction.IGNORE_HORIZONTAL
+    return when {
+        dy >= triggerDistancePx -> PlayerVerticalSwipeAction.TRIGGER_DOWN
+        dy > 0f -> PlayerVerticalSwipeAction.TRACK_DOWN
+        -dy >= triggerDistancePx -> PlayerVerticalSwipeAction.TRIGGER_UP
+        else -> PlayerVerticalSwipeAction.TRACK_UP
+    }
+}
+
+internal fun shouldCommitLockedUpwardSwipe(
+    dy: Float,
+    vyPxPerSec: Float,
+    triggerDistancePx: Float,
+    minFlingDistancePx: Float,
+): Boolean = -dy >= triggerDistancePx || (vyPxPerSec <= -650f && -dy >= minFlingDistancePx)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -323,6 +355,8 @@ fun PlayerScreen(
         }
     }
     val latestExpandQueueOrWave by rememberUpdatedState(expandQueueOrWave)
+    val latestTrack by rememberUpdatedState(track)
+    val latestOnOpenTrackMenu by rememberUpdatedState(onOpenTrackMenu)
     val latestHapticsEnabled by rememberUpdatedState(hapticsEnabled)
 
     BoxWithConstraints(
@@ -334,7 +368,7 @@ fun PlayerScreen(
                 val slop = viewConfiguration.touchSlop
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = true)
-                    var lockedDown = false
+                    var lockedDir = 0 // 1 = downward queue, -1 = upward track menu
                     val velocityTracker = VelocityTracker().apply {
                         addPosition(down.uptimeMillis, down.position)
                     }
@@ -343,36 +377,62 @@ fun PlayerScreen(
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
                         if (!change.pressed) {
                             val vy = velocityTracker.calculateVelocity().y
-                            if (
-                                lockedDown &&
-                                shouldCommitLockedDownwardSwipe(
-                                    dy = change.position.y - down.position.y,
-                                    vyPxPerSec = vy,
-                                    triggerDistancePx = triggerPx,
-                                    minFlingDistancePx = slop * 1.8f,
-                                )
-                            ) {
-                                if (latestHapticsEnabled) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            val dy = change.position.y - down.position.y
+                            when (lockedDir) {
+                                1 -> if (
+                                    shouldCommitLockedDownwardSwipe(
+                                        dy = dy,
+                                        vyPxPerSec = vy,
+                                        triggerDistancePx = triggerPx,
+                                        minFlingDistancePx = slop * 1.8f,
+                                    )
+                                ) {
+                                    if (latestHapticsEnabled) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                    latestExpandQueueOrWave()
                                 }
-                                latestExpandQueueOrWave()
+                                -1 -> if (
+                                    shouldCommitLockedUpwardSwipe(
+                                        dy = dy,
+                                        vyPxPerSec = vy,
+                                        triggerDistancePx = triggerPx,
+                                        minFlingDistancePx = slop * 1.8f,
+                                    )
+                                ) {
+                                    val menuTrack = latestTrack
+                                    if (menuTrack != null) {
+                                        if (latestHapticsEnabled) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                        latestOnOpenTrackMenu(menuTrack)
+                                    }
+                                }
                             }
                             break
                         }
-                        if (!lockedDown && change.isConsumed) break
+                        if (lockedDir == 0 && change.isConsumed) break
                         velocityTracker.addPosition(change.uptimeMillis, change.position)
 
                         val dx = change.position.x - down.position.x
                         val dy = change.position.y - down.position.y
-                        if (!lockedDown) {
-                            when (evaluateDownwardQueueSwipe(dx, dy, slop, triggerPx)) {
-                                VerticalSwipeAction.IGNORE_HORIZONTAL -> break
-                                VerticalSwipeAction.WAIT_FOR_SLOP -> Unit
-                                VerticalSwipeAction.TRACK_DOWN -> {
-                                    lockedDown = true
+                        when (lockedDir) {
+                            0 -> when (evaluatePlayerVerticalSwipe(dx, dy, slop, triggerPx)) {
+                                PlayerVerticalSwipeAction.IGNORE_HORIZONTAL -> break
+                                PlayerVerticalSwipeAction.WAIT_FOR_SLOP -> Unit
+                                PlayerVerticalSwipeAction.TRACK_DOWN -> {
+                                    lockedDir = 1
                                     change.consume()
                                 }
-                                VerticalSwipeAction.TRIGGER_OPEN -> {
+                                PlayerVerticalSwipeAction.TRACK_UP -> {
+                                    if (latestTrack != null) {
+                                        lockedDir = -1
+                                        change.consume()
+                                    } else {
+                                        break
+                                    }
+                                }
+                                PlayerVerticalSwipeAction.TRIGGER_DOWN -> {
                                     change.consume()
                                     if (latestHapticsEnabled) {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -380,15 +440,40 @@ fun PlayerScreen(
                                     latestExpandQueueOrWave()
                                     break
                                 }
-                            }
-                        } else {
-                            change.consume()
-                            if (dy >= triggerPx) {
-                                if (latestHapticsEnabled) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                PlayerVerticalSwipeAction.TRIGGER_UP -> {
+                                    val menuTrack = latestTrack
+                                    if (menuTrack != null) {
+                                        change.consume()
+                                        if (latestHapticsEnabled) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                        latestOnOpenTrackMenu(menuTrack)
+                                    }
+                                    break
                                 }
-                                latestExpandQueueOrWave()
-                                break
+                            }
+                            1 -> {
+                                change.consume()
+                                if (dy >= triggerPx) {
+                                    if (latestHapticsEnabled) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                    latestExpandQueueOrWave()
+                                    break
+                                }
+                            }
+                            -1 -> {
+                                change.consume()
+                                if (-dy >= triggerPx) {
+                                    val menuTrack = latestTrack
+                                    if (menuTrack != null) {
+                                        if (latestHapticsEnabled) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                        latestOnOpenTrackMenu(menuTrack)
+                                    }
+                                    break
+                                }
                             }
                         }
                     }
@@ -826,7 +911,7 @@ private fun PlayerDeckStage(
                 },
             contentAlignment = Alignment.Center,
         ) {
-            // Extruded 3D cylindrical rim wall + floor shadow rendered behind the tilting platter
+            // Extruded 3D cylindrical rim wall + floor shadow rendered behind the vertical tilting platter
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val p = menuFlipProgressProvider().coerceIn(0f, 1f)
                 if (p <= 0.001f || p > 0.52f) return@Canvas
@@ -842,39 +927,39 @@ private fun PlayerDeckStage(
                 val thicknessPx = (r * 0.074f).coerceIn(8.dp.toPx(), 14.dp.toPx())
                 val halfT = thicknessPx * 0.5f
                 val edgeShift = halfT * sinT
-                val rx = (r * cosT).coerceAtLeast(0.5f)
-                val backCx = cx - edgeShift
-                val frontCx = cx + edgeShift
+                val ry = (r * cosT).coerceAtLeast(0.5f)
+                val backCy = cy - edgeShift
+                val frontCy = cy + edgeShift
 
-                // Dynamic floor shadow under the tilting disc
-                val shadowW = maxOf(rx * 1.15f, thicknessPx * 1.4f)
+                // Dynamic floor shadow under the vertically tilting disc
+                val shadowH = maxOf(ry * 0.45f, thicknessPx * 0.9f)
                 drawOval(
                     color = Color.Black.copy(alpha = 0.28f * sinT * edgeAlpha),
-                    topLeft = Offset(cx - shadowW, cy + r * 0.94f),
-                    size = Size(shadowW * 2f, thicknessPx * 1.15f),
+                    topLeft = Offset(cx - r * 0.96f, cy + maxOf(ry, halfT) * 0.94f),
+                    size = Size(r * 1.92f, shadowH),
                 )
 
                 // Darkened back face disc silhouette visible at steeper tilt angles
                 drawOval(
                     color = edgeBaseColor.copy(alpha = 0.68f * edgeAlpha),
-                    topLeft = Offset(backCx - rx, cy - r),
-                    size = Size(rx * 2f, r * 2f),
+                    topLeft = Offset(cx - r, backCy - ry),
+                    size = Size(r * 2f, ry * 2f),
                 )
 
-                // Extruded cylindrical platter wall connecting back and front arcs
+                // Extruded cylindrical platter wall connecting back and front lower arcs
                 val rimPath = Path().apply {
-                    moveTo(backCx, cy - r)
+                    moveTo(cx + r, backCy)
                     arcTo(
-                        rect = Rect(backCx - rx, cy - r, backCx + rx, cy + r),
-                        startAngleDegrees = 270f,
-                        sweepAngleDegrees = -180f,
+                        rect = Rect(cx - r, backCy - ry, cx + r, backCy + ry),
+                        startAngleDegrees = 0f,
+                        sweepAngleDegrees = 180f,
                         forceMoveTo = false,
                     )
-                    lineTo(frontCx, cy + r)
+                    lineTo(cx - r, frontCy)
                     arcTo(
-                        rect = Rect(frontCx - rx, cy - r, frontCx + rx, cy + r),
-                        startAngleDegrees = 90f,
-                        sweepAngleDegrees = 180f,
+                        rect = Rect(cx - r, frontCy - ry, cx + r, frontCy + ry),
+                        startAngleDegrees = 180f,
+                        sweepAngleDegrees = -180f,
                         forceMoveTo = false,
                     )
                     close()
@@ -882,18 +967,18 @@ private fun PlayerDeckStage(
                 val rimBrush = if (currentMedalStyle != null) {
                     medalMetallicBrush(
                         style = currentMedalStyle,
-                        start = Offset(0f, cy - r),
-                        end = Offset(0f, cy + r),
+                        start = Offset(cx - r, 0f),
+                        end = Offset(cx + r, 0f),
                     )
                 } else {
-                    Brush.verticalGradient(
+                    Brush.horizontalGradient(
                         0.00f to Color.White.copy(alpha = 0.88f * edgeAlpha),
                         0.26f to primaryColor.copy(alpha = 0.74f * edgeAlpha),
                         0.52f to secondaryColor.copy(alpha = 0.82f * edgeAlpha),
                         0.78f to primaryColor.copy(alpha = 0.68f * edgeAlpha),
                         1.00f to Color.White.copy(alpha = 0.85f * edgeAlpha),
-                        startY = cy - r,
-                        endY = cy + r,
+                        startX = cx - r,
+                        endX = cx + r,
                     )
                 }
                 drawPath(path = rimPath, brush = rimBrush)
@@ -903,12 +988,12 @@ private fun PlayerDeckStage(
                     style = Stroke(width = 1.dp.toPx()),
                 )
 
-                // Specular rim ridge along the visible glass/metal edge
+                // Specular rim ridge along the visible horizontal glass/metal edge
                 if (sinT > 0.25f) {
                     drawLine(
                         color = Color.White.copy(alpha = 0.54f * sinT * edgeAlpha),
-                        start = Offset(cx, cy - r * 0.94f),
-                        end = Offset(cx, cy + r * 0.94f),
+                        start = Offset(cx - r * 0.94f, cy),
+                        end = Offset(cx + r * 0.94f, cy),
                         strokeWidth = 1.5.dp.toPx(),
                         cap = StrokeCap.Round,
                     )
@@ -929,8 +1014,8 @@ private fun PlayerDeckStage(
                             val s = 1f - 0.06f * sinT
                             val r = minOf(size.width, size.height) * 0.455f * s
                             val halfT = (r * 0.074f).coerceIn(8.dp.toPx(), 14.dp.toPx()) * 0.5f
-                            translationX = halfT * sinT
-                            rotationY = discFrac * 90f
+                            translationY = -halfT * sinT
+                            rotationX = discFrac * 90f
                             scaleX = s
                             scaleY = s
                             alpha = if (p >= 0.5f) 0f else ((0.5f - p) / 0.05f).coerceIn(0f, 1f)
@@ -1326,12 +1411,7 @@ private fun PlayerTransportRow(
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 500f),
         label = "playPressScale",
     )
-    val playCornerDp by animateDpAsState(
-        targetValue = if (playerState.isPlaying) playSize * 0.34f else playSize * 0.50f,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
-        label = "playCornerMorph",
-    )
-    val playShape = RoundedCornerShape(playCornerDp)
+    val playShape = CircleShape
     val playRimBrush = remember(deckColors.isDark) {
         Brush.verticalGradient(
             0f to Color.White.copy(alpha = if (deckColors.isDark) 0.38f else 0.68f),
@@ -1421,7 +1501,7 @@ private fun PlayerTransportRow(
                         alpha = if (playbackLocked) 0.42f else 1f
                     }
                     .liquidGlass(
-                        cornerRadius = playCornerDp,
+                        cornerRadius = playSize / 2,
                         isDark = deckColors.isDark,
                         tint = colorScheme.primary,
                         strong = true,

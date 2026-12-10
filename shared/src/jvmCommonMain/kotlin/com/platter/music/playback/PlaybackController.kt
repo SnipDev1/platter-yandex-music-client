@@ -142,6 +142,13 @@ data class PlayerState(
     }
 }
 
+data class SleepTimerState(
+    val remainingMs: Long? = null,
+    val untilTrackEnd: Boolean = false,
+) {
+    val isActive: Boolean get() = untilTrackEnd || (remainingMs != null && remainingMs > 0L)
+}
+
 class PlaybackController(
     private val backend: PlaybackBackend,
     private val repository: MusicRepository,
@@ -167,6 +174,9 @@ class PlaybackController(
     private val _volume = MutableStateFlow(if (isDesktop) prefs.getDesktopVolume() else 1f)
     val volumeFlow: StateFlow<Float> = _volume.asStateFlow()
     private var volumeBeforeMute: Float = _volume.value.takeIf { it > 0.02f } ?: 1f
+
+    private val _sleepTimer = MutableStateFlow(SleepTimerState())
+    val sleepTimerFlow: StateFlow<SleepTimerState> = _sleepTimer.asStateFlow()
 
     private data class PendingAutoWave(
         val sourceTrackId: String,
@@ -270,6 +280,7 @@ class PlaybackController(
     private var lastOutOfBufferSeekAtMs: Long = 0L
     private var lastScrubVelocityDegPerSec: Float = 0f
     private var grainBurstJob: Job? = null
+    private var sleepTimerJob: Job? = null
 
     private var originalQueue: List<Track> = emptyList()
     private val excludedWaveIds = HashSet<String>()
@@ -1556,6 +1567,96 @@ class PlaybackController(
         }
     }
 
+    fun setSleepTimerMinutes(minutes: Int) {
+        val clampedMin = minutes.coerceAtLeast(0)
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        val wasTrackEnd = _sleepTimer.value.untilTrackEnd
+        if (backend.isConnected && !_state.value.isScrubbing) {
+            backend.volume = _volume.value
+        }
+        if (clampedMin <= 0) {
+            _sleepTimer.value = SleepTimerState()
+            if (wasTrackEnd) schedulePrefetchNextTrack()
+            return
+        }
+        val totalMs = clampedMin.toLong() * 60_000L
+        val targetEndMs = monotonicMs() + totalMs
+        _sleepTimer.value = SleepTimerState(remainingMs = totalMs, untilTrackEnd = false)
+        if (wasTrackEnd) schedulePrefetchNextTrack()
+        sleepTimerJob = scope.launch {
+            while (true) {
+                val rem = (targetEndMs - monotonicMs()).coerceAtLeast(0L)
+                _sleepTimer.value = SleepTimerState(remainingMs = rem, untilTrackEnd = false)
+                if (rem in 1L..3_000L && backend.isConnected && _state.value.isPlaying && !_state.value.isScrubbing) {
+                    backend.volume = (_volume.value * (rem / 3_000f)).coerceIn(0f, 1f)
+                } else if (rem > 3_000L && backend.isConnected && !_state.value.isScrubbing) {
+                    backend.volume = _volume.value
+                }
+                if (rem <= 0L) {
+                    finishSleepTimerPause()
+                    break
+                }
+                delay(if (rem <= 3_500L) 80L else 250L)
+            }
+        }
+    }
+
+    fun setSleepTimerEndOfTrack() {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        if (backend.isConnected && !_state.value.isScrubbing) {
+            backend.volume = _volume.value
+        }
+        _sleepTimer.value = SleepTimerState(remainingMs = null, untilTrackEnd = true)
+        prefetchNextJob?.cancel()
+        pendingAutoWave = null
+        if (backend.isConnected) {
+            backend.clearUpcomingMediaItems()
+        }
+        sleepTimerJob = scope.launch {
+            while (_sleepTimer.value.untilTrackEnd) {
+                val cur = _state.value
+                val dur = cur.durationMs.takeIf { it > 0L } ?: cur.currentTrack?.durationMs ?: 0L
+                if (cur.isPlaying && dur > 0L && backend.isConnected && !cur.isScrubbing) {
+                    val rem = (dur - livePositionMs()).coerceAtLeast(0L)
+                    if (rem in 1L..3_000L) {
+                        backend.volume = (_volume.value * (rem / 3_000f)).coerceIn(0f, 1f)
+                    } else if (rem > 3_000L) {
+                        backend.volume = _volume.value
+                    }
+                }
+                delay(120L)
+            }
+        }
+    }
+
+    fun cancelSleepTimer() {
+        val wasTrackEnd = _sleepTimer.value.untilTrackEnd
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        _sleepTimer.value = SleepTimerState()
+        if (backend.isConnected && !_state.value.isScrubbing) {
+            backend.volume = _volume.value
+        }
+        if (wasTrackEnd) schedulePrefetchNextTrack()
+    }
+
+    private fun finishSleepTimerPause() {
+        sleepTimerJob = null
+        _sleepTimer.value = SleepTimerState()
+        val s = _state.value
+        if (s.isPlaying || s.isTonearmOnRecord) {
+            liftTonearm(notifyYnison = true)
+        }
+        scope.launch {
+            delay(80L)
+            if (backend.isConnected && !_state.value.isScrubbing) {
+                backend.volume = _volume.value
+            }
+        }
+    }
+
     fun togglePlayPause() {
         val s = _state.value
         if (s.currentTrack == null) {
@@ -2185,6 +2286,11 @@ class PlaybackController(
     }
 
     private fun handleTrackCompleted() {
+        if (_sleepTimer.value.untilTrackEnd) {
+            reportCurrentFinishedOrSkipped(skipped = false)
+            finishSleepTimerPause()
+            return
+        }
         reportCurrentFinishedOrSkipped(skipped = false)
         if (isRoomParticipant) {
             _state.update { it.copy(isPlaying = false, isTonearmOnRecord = true) }
@@ -2334,7 +2440,7 @@ class PlaybackController(
         prefetchNextJob?.cancel()
         val snapshot = _state.value
         val curTrack = snapshot.currentTrack ?: return
-        if (isRoomParticipant || snapshot.isRemoteMirror || snapshot.repeatMode == RepeatMode.ONE) return
+        if (isRoomParticipant || snapshot.isRemoteMirror || snapshot.repeatMode == RepeatMode.ONE || _sleepTimer.value.untilTrackEnd) return
         val expectedCurId = curTrack.id
         val nextIdx = snapshot.nextTrackIndex()
         if (nextIdx != null && nextIdx != snapshot.currentIndex) {
@@ -2428,6 +2534,15 @@ class PlaybackController(
 
     private fun handleAutoTransitionToTrack(mediaId: String) {
         if (isRoomParticipant) return
+        if (_sleepTimer.value.untilTrackEnd) {
+            if (backend.isConnected) {
+                backend.pause()
+                backend.seekTo(0L)
+            }
+            reportCurrentFinishedOrSkipped(skipped = false)
+            finishSleepTimerPause()
+            return
+        }
         val s = _state.value
         val prevTrack = s.currentTrack
         if (prevTrack != null && prevTrack.id == mediaId && s.repeatMode != RepeatMode.ONE) return

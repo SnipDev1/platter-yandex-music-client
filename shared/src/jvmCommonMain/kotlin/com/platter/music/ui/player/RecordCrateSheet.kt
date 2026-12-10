@@ -144,6 +144,7 @@ import com.platter.music.ui.components.FloatingHeartsOverlay
 import com.platter.music.ui.components.LikeHeartButton
 import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.LocalPopularTrackIds
+import com.platter.music.ui.components.VerticalTrackIndexLabel
 import com.platter.music.ui.components.VinylTrackCover
 import com.platter.music.ui.components.rememberVerticalSheetSwipeState
 import com.platter.music.ui.components.trackCoverDragToQueue
@@ -1476,7 +1477,7 @@ internal fun VerticalQueueReorderContainer(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun QueueTrackRowCard(
+internal fun QueueTrackRowCard(
     idx: Int,
     track: Track,
     isCurrent: Boolean,
@@ -1534,23 +1535,14 @@ private fun QueueTrackRowCard(
             .padding(horizontal = 14.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
+        VerticalTrackIndexLabel(
+            indexNumber = idx + 1,
+            fontWeight = FontWeight.Medium,
+            color = if (isCurrent) colorScheme.primary else colorScheme.onSurfaceVariant,
             modifier = Modifier
-                .width(18.dp)
                 .height(48.dp)
                 .clickable(enabled = !dragInteractionActive) { onSelect(idx, track) },
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = "${idx + 1}",
-                style = MaterialTheme.typography.labelSmall,
-                fontSize = 10.sp,
-                color = if (isCurrent) colorScheme.primary else colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier.graphicsLayer { rotationZ = -90f },
-            )
-        }
+        )
 
         Spacer(modifier = Modifier.width(6.dp))
 

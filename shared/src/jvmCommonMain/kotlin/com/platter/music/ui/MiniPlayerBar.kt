@@ -25,11 +25,13 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -143,6 +145,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -202,6 +205,7 @@ import com.platter.music.ui.components.LocalLikedPulseAlpha
 import com.platter.music.ui.components.LocalPopularTrackIds
 import com.platter.music.ui.components.TrackMenuSheet
 import com.platter.music.ui.components.TrackStatsSheet
+import com.platter.music.ui.components.VerticalTrackIndexLabel
 import com.platter.music.ui.components.VinylTrackCover
 import com.platter.music.ui.components.rememberSharedLikedPulseAlphaState
 import com.platter.music.ui.components.rememberVerticalSheetSwipeState
@@ -482,6 +486,8 @@ internal fun CollectionMiniPlayerBar(
                             y = 0f,
                         )
                     },
+                    backdropMinIntervalMs = 50L,
+                    freezeBackdropProvider = { drawerExpandAnim.isRunning },
                 ),
             shape = islandShape,
             border = when {
@@ -579,7 +585,7 @@ internal fun CollectionMiniPlayerBar(
                             onMove = onMoveQueueTrack,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 260.dp),
+                                .heightIn(max = 330.dp),
                             overlayContent = { overlayIdx, overlayTrack ->
                                 MiniQueueTrackRow(
                                     origIndex = overlayIdx,
@@ -587,7 +593,7 @@ internal fun CollectionMiniPlayerBar(
                                     isCurrent = overlayIdx == playerState.currentIndex,
                                     isDragging = true,
                                     canReorder = !queueEditLocked && playerState.queue.size > 1,
-                                    animateFire = true,
+                                    animateFire = false,
                                     personalTopTrackIds = personalTopTrackIds,
                                     playStatsPeriod = playStatsPeriod,
                                     listeningStats = listeningStats,
@@ -614,8 +620,8 @@ internal fun CollectionMiniPlayerBar(
                                         Modifier.fillMaxWidth().alpha(0f)
                                     } else {
                                         Modifier.fillMaxWidth().animateItem(
-                                            fadeInSpec = tween(180),
-                                            fadeOutSpec = tween(150),
+                                            fadeInSpec = tween(160),
+                                            fadeOutSpec = tween(140),
                                             placementSpec = spring(
                                                 dampingRatio = 0.88f,
                                                 stiffness = Spring.StiffnessMediumLow,
@@ -629,7 +635,7 @@ internal fun CollectionMiniPlayerBar(
                                             isCurrent = entry.origIndex == playerState.currentIndex,
                                             isDragging = false,
                                             canReorder = !queueEditLocked && playerState.queue.size > 1,
-                                            animateFire = animationsActive,
+                                            animateFire = false,
                                             personalTopTrackIds = personalTopTrackIds,
                                             playStatsPeriod = playStatsPeriod,
                                             listeningStats = listeningStats,
@@ -805,62 +811,135 @@ internal fun CollectionMiniPlayerBar(
                     }
 
                     val canReact = !track.id.startsWith("local_")
-                    HoldReactionButton(
-                        isActive = isDisliked,
-                        enabled = canReact,
-                        hapticsEnabled = hapticsEnabled,
-                        celebrateOnComplete = false,
-                        activeColor = Color(0xFFFF5252),
-                        inactiveColor = colorScheme.onSurfaceVariant.copy(
-                            alpha = if (canReact) 0.85f else 0.32f,
-                        ),
-                        size = 38.dp,
-                        onTriggered = onToggleDislike,
-                        onBurst = {},
-                    ) { tint ->
-                        CrossedHeartIcon(
-                            isDisliked = isDisliked,
-                            tint = tint,
-                            modifier = Modifier.size(19.dp),
-                        )
-                    }
-
-                    HoldReactionButton(
-                        isActive = isLiked,
-                        enabled = canReact,
-                        hapticsEnabled = hapticsEnabled,
-                        celebrateOnComplete = !isLiked,
-                        activeColor = LikedPink,
-                        inactiveColor = colorScheme.onSurfaceVariant.copy(
-                            alpha = if (canReact) 0.9f else 0.32f,
-                        ),
-                        size = 38.dp,
-                        onTriggered = onToggleLike,
-                        onBurst = { onFireworkBurst(true) },
-                    ) { tint ->
-                        Icon(
-                            imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                            contentDescription = if (isLiked) strings.unlikeDesc else strings.likeDesc,
-                            tint = tint,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-
-                    Surface(
-                        onClick = onTogglePlayPause,
-                        enabled = !controlsLocked,
-                        shape = CircleShape,
-                        color = colorScheme.primary.copy(alpha = if (controlsLocked) 0.38f else 0.92f),
-                        modifier = Modifier.size(44.dp),
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .graphicsLayer { alpha = if (canReact) 1f else 0.36f }
+                            .liquidGlass(
+                                cornerRadius = 18.dp,
+                                isDark = deckColors.isDark,
+                                tint = if (isDisliked) colorScheme.error else glassTint,
+                                useContentBackdrop = false,
+                                blurRadius = 0.dp,
+                                refractionThickness = 12.dp,
+                                dispersion = 4.0f,
+                                shapeOverride = CircleShape,
+                            ),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = if (playerState.isPlaying) strings.pauseDesc else strings.playDesc,
-                                tint = colorScheme.onPrimary,
-                                modifier = Modifier.size(26.dp),
+                        HoldReactionButton(
+                            isActive = isDisliked,
+                            enabled = canReact,
+                            hapticsEnabled = hapticsEnabled,
+                            celebrateOnComplete = false,
+                            activeColor = colorScheme.error,
+                            inactiveColor = colorScheme.onSurfaceVariant,
+                            size = 36.dp,
+                            onTriggered = onToggleDislike,
+                            onBurst = {},
+                        ) { tint ->
+                            CrossedHeartIcon(
+                                isDisliked = isDisliked,
+                                tint = tint,
+                                modifier = Modifier.size(18.dp),
                             )
                         }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .graphicsLayer { alpha = if (canReact) 1f else 0.36f }
+                            .liquidGlass(
+                                cornerRadius = 18.dp,
+                                isDark = deckColors.isDark,
+                                tint = if (isLiked) LikedPink else glassTint,
+                                useContentBackdrop = false,
+                                blurRadius = 0.dp,
+                                refractionThickness = 12.dp,
+                                dispersion = 4.0f,
+                                shapeOverride = CircleShape,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        HoldReactionButton(
+                            isActive = isLiked,
+                            enabled = canReact,
+                            hapticsEnabled = hapticsEnabled,
+                            celebrateOnComplete = !isLiked,
+                            activeColor = LikedPink,
+                            inactiveColor = colorScheme.onSurfaceVariant,
+                            size = 36.dp,
+                            onTriggered = onToggleLike,
+                            onBurst = { onFireworkBurst(true) },
+                        ) { tint ->
+                            Icon(
+                                imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                contentDescription = if (isLiked) strings.unlikeDesc else strings.likeDesc,
+                                tint = tint,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                    }
+
+                    val playInteraction = remember { MutableInteractionSource() }
+                    val playPressed by playInteraction.collectIsPressedAsState()
+                    val playScale by animateFloatAsState(
+                        targetValue = if (playPressed && !controlsLocked) 0.91f else 1f,
+                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 500f),
+                        label = "miniPlayScale",
+                    )
+                    val playRimBrush = remember(deckColors.isDark) {
+                        Brush.verticalGradient(
+                            0f to Color.White.copy(alpha = if (deckColors.isDark) 0.38f else 0.68f),
+                            1f to Color.White.copy(alpha = 0.06f),
+                        )
+                    }
+                    val playSheenBrush = remember(colorScheme.primary, deckColors.isDark) {
+                        Brush.radialGradient(
+                            0.0f to colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.44f else 0.76f),
+                            1.0f to colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.18f else 0.54f),
+                        )
+                    }
+                    val playGlyphColor = if (deckColors.isDark) Color.White else colorScheme.onPrimary
+
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .graphicsLayer {
+                                scaleX = playScale
+                                scaleY = playScale
+                                alpha = if (controlsLocked) 0.42f else 1f
+                            }
+                            .liquidGlass(
+                                cornerRadius = 22.dp,
+                                isDark = deckColors.isDark,
+                                tint = colorScheme.primary,
+                                strong = true,
+                                useContentBackdrop = false,
+                                blurRadius = 0.dp,
+                                refractionThickness = 18.dp,
+                                dispersion = 4.6f,
+                                glareFactor = 0.34f,
+                                shapeOverride = CircleShape,
+                            )
+                            .background(brush = playSheenBrush, shape = CircleShape)
+                            .border(border = BorderStroke(1.dp, playRimBrush), shape = CircleShape)
+                            .clickable(
+                                interactionSource = playInteraction,
+                                indication = null,
+                                enabled = !controlsLocked,
+                                role = Role.Button,
+                                onClick = onTogglePlayPause,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (playerState.isPlaying) strings.pauseDesc else strings.playDesc,
+                            tint = playGlyphColor,
+                            modifier = Modifier.size(25.dp),
+                        )
                     }
                 }
                 MiniPlayerProgressTrack(
@@ -986,20 +1065,11 @@ internal fun MiniQueueTrackRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Box(
-                modifier = Modifier.width(18.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = (origIndex + 1).toString(),
-                    fontSize = 10.sp,
-                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
-                    color = if (isCurrent) colorScheme.primary else colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.rotate(-90f),
-                )
-            }
+            VerticalTrackIndexLabel(
+                indexNumber = origIndex + 1,
+                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                color = if (isCurrent) colorScheme.primary else colorScheme.onSurfaceVariant,
+            )
             VinylTrackCover(
                 coverUrl = track.coverUrl(200),
                 size = 42.dp,

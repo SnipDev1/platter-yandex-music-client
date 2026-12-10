@@ -60,4 +60,32 @@ class PlayerSwipeGestureTest {
             ),
         )
     }
+
+    @Test
+    fun recognizesBottomUpSwipeForTrackMenu() {
+        assertEquals(
+            PlayerVerticalSwipeAction.TRACK_UP,
+            evaluatePlayerVerticalSwipe(dx = 4f, dy = -48f, touchSlopPx = 16f, triggerDistancePx = 140f),
+        )
+        assertEquals(
+            PlayerVerticalSwipeAction.TRIGGER_UP,
+            evaluatePlayerVerticalSwipe(dx = 6f, dy = -148f, touchSlopPx = 16f, triggerDistancePx = 140f),
+        )
+        assertTrue(
+            shouldCommitLockedUpwardSwipe(
+                dy = -42f,
+                vyPxPerSec = -700f,
+                triggerDistancePx = 140f,
+                minFlingDistancePx = 28f,
+            ),
+        )
+        assertFalse(
+            shouldCommitLockedUpwardSwipe(
+                dy = -42f,
+                vyPxPerSec = -200f,
+                triggerDistancePx = 140f,
+                minFlingDistancePx = 28f,
+            ),
+        )
+    }
 }

@@ -21,6 +21,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.displayCutoutPadding
@@ -40,6 +42,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -73,6 +77,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -97,8 +103,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -108,6 +116,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
@@ -120,6 +130,7 @@ import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.LyricsResult
 import com.platter.music.domain.model.RepeatMode
 import com.platter.music.domain.model.Track
+import com.platter.music.playback.SleepTimerState
 import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.platform.PlatformBackHandler
 import com.platter.music.ui.player.extractCopyableLyrics
@@ -143,11 +154,44 @@ fun buildTrackShareText(track: Track): String {
         "https://music.yandex.ru/track/${track.id}"
     }
     val artistPrefix = track.artists.takeIf { it.isNotBlank() }?.let { "$it — " }.orEmpty()
-    return if (track.id.startsWith("local_")) {
+        return if (track.id.startsWith("local_")) {
         "$artistPrefix${track.title}"
     } else {
         "$artistPrefix${track.title}\n$trackUrl"
     }
+}
+
+private val SleepMoonIconVector: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "SleepMoon",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(13.5f, 3.0f)
+            arcTo(
+                horizontalEllipseRadius = 9.2f,
+                verticalEllipseRadius = 9.2f,
+                theta = 0f,
+                isMoreThanHalf = true,
+                isPositiveArc = false,
+                x1 = 20.5f,
+                y1 = 15.5f,
+            )
+            arcTo(
+                horizontalEllipseRadius = 7.4f,
+                verticalEllipseRadius = 7.4f,
+                theta = 0f,
+                isMoreThanHalf = false,
+                isPositiveArc = true,
+                x1 = 13.5f,
+                y1 = 3.0f,
+            )
+            close()
+        }
+    }.build()
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -184,6 +228,10 @@ fun TrackMenuSheet(
     onRemoveAction: (() -> Unit)? = null,
     flipFromDisc: Boolean = false,
     onFlipProgressChanged: ((Float) -> Unit)? = null,
+    sleepTimerState: SleepTimerState = SleepTimerState(),
+    onSetSleepTimerMinutes: ((Int) -> Unit)? = null,
+    onSetSleepTimerEndOfTrack: (() -> Unit)? = null,
+    onCancelSleepTimer: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -196,6 +244,8 @@ fun TrackMenuSheet(
 
     var showArtistPicker by remember(track.id) { mutableStateOf(false) }
     var showLyricsModal by remember(track.id) { mutableStateOf(false) }
+    var showSleepTimerControls by remember { mutableStateOf(false) }
+    var customSleepMinutesDraft by remember { mutableStateOf("") }
     var isLyricsLoading by remember(track.id) { mutableStateOf(false) }
     var lyricsReloadSeq by remember(track.id) { mutableStateOf(0) }
     var fetchedLyrics by remember(track.id) { mutableStateOf<LyricsResult>(LyricsResult.Unavailable) }
@@ -351,64 +401,78 @@ fun TrackMenuSheet(
                     .nestedScroll(swipeState.nestedScrollConnection)
                     .onSizeChanged { swipeState.sheetHeightPx = it.height.toFloat() },
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .graphicsLayer {
-                            val dragY = swipeState.dragOffsetY.value.coerceAtLeast(0f)
-                            if (flipFromDisc) {
-                                val p = flipAnim.value.coerceIn(0f, 1f)
-                                if (p <= 0.5f) {
-                                    alpha = 0f
-                                    rotationY = -90f
-                                    translationY = dragY
-                                } else {
-                                    val menuFrac = ((p - 0.5f) / 0.5f).coerceIn(0f, 1f)
-                                    cameraDistance = 14f * this.density
-                                    rotationY = -90f * (1f - menuFrac)
-                                    val s = 0.90f + 0.10f * menuFrac
-                                    scaleX = s
-                                    scaleY = s
-                                    translationY = dragY - (1f - menuFrac) * 24.dp.toPx()
-                                    alpha = ((p - 0.5f) / 0.04f).coerceIn(0f, 1f) * lyricsHideAlpha
-                                }
-                            } else {
-                                translationY = dragY
-                            }
-                        },
-                ) {
-                    Surface(
+                    val menuFrac = if (flipFromDisc) {
+                        val p = flipAnim.value.coerceIn(0f, 1f)
+                        if (p <= 0.5f) 0f else ((p - 0.5f) / 0.5f).coerceIn(0f, 1f)
+                    } else {
+                        1f
+                    }
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .liquidGlass(
-                                cornerRadius = 28.dp,
-                                isDark = deckColors.isDark,
-                                tint = colorScheme.primary,
-                                strong = true,
-                                useContentBackdrop = true,
-                                blurRadius = 16.dp,
-                                refractionThickness = 18.dp,
-                                dispersion = 4.4f,
-                                shapeOverride = RoundedCornerShape(28.dp),
-                                translationOffsetProvider = { Offset(0f, swipeState.dragOffsetY.value.coerceAtLeast(0f)) },
-                                backdropMinIntervalMs = 120L,
-                            )
-                            .drawWithContent {
-                                drawContent()
+                            .graphicsLayer {
+                                val dragY = swipeState.dragOffsetY.value.coerceAtLeast(0f)
                                 if (flipFromDisc) {
-                                    val p = flipAnim.value
-                                    if (p in 0.50f..0.98f) {
-                                        val menuFrac = ((p - 0.5f) / 0.5f).coerceIn(0f, 1f)
-                                        val edgeStrength = sin((1f - menuFrac) * (PI.toFloat() * 0.5f))
-                                        val rimW = (5.dp.toPx() * edgeStrength).coerceAtLeast(0.5f)
-                                        drawRect(
-                                            color = Color.White.copy(alpha = 0.28f * edgeStrength),
-                                            topLeft = Offset(size.width - rimW, 0f),
-                                            size = Size(rimW, size.height),
-                                        )
+                                    val p = flipAnim.value.coerceIn(0f, 1f)
+                                    if (p <= 0.001f) {
+                                        // Frame 0 rest geometry with alpha = 0f so GPU glass records static backdrop once cleanly
+                                        alpha = 0f
+                                        rotationX = 0f
+                                        scaleX = 1f
+                                        scaleY = 1f
+                                        translationY = 0f
+                                    } else if (p <= 0.5f) {
+                                        alpha = 0f
+                                        rotationX = -90f
+                                        translationY = dragY
+                                    } else {
+                                        cameraDistance = 16f * this.density
+                                        rotationX = -90f * (1f - menuFrac)
+                                        val s = 0.92f + 0.08f * menuFrac
+                                        scaleX = s
+                                        scaleY = s
+                                        translationY = dragY + (1f - menuFrac) * 28.dp.toPx()
+                                        alpha = ((p - 0.5f) / 0.05f).coerceIn(0f, 1f) * lyricsHideAlpha
+                                    }
+                                } else {
+                                    translationY = dragY
+                                }
+                            },
+                    ) {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .liquidGlass(
+                                    cornerRadius = 28.dp,
+                                    isDark = deckColors.isDark,
+                                    tint = colorScheme.primary,
+                                    strong = true,
+                                    useContentBackdrop = true,
+                                    blurRadius = 16.dp,
+                                    refractionThickness = 18.dp,
+                                    dispersion = 4.4f,
+                                    shapeOverride = RoundedCornerShape(28.dp),
+                                    translationOffsetProvider = { Offset(0f, swipeState.dragOffsetY.value.coerceAtLeast(0f)) },
+                                    backdropMinIntervalMs = 120L,
+                                    freezeBackdropProvider = {
+                                        flipFromDisc && flipAnim.value in 0.001f..0.994f
+                                    },
+                                )
+                                .drawWithContent {
+                                    drawContent()
+                                    if (flipFromDisc) {
+                                        val p = flipAnim.value
+                                        if (p in 0.50f..0.98f) {
+                                            val edgeStrength = sin((1f - menuFrac) * (PI.toFloat() * 0.5f))
+                                            val rimH = (5.dp.toPx() * edgeStrength).coerceAtLeast(0.5f)
+                                            drawRect(
+                                                color = Color.White.copy(alpha = 0.28f * edgeStrength),
+                                                topLeft = Offset(0f, size.height - rimH),
+                                                size = Size(size.width, rimH),
+                                            )
+                                        }
                                     }
                                 }
-                            }
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
@@ -798,6 +862,43 @@ fun TrackMenuSheet(
                                     onOpenRzt()
                                 },
                             )
+                            if (onSetSleepTimerMinutes != null || onSetSleepTimerEndOfTrack != null) {
+                                val sleepBadge = when {
+                                    sleepTimerState.untilTrackEnd -> strings.sleepTimerEndOfTrack
+                                    sleepTimerState.remainingMs != null && sleepTimerState.remainingMs > 0L ->
+                                        strings.formatSleepTimerRemaining(sleepTimerState.remainingMs)
+                                    else -> null
+                                }
+                                HorizontalDivider(color = hairlineColor)
+                                MenuSheetRow(
+                                    icon = SleepMoonIconVector,
+                                    title = strings.sleepTimerTitle,
+                                    accent = sleepTimerState.isActive,
+                                    trailingText = sleepBadge,
+                                    onClick = { showSleepTimerControls = !showSleepTimerControls },
+                                )
+                                AnimatedVisibility(visible = showSleepTimerControls) {
+                                    SleepTimerInlinePanel(
+                                        sleepTimerState = sleepTimerState,
+                                        customDraft = customSleepMinutesDraft,
+                                        onCustomDraftChange = { input ->
+                                            customSleepMinutesDraft = input.filter(Char::isDigit).take(3)
+                                        },
+                                        onPickMinutes = { mins ->
+                                            onSetSleepTimerMinutes?.invoke(mins)
+                                            showSleepTimerControls = false
+                                        },
+                                        onPickEndOfTrack = {
+                                            onSetSleepTimerEndOfTrack?.invoke()
+                                            showSleepTimerControls = false
+                                        },
+                                        onCancel = {
+                                            onCancelSleepTimer?.invoke()
+                                            showSleepTimerControls = false
+                                        },
+                                    )
+                                }
+                            }
                             if (removeActionLabel != null && onRemoveAction != null) {
                                 HorizontalDivider(color = hairlineColor)
                                 MenuSheetRow(
@@ -996,6 +1097,7 @@ private fun MenuSheetRow(
     customLeading: (@Composable () -> Unit)? = null,
     titleColor: Color = MaterialTheme.colorScheme.onSurface,
     accent: Boolean = false,
+    trailingText: String? = null,
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
@@ -1034,7 +1136,168 @@ private fun MenuSheetRow(
             },
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
         )
+        if (!trailingText.isNullOrBlank()) {
+            Spacer(modifier = Modifier.width(8.dp))
+            Surface(
+                shape = CircleShape,
+                color = colorScheme.primary.copy(alpha = 0.16f),
+                border = BorderStroke(0.8.dp, colorScheme.primary.copy(alpha = 0.45f)),
+            ) {
+                Text(
+                    text = trailingText,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colorScheme.primary,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.5.dp),
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SleepTimerInlinePanel(
+    sleepTimerState: SleepTimerState,
+    customDraft: String,
+    onCustomDraftChange: (String) -> Unit,
+    onPickMinutes: (Int) -> Unit,
+    onPickEndOfTrack: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
+    val strings = LocalPlatterStrings.current
+    val presets = listOf(15, 30, 45, 60)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            presets.forEach { mins ->
+                Surface(
+                    onClick = { onPickMinutes(mins) },
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = if (deckColors.isDark) 0.08f else 0.56f),
+                    border = BorderStroke(0.9.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.18f else 0.64f)),
+                ) {
+                    Text(
+                        text = strings.formatSleepTimerMinutes(mins),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    )
+                }
+            }
+            Surface(
+                onClick = onPickEndOfTrack,
+                shape = CircleShape,
+                color = if (sleepTimerState.untilTrackEnd) {
+                    colorScheme.primary.copy(alpha = 0.22f)
+                } else {
+                    Color.White.copy(alpha = if (deckColors.isDark) 0.08f else 0.56f)
+                },
+                border = BorderStroke(
+                    0.9.dp,
+                    if (sleepTimerState.untilTrackEnd) {
+                        colorScheme.primary
+                    } else {
+                        Color.White.copy(alpha = if (deckColors.isDark) 0.18f else 0.64f)
+                    },
+                ),
+            ) {
+                Text(
+                    text = strings.sleepTimerEndOfTrack,
+                    fontSize = 12.sp,
+                    fontWeight = if (sleepTimerState.untilTrackEnd) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (sleepTimerState.untilTrackEnd) colorScheme.primary else colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                )
+            }
+            if (sleepTimerState.isActive) {
+                Surface(
+                    onClick = onCancel,
+                    shape = CircleShape,
+                    color = colorScheme.error.copy(alpha = 0.14f),
+                    border = BorderStroke(0.9.dp, colorScheme.error.copy(alpha = 0.45f)),
+                ) {
+                    Text(
+                        text = strings.sleepTimerOff,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colorScheme.error,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    )
+                }
+            }
+        }
+        val parsedCustom = customDraft.toIntOrNull()?.takeIf { it in 1..480 }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedTextField(
+                value = customDraft,
+                onValueChange = onCustomDraftChange,
+                placeholder = { Text(strings.sleepTimerCustomLabel, fontSize = 12.sp) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number,
+                    imeAction = ImeAction.Done,
+                ),
+                keyboardActions = KeyboardActions(
+                    onDone = { if (parsedCustom != null) onPickMinutes(parsedCustom) },
+                ),
+                shape = CircleShape,
+                modifier = Modifier
+                    .weight(1f)
+                    .trackTextInputFocus(),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = Color.White.copy(alpha = if (deckColors.isDark) 0.08f else 0.56f),
+                    unfocusedContainerColor = Color.White.copy(alpha = if (deckColors.isDark) 0.05f else 0.42f),
+                    focusedBorderColor = colorScheme.primary,
+                    unfocusedBorderColor = Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.56f),
+                    focusedTextColor = colorScheme.onSurface,
+                    unfocusedTextColor = colorScheme.onSurface,
+                ),
+            )
+            Surface(
+                onClick = { if (parsedCustom != null) onPickMinutes(parsedCustom) },
+                enabled = parsedCustom != null,
+                shape = CircleShape,
+                color = if (parsedCustom != null) {
+                    colorScheme.primary.copy(alpha = 0.24f)
+                } else {
+                    Color.White.copy(alpha = if (deckColors.isDark) 0.05f else 0.32f)
+                },
+                border = BorderStroke(
+                    0.9.dp,
+                    if (parsedCustom != null) {
+                        colorScheme.primary
+                    } else {
+                        Color.White.copy(alpha = if (deckColors.isDark) 0.12f else 0.40f)
+                    },
+                ),
+            ) {
+                Text(
+                    text = strings.sleepTimerApply,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (parsedCustom != null) colorScheme.primary else colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                )
+            }
+        }
     }
 }
 

@@ -397,22 +397,20 @@ fun SearchScreen(
                                                     },
                                                     size = 38.dp,
                                                     tint = colorScheme.primary,
-                                                    strong = true,
-                                                    useSurfaceFallback = true,
+                                                    useContentBackdrop = false,
                                                 ) {
                                                     Icon(
                                                         Icons.Rounded.GraphicEq,
                                                         contentDescription = strings.waveByTrackDesc,
-                                                        tint = colorScheme.primary,
+                                                        tint = androidx.compose.ui.graphics.lerp(colorScheme.onSurface, colorScheme.primary, 0.45f),
                                                         modifier = Modifier.size(18.dp),
                                                     )
                                                 }
                                                 GlassCircleButton(
                                                     onClick = { onToggleLikeTrack(track) },
                                                     size = 38.dp,
-                                                    tint = if (isLiked) LikedPink else Color.Transparent,
-                                                    strong = true,
-                                                    useSurfaceFallback = true,
+                                                    tint = if (isLiked) LikedPink else colorScheme.primary,
+                                                    useContentBackdrop = false,
                                                 ) {
                                                     Icon(
                                                         imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
@@ -522,15 +520,15 @@ fun SearchScreen(
                         hideKeyboard()
                         onClose()
                     },
-                    size = 40.dp,
-                    strong = true,
-                    blurRadius = 12.dp,
-                    explicitBackdrop = searchScrollBackdrop,
+                    size = 44.dp,
+                    tint = colorScheme.primary,
+                    useContentBackdrop = false,
                 ) {
                     Icon(
                         Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = strings.close,
-                        tint = colorScheme.onBackground,
+                        tint = androidx.compose.ui.graphics.lerp(colorScheme.onBackground, colorScheme.primary, 0.28f),
+                        modifier = Modifier.size(21.dp),
                     )
                 }
                 OutlinedTextField(
@@ -590,19 +588,20 @@ fun SearchScreen(
                     Surface(
                         onClick = { selectedType = key },
                         shape = CircleShape,
-                        color = Color.Transparent,
-                        shadowElevation = 0.dp,
-                        modifier = Modifier.liquidGlass(
-                            cornerRadius = 50.dp,
-                            isDark = deckColors.isDark,
-                            tint = if (selected) colorScheme.primary else Color.Transparent,
-                            strong = true,
-                            blurRadius = 12.dp,
-                            refractionThickness = 16.dp,
-                            dispersion = 4.4f,
-                            shapeOverride = CircleShape,
-                            explicitBackdrop = searchScrollBackdrop,
+                        color = if (selected) {
+                            colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.28f else 0.18f)
+                        } else {
+                            Color.White.copy(alpha = if (deckColors.isDark) 0.08f else 0.52f)
+                        },
+                        border = BorderStroke(
+                            width = 0.9.dp,
+                            color = if (selected) {
+                                colorScheme.primary.copy(alpha = 0.72f)
+                            } else {
+                                Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.64f)
+                            },
                         ),
+                        shadowElevation = 0.dp,
                     ) {
                         Text(
                             text = label,

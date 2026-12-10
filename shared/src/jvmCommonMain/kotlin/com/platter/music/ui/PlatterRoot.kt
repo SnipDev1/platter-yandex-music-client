@@ -246,6 +246,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -330,6 +331,8 @@ fun PlatterRoot(
     var fireworkBurstIsLike by remember { mutableStateOf(true) }
     val queueOpenFractionState = remember { mutableFloatStateOf(0f) }
     val queueCapsuleBoundsRef = remember { mutableStateOf<Rect?>(null) }
+    val waveOpenFractionState = remember { mutableFloatStateOf(0f) }
+    val waveCapsuleBoundsRef = remember { mutableStateOf<Rect?>(null) }
     var draggedEnqueueTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
     var draggedEnqueueRootPos by remember { mutableStateOf(Offset.Zero) }
     val miniPlayerBoundsRef = remember { RootValueRef<Rect?>(null) }
@@ -423,6 +426,7 @@ fun PlatterRoot(
 
     val settings by app.preferences.settings.collectAsStateWithLifecycle()
     val playerState by app.playbackController.state.collectAsStateWithLifecycle()
+    val sleepTimerState by app.playbackController.sleepTimerFlow.collectAsStateWithLifecycle()
     val roomState by app.playbackController.roomState.collectAsStateWithLifecycle()
     val pendingRoomJoinCode by app.playbackController.pendingRoomJoinCode.collectAsStateWithLifecycle()
     val pendingYandexLink by app.playbackController.pendingYandexLink.collectAsStateWithLifecycle()
@@ -1538,6 +1542,17 @@ fun PlatterRoot(
                                     }
                                 },
                                 onOpenWaveTuner = { showWaveTuner = true },
+                                hideWaveCapsule = showWaveTuner,
+                                waveOpenFractionProvider = { waveOpenFractionState.floatValue },
+                                onWaveCapsuleBoundsChanged = { rect ->
+                                    if (!pagerState.isScrollInProgress &&
+                                        pagerState.currentPage == PlatterTab.COLLECTION.ordinal &&
+                                        kotlin.math.abs(pagerState.currentPageOffsetFraction) < 0.001f &&
+                                        !showWaveTuner
+                                    ) {
+                                        waveCapsuleBoundsRef.value = rect
+                                    }
+                                },
                                 onCreatePlaylist = { title ->
                                     scope.launch {
                                         runUiCatching { app.repository.createPlaylist(title) }
@@ -2571,6 +2586,8 @@ fun PlatterRoot(
             WaveTunerSheet(
                 currentTuning = playerState.waveTuning,
                 presets = wavePresets,
+                anchorCapsuleBounds = waveCapsuleBoundsRef.value,
+                onOpenProgressChanged = { frac -> waveOpenFractionState.floatValue = frac },
                 onSavePreset = { name, tuning ->
                     scope.launch {
                         runUiCatching { app.repository.saveWavePreset(name, tuning) }
@@ -2675,6 +2692,7 @@ fun PlatterRoot(
                     )
                 value = cachedAvatar
                 if (cachedAvatar == null) {
+                    if (activeMenuFromDisc) delay(360L)
                     val fetched = runCatching { app.repository.getArtistAvatar(firstArtist.id) }
                         .getOrNull()
                         ?.let { raw -> formatYandexCoverUrl(raw, 200) }
@@ -2694,6 +2712,7 @@ fun PlatterRoot(
                     value = currentTrackRztState
                 } else {
                     value = RztLookupState.Loading
+                    if (activeMenuFromDisc) delay(360L)
                     value = app.rztClient.lookupTrack(liveMenuTrack)
                 }
             }
@@ -2797,6 +2816,19 @@ fun PlatterRoot(
                 onRemoveAction = activeMenuRemoveAction?.second,
                 flipFromDisc = activeMenuFromDisc,
                 onFlipProgressChanged = { p -> discMenuFlipProgressState.floatValue = p },
+                sleepTimerState = sleepTimerState,
+                onSetSleepTimerMinutes = { minutes ->
+                    app.playbackController.setSleepTimerMinutes(minutes)
+                    scope.launch { snackbarHostState.showSnackbar(strings.sleepTimerArmedMinutesMsg(minutes)) }
+                },
+                onSetSleepTimerEndOfTrack = {
+                    app.playbackController.setSleepTimerEndOfTrack()
+                    scope.launch { snackbarHostState.showSnackbar(strings.sleepTimerArmedTrackEndMsg) }
+                },
+                onCancelSleepTimer = {
+                    app.playbackController.cancelSleepTimer()
+                    scope.launch { snackbarHostState.showSnackbar(strings.sleepTimerCancelledMsg) }
+                },
                 onDismiss = {
                     activeMenuTrack = null
                     activeMenuFromDisc = false

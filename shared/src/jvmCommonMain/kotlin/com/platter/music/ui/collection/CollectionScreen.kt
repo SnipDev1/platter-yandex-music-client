@@ -1,10 +1,15 @@
 package com.platter.music.ui.collection
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -13,6 +18,7 @@ import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,6 +56,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -61,6 +68,7 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhoneAndroid
@@ -86,22 +94,34 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
@@ -109,6 +129,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
@@ -136,6 +158,8 @@ import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.PlatterStrings
 import com.platter.music.ui.theme.glassSheetScrimColor
 import com.platter.music.ui.theme.liquidGlass
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -213,6 +237,9 @@ fun CollectionScreen(
     onOpenArtist: (Long, String) -> Unit = { _, _ -> },
     onPlayMyWave: () -> Unit,
     onOpenWaveTuner: () -> Unit = {},
+    hideWaveCapsule: Boolean = false,
+    waveOpenFractionProvider: () -> Float = { 0f },
+    onWaveCapsuleBoundsChanged: ((Rect) -> Unit)? = null,
     onCreatePlaylist: (String) -> Unit,
     onRenamePlaylist: (Crate, String) -> Unit = { _, _ -> },
     onChangePlaylistCover: (Crate) -> Unit = {},
@@ -369,52 +396,110 @@ fun CollectionScreen(
                         modifier = Modifier.size(21.dp),
                     )
                 }
-                Surface(
+                val waveSubtitle = remember(isWaveActive, isWavePlaying, activeWaveTitle, waveTuning, strings) {
+                    val tuningSummary = formatWaveTuningSummary(waveTuning, strings)
+                    when {
+                        isWaveActive -> {
+                            val status = if (isWavePlaying) strings.wavePlayingNowLabel else strings.wavePausedLabel
+                            val customTitle = activeWaveTitle?.takeIf { it.isNotBlank() && it != strings.myWaveTitle }
+                            val hasCustom = waveTuning.moodEnergy != null || waveTuning.diversity != null || waveTuning.language != null
+                            when {
+                                customTitle != null -> "$status · $customTitle"
+                                hasCustom -> "$status · $tuningSummary"
+                                else -> status
+                            }
+                        }
+                        waveTuning.moodEnergy != null || waveTuning.diversity != null || waveTuning.language != null -> tuningSummary
+                        else -> strings.waveTunerRecSettings
+                    }
+                }
+                Box(
                     modifier = Modifier
                         .weight(1f)
                         .height(44.dp)
-                        .liquidGlass(
-                            cornerRadius = 22.dp,
-                            isDark = deckColors.isDark,
-                            tint = colorScheme.primary,
-                            useContentBackdrop = false,
-                            blurRadius = 0.dp,
-                            refractionThickness = 16.dp,
-                            dispersion = 4.4f,
-                            shapeOverride = CircleShape,
-                        )
-                        .clickable { onPlayMyWave() },
-                    shape = CircleShape,
-                    color = Color.Transparent,
-                    shadowElevation = 0.dp,
+                        .onGloballyPositioned { coords ->
+                            onWaveCapsuleBoundsChanged?.invoke(coords.boundsInRoot())
+                        }
+                        .graphicsLayer {
+                            alpha = if (hideWaveCapsule || waveOpenFractionProvider() > 0.02f) 0f else 1f
+                        },
                 ) {
-                    Column(
+                    Surface(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 14.dp),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(
-                            text = strings.collectionTitle,
-                            fontSize = 12.5.sp,
-                            lineHeight = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center,
-                        )
-                        likesCrate?.let { likes ->
-                            Text(
-                                text = strings.formatTrackCount(likes.trackCount),
-                                fontSize = 10.sp,
-                                lineHeight = 11.5.sp,
-                                color = colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center,
+                            .liquidGlass(
+                                cornerRadius = 22.dp,
+                                isDark = deckColors.isDark,
+                                tint = colorScheme.primary,
+                                useContentBackdrop = false,
+                                blurRadius = 0.dp,
+                                refractionThickness = 16.dp,
+                                dispersion = 4.4f,
+                                shapeOverride = CircleShape,
                             )
+                            .clickable { onOpenWaveTuner() },
+                        shape = CircleShape,
+                        color = Color.Transparent,
+                        shadowElevation = 0.dp,
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(start = 12.dp, end = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.GraphicEq,
+                                contentDescription = strings.waveTunerRecSettings,
+                                tint = colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.Start,
+                            ) {
+                                Text(
+                                    text = strings.myWaveTitle,
+                                    fontSize = 13.sp,
+                                    lineHeight = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = waveSubtitle,
+                                    fontSize = 10.sp,
+                                    lineHeight = 11.5.sp,
+                                    color = if (isWaveActive) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                    fontWeight = if (isWaveActive) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        Brush.linearGradient(
+                                            0f to colorScheme.primary.copy(alpha = if (isWavePlaying) (if (deckColors.isDark) 0.40f else 0.28f) else (if (deckColors.isDark) 0.22f else 0.16f)),
+                                            1f to Color.White.copy(alpha = if (deckColors.isDark) 0.10f else 0.44f),
+                                        ),
+                                    )
+                                    .clickable { onPlayMyWave() },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = if (isWavePlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (isWavePlaying) strings.pauseDesc else strings.startMyWaveDesc,
+                                    tint = androidx.compose.ui.graphics.lerp(colorScheme.onSurface, colorScheme.primary, 0.45f),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -434,41 +519,9 @@ fun CollectionScreen(
             }
         }
 
-        // Hero: My Vibe + Quick Shelf (side-by-side in wide/landscape, stacked in portrait)
-        if (isWide) {
-            item(contentType = "heroAndQuickWide") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(modifier = Modifier.weight(0.95f)) {
-                        HeroWaveCard(
-                            isWaveActive = isWaveActive,
-                            isWavePlaying = isWavePlaying,
-                            activeWaveTitle = activeWaveTitle,
-                            waveTuning = waveTuning,
-                            onOpenTuner = onOpenWaveTuner,
-                            onClick = onPlayMyWave,
-                        )
-                    }
-                    quickShelfBlock(Modifier.weight(1.25f))
-                }
-            }
-        } else {
-            item(contentType = "heroWaveCard") {
-                HeroWaveCard(
-                    isWaveActive = isWaveActive,
-                    isWavePlaying = isWavePlaying,
-                    activeWaveTitle = activeWaveTitle,
-                    waveTuning = waveTuning,
-                    onOpenTuner = onOpenWaveTuner,
-                    onClick = onPlayMyWave,
-                )
-            }
-            item(contentType = "quickShelf") {
-                quickShelfBlock(Modifier.fillMaxWidth())
-            }
+        // Quick Shelf (Hero Wave card moved into expandable top capsule)
+        item(contentType = "quickShelf") {
+            quickShelfBlock(Modifier.fillMaxWidth())
         }
 
         // Smart Playlists (2-column lazy grid on portrait phones so horizontal swipe returns cleanly to Player)
@@ -512,23 +565,24 @@ fun CollectionScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                SectionTitle(title = strings.playlistsSection, count = userPlaylists.size)
+                SectionTitle(title = strings.playlistsSection)
                 val deckColors = LocalPlatterDeckColors.current
                 Surface(
                     onClick = { showCreateDialog = true },
                     shape = CircleShape,
                     color = Color.Transparent,
-                    border = BorderStroke(0.9.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.56f)),
                     shadowElevation = 0.dp,
                     modifier = Modifier
                         .height(34.dp)
                         .liquidGlass(
-                            cornerRadius = 50.dp,
+                            cornerRadius = 17.dp,
                             isDark = deckColors.isDark,
                             tint = colorScheme.primary,
                             useContentBackdrop = false,
                             blurRadius = 0.dp,
                             refractionThickness = 12.dp,
+                            glareFactor = 0.24f,
+                            fresnelFactor = 0.08f,
                             shapeOverride = CircleShape,
                         ),
                 ) {
@@ -571,73 +625,29 @@ fun CollectionScreen(
         // Saved Albums
         if (albums.isNotEmpty()) {
             item(contentType = "albumsRowSection") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    SectionTitle(title = strings.albumsSection, count = albums.size)
-                    val deckColors = LocalPlatterDeckColors.current
-                    val openAllAlbums = LocalOpenAllAlbumsSheet.current
-                    Surface(
-                        onClick = {
-                            if (openAllAlbums != null) {
-                                openAllAlbums(
-                                    AllAlbumsSheetRequest(
-                                        title = strings.albumsSection,
-                                        albums = albums,
-                                        likedAlbumIds = likedAlbumIds,
-                                        onSelectAlbum = onOpenCrate,
-                                    ),
-                                )
-                            } else {
-                                showAllAlbumsSheet = true
-                            }
-                        },
-                        shape = CircleShape,
-                        color = Color.Transparent,
-                        border = BorderStroke(0.9.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.56f)),
-                        shadowElevation = 0.dp,
-                        modifier = Modifier
-                            .height(34.dp)
-                            .liquidGlass(
-                                cornerRadius = 50.dp,
-                                isDark = deckColors.isDark,
-                                tint = colorScheme.primary,
-                                useContentBackdrop = false,
-                                blurRadius = 0.dp,
-                                refractionThickness = 12.dp,
-                                shapeOverride = CircleShape,
-                            ),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.FormatListBulleted,
-                                contentDescription = null,
-                                tint = colorScheme.primary,
-                                modifier = Modifier.size(16.dp),
+                val openAllAlbums = LocalOpenAllAlbumsSheet.current
+                SharedPullToOpenAlbumsSection(
+                    title = strings.albumsSection,
+                    albums = albums,
+                    likedAlbumIds = likedAlbumIds,
+                    audioEnergyProvider = audioEnergyProvider,
+                    cardWidth = 156.dp,
+                    onSelectAlbum = onOpenCrate,
+                    onOpenAllAlbums = {
+                        if (openAllAlbums != null) {
+                            openAllAlbums(
+                                AllAlbumsSheetRequest(
+                                    title = strings.albumsSection,
+                                    albums = albums,
+                                    likedAlbumIds = likedAlbumIds,
+                                    onSelectAlbum = onOpenCrate,
+                                ),
                             )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(strings.listLabel, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = colorScheme.onSurface)
+                        } else {
+                            showAllAlbumsSheet = true
                         }
-                    }
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(albums, key = { it.id }, contentType = { "albumCard" }) { crate ->
-                        CollectionCard(
-                            crate = crate,
-                            isLiked = crate.isLiked || likedAlbumIds.contains(crate.id),
-                            isPopular = crate.isPopular,
-                            audioEnergyProvider = audioEnergyProvider,
-                            onClick = { onOpenCrate(crate) },
-                            modifier = Modifier.width(156.dp),
-                        )
-                    }
-                }
+                    },
+                )
             }
         }
 
@@ -1160,6 +1170,184 @@ fun CollectionScreen(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
+internal fun SharedPullToOpenAlbumsSection(
+    title: String,
+    albums: List<Crate>,
+    likedAlbumIds: Set<String>,
+    audioEnergyProvider: () -> Float = { 0f },
+    centerTitle: Boolean = false,
+    cardWidth: Dp = 152.dp,
+    onSelectAlbum: (Crate) -> Unit,
+    onOpenAllAlbums: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
+    val strings = LocalPlatterStrings.current
+    val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val rowState = rememberLazyListState()
+    val pullPx = remember { Animatable(0f) }
+    val triggerPx = with(density) { 56.dp.toPx() }
+    val maxPullPx = with(density) { 92.dp.toPx() }
+    var didTickThreshold by remember { mutableStateOf(false) }
+    var triggeredOpen by remember { mutableStateOf(false) }
+    val latestOnOpenAll by rememberUpdatedState(onOpenAllAlbums)
+
+    val pullNestedScroll = remember(triggerPx, maxPullPx) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && pullPx.value > 0f && available.x < 0f) {
+                    val consumedX = maxOf(available.x, -pullPx.value)
+                    val next = (pullPx.value + consumedX).coerceAtLeast(0f)
+                    if (next < triggerPx) didTickThreshold = false
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) { pullPx.snapTo(next) }
+                    return Offset(consumedX, 0f)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                if (source == NestedScrollSource.UserInput &&
+                    !rowState.canScrollBackward &&
+                    available.x > 0f
+                ) {
+                    val next = (pullPx.value + available.x * 0.58f).coerceIn(0f, maxPullPx)
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) { pullPx.snapTo(next) }
+                    if (!didTickThreshold && next >= triggerPx) {
+                        didTickThreshold = true
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    return Offset(available.x, 0f)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (pullPx.value > 0f) {
+                    val shouldOpen = pullPx.value >= triggerPx ||
+                        (available.x > 420f && pullPx.value >= triggerPx * 0.35f)
+                    if (shouldOpen && !triggeredOpen) {
+                        triggeredOpen = true
+                        latestOnOpenAll()
+                    }
+                    didTickThreshold = false
+                    pullPx.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium))
+                    triggeredOpen = false
+                    return available
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+
+    LaunchedEffect(rowState.isScrollInProgress) {
+        if (!rowState.isScrollInProgress && pullPx.value > 0f) {
+            val shouldOpen = pullPx.value >= triggerPx
+            if (shouldOpen && !triggeredOpen) {
+                triggeredOpen = true
+                latestOnOpenAll()
+            }
+            didTickThreshold = false
+            pullPx.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium))
+            triggeredOpen = false
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        if (centerTitle) {
+            Text(
+                text = title,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colorScheme.onBackground,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        } else {
+            SectionTitle(title = title)
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clipToBounds()
+                .nestedScroll(pullNestedScroll),
+        ) {
+            val frac = (pullPx.value / triggerPx).coerceIn(0f, 1.3f)
+            if (frac > 0.03f) {
+                val ready = frac >= 1f
+                Surface(
+                    shape = RoundedCornerShape(topEnd = 22.dp, bottomEnd = 22.dp, topStart = 8.dp, bottomStart = 8.dp),
+                    color = if (ready) {
+                        colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.28f else 0.22f)
+                    } else {
+                        Color.White.copy(alpha = if (deckColors.isDark) 0.10f else 0.56f)
+                    },
+                    border = BorderStroke(
+                        0.9.dp,
+                        if (ready) colorScheme.primary else Color.White.copy(alpha = if (deckColors.isDark) 0.20f else 0.65f),
+                    ),
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .graphicsLayer {
+                            val clamped = frac.coerceIn(0f, 1f)
+                            alpha = clamped
+                            scaleX = 0.72f + 0.28f * clamped
+                            scaleY = 0.72f + 0.28f * clamped
+                            translationX = (pullPx.value - with(density) { 46.dp.toPx() }).coerceAtMost(6f)
+                        },
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.FormatListBulleted,
+                            contentDescription = strings.albumsSection,
+                            tint = if (ready) colorScheme.primary else colorScheme.onSurface,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = strings.pullAllAlbumsHint,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (ready) colorScheme.primary else colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            LazyRow(
+                state = rowState,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer { translationX = pullPx.value },
+            ) {
+                items(albums, key = { it.id }, contentType = { "albumCard" }) { crate ->
+                    CollectionCard(
+                        crate = crate,
+                        isLiked = crate.isLiked || likedAlbumIds.contains(crate.id),
+                        isPopular = crate.isPopular,
+                        audioEnergyProvider = audioEnergyProvider,
+                        onClick = { onSelectAlbum(crate) },
+                        modifier = Modifier.width(cardWidth),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun AllAlbumsSheet(
     albums: List<Crate>,
     likedAlbumIds: Set<String>,
@@ -1174,6 +1362,7 @@ internal fun AllAlbumsSheet(
     val strings = LocalPlatterStrings.current
     val animationsActive = LocalPlatterAnimationsActive.current
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
 
     var query by remember { mutableStateOf("") }
     val filteredAlbums = remember(albums, query) {
@@ -1187,12 +1376,16 @@ internal fun AllAlbumsSheet(
 
     var entered by remember { mutableStateOf(false) }
     var isExiting by remember { mutableStateOf(false) }
+    val dragOffsetX = remember { Animatable(0f) }
+    var sheetWidthPx by remember { mutableFloatStateOf(with(density) { 420.dp.toPx() }) }
+    val dismissThresholdPx = with(density) { 84.dp.toPx() }
+
     val triggerDismiss: () -> Unit = {
         if (!isExiting) {
             isExiting = true
             entered = false
             scope.launch {
-                delay(175L)
+                delay(180L)
                 onDismiss()
             }
         }
@@ -1200,19 +1393,55 @@ internal fun AllAlbumsSheet(
     PlatformBackHandler(onBack = triggerDismiss)
     LaunchedEffect(Unit) { entered = true }
 
-    val swipeState = rememberVerticalSheetSwipeState(
-        isAtTop = { !albumListState.canScrollBackward },
-        isScrollInProgress = { albumListState.isScrollInProgress },
-        onDismiss = onDismiss,
-    )
-    val sheetShape = RoundedCornerShape(30.dp)
+    val leftSwipeDismissModifier = Modifier.pointerInput(dismissThresholdPx) {
+        val velTracker = VelocityTracker()
+        detectHorizontalDragGestures(
+            onDragStart = {
+                velTracker.resetTracking()
+            },
+            onDragCancel = {
+                scope.launch {
+                    dragOffsetX.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium))
+                }
+            },
+            onDragEnd = {
+                val vx = velTracker.calculateVelocity().x
+                val draggedLeftPx = -dragOffsetX.value
+                if (draggedLeftPx >= dismissThresholdPx || (vx <= -540f && draggedLeftPx > 18f)) {
+                    if (!isExiting) {
+                        isExiting = true
+                        scope.launch {
+                            dragOffsetX.animateTo(-sheetWidthPx.coerceAtLeast(320f), tween(165))
+                            onDismiss()
+                        }
+                    }
+                } else {
+                    scope.launch {
+                        dragOffsetX.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium))
+                    }
+                }
+            },
+        ) { change, dragAmount ->
+            val next = (dragOffsetX.value + dragAmount).coerceAtMost(0f)
+            if (dragAmount < 0f || dragOffsetX.value < 0f) {
+                change.consume()
+                velTracker.addPosition(change.uptimeMillis, change.position)
+                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    dragOffsetX.snapTo(next)
+                }
+            }
+        }
+    }
+
+    val sheetShape = RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp, topEnd = 30.dp, bottomEnd = 30.dp)
     val cardTintBorder = Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.48f)
 
     BoxWithConstraints(
         modifier = modifier.fillMaxSize(),
-        contentAlignment = Alignment.BottomCenter,
+        contentAlignment = Alignment.CenterStart,
     ) {
-        val maxSheetH = (maxHeight * 0.86f).coerceAtLeast(320.dp)
+        val maxSheetH = (maxHeight * 0.88f).coerceAtLeast(320.dp)
+        val maxSheetW = (maxWidth * 0.92f).coerceAtMost(540.dp)
         AnimatedVisibility(
             visible = entered,
             enter = fadeIn(tween(180)),
@@ -1233,20 +1462,20 @@ internal fun AllAlbumsSheet(
 
         AnimatedVisibility(
             visible = entered,
-            enter = slideInVertically(tween(240)) { it / 2 } + fadeIn(tween(180)),
-            exit = slideOutVertically(tween(170)) { it / 2 } + fadeOut(tween(150)),
+            enter = slideInHorizontally(tween(240)) { -it } + fadeIn(tween(180)),
+            exit = slideOutHorizontally(tween(175)) { -it } + fadeOut(tween(150)),
         ) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 580.dp)
+                    .width(maxSheetW)
                     .heightIn(max = maxSheetH)
                     .imePadding()
+                    .statusBarsPadding()
                     .navigationBarsPadding()
                     .displayCutoutPadding()
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
-                    .nestedScroll(swipeState.nestedScrollConnection)
-                    .onSizeChanged { swipeState.sheetHeightPx = it.height.toFloat() },
+                    .padding(start = 8.dp, end = 8.dp, top = 10.dp, bottom = 10.dp)
+                    .onSizeChanged { sheetWidthPx = it.width.toFloat() }
+                    .then(leftSwipeDismissModifier),
             ) {
                 Surface(
                     shape = sheetShape,
@@ -1256,7 +1485,7 @@ internal fun AllAlbumsSheet(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            translationY = swipeState.dragOffsetY.value.coerceAtLeast(0f)
+                            translationX = dragOffsetX.value.coerceAtMost(0f)
                         }
                         .liquidGlass(
                             cornerRadius = 30.dp,
@@ -1270,6 +1499,7 @@ internal fun AllAlbumsSheet(
                             glareFactor = 0.16f,
                             fresnelFactor = 0.06f,
                             shapeOverride = sheetShape,
+                            translationOffsetProvider = { Offset(dragOffsetX.value.coerceAtMost(0f), 0f) },
                         )
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
@@ -1277,38 +1507,21 @@ internal fun AllAlbumsSheet(
                             onClick = {},
                         ),
                 ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 16.dp),
-                ) {
-                    Box(
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .then(swipeState.handleDragModifier)
-                            .padding(top = 10.dp, bottom = 10.dp),
-                        contentAlignment = Alignment.Center,
+                            .fillMaxSize()
+                            .padding(start = 16.dp, end = 24.dp, top = 16.dp),
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .width(38.dp)
-                                .height(4.dp)
-                                .clip(CircleShape)
-                                .background(colorScheme.onSurfaceVariant.copy(alpha = 0.42f)),
+                        Text(
+                            text = "$title (${filteredAlbums.size})",
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth(),
                         )
-                    }
-
-                    Text(
-                        text = "$title (${filteredAlbums.size})",
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(swipeState.handleDragModifier),
-                    )
                     Spacer(modifier = Modifier.height(10.dp))
                     val keyboardController = LocalSoftwareKeyboardController.current
                     OutlinedTextField(
@@ -1436,8 +1649,26 @@ internal fun AllAlbumsSheet(
                             }
                         }
                     }
+                    }
+
+                    // Vertical swipe handle ("язычок") on the right edge for closing left-to-right / right-to-left
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .fillMaxHeight()
+                            .width(18.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(4.dp)
+                                .height(46.dp)
+                                .clip(CircleShape)
+                                .background(colorScheme.onSurfaceVariant.copy(alpha = 0.46f)),
+                        )
+                    }
                 }
-            }
+                }
             }
         }
     }
@@ -1467,152 +1698,6 @@ internal fun formatWaveTuningSummary(
         else -> strings.waveTunerVocalLang
     }
     return "$moodPart · $diversityPart · $langPart"
-}
-
-@Composable
-private fun HeroWaveCard(
-    isWaveActive: Boolean = false,
-    isWavePlaying: Boolean = false,
-    activeWaveTitle: String? = null,
-    waveTuning: WaveTuning = WaveTuning(),
-    onOpenTuner: () -> Unit = {},
-    onClick: () -> Unit,
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    val deckColors = LocalPlatterDeckColors.current
-    val strings = LocalPlatterStrings.current
-    val tuningSummary = remember(waveTuning, strings) { formatWaveTuningSummary(waveTuning, strings) }
-    val subtitleText = when {
-        isWaveActive -> {
-            val status = if (isWavePlaying) strings.wavePlayingNowLabel else strings.wavePausedLabel
-            val customTitle = activeWaveTitle?.takeIf { it.isNotBlank() && it != strings.myWaveTitle }
-            val hasCustomTuning = waveTuning.moodEnergy != null || waveTuning.diversity != null || waveTuning.language != null
-            when {
-                customTitle != null -> "$status · $customTitle"
-                hasCustomTuning -> "$status · $tuningSummary"
-                else -> status
-            }
-        }
-        else -> tuningSummary
-    }
-    val heroBorderColor = if (isWaveActive) {
-        colorScheme.primary.copy(alpha = 0.72f)
-    } else {
-        Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.52f)
-    }
-    val playSheenBrush = Brush.linearGradient(
-        0.0f to colorScheme.primary.copy(alpha = if (isWavePlaying) (if (deckColors.isDark) 0.36f else 0.24f) else (if (deckColors.isDark) 0.20f else 0.14f)),
-        0.5f to Color.White.copy(alpha = if (deckColors.isDark) 0.10f else 0.44f),
-        1.0f to colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.14f else 0.08f),
-    )
-    val playRimColor = if (isWavePlaying) {
-        colorScheme.primary.copy(alpha = 0.65f)
-    } else {
-        Color.White.copy(alpha = if (deckColors.isDark) 0.22f else 0.68f)
-    }
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .liquidGlass(
-                cornerRadius = 28.dp,
-                isDark = deckColors.isDark,
-                tint = colorScheme.primary,
-                strong = false,
-                useContentBackdrop = false,
-                blurRadius = 0.dp,
-                refractionThickness = 18.dp,
-                dispersion = 4.4f,
-            )
-            .clickable { onClick() },
-        shape = RoundedCornerShape(28.dp),
-        color = Color.Transparent,
-        border = BorderStroke(1.dp, heroBorderColor),
-        shadowElevation = 0.dp,
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(
-                    Brush.horizontalGradient(
-                        0.0f to colorScheme.primary.copy(alpha = if (isWaveActive) (if (deckColors.isDark) 0.26f else 0.18f) else (if (deckColors.isDark) 0.16f else 0.10f)),
-                        0.6f to Color.Transparent,
-                        1.0f to colorScheme.primary.copy(alpha = if (isWaveActive) (if (deckColors.isDark) 0.16f else 0.10f) else (if (deckColors.isDark) 0.08f else 0.05f)),
-                    ),
-                )
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(
-                                Brush.linearGradient(
-                                    0.0f to colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.34f else 0.24f),
-                                    1.0f to Color.White.copy(alpha = if (deckColors.isDark) 0.08f else 0.42f),
-                                ),
-                            )
-                            .border(1.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.22f else 0.64f), CircleShape)
-                            .clickable(onClick = onOpenTuner),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.Rounded.GraphicEq,
-                            contentDescription = tuningSummary,
-                            tint = androidx.compose.ui.graphics.lerp(colorScheme.onSurface, colorScheme.primary, 0.55f),
-                            modifier = Modifier.size(25.dp),
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable(onClick = onOpenTuner)
-                            .padding(end = 6.dp, top = 2.dp, bottom = 2.dp),
-                    ) {
-                        Text(
-                            text = strings.myWaveTitle,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = colorScheme.onSurface,
-                        )
-                        Text(
-                            text = subtitleText,
-                            fontSize = 12.sp,
-                            color = if (isWaveActive) colorScheme.primary else colorScheme.onSurfaceVariant,
-                            fontWeight = if (isWaveActive) FontWeight.SemiBold else FontWeight.Normal,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.width(10.dp))
-                Box(
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clip(CircleShape)
-                        .background(playSheenBrush)
-                        .border(1.dp, playRimColor, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = if (isWavePlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (isWavePlaying) strings.pauseDesc else strings.startMyWaveDesc,
-                        tint = androidx.compose.ui.graphics.lerp(colorScheme.onSurface, colorScheme.primary, if (isWavePlaying) 0.45f else 0.25f),
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
-            }
-        }
-    }
 }
 
 @Composable
@@ -1769,23 +1854,6 @@ fun CollectionCard(
                             .border(0.8.dp, Color.White.copy(alpha = 0.45f), CircleShape),
                     )
                 }
-
-                Surface(
-                    shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.46f),
-                    border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.24f)),
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(7.dp),
-                ) {
-                    Text(
-                        text = strings.formatTrackCount(crate.trackCount),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontSize = 10.sp,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.5.dp),
-                    )
-                }
             }
             Spacer(modifier = Modifier.height(7.dp))
             Text(
@@ -1797,15 +1865,33 @@ fun CollectionCard(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 2.dp),
             )
-            if (crate.subtitle.isNotBlank()) {
-                Text(
-                    text = crate.subtitle,
-                    fontSize = 11.sp,
-                    color = colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+            val metaText = buildList {
+                if (crate.subtitle.isNotBlank()) add(crate.subtitle)
+                if (crate.trackCount > 0) add(strings.formatTrackCount(crate.trackCount))
+            }.joinToString(" · ")
+            if (metaText.isNotBlank()) {
+                Spacer(modifier = Modifier.height(1.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
                     modifier = Modifier.padding(horizontal = 2.dp),
-                )
+                ) {
+                    if (crate.trackCount > 0) {
+                        Icon(
+                            imageVector = Icons.Rounded.MusicNote,
+                            contentDescription = null,
+                            tint = colorScheme.primary.copy(alpha = 0.85f),
+                            modifier = Modifier.size(11.dp),
+                        )
+                    }
+                    Text(
+                        text = metaText,
+                        fontSize = 11.sp,
+                        color = colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }

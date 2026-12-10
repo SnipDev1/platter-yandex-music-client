@@ -4,6 +4,10 @@ import coil3.compose.AsyncImage
 import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.PlatformBackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -11,11 +15,13 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -27,6 +33,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -34,34 +42,33 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,18 +77,19 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.platter.music.data.api.ArtistPageData
 import com.platter.music.domain.ListeningStatsSnapshot
 import com.platter.music.domain.PlayStatsPeriod
@@ -89,23 +97,26 @@ import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.Track
 import com.platter.music.ui.collection.AllAlbumsSheet
 import com.platter.music.ui.collection.AllAlbumsSheetRequest
-import com.platter.music.ui.collection.CollectionCard
 import com.platter.music.ui.collection.LocalOpenAllAlbumsSheet
-import com.platter.music.ui.components.DownloadedTrayIconVector
-import com.platter.music.ui.components.FloatingHeartsOverlay
-import com.platter.music.ui.components.LikeHeartButton
+import com.platter.music.ui.collection.SharedPullToOpenAlbumsSection
 import com.platter.music.ui.components.LikedPink
-import com.platter.music.ui.components.LocalPopularTrackIds
-import com.platter.music.ui.components.VinylTrackCover
-import com.platter.music.ui.components.trackCoverDragToQueue
+import com.platter.music.ui.player.QueueTrackRowCard
 import com.platter.music.ui.theme.GlassCircleButton
 import com.platter.music.ui.theme.LocalGlassBgBackdrop
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
-import com.platter.music.ui.theme.formatDurationMs
+import com.platter.music.ui.theme.glassSheetScrimColor
 import com.platter.music.ui.theme.liquidGlass
 import com.platter.music.ui.theme.liquidGlassBackdropSource
 import com.platter.music.ui.theme.rememberLiquidGlassBackdrop
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -151,11 +162,12 @@ fun ArtistScreen(
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
-    val haptics = LocalHapticFeedback.current
     val animationsActive = LocalPlatterAnimationsActive.current
     val density = LocalDensity.current
     var showAllAlbumsSheet by remember { mutableStateOf(false) }
+    var showSimilarRoulette by remember(pageData?.artistId) { mutableStateOf(false) }
     val displayTitle = pageData?.name ?: artistName
+    val similar = pageData?.similarArtists.orEmpty()
     val avatarUrl = remember(pageData?.coverUri) {
         com.platter.music.domain.model.formatYandexCoverUrl(pageData?.coverUri, 300)
     }
@@ -238,9 +250,8 @@ fun ArtistScreen(
                         end = 16.dp,
                         bottom = navBottom + 20.dp + bottomContentPadding,
                     ),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-            // Centered Artist Hero (avatar -> name -> Wave button + Like/Dislike)
+            // Centered Artist Hero (avatar with orbiting similar-artist planets -> name -> Wave + Like)
             item(key = "artistHero", contentType = "artistHero") {
                 Column(
                     modifier = Modifier
@@ -248,33 +259,19 @@ fun ArtistScreen(
                         .padding(vertical = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = colorScheme.surfaceVariant,
-                        border = BorderStroke(1.2.dp, colorScheme.primary.copy(alpha = 0.45f)),
-                        shadowElevation = 6.dp,
-                        modifier = Modifier.size(112.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            if (avatarUrl != null) {
-                                AsyncImage(
-                                    model = avatarUrl,
-                                    contentDescription = displayTitle,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            } else {
-                                Icon(
-                                    Icons.Rounded.Person,
-                                    contentDescription = null,
-                                    tint = colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(44.dp),
-                                )
+                    ArtistOrbitalHeroAvatar(
+                        avatarUrl = avatarUrl,
+                        displayTitle = displayTitle,
+                        similarArtists = similar,
+                        animationsActive = animationsActive && !showSimilarRoulette,
+                        onOpenRoulette = {
+                            if (similar.isNotEmpty()) {
+                                showSimilarRoulette = true
                             }
-                        }
-                    }
+                        },
+                    )
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
 
                     Text(
                         text = displayTitle,
@@ -329,94 +326,43 @@ fun ArtistScreen(
                             )
                         }
                     }
+                    Spacer(modifier = Modifier.height(16.dp))
                 }
             }
 
-            // Albums & Singles
+            // Albums & Singles (unified pull-from-left shelf, no List button)
             val albums = pageData?.albums.orEmpty()
             if (albums.isNotEmpty()) {
-                item {
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            text = strings.albumsAndSinglesTitle,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colorScheme.onBackground,
-                            textAlign = TextAlign.Center,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .padding(horizontal = 96.dp),
-                        )
-                        val openAllAlbums = LocalOpenAllAlbumsSheet.current
-                        Surface(
-                            onClick = {
-                                if (openAllAlbums != null) {
-                                    openAllAlbums(
-                                        AllAlbumsSheetRequest(
-                                            title = strings.albumsAndSinglesTitle,
-                                            albums = albums,
-                                            likedAlbumIds = likedAlbumIds,
-                                            onSelectAlbum = onOpenAlbum,
-                                        ),
-                                    )
-                                } else {
-                                    showAllAlbumsSheet = true
-                                }
-                            },
-                            shape = CircleShape,
-                            color = Color.Transparent,
-                            shadowElevation = 0.dp,
-                            modifier = Modifier
-                                .align(Alignment.CenterEnd)
-                                .liquidGlass(
-                                    cornerRadius = 50.dp,
-                                    isDark = deckColors.isDark,
-                                    tint = colorScheme.primary.copy(alpha = 0.14f),
-                                    strong = true,
-                                    useContentBackdrop = false,
-                                    refractionThickness = 14.dp,
-                                    shapeOverride = CircleShape,
-                                ),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    Icons.AutoMirrored.Rounded.FormatListBulleted,
-                                    contentDescription = null,
-                                    tint = colorScheme.primary,
-                                    modifier = Modifier.size(16.dp),
+                item(contentType = "artistAlbumsRow") {
+                    val openAllAlbums = LocalOpenAllAlbumsSheet.current
+                    SharedPullToOpenAlbumsSection(
+                        title = strings.albumsAndSinglesTitle,
+                        albums = albums,
+                        likedAlbumIds = likedAlbumIds,
+                        audioEnergyProvider = audioEnergyProvider,
+                        centerTitle = true,
+                        cardWidth = 152.dp,
+                        onSelectAlbum = onOpenAlbum,
+                        onOpenAllAlbums = {
+                            if (openAllAlbums != null) {
+                                openAllAlbums(
+                                    AllAlbumsSheetRequest(
+                                        title = strings.albumsAndSinglesTitle,
+                                        albums = albums,
+                                        likedAlbumIds = likedAlbumIds,
+                                        onSelectAlbum = onOpenAlbum,
+                                    ),
                                 )
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = strings.listLabel,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = colorScheme.onSurface,
-                                )
+                            } else {
+                                showAllAlbumsSheet = true
                             }
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(albums, key = { it.id }, contentType = { "artistAlbumCard" }) { album ->
-                            CollectionCard(
-                                crate = album,
-                                isLiked = album.isLiked || likedAlbumIds.contains(album.id),
-                                isPopular = album.isPopular,
-                                audioEnergyProvider = audioEnergyProvider,
-                                onClick = { onOpenAlbum(album) },
-                                modifier = Modifier.width(150.dp),
-                            )
-                        }
-                    }
+                        },
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
                 }
             }
 
-            // Tracks
+            // Tracks (architecturally unified with Playlist / RecordCrateSheet track rows & glass container)
             if (tracks.isNotEmpty()) {
                 item(contentType = "tracksHeader") {
                     Text(
@@ -425,7 +371,9 @@ fun ArtistScreen(
                         fontWeight = FontWeight.SemiBold,
                         color = colorScheme.onBackground,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 10.dp),
                     )
                 }
 
@@ -433,153 +381,56 @@ fun ArtistScreen(
                     val isCurrent = track.id == activeTrackId
                     val isLiked = likedTrackIds.contains(track.id)
                     val isOffline = offlineTrackIds.contains(track.id)
+                    val isPersonalTop = personalTopTrackIds.contains(track.id)
                     val allTimePlays = listeningStats.countFor(track.id, PlayStatsPeriod.ALL_TIME, track.playCount)
-                    val cardTintBorder = Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.38f)
                     val marqueeActive = animationsActive && !isListScrolling
+                    val rowShape = when {
+                        tracks.size == 1 -> RoundedCornerShape(22.dp)
+                        idx == 0 -> RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
+                        idx == tracks.lastIndex -> RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp)
+                        else -> RoundedCornerShape(0.dp)
+                    }
+                    val cardFill = if (deckColors.isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.38f)
+                    val glassRim = Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.50f)
                     Surface(
+                        shape = rowShape,
+                        color = cardFill,
+                        border = BorderStroke(0.6.dp, glassRim),
+                        shadowElevation = 0.dp,
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (isCurrent) {
-                            colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.22f else 0.16f)
-                        } else if (deckColors.isDark) {
-                            Color.White.copy(alpha = 0.05f)
-                        } else {
-                            Color.White.copy(alpha = 0.28f)
-                        },
-                        border = if (isCurrent) {
-                            BorderStroke(1.5.dp, colorScheme.primary)
-                        } else {
-                            BorderStroke(1.dp, cardTintBorder)
-                        },
                     ) {
-                        Box(modifier = Modifier.fillMaxWidth()) {
-                            if (isLiked && isCurrent) {
-                                FloatingHeartsOverlay(
-                                    modifier = Modifier.matchParentSize(),
-                                    heartCount = 4,
-                                    intensity = 0.52f,
-                                    beatProvider = beatPulseProvider,
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            QueueTrackRowCard(
+                                idx = idx,
+                                track = track,
+                                isCurrent = isCurrent,
+                                isLiked = isLiked,
+                                isSelected = false,
+                                isOffline = isOffline,
+                                isPersonalTop = isPersonalTop,
+                                isQueueMode = false,
+                                isDragging = false,
+                                allTimePlays = allTimePlays,
+                                hapticsEnabled = hapticsEnabled,
+                                showReorderHandle = false,
+                                dragInteractionActive = false,
+                                marqueeActive = marqueeActive,
+                                onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
+                                onOpenTrackStats = onOpenTrackStats,
+                                onSelect = { i, _ -> onPlayTrack(i, tracks) },
+                                onLongPress = { _, t -> onLongPressTrack(t) },
+                                onToggleLike = onToggleLikeTrack,
+                                onDragToQueueStart = onDragTracksToQueueStart?.let { cb -> { tr, pos -> cb(listOf(tr), pos) } },
+                                onDragToQueueMove = onDragTracksToQueueMove,
+                                onDragToQueueEnd = onDragTracksToQueueEnd?.let { cb -> { tr, pos -> cb(listOf(tr), pos) } },
+                                onDragToQueueCancel = onDragTracksToQueueCancel,
+                            )
+                            if (idx < tracks.lastIndex) {
+                                HorizontalDivider(
+                                    thickness = 0.5.dp,
+                                    color = colorScheme.outlineVariant.copy(alpha = 0.22f),
+                                    modifier = Modifier.padding(horizontal = 16.dp),
                                 )
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(colorScheme.onSurface.copy(alpha = 0.02f))
-                                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(16.dp)
-                                        .height(52.dp)
-                                        .clickable { onPlayTrack(idx, tracks) },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = "${idx + 1}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontSize = 10.sp,
-                                        color = if (isCurrent) colorScheme.primary else colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.graphicsLayer { rotationZ = -90f },
-                                    )
-                                }
-
-                                Spacer(modifier = Modifier.width(4.dp))
-
-                                val popularTrackIds = LocalPopularTrackIds.current
-                                VinylTrackCover(
-                                    coverUrl = track.coverUrl(200),
-                                    size = 54.dp,
-                                    isActive = isCurrent,
-                                    isPopular = track.isPopular || popularTrackIds.contains(track.id),
-                                    isPersonalTop = personalTopTrackIds.contains(track.id),
-                                    playCount = allTimePlays,
-                                    playStatsPeriod = playStatsPeriod,
-                                    showCornerRibbon = false,
-                                    onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
-                                    onLongPressPlayStats = { onOpenTrackStats(track) },
-                                    audioEnergyProvider = audioEnergyProvider,
-                                    animateEffects = animationsActive,
-                                    modifier = Modifier.trackCoverDragToQueue(
-                                        track = track,
-                                        hapticsEnabled = hapticsEnabled,
-                                        onTap = { onPlayTrack(idx, tracks) },
-                                        onDragStart = onDragTracksToQueueStart?.let { cb -> { pos -> cb(listOf(track), pos) } },
-                                        onDragMove = onDragTracksToQueueMove,
-                                        onDragEnd = onDragTracksToQueueEnd?.let { cb -> { pos -> cb(listOf(track), pos) } },
-                                        onDragCancel = onDragTracksToQueueCancel,
-                                    ),
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Row(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .combinedClickable(
-                                            onClick = { onPlayTrack(idx, tracks) },
-                                            onLongClick = {
-                                                if (hapticsEnabled) {
-                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                }
-                                                onLongPressTrack(track)
-                                            },
-                                        ),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.MusicNote,
-                                                contentDescription = null,
-                                                tint = colorScheme.primary,
-                                                modifier = Modifier.size(11.dp),
-                                            )
-                                            Text(
-                                                text = "$allTimePlays · ${formatDurationMs(track.durationMs)}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontSize = 10.5.sp,
-                                                color = if (isCurrent) colorScheme.primary else colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                            )
-                                            Icon(
-                                                imageVector = if (isOffline) DownloadedTrayIconVector else Icons.Rounded.Download,
-                                                contentDescription = if (isOffline) strings.downloadedBadgeDesc else strings.notDownloadedDesc,
-                                                tint = if (isOffline) colorScheme.primary else colorScheme.onSurfaceVariant.copy(alpha = 0.34f),
-                                                modifier = Modifier.size(12.dp),
-                                            )
-                                        }
-                                        Text(
-                                            text = track.title,
-                                            fontSize = 14.sp,
-                                            lineHeight = 16.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = colorScheme.onSurface,
-                                            maxLines = 1,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .basicMarquee(iterations = if (marqueeActive) Int.MAX_VALUE else 0),
-                                        )
-                                        Text(
-                                            text = track.artists,
-                                            fontSize = 12.sp,
-                                            lineHeight = 14.sp,
-                                            color = colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .basicMarquee(iterations = if (marqueeActive) Int.MAX_VALUE else 0),
-                                        )
-                                    }
-                                    LikeHeartButton(
-                                        isLiked = isLiked,
-                                        onClick = { onToggleLikeTrack(track) },
-                                        modifier = Modifier.size(32.dp),
-                                    )
-                                }
                             }
                         }
                     }
@@ -587,6 +438,7 @@ fun ArtistScreen(
 
                 if (hasMoreTracks) {
                     item(contentType = "loadMoreTracks") {
+                        Spacer(modifier = Modifier.height(12.dp))
                         OutlinedButton(
                             onClick = onLoadMoreTracks,
                             enabled = !isLoadingMore,
@@ -601,68 +453,6 @@ fun ArtistScreen(
                                 )
                             } else {
                                 Text(strings.loadMoreTracks, color = colorScheme.onSurface)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Similar Artists
-            val similar = pageData?.similarArtists.orEmpty()
-            if (similar.isNotEmpty()) {
-                item(contentType = "similarArtistsSection") {
-                    Text(
-                        text = strings.similarArtistsTitle,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colorScheme.onBackground,
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(similar, key = { it.id }, contentType = { "similarArtistTile" }) { art ->
-                            Surface(
-                                modifier = Modifier
-                                    .width(116.dp)
-                                    .clickable {
-                                        val id = art.ownerUid ?: return@clickable
-                                        onOpenArtist(id, art.title)
-                                    },
-                                shape = RoundedCornerShape(14.dp),
-                                color = colorScheme.surface,
-                                border = BorderStroke(1.dp, colorScheme.outline),
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(10.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(64.dp)
-                                            .clip(CircleShape)
-                                            .background(colorScheme.surfaceVariant),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        val url = art.coverUrl(200)
-                                        if (url != null) {
-                                            AsyncImage(
-                                                model = url,
-                                                contentDescription = art.title,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize(),
-                                            )
-                                        } else {
-                                            Icon(Icons.Rounded.Person, contentDescription = null, tint = colorScheme.onSurfaceVariant)
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text(
-                                        text = art.title,
-                                        fontSize = 12.sp,
-                                        color = colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
                             }
                         }
                     }
@@ -687,16 +477,16 @@ fun ArtistScreen(
         ) {
             GlassCircleButton(
                 onClick = onBack,
-                size = 40.dp,
-                strong = true,
-                blurRadius = 12.dp,
-                explicitBackdrop = artistScrollBackdrop,
+                size = 44.dp,
+                tint = colorScheme.primary,
+                useContentBackdrop = false,
                 modifier = Modifier.align(Alignment.CenterStart),
             ) {
                 Icon(
                     Icons.AutoMirrored.Rounded.ArrowBack,
                     contentDescription = strings.back,
-                    tint = colorScheme.onBackground,
+                    tint = androidx.compose.ui.graphics.lerp(colorScheme.onBackground, colorScheme.primary, 0.28f),
+                    modifier = Modifier.size(21.dp),
                 )
             }
 
@@ -715,12 +505,12 @@ fun ArtistScreen(
                         .liquidGlass(
                             cornerRadius = 24.dp,
                             isDark = deckColors.isDark,
-                            strong = true,
-                            blurRadius = 12.dp,
+                            tint = colorScheme.primary,
+                            useContentBackdrop = false,
+                            blurRadius = 0.dp,
                             refractionThickness = 16.dp,
                             dispersion = 4.4f,
                             shapeOverride = CircleShape,
-                            explicitBackdrop = artistScrollBackdrop,
                         ),
                 ) {
                     Text(
@@ -737,6 +527,20 @@ fun ArtistScreen(
         }
     }
 
+    if (showSimilarRoulette && similar.isNotEmpty()) {
+        ArtistSimilarRouletteOverlay(
+            centerArtistTitle = displayTitle,
+            centerAvatarUrl = avatarUrl,
+            similarArtists = similar,
+            onSelectArtist = { aid, name ->
+                showSimilarRoulette = false
+                onOpenArtist(aid, name)
+            },
+            onDismiss = { showSimilarRoulette = false },
+            modifier = Modifier.zIndex(25f),
+        )
+    }
+
     if (showAllAlbumsSheet) {
         AllAlbumsSheet(
             albums = pageData?.albums.orEmpty(),
@@ -749,5 +553,347 @@ fun ArtistScreen(
             },
             onDismiss = { showAllAlbumsSheet = false },
         )
+    }
+}
+
+@Composable
+private fun ArtistOrbitalHeroAvatar(
+    avatarUrl: String?,
+    displayTitle: String,
+    similarArtists: List<Crate>,
+    animationsActive: Boolean,
+    onOpenRoulette: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
+    val density = LocalDensity.current
+    val orbiting = remember(similarArtists) { similarArtists.take(6) }
+    var orbitPhaseDeg by remember(orbiting) { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(orbiting, animationsActive) {
+        if (orbiting.isEmpty() || !animationsActive) return@LaunchedEffect
+        var lastNs = 0L
+        while (isActive) {
+            withFrameNanos { frameNs ->
+                if (lastNs != 0L) {
+                    val dtSec = ((frameNs - lastNs).coerceIn(0L, 64_000_000L)) / 1_000_000_000f
+                    orbitPhaseDeg = (orbitPhaseDeg + 18f * dtSec) % 360f
+                }
+                lastNs = frameNs
+            }
+        }
+    }
+
+    val rxPx = with(density) { 80.dp.toPx() }
+    val ryPx = with(density) { 18.dp.toPx() }
+    val orbitCenterOffsetYPx = with(density) { 30.dp.toPx() }
+
+    Box(
+        modifier = Modifier
+            .width(216.dp)
+            .height(150.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        @Composable
+        fun drawPlanetNodes(frontPass: Boolean) {
+            val count = orbiting.size
+            if (count == 0) return
+            orbiting.forEachIndexed { idx, art ->
+                val rad = (orbitPhaseDeg + idx * (360f / count)) * PI.toFloat() / 180f
+                val sinA = sin(rad)
+                val isFront = sinA > 0f
+                if (isFront != frontPass) return@forEachIndexed
+                val cosA = cos(rad)
+                val depth = ((sinA + 1f) * 0.5f).coerceIn(0f, 1f)
+                val scale = 0.78f + 0.28f * depth
+                val planetAlpha = 0.58f + 0.42f * depth
+                val xPx = cosA * rxPx
+                val yPx = orbitCenterOffsetYPx + sinA * ryPx
+                val planetUrl = art.coverUrl(120)
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .graphicsLayer {
+                            translationX = xPx
+                            translationY = yPx
+                            scaleX = scale
+                            scaleY = scale
+                            alpha = planetAlpha
+                        }
+                        .clip(CircleShape)
+                        .background(colorScheme.surfaceVariant)
+                        .border(
+                            0.9.dp,
+                            Color.White.copy(alpha = if (deckColors.isDark) 0.28f else 0.74f),
+                            CircleShape,
+                        )
+                        .clickable { onOpenRoulette() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (planetUrl != null) {
+                        AsyncImage(
+                            model = planetUrl,
+                            contentDescription = art.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Person,
+                            contentDescription = null,
+                            tint = colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Back orbital pass behind hero portrait
+        drawPlanetNodes(frontPass = false)
+
+        Surface(
+            onClick = onOpenRoulette,
+            shape = CircleShape,
+            color = colorScheme.surfaceVariant,
+            border = BorderStroke(1.3.dp, colorScheme.primary.copy(alpha = if (orbiting.isNotEmpty()) 0.62f else 0.45f)),
+            shadowElevation = 6.dp,
+            modifier = Modifier.size(112.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                if (avatarUrl != null) {
+                    AsyncImage(
+                        model = avatarUrl,
+                        contentDescription = displayTitle,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Icon(
+                        Icons.Rounded.Person,
+                        contentDescription = null,
+                        tint = colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(44.dp),
+                    )
+                }
+            }
+        }
+
+        // Front lower-arc orbital pass grazing below hero face
+        drawPlanetNodes(frontPass = true)
+    }
+}
+
+@Composable
+private fun ArtistSimilarRouletteOverlay(
+    centerArtistTitle: String,
+    centerAvatarUrl: String?,
+    similarArtists: List<Crate>,
+    onSelectArtist: (Long, String) -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
+    val strings = LocalPlatterStrings.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+
+    val wheelNodes = remember(similarArtists) { similarArtists.take(12) }
+    val expandAnim = remember { Animatable(0f) }
+    val wheelRotationAnim = remember { Animatable(0f) }
+    var isExiting by remember { mutableStateOf(false) }
+
+    val triggerDismiss: () -> Unit = {
+        if (!isExiting) {
+            isExiting = true
+            scope.launch {
+                expandAnim.animateTo(0f, tween(210))
+                onDismiss()
+            }
+        }
+    }
+
+    PlatformBackHandler(onBack = triggerDismiss)
+    LaunchedEffect(Unit) {
+        expandAnim.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(dampingRatio = 0.78f, stiffness = 300f),
+        )
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .navigationBarsPadding()
+            .displayCutoutPadding(),
+        contentAlignment = Alignment.Center,
+    ) {
+        val baseScrim = glassSheetScrimColor(deckColors.isDark)
+        val centerOffset = remember(maxWidth, maxHeight, density) {
+            with(density) { Offset(maxWidth.toPx() * 0.5f, maxHeight.toPx() * 0.5f) }
+        }
+        val ringRadiusPx = remember(maxWidth, maxHeight, density) {
+            with(density) { (minOf(maxWidth, maxHeight) * 0.34f).coerceIn(106.dp, 158.dp).toPx() }
+        }
+        val nodeSizeDp = if (wheelNodes.size > 8) 46.dp else 54.dp
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = expandAnim.value.coerceIn(0f, 1f) }
+                .background(baseScrim.copy(alpha = (baseScrim.alpha * 1.15f).coerceAtMost(0.88f)))
+                .pointerInput(centerOffset) {
+                    var lastAngleDeg = 0f
+                    detectDragGestures(
+                        onDragStart = { pos ->
+                            lastAngleDeg = (atan2(
+                                (pos.y - centerOffset.y).toDouble(),
+                                (pos.x - centerOffset.x).toDouble(),
+                            ) * 180.0 / PI).toFloat()
+                        },
+                        onDrag = { change, _ ->
+                            val curDeg = (atan2(
+                                (change.position.y - centerOffset.y).toDouble(),
+                                (change.position.x - centerOffset.x).toDouble(),
+                            ) * 180.0 / PI).toFloat()
+                            var delta = curDeg - lastAngleDeg
+                            if (delta > 180f) delta -= 360f
+                            if (delta < -180f) delta += 360f
+                            lastAngleDeg = curDeg
+                            change.consume()
+                            scope.launch {
+                                wheelRotationAnim.snapTo(wheelRotationAnim.value + delta)
+                            }
+                        },
+                    )
+                }
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = triggerDismiss,
+                ),
+        )
+
+        val progress = expandAnim.value.coerceIn(0f, 1f)
+        val count = wheelNodes.size.coerceAtLeast(1)
+        wheelNodes.forEachIndexed { idx, art ->
+            val angleDeg = -90f + idx * (360f / count) + wheelRotationAnim.value
+            val angleRad = angleDeg * PI.toFloat() / 180f
+            val tx = cos(angleRad) * ringRadiusPx * progress
+            val ty = sin(angleRad) * ringRadiusPx * progress
+            val nodeUrl = art.coverUrl(200)
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .width(74.dp)
+                    .offset { IntOffset(tx.roundToInt(), ty.roundToInt()) }
+                    .graphicsLayer {
+                        val s = 0.45f + 0.55f * progress
+                        scaleX = s
+                        scaleY = s
+                        alpha = progress
+                    }
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(enabled = !isExiting) {
+                        val id = art.ownerUid
+                        if (id != null) {
+                            onSelectArtist(id, art.title)
+                        }
+                    }
+                    .padding(vertical = 2.dp),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = colorScheme.surfaceVariant,
+                    border = BorderStroke(
+                        1.dp,
+                        Color.White.copy(alpha = if (deckColors.isDark) 0.28f else 0.74f),
+                    ),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier.size(nodeSizeDp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (nodeUrl != null) {
+                            AsyncImage(
+                                model = nodeUrl,
+                                contentDescription = art.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Person,
+                                contentDescription = null,
+                                tint = colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = if (deckColors.isDark) 0.55f else 0.62f),
+                ) {
+                    Text(
+                        text = art.title,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp),
+                    )
+                }
+            }
+        }
+
+        // Centered original artist avatar — tap again to fold roulette cleanly back into header
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier
+                .graphicsLayer {
+                    val s = 0.86f + 0.14f * progress
+                    scaleX = s
+                    scaleY = s
+                    alpha = (progress * 1.4f).coerceIn(0f, 1f)
+                },
+        ) {
+            Surface(
+                onClick = triggerDismiss,
+                shape = CircleShape,
+                color = colorScheme.surfaceVariant,
+                border = BorderStroke(2.dp, colorScheme.primary.copy(alpha = 0.85f)),
+                shadowElevation = 10.dp,
+                modifier = Modifier.size(106.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (centerAvatarUrl != null) {
+                        AsyncImage(
+                            model = centerAvatarUrl,
+                            contentDescription = centerArtistTitle,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Person,
+                            contentDescription = null,
+                            tint = colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(40.dp),
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = strings.rouletteBackHint,
+                fontSize = 11.sp,
+                color = Color.White.copy(alpha = 0.78f),
+                textAlign = TextAlign.Center,
+            )
+        }
     }
 }

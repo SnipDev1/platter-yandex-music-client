@@ -5,6 +5,10 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -18,16 +22,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
@@ -216,4 +226,51 @@ fun rememberVerticalSheetSwipeState(
     }
 
     return state
+}
+
+/**
+ * Vertically rotated (-90 deg) track number measured horizontally at unconstrained length
+ * so 3+ digit indices ("100", "1000") never wrap or clip in narrow 18.dp columns.
+ */
+@Composable
+fun VerticalTrackIndexLabel(
+    indexNumber: Int,
+    color: Color,
+    fontWeight: FontWeight = FontWeight.Medium,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        text = indexNumber.toString(),
+        style = MaterialTheme.typography.labelSmall,
+        fontSize = 10.sp,
+        lineHeight = 12.sp,
+        fontWeight = fontWeight,
+        color = color,
+        maxLines = 1,
+        softWrap = false,
+        textAlign = TextAlign.Center,
+        modifier = modifier
+            .width(18.dp)
+            .heightIn(min = 28.dp)
+            .layout { measurable, constraints ->
+                val childMaxW = constraints.maxHeight.takeIf { it != Constraints.Infinity } ?: Int.MAX_VALUE
+                val placeable = measurable.measure(
+                    Constraints(
+                        minWidth = 0,
+                        maxWidth = childMaxW,
+                        minHeight = 0,
+                        maxHeight = constraints.maxWidth,
+                    ),
+                )
+                val layoutW = maxOf(placeable.height, constraints.minWidth)
+                val layoutH = maxOf(placeable.width, constraints.minHeight)
+                layout(layoutW, layoutH) {
+                    val x = (layoutW - placeable.width) / 2
+                    val y = (layoutH - placeable.height) / 2
+                    placeable.placeWithLayer(x, y) {
+                        rotationZ = -90f
+                    }
+                }
+            },
+    )
 }

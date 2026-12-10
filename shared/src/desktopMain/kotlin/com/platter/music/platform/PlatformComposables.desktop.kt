@@ -255,6 +255,7 @@ actual fun rememberPlatformLiquidGlassModifier(
     shape: Shape,
     translationOffsetProvider: (() -> Offset)?,
     backdropMinIntervalMs: Long,
+    freezeBackdropProvider: (() -> Boolean)?,
 ): Modifier? {
     if (desktopSoftwareRenderDetected) return null
     val effect = DesktopShaderCache.liquidGlassEffect
@@ -266,6 +267,7 @@ actual fun rememberPlatformLiquidGlassModifier(
     val cachedEffect = remember { CachedDesktopGlassEffect() }
     var panelBasePos by remember { mutableStateOf(Offset.Zero) }
     val latestTranslationOffsetProvider by rememberUpdatedState(translationOffsetProvider)
+    val latestFreezeBackdropProvider by rememberUpdatedState(freezeBackdropProvider)
 
     val cornerPx = with(density) { cornerRadius.toPx() }
     val blurPx = with(density) { blurRadius.toPx() }
@@ -282,6 +284,9 @@ actual fun rememberPlatformLiquidGlassModifier(
 
     return Modifier
         .onGloballyPositioned { coords ->
+            if (latestFreezeBackdropProvider?.invoke() == true && panelBasePos != Offset.Zero) {
+                return@onGloballyPositioned
+            }
             val currentOffset = latestTranslationOffsetProvider?.invoke() ?: Offset.Zero
             val basePos = coords.positionInRoot() - currentOffset
             if (kotlin.math.abs(basePos.x - panelBasePos.x) > 0.5f || kotlin.math.abs(basePos.y - panelBasePos.y) > 0.5f) {
@@ -313,8 +318,12 @@ actual fun rememberPlatformLiquidGlassModifier(
                 val intervalElapsed = backdropMinIntervalMs <= 0L ||
                     cachedEffect.lastRecordNanos == 0L ||
                     (nowNs - cachedEffect.lastRecordNanos) >= backdropMinIntervalMs * 1_000_000L
+                val isBackdropFrozen = latestFreezeBackdropProvider?.invoke() == true &&
+                    cachedEffect.effect != null &&
+                    cachedEffect.lastRecordedW == w &&
+                    cachedEffect.lastRecordedH == h
 
-                if (geometryOrSizeChanged || (versionChanged && intervalElapsed)) {
+                if (!isBackdropFrozen && (geometryOrSizeChanged || (versionChanged && intervalElapsed))) {
                     panelLayer.record(size = IntSize(w, h)) {
                         translate(left = -dx, top = -dy) {
                             drawLayer(backdrop.layer)

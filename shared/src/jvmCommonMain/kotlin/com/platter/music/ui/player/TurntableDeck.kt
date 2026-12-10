@@ -179,19 +179,11 @@ fun TurntableDeck(
     var dragMode by remember { mutableStateOf(DragMode.NONE) }
     var displayEnergy by remember { mutableFloatStateOf(0f) }
 
-    // Scrubbing & inertial coast state (single rotating reference dot on the disc)
+    // Scrubbing & inertial coast state
     var isCoastingScrub by remember { mutableStateOf(false) }
     var coastVelocityDegPerSec by remember { mutableFloatStateOf(0f) }
     var scrubPreviewMs by remember { mutableLongStateOf(positionMsProvider()) }
-    var scrubAnchorRadiusFrac by remember { mutableFloatStateOf(0.68f) }
-    var scrubAnchorLocalAngleDeg by remember { mutableFloatStateOf(0f) }
     var coastHapticAccum by remember { mutableFloatStateOf(0f) }
-
-    val scrubDotAlphaState = animateFloatAsState(
-        targetValue = if (dragMode == DragMode.PLATTER || isCoastingScrub) 1f else 0f,
-        animationSpec = tween(220),
-        label = "scrubDotAlpha",
-    )
 
     // Live swipe translation (Animatable read only inside graphicsLayer for zero recomposition!)
     val liveSwipeOffset = remember { Animatable(0f) }
@@ -369,10 +361,8 @@ fun TurntableDeck(
                         val down = awaitFirstDown(requireUnconsumed = false)
                         val distToPlatter = hypot(down.position.x - platterCenter.x, down.position.y - platterCenter.y)
 
-                        // Vinyl Disc -> Immediate horizontal swipe OR 180 ms hold for inertial scrubbing
+                        // Vinyl Disc -> Horizontal swipe for tracks, vertical swipes pass through to screen, or hold (180ms) for scrubbing
                         if (distToPlatter <= platterRadius * 1.12f) {
-                            down.consume()
-
                             val onCenterLabel = distToPlatter <= platterRadius * maxOf(DISC_LABEL_RADIUS_FRAC * 1.15f, 0.42f)
                             if (onCenterLabel && isCoastingScrub) {
                                 isCoastingScrub = false
@@ -383,9 +373,13 @@ fun TurntableDeck(
                             var enteredScrub = caughtCoasting
                             var enteredSwipe = false
                             var initialMoveChange = down
+                            val canSwipeNext = !latestSkipLocked && latestHasNextTrack
+                            val canSwipePrev = !latestSkipLocked && latestHasPrevTrack
 
-                            if (!caughtCoasting) {
-                                // Center cover opens menu on long-press (~350 ms); outer vinyl scrubs after 180 ms.
+                            if (caughtCoasting) {
+                                down.consume()
+                            } else {
+                                // Center cover opens menu on long-press (~350 ms); outer vinyl scrubs strictly after 180 ms hold.
                                 val holdMs = if (onCenterLabel) 350L else 180L
                                 val holdSlopPx = if (onCenterLabel) touchSlopPx * 1.35f else touchSlopPx
                                 var quickFlickRelease: androidx.compose.ui.input.pointer.PointerInputChange? = null
@@ -397,35 +391,29 @@ fun TurntableDeck(
                                         val dy = change.position.y - down.position.y
                                         val dist = hypot(dx, dy)
                                         if (!change.pressed) {
-                                            if (dist >= touchSlopPx * 0.65f && abs(dx) >= abs(dy) * 1.1f) {
+                                            val canSwipeDir = (dx < 0f && canSwipeNext) || (dx > 0f && canSwipePrev)
+                                            if (dist >= touchSlopPx * 0.65f && abs(dx) >= abs(dy) * 1.15f && canSwipeDir) {
                                                 quickFlickRelease = change
                                                 enteredSwipe = true
+                                                change.consume()
                                             }
                                             break
                                         }
                                         if (dist > holdSlopPx) {
                                             initialMoveChange = change
-                                            if (onCenterLabel) {
-                                                if (abs(dx) >= abs(dy) * 1.1f) {
-                                                    enteredSwipe = true
-                                                    change.consume()
-                                                }
-                                                break
-                                            } else {
-                                                if (abs(dx) >= abs(dy) * 0.85f) {
-                                                    enteredSwipe = true
-                                                } else {
-                                                    enteredScrub = true
-                                                }
+                                            val canSwipeDir = (dx < 0f && canSwipeNext) || (dx > 0f && canSwipePrev)
+                                            if (abs(dx) >= abs(dy) * 1.15f && canSwipeDir) {
+                                                enteredSwipe = true
                                                 change.consume()
-                                                break
                                             }
+                                            // Vertical drags or out-of-bounds horizontal swipes leave events unconsumed for PlayerScreen / Pager
+                                            break
                                         }
-                                        change.consume()
                                     }
                                 } == null
                                 if (timedOut) {
                                     if (onCenterLabel && !enteredSwipe && !enteredScrub) {
+                                        down.consume()
                                         if (latestOnCenterCoverClick != null) {
                                             if (latestHapticsEnabled) {
                                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -442,6 +430,7 @@ fun TurntableDeck(
                                         return@awaitEachGesture
                                     }
                                     if (!enteredSwipe) {
+                                        down.consume()
                                         enteredScrub = true
                                     }
                                 }
@@ -622,19 +611,10 @@ fun TurntableDeck(
                                 }
                                 onScrubVelocity(0f)
 
-                                val fingerDist = hypot(
-                                    initialMoveChange.position.x - platterCenter.x,
-                                    initialMoveChange.position.y - platterCenter.y,
-                                )
-                                scrubAnchorRadiusFrac = (fingerDist / platterRadius).coerceIn(
-                                    DISC_LABEL_RADIUS_FRAC + 0.06f,
-                                    DISC_OUTER_GROOVE_FRAC,
-                                )
                                 val touchAngleDeg = (atan2(
                                     (initialMoveChange.position.y - platterCenter.y).toDouble(),
                                     (initialMoveChange.position.x - platterCenter.x).toDouble(),
                                 ) * 180.0 / PI).toFloat()
-                                scrubAnchorLocalAngleDeg = touchAngleDeg - platterAngleDeg
 
                                 var lastFingerAngle = touchAngleDeg.toDouble()
                                 var lastEventMs = initialMoveChange.uptimeMillis
@@ -905,9 +885,6 @@ fun TurntableDeck(
                         deckColors = deckColors,
                         accentColor = accentColor,
                         secondaryAccentColor = secondaryAccentColor,
-                        scrubDotRadiusFrac = scrubAnchorRadiusFrac,
-                        scrubDotLocalAngleDeg = scrubAnchorLocalAngleDeg,
-                        scrubDotAlphaProvider = { scrubDotAlphaState.value },
                         translationXProvider = {
                             val swapFraction = swapProgress.value
                             val progOffset = if (swapFraction < 0.999f && recordSwapEpoch > 0) {
@@ -953,14 +930,10 @@ private fun VinylDiscVisual(
     engravingArtist: String = "",
     engravingTitle: String = "",
     engravingPlayCount: Int = 0,
-    scrubDotRadiusFrac: Float = 0.64f,
-    scrubDotLocalAngleDeg: Float = 0f,
-    scrubDotAlphaProvider: () -> Float = { 0f },
     translationXProvider: () -> Float = { 0f },
 ) {
     val density = LocalDensity.current
     val surfaceVariant = MaterialTheme.colorScheme.surfaceVariant
-    val scrubDotStroke = remember(density) { Stroke(width = with(density) { 1.8.dp.toPx() }) }
     val engravingUnit = remember(medalStyle, engravingArtist, engravingTitle, engravingPlayCount) {
         if (medalStyle != null) buildEngravingRingUnit(engravingArtist, engravingTitle, engravingPlayCount) else ""
     }
@@ -1005,35 +978,6 @@ private fun VinylDiscVisual(
                 platterRadius = platterRadius,
                 platterAngleProvider = platterAngleProvider,
                 modifier = Modifier.fillMaxSize(),
-            )
-        }
-
-        // Scrubbing reference dot overlay (early-returns when idle)
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val scrubDotAlpha = scrubDotAlphaProvider()
-            if (scrubDotAlpha <= 0.01f) return@Canvas
-            val angle = platterAngleProvider()
-            val rad = Math.toRadians((scrubDotLocalAngleDeg + angle).toDouble())
-            val rPx = platterRadius * scrubDotRadiusFrac.coerceIn(0.42f, 0.88f)
-            val dotCenter = Offset(
-                platterCenter.x + cos(rad).toFloat() * rPx,
-                platterCenter.y + sin(rad).toFloat() * rPx,
-            )
-            drawCircle(
-                color = Color.Black.copy(alpha = 0.45f * scrubDotAlpha),
-                radius = 7.dp.toPx(),
-                center = dotCenter,
-            )
-            drawCircle(
-                color = Color.White.copy(alpha = scrubDotAlpha),
-                radius = 5.2.dp.toPx(),
-                center = dotCenter,
-            )
-            drawCircle(
-                color = accentColor.copy(alpha = scrubDotAlpha),
-                radius = 5.2.dp.toPx(),
-                center = dotCenter,
-                style = scrubDotStroke,
             )
         }
 
@@ -1087,7 +1031,7 @@ private fun VinylDiscVisual(
         // Normal-mapped brushed stainless steel spindle pin + embossed center hole collar
         PlatformVinylSpindleOverlay(
             platterCenter = platterCenter,
-            spindleOuterRadius = platterRadius * (DISC_SPINDLE_RADIUS_FRAC * 2.4f),
+            spindleOuterRadius = platterRadius * (DISC_SPINDLE_RADIUS_FRAC * 1.65f),
             lightTiltProvider = lightTiltProvider,
             modifier = Modifier.fillMaxSize(),
         )

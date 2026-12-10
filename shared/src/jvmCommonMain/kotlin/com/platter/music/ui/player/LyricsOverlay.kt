@@ -146,9 +146,12 @@ fun LyricsOverlay(
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val hPad = if (circular) maxWidth * 0.13f else 18.dp
-            val vPad = if (circular) maxHeight * 0.27f else 20.dp
-            val centerScrollOffsetPx = remember(maxHeight, density) {
-                with(density) { (maxHeight * 0.14f).toPx().roundToInt() }
+            val vPad = if (circular) maxHeight * 0.42f else 20.dp
+            val viewportFallbackPx = remember(maxHeight, density) {
+                with(density) { maxHeight.toPx() }
+            }
+            val defaultItemHeightPx = remember(density) {
+                with(density) { 42.dp.toPx() }
             }
             val fadeMaskModifier = if (circular) {
                 Modifier
@@ -201,7 +204,7 @@ fun LyricsOverlay(
                         }
                     }
 
-                    LaunchedEffect(activeIdx, circular, centerScrollOffsetPx) {
+                    LaunchedEffect(activeIdx, circular, viewportFallbackPx) {
                         if (activeIdx >= 0 && !listState.isScrollInProgress) {
                             val elapsedSinceScroll = (System.nanoTime() / 1_000_000L) - lastManualScrollAtMs
                             if (elapsedSinceScroll < 3_500L && lastManualScrollAtMs > 0L) {
@@ -209,10 +212,28 @@ fun LyricsOverlay(
                             }
                             if (!listState.isScrollInProgress) {
                                 if (circular) {
+                                    fun computeCenteredScrollOffset(): Int {
+                                        val info = listState.layoutInfo
+                                        val viewportH = info.viewportSize.height.takeIf { it > 0 }?.toFloat()
+                                            ?: viewportFallbackPx
+                                        val beforePad = info.beforeContentPadding.toFloat()
+                                        val itemH = info.visibleItemsInfo.firstOrNull { it.index == activeIdx }
+                                            ?.size?.toFloat() ?: defaultItemHeightPx
+                                        return -((viewportH - itemH) * 0.5f - beforePad).roundToInt()
+                                    }
+                                    val initialOffset = computeCenteredScrollOffset()
                                     listState.animateScrollToItem(
                                         index = activeIdx,
-                                        scrollOffset = -centerScrollOffsetPx,
+                                        scrollOffset = initialOffset,
                                     )
+                                    // Refine once the item is laid out in case line-wrapping changed its height.
+                                    val refinedOffset = computeCenteredScrollOffset()
+                                    if (kotlin.math.abs(refinedOffset - initialOffset) > 4) {
+                                        listState.animateScrollToItem(
+                                            index = activeIdx,
+                                            scrollOffset = refinedOffset,
+                                        )
+                                    }
                                 } else {
                                     listState.animateScrollToItem(
                                         index = (activeIdx - 2).coerceAtLeast(0),

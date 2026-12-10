@@ -53,6 +53,7 @@ expect fun rememberPlatformLiquidGlassModifier(
     shape: Shape,
     translationOffsetProvider: (() -> Offset)? = null,
     backdropMinIntervalMs: Long = 0L,
+    freezeBackdropProvider: (() -> Boolean)? = null,
 ): Modifier?
 
 @Composable

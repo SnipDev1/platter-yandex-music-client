@@ -1479,6 +1479,93 @@ interface PlatterStrings {
             AppLanguage.UKRAINIAN -> "Сесія Яндекс Музики завершилася. Увійдіть знову в Налаштуваннях."
             else -> "Yandex Music session expired. Please sign in again in Settings."
         }
+
+    val sleepTimerTitle: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Таймер сна"
+            AppLanguage.UKRAINIAN -> "Таймер сну"
+            else -> "Sleep timer"
+        }
+
+    val sleepTimerEndOfTrack: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "До конца трека"
+            AppLanguage.UKRAINIAN -> "До кінця треку"
+            else -> "End of track"
+        }
+
+    val sleepTimerOff: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Сбросить"
+            AppLanguage.UKRAINIAN -> "Вимкнути"
+            else -> "Turn off"
+        }
+
+    val sleepTimerCustomLabel: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Своё (мин)"
+            AppLanguage.UKRAINIAN -> "Своє (хв)"
+            else -> "Custom (min)"
+        }
+
+    val sleepTimerApply: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Поставить"
+            AppLanguage.UKRAINIAN -> "Встановити"
+            else -> "Set"
+        }
+
+    fun formatSleepTimerMinutes(minutes: Int): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "$minutes мин"
+        AppLanguage.UKRAINIAN -> "$minutes хв"
+        else -> "$minutes min"
+    }
+
+    fun formatSleepTimerRemaining(remainingMs: Long): String {
+        val totalSec = ((remainingMs + 999L) / 1000L).coerceAtLeast(1L)
+        val hours = totalSec / 3600L
+        val mins = (totalSec % 3600L) / 60L
+        val secs = totalSec % 60L
+        return if (hours > 0L) {
+            "$hours:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}"
+        } else {
+            "$mins:${secs.toString().padStart(2, '0')}"
+        }
+    }
+
+    fun sleepTimerArmedMinutesMsg(minutes: Int): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Таймер сна поставлен на $minutes мин"
+        AppLanguage.UKRAINIAN -> "Таймер сну встановлено на $minutes хв"
+        else -> "Sleep timer set for $minutes min"
+    }
+
+    val sleepTimerArmedTrackEndMsg: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Пауза после окончания трека"
+            AppLanguage.UKRAINIAN -> "Пауза після завершення треку"
+            else -> "Playback will pause after this track"
+        }
+
+    val sleepTimerCancelledMsg: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Таймер сна отключён"
+            AppLanguage.UKRAINIAN -> "Таймер сну вимкнено"
+            else -> "Sleep timer off"
+        }
+
+    val pullAllAlbumsHint: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Все"
+            AppLanguage.UKRAINIAN -> "Усі"
+            else -> "All"
+        }
+
+    val rouletteBackHint: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Нажмите по центру, чтобы свернуть"
+            AppLanguage.UKRAINIAN -> "Натисніть по центру, щоб згорнути"
+            else -> "Tap center avatar to close"
+        }
 }
 
 object EnglishStrings : PlatterStrings {
