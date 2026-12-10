@@ -85,6 +85,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
@@ -188,8 +189,8 @@ fun PlayerQueueIslandOverlay(
                 expandAnim.animateTo(
                     targetValue = 0f,
                     animationSpec = spring(
-                        dampingRatio = 0.92f,
-                        stiffness = 420f,
+                        dampingRatio = 0.94f,
+                        stiffness = 440f,
                     ),
                 )
                 latestOnOpenProgressChanged(0f)
@@ -211,7 +212,7 @@ fun PlayerQueueIslandOverlay(
         expandAnim.animateTo(
             targetValue = 1f,
             animationSpec = spring(
-                dampingRatio = 0.86f,
+                dampingRatio = 0.90f,
                 stiffness = 360f,
             ),
         )
@@ -300,6 +301,7 @@ fun PlayerQueueIslandOverlay(
         val containerW = with(density) { maxWidth.toPx() }
         val sidePadPx = with(density) { 14.dp.toPx() }
         val maxIslandW = minOf((containerW - sidePadPx * 2f).coerceAtLeast(160f), with(density) { 560.dp.toPx() })
+        val maxIslandWDp = with(density) { maxIslandW.toDp() }
         val targetLeft = (containerW - maxIslandW) * 0.5f
         val targetRight = targetLeft + maxIslandW
 
@@ -320,13 +322,24 @@ fun PlayerQueueIslandOverlay(
             topY = statusTopPx + with(density) { 2.dp.toPx() }
             headerHeightDp = 44.dp
         }
+        val startW = (startRight - startLeft).coerceIn(96f, maxIslandW)
+        val startWDp = with(density) { startW.toDp() }
+        val capsuleCenterX = (startLeft + startRight) * 0.5f
+        val targetCenterX = (targetLeft + targetRight) * 0.5f
+        val headerHeightPx = with(density) { headerHeightDp.toPx() }
+        val expandedHeaderHeightPx = maxOf(headerHeightPx, with(density) { 54.dp.toPx() })
+        val headerRisePx = with(density) { 3.dp.toPx() }
+        val islandShape = remember { RoundedCornerShape(24.dp) }
 
-        val morphFrac = visibleFracProvider().coerceIn(0f, 1f)
-        val curLeft = startLeft + (targetLeft - startLeft) * morphFrac
-        val curRight = startRight + (targetRight - startRight) * morphFrac
-        val curWidthDp = with(density) { (curRight - curLeft).coerceAtLeast(96f).toDp() }
-        val cornerDp = (headerHeightDp * 0.5f) + (26.dp - headerHeightDp * 0.5f) * morphFrac
-        val islandShape = RoundedCornerShape(cornerDp)
+        val curWidthPxProvider: () -> Float = {
+            startW + (maxIslandW - startW) * visibleFracProvider()
+        }
+        val curLeftPxProvider: () -> Float = {
+            val f = visibleFracProvider()
+            val w = startW + (maxIslandW - startW) * f
+            val cx = capsuleCenterX + (targetCenterX - capsuleCenterX) * f
+            cx - w * 0.5f
+        }
 
         // Lighter scrim keeps the spinning transparent disc visible beneath the floating island
         Box(
@@ -344,15 +357,25 @@ fun PlayerQueueIslandOverlay(
 
         Box(
             modifier = Modifier
-                .offset { IntOffset(curLeft.roundToInt(), topY.roundToInt()) }
-                .width(curWidthDp)
+                .offset { IntOffset(targetLeft.roundToInt(), topY.roundToInt()) }
+                .widthIn(max = maxIslandWDp)
+                .graphicsLayer {
+                    translationX = curLeftPxProvider() - targetLeft
+                }
                 .nestedScroll(queueNestedScroll),
         ) {
             Surface(
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .layout { measurable, constraints ->
+                        val maxW = maxIslandW.roundToInt().coerceIn(96, constraints.maxWidth.coerceAtLeast(96))
+                        val curW = curWidthPxProvider().roundToInt().coerceIn(96, maxW)
+                        val placeable = measurable.measure(constraints.copy(minWidth = curW, maxWidth = curW))
+                        layout(placeable.width, placeable.height) {
+                            placeable.place(0, 0)
+                        }
+                    }
                     .liquidGlass(
-                        cornerRadius = cornerDp,
+                        cornerRadius = 24.dp,
                         isDark = deckColors.isDark,
                         tint = coverTint,
                         strong = true,
@@ -361,6 +384,7 @@ fun PlayerQueueIslandOverlay(
                         refractionThickness = 18.dp,
                         dispersion = 4.4f,
                         shapeOverride = islandShape,
+                        translationOffsetProvider = { Offset(curLeftPxProvider() - targetLeft, 0f) },
                         backdropMinIntervalMs = 50L,
                     )
                     .clickable(
@@ -373,7 +397,26 @@ fun PlayerQueueIslandOverlay(
                 contentColor = colorScheme.onSurface,
                 shadowElevation = 0.dp,
             ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
+                // Measure child layout at fixed maxIslandW so LazyColumn never re-measures row widths per frame.
+                Column(
+                    modifier = Modifier
+                        .clipToBounds()
+                        .layout { measurable, constraints ->
+                            val fullW = maxIslandW.roundToInt().coerceAtLeast(96)
+                            val placeable = measurable.measure(
+                                Constraints(
+                                    minWidth = fullW,
+                                    maxWidth = fullW,
+                                    minHeight = constraints.minHeight,
+                                    maxHeight = constraints.maxHeight,
+                                ),
+                            )
+                            val hostW = constraints.maxWidth.coerceAtLeast(1)
+                            layout(hostW, placeable.height) {
+                                placeable.place((hostW - placeable.width) / 2, 0)
+                            }
+                        },
+                ) {
                     // Header row: unfolds title+sub-album & larger Shuffle/Reverse/Search actions inline
                     if (isSearchOpen) {
                         Row(
@@ -436,73 +479,125 @@ fun PlayerQueueIslandOverlay(
                             }
                         }
                     } else {
-                        val expandedHeaderH = headerHeightDp + (54.dp - headerHeightDp) * morphFrac
-                        val showInlineControls = morphFrac > 0.12f
-                        Row(
+                        val modeSuffix = when {
+                            isReverseOrderEnabled -> " · ${strings.reverseOrderBadge}"
+                            isShuffleEnabled -> " · ${strings.shuffleOrderBadge}"
+                            else -> ""
+                        }
+                        val sublineText = strings.queuePositionSubline(currentIndex, tracks.size) + modeSuffix
+                        val sublineColor = if (isReverseOrderEnabled || isShuffleEnabled) {
+                            colorScheme.primary
+                        } else {
+                            colorScheme.onSurfaceVariant
+                        }
+
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(expandedHeaderH)
-                                .clickable(onClick = triggerDismiss)
-                                .padding(
-                                    start = if (showInlineControls) 16.dp else 14.dp,
-                                    end = if (showInlineControls) 10.dp else 14.dp,
-                                ),
-                            verticalAlignment = Alignment.CenterVertically,
+                                .layout { measurable, constraints ->
+                                    val targetH = (headerHeightPx + (expandedHeaderHeightPx - headerHeightPx) * visibleFracProvider())
+                                        .roundToInt()
+                                        .coerceAtLeast(1)
+                                    val placeable = measurable.measure(
+                                        constraints.copy(minHeight = targetH, maxHeight = targetH),
+                                    )
+                                    layout(placeable.width, targetH) {
+                                        placeable.place(0, 0)
+                                    }
+                                }
+                                .clickable(enabled = !isDismissing, onClick = triggerDismiss),
                         ) {
+                            // Layer 1: Centered collapsed capsule title (crossfades smoothly out as width expands)
                             Column(
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier
+                                    .width(startWDp)
+                                    .align(Alignment.Center)
+                                    .padding(horizontal = 14.dp)
+                                    .graphicsLayer {
+                                        alpha = (1f - visibleFracProvider() * 2.8f).coerceIn(0f, 1f)
+                                    },
                                 verticalArrangement = Arrangement.Center,
-                                horizontalAlignment = if (showInlineControls) Alignment.Start else Alignment.CenterHorizontally,
+                                horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 Text(
                                     text = sourceHeader,
-                                    fontSize = 12.5.sp,
-                                    lineHeight = 14.5.sp,
+                                    fontSize = 12.sp,
+                                    lineHeight = 14.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = colorScheme.onSurface,
-                                    textAlign = if (showInlineControls) TextAlign.Start else TextAlign.Center,
+                                    textAlign = TextAlign.Center,
                                     maxLines = 1,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .basicMarquee(iterations = if (animationsActive) Int.MAX_VALUE else 0),
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.fillMaxWidth(),
                                 )
-                                val modeSuffix = when {
-                                    isReverseOrderEnabled -> " · ${strings.reverseOrderBadge}"
-                                    isShuffleEnabled -> " · ${strings.shuffleOrderBadge}"
-                                    else -> ""
-                                }
                                 Text(
-                                    text = strings.queuePositionSubline(currentIndex, tracks.size) + modeSuffix,
-                                    fontSize = 10.5.sp,
+                                    text = sublineText,
+                                    fontSize = 10.sp,
                                     lineHeight = 12.sp,
-                                    color = if (isReverseOrderEnabled || isShuffleEnabled) {
-                                        colorScheme.primary
-                                    } else {
-                                        colorScheme.onSurfaceVariant
-                                    },
-                                    textAlign = if (showInlineControls) TextAlign.Start else TextAlign.Center,
+                                    color = sublineColor,
+                                    textAlign = TextAlign.Center,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                             }
 
-                            if (showInlineControls) {
-                                val controlsAlpha = ((morphFrac - 0.12f) / 0.65f).coerceIn(0f, 1f)
+                            // Layer 2: Expanded header with inline controls (crossfades cleanly in with no alignment snap)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .align(Alignment.CenterStart)
+                                    .padding(start = 16.dp, end = 10.dp)
+                                    .graphicsLayer {
+                                        val a = ((visibleFracProvider() - 0.16f) / 0.54f).coerceIn(0f, 1f)
+                                        alpha = a
+                                        translationY = (1f - a) * headerRisePx
+                                    },
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.Center,
+                                    horizontalAlignment = Alignment.Start,
+                                ) {
+                                    Text(
+                                        text = sourceHeader,
+                                        fontSize = 12.5.sp,
+                                        lineHeight = 14.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colorScheme.onSurface,
+                                        textAlign = TextAlign.Start,
+                                        maxLines = 1,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .basicMarquee(iterations = if (animationsActive) Int.MAX_VALUE else 0),
+                                    )
+                                    Text(
+                                        text = sublineText,
+                                        fontSize = 10.5.sp,
+                                        lineHeight = 12.sp,
+                                        color = sublineColor,
+                                        textAlign = TextAlign.Start,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     modifier = Modifier.graphicsLayer {
-                                        alpha = controlsAlpha
-                                        val s = 0.85f + 0.15f * controlsAlpha
+                                        val a = ((visibleFracProvider() - 0.16f) / 0.54f).coerceIn(0f, 1f)
+                                        val s = 0.90f + 0.10f * a
                                         scaleX = s
                                         scaleY = s
                                     },
                                 ) {
                                     if (!queueEditLocked && tracks.size > 1) {
                                         QueueActionChipButton(
-                                            onClick = onShuffleQueue,
+                                            onClick = { if (!isDismissing && visibleFracProvider() > 0.35f) onShuffleQueue() },
                                             active = isShuffleEnabled,
                                             modifier = Modifier.size(38.dp),
                                         ) {
@@ -514,7 +609,7 @@ fun PlayerQueueIslandOverlay(
                                             )
                                         }
                                         QueueActionChipButton(
-                                            onClick = onReverseQueue,
+                                            onClick = { if (!isDismissing && visibleFracProvider() > 0.35f) onReverseQueue() },
                                             active = isReverseOrderEnabled,
                                             modifier = Modifier.size(38.dp),
                                         ) {
@@ -527,7 +622,7 @@ fun PlayerQueueIslandOverlay(
                                         }
                                     }
                                     QueueActionChipButton(
-                                        onClick = { isSearchOpen = true },
+                                        onClick = { if (!isDismissing && visibleFracProvider() > 0.35f) isSearchOpen = true },
                                         active = false,
                                         modifier = Modifier.size(38.dp),
                                     ) {
@@ -543,25 +638,24 @@ fun PlayerQueueIslandOverlay(
                         }
                     }
 
-                    // Collapsible body unfolds simultaneously with horizontal expansion
-                    if (!isDismissing || morphFrac > 0.002f) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clipToBounds()
-                                .layout { measurable, constraints ->
-                                    val placeable = measurable.measure(constraints)
-                                    val naturalH = placeable.height.coerceAtLeast(1)
-                                    fullDrawerHeightPx = naturalH.toFloat()
-                                    val clippedH = (naturalH * visibleFracProvider()).roundToInt().coerceIn(0, naturalH)
-                                    layout(placeable.width, clippedH) {
-                                        placeable.place(0, 0)
-                                    }
+                    // Collapsible body stays mounted and unfolds simultaneously with horizontal expansion
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clipToBounds()
+                            .layout { measurable, constraints ->
+                                val placeable = measurable.measure(constraints)
+                                val naturalH = placeable.height.coerceAtLeast(1)
+                                fullDrawerHeightPx = naturalH.toFloat()
+                                val clippedH = (naturalH * visibleFracProvider()).roundToInt().coerceIn(0, naturalH)
+                                layout(placeable.width, clippedH) {
+                                    placeable.place(0, 0)
                                 }
-                                .graphicsLayer {
-                                    alpha = (visibleFracProvider() * 1.4f).coerceIn(0f, 1f)
-                                },
-                        ) {
+                            }
+                            .graphicsLayer {
+                                alpha = (visibleFracProvider() * 1.45f).coerceIn(0f, 1f)
+                            },
+                    ) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -709,7 +803,6 @@ fun PlayerQueueIslandOverlay(
                                 )
                             }
                         }
-                    }
                 }
             }
         }

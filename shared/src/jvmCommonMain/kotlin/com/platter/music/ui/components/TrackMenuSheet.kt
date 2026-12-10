@@ -2,7 +2,10 @@ package com.platter.music.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -11,6 +14,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -36,6 +40,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.DisableSelection
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -43,7 +49,9 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.AddToQueue
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
@@ -58,23 +66,26 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -94,6 +105,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
@@ -107,7 +119,7 @@ import com.platter.music.domain.model.RepeatMode
 import com.platter.music.domain.model.Track
 import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.platform.PlatformBackHandler
-import com.platter.music.ui.player.LyricsOverlay
+import com.platter.music.ui.player.extractCopyableLyrics
 import com.platter.music.ui.theme.LocalModerateGlass
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
@@ -165,6 +177,8 @@ fun TrackMenuSheet(
     onFetchLyrics: suspend (String) -> LyricsResult,
     removeActionLabel: String? = null,
     onRemoveAction: (() -> Unit)? = null,
+    flipFromDisc: Boolean = false,
+    onFlipProgressChanged: ((Float) -> Unit)? = null,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -183,11 +197,34 @@ fun TrackMenuSheet(
 
     var entered by remember { mutableStateOf(false) }
     var isExiting by remember { mutableStateOf(false) }
+    val flipAnim = remember { Animatable(0f) }
+    val latestOnFlipProgressChanged by rememberUpdatedState(onFlipProgressChanged)
+    val latestOnDismiss by rememberUpdatedState(onDismiss)
     val scrollState = rememberScrollState()
+
     val swipeState = rememberVerticalSheetSwipeState(
         isAtTop = { scrollState.value == 0 },
         isScrollInProgress = { scrollState.isScrollInProgress },
-        onDismiss = onDismiss,
+        onDismiss = {
+            if (flipFromDisc) {
+                if (!isExiting) {
+                    isExiting = true
+                    scope.launch {
+                        flipAnim.snapTo(minOf(flipAnim.value, 0.5f))
+                        flipAnim.animateTo(
+                            targetValue = 0f,
+                            animationSpec = tween(220, easing = FastOutSlowInEasing),
+                        ) {
+                            latestOnFlipProgressChanged?.invoke(value)
+                        }
+                        latestOnFlipProgressChanged?.invoke(0f)
+                        latestOnDismiss()
+                    }
+                }
+            } else {
+                latestOnDismiss()
+            }
+        },
     )
 
     val triggerDismiss: () -> Unit = {
@@ -195,8 +232,18 @@ fun TrackMenuSheet(
             isExiting = true
             entered = false
             scope.launch {
-                delay(175L)
-                onDismiss()
+                if (flipFromDisc) {
+                    flipAnim.animateTo(
+                        targetValue = 0f,
+                        animationSpec = tween(340, easing = FastOutSlowInEasing),
+                    ) {
+                        latestOnFlipProgressChanged?.invoke(value)
+                    }
+                    latestOnFlipProgressChanged?.invoke(0f)
+                } else {
+                    delay(175L)
+                }
+                latestOnDismiss()
             }
         }
     }
@@ -209,7 +256,22 @@ fun TrackMenuSheet(
             }
         },
     )
-    LaunchedEffect(Unit) { entered = true }
+    DisposableEffect(Unit) {
+        onDispose { latestOnFlipProgressChanged?.invoke(0f) }
+    }
+    LaunchedEffect(flipFromDisc) {
+        if (flipFromDisc) {
+            entered = true
+            flipAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(420, easing = CubicBezierEasing(0.22f, 0.0f, 0.18f, 1.0f)),
+            ) {
+                latestOnFlipProgressChanged?.invoke(value)
+            }
+        } else {
+            entered = true
+        }
+    }
 
     LaunchedEffect(showLyricsModal, track.id, lyricsReloadSeq) {
         if (showLyricsModal && !track.id.startsWith("local_")) {
@@ -223,36 +285,53 @@ fun TrackMenuSheet(
     val cardBorder = BorderStroke(0.8.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.56f))
     val hairlineColor = Color.White.copy(alpha = if (deckColors.isDark) 0.10f else 0.34f)
     val isLocalTrack = track.id.startsWith("local_")
+    val lyricsHideAlpha by animateFloatAsState(
+        targetValue = if (showLyricsModal) 0f else 1f,
+        animationSpec = tween(160),
+        label = "trackMenuLyricsHideAlpha",
+    )
 
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.BottomCenter,
     ) {
-        AnimatedVisibility(
-            visible = entered && !showLyricsModal,
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(150)),
-            modifier = Modifier.fillMaxSize(),
-        ) {
+        val baseScrim = glassSheetScrimColor(deckColors.isDark)
+        if (flipFromDisc) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(glassSheetScrimColor(deckColors.isDark))
+                    .graphicsLayer {
+                        alpha = flipAnim.value.coerceIn(0f, 1f) * lyricsHideAlpha
+                    }
+                    .background(baseScrim)
                     .clickable(
+                        enabled = !showLyricsModal && !isExiting,
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = triggerDismiss,
                     ),
             )
+        } else {
+            AnimatedVisibility(
+                visible = entered && !showLyricsModal,
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(150)),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(baseScrim)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = triggerDismiss,
+                        ),
+                )
+            }
         }
 
-        AnimatedVisibility(
-            visible = entered && !showLyricsModal,
-            enter = slideInVertically(
-                animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
-            ) { it / 2 } + fadeIn(tween(180)),
-            exit = slideOutVertically(tween(170)) { it / 2 } + fadeOut(tween(150)),
-        ) {
+        val sheetContainerContent: @Composable () -> Unit = {
             // Attach nestedScroll & pointer drag OUTSIDE translationY graphicsLayer so pointer coordinates do not oscillate.
             Box(
                 modifier = Modifier
@@ -265,32 +344,57 @@ fun TrackMenuSheet(
                     .nestedScroll(swipeState.nestedScrollConnection)
                     .onSizeChanged { swipeState.sheetHeightPx = it.height.toFloat() },
             ) {
-                Surface(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .graphicsLayer { translationY = swipeState.dragOffsetY.value.coerceAtLeast(0f) }
-                        .liquidGlass(
-                            cornerRadius = 28.dp,
-                            isDark = deckColors.isDark,
-                            tint = colorScheme.primary,
-                            strong = true,
-                            useContentBackdrop = true,
-                            blurRadius = 16.dp,
-                            refractionThickness = 18.dp,
-                            dispersion = 4.4f,
-                            shapeOverride = RoundedCornerShape(28.dp),
-                            translationOffsetProvider = { Offset(0f, swipeState.dragOffsetY.value.coerceAtLeast(0f)) },
-                        )
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {},
-                        ),
-                    shape = RoundedCornerShape(28.dp),
-                    color = Color.Transparent,
-                    contentColor = colorScheme.onSurface,
-                    shadowElevation = 0.dp,
+                        .graphicsLayer {
+                            val dragY = swipeState.dragOffsetY.value.coerceAtLeast(0f)
+                            if (flipFromDisc) {
+                                val p = flipAnim.value.coerceIn(0f, 1f)
+                                if (p <= 0.5f) {
+                                    alpha = 0f
+                                    rotationY = -90f
+                                    translationY = dragY
+                                } else {
+                                    val menuFrac = ((p - 0.5f) / 0.5f).coerceIn(0f, 1f)
+                                    cameraDistance = 14f * this.density
+                                    rotationY = -90f * (1f - menuFrac)
+                                    val s = 0.90f + 0.10f * menuFrac
+                                    scaleX = s
+                                    scaleY = s
+                                    translationY = dragY - (1f - menuFrac) * 24.dp.toPx()
+                                    alpha = ((p - 0.5f) / 0.04f).coerceIn(0f, 1f) * lyricsHideAlpha
+                                }
+                            } else {
+                                translationY = dragY
+                            }
+                        },
                 ) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .liquidGlass(
+                                cornerRadius = 28.dp,
+                                isDark = deckColors.isDark,
+                                tint = colorScheme.primary,
+                                strong = true,
+                                useContentBackdrop = true,
+                                blurRadius = 16.dp,
+                                refractionThickness = 18.dp,
+                                dispersion = 4.4f,
+                                shapeOverride = RoundedCornerShape(28.dp),
+                                translationOffsetProvider = { Offset(0f, swipeState.dragOffsetY.value.coerceAtLeast(0f)) },
+                            )
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {},
+                            ),
+                        shape = RoundedCornerShape(28.dp),
+                        color = Color.Transparent,
+                        contentColor = colorScheme.onSurface,
+                        shadowElevation = 0.dp,
+                    ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -700,13 +804,37 @@ fun TrackMenuSheet(
                                     onDismiss()
                                 },
                             )
-                        }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
-    }
+        }
+        if (flipFromDisc) {
+            sheetContainerContent()
+        } else {
+            AnimatedVisibility(
+                visible = entered && !showLyricsModal,
+                enter = slideInVertically(
+                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
+                ) { it / 2 } + fadeIn(tween(180)),
+                exit = slideOutVertically(tween(170)) { it / 2 } + fadeOut(tween(150)),
+            ) {
+                sheetContainerContent()
+            }
+        }
+
+        if (showLyricsModal) {
+            TrackLyricsModal(
+                track = track,
+                lyricsResult = fetchedLyrics,
+                isLoading = isLyricsLoading,
+                onRetry = { lyricsReloadSeq++ },
+                onDismiss = { showLyricsModal = false },
+            )
+        }
     }
 
     if (showArtistPicker) {
@@ -718,16 +846,6 @@ fun TrackMenuSheet(
                 onOpenArtist(ref.id, ref.name)
             },
             onDismiss = { showArtistPicker = false },
-        )
-    }
-
-    if (showLyricsModal) {
-        TrackLyricsModal(
-            track = track,
-            lyricsResult = fetchedLyrics,
-            isLoading = isLyricsLoading,
-            onRetry = { lyricsReloadSeq++ },
-            onDismiss = { showLyricsModal = false },
         )
     }
 }
@@ -896,7 +1014,6 @@ private fun MenuSheetRow(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TrackLyricsModal(
     track: Track,
@@ -908,48 +1025,365 @@ private fun TrackLyricsModal(
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = colorScheme.surface,
-        scrimColor = Color.Black.copy(alpha = if (deckColors.isDark) 0.72f else 0.48f),
-        contentColor = colorScheme.onSurface,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.75f)
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(track.title, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(track.artists, fontSize = 12.5.sp, color = colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+    val uiActions = LocalPlatformUiActions.current
+    val scope = rememberCoroutineScope()
+
+    var entered by remember { mutableStateOf(false) }
+    var isExiting by remember { mutableStateOf(false) }
+    var copiedJustNow by remember(track.id, lyricsResult) { mutableStateOf(false) }
+    val scrollState = rememberScrollState()
+    val swipeState = rememberVerticalSheetSwipeState(
+        isAtTop = { scrollState.value == 0 },
+        isScrollInProgress = { scrollState.isScrollInProgress },
+        onDismiss = onDismiss,
+    )
+
+    val triggerDismiss: () -> Unit = {
+        if (!isExiting && !swipeState.isDismissing) {
+            isExiting = true
+            entered = false
+            scope.launch {
+                delay(175L)
+                onDismiss()
             }
-            Spacer(modifier = Modifier.height(10.dp))
+        }
+    }
+    PlatformBackHandler(onBack = triggerDismiss)
+    LaunchedEffect(Unit) { entered = true }
+    LaunchedEffect(copiedJustNow) {
+        if (copiedJustNow) {
+            delay(1800L)
+            copiedJustNow = false
+        }
+    }
+
+    val copyableText = remember(lyricsResult) { extractCopyableLyrics(lyricsResult) }
+    val cardFill = if (deckColors.isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.44f)
+    val cardBorder = BorderStroke(0.8.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.56f))
+
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        AnimatedVisibility(
+            visible = entered,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(150)),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(glassSheetScrimColor(deckColors.isDark))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = triggerDismiss,
+                    ),
+            )
+        }
+
+        AnimatedVisibility(
+            visible = entered,
+            enter = slideInVertically(
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
+            ) { it / 2 } + fadeIn(tween(180)),
+            exit = slideOutVertically(tween(170)) { it / 2 } + fadeOut(tween(150)),
+        ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f),
-                contentAlignment = Alignment.Center,
+                    .widthIn(max = 540.dp)
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .displayCutoutPadding()
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .nestedScroll(swipeState.nestedScrollConnection)
+                    .onSizeChanged { swipeState.sheetHeightPx = it.height.toFloat() },
             ) {
-                LyricsOverlay(
-                    lyricsResult = lyricsResult,
-                    isLoading = isLoading,
-                    positionMs = -1L,
-                    onSeekToMs = null,
-                    onRetry = onRetry,
-                    containerColor = colorScheme.surfaceVariant.copy(alpha = 0.72f),
-                    modifier = Modifier.fillMaxSize(),
-                )
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .fillMaxHeight(0.82f)
+                        .heightIn(min = 320.dp, max = 680.dp)
+                        .graphicsLayer { translationY = swipeState.dragOffsetY.value.coerceAtLeast(0f) }
+                        .liquidGlass(
+                            cornerRadius = 28.dp,
+                            isDark = deckColors.isDark,
+                            tint = colorScheme.primary,
+                            strong = true,
+                            useContentBackdrop = true,
+                            blurRadius = 16.dp,
+                            refractionThickness = 18.dp,
+                            dispersion = 4.4f,
+                            shapeOverride = RoundedCornerShape(28.dp),
+                            translationOffsetProvider = { Offset(0f, swipeState.dragOffsetY.value.coerceAtLeast(0f)) },
+                        )
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        ),
+                    shape = RoundedCornerShape(28.dp),
+                    color = Color.Transparent,
+                    contentColor = colorScheme.onSurface,
+                    shadowElevation = 0.dp,
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(swipeState.handleDragModifier)
+                                .padding(top = 12.dp, bottom = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(40.dp)
+                                    .height(4.dp)
+                                    .clip(CircleShape)
+                                    .background(colorScheme.outline.copy(alpha = 0.72f)),
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(colorScheme.surfaceVariant.copy(alpha = 0.55f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Album,
+                                    contentDescription = null,
+                                    tint = colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                    modifier = Modifier.size(22.dp),
+                                )
+                                track.coverUrl(200)?.let { url ->
+                                    AsyncImage(
+                                        model = url,
+                                        contentDescription = track.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                            }
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = track.title,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (track.artists.isNotBlank()) {
+                                    Text(
+                                        text = track.artists,
+                                        fontSize = 12.5.sp,
+                                        color = colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+
+                            if (!isLoading && copyableText.isNotEmpty()) {
+                                val pillFill = if (copiedJustNow) {
+                                    colorScheme.primary.copy(alpha = 0.22f)
+                                } else {
+                                    Color.White.copy(alpha = if (deckColors.isDark) 0.08f else 0.56f)
+                                }
+                                val pillBorder = if (copiedJustNow) {
+                                    colorScheme.primary
+                                } else {
+                                    Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.64f)
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(pillFill)
+                                        .border(0.9.dp, pillBorder, CircleShape)
+                                        .clickable {
+                                            uiActions.copyToClipboard(track.title, copyableText)
+                                            copiedJustNow = true
+                                        }
+                                        .padding(horizontal = 11.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = if (copiedJustNow) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                                        contentDescription = null,
+                                        tint = if (copiedJustNow) colorScheme.primary else colorScheme.onSurface,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                    Text(
+                                        text = if (copiedJustNow) strings.lyricsCopiedMsg else strings.copyLyricsAction,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (copiedJustNow) colorScheme.primary else colorScheme.onSurface,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = if (deckColors.isDark) 0.08f else 0.56f))
+                                    .border(
+                                        0.8.dp,
+                                        Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.60f),
+                                        CircleShape,
+                                    )
+                                    .clickable(onClick = triggerDismiss),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = strings.close,
+                                    tint = colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+
+                        if (!isLoading && copyableText.isNotEmpty()) {
+                            Text(
+                                text = strings.lyricsSelectHint,
+                                fontSize = 11.5.sp,
+                                color = colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 18.dp, vertical = 2.dp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 14.dp),
+                            shape = RoundedCornerShape(20.dp),
+                            color = cardFill,
+                            border = cardBorder,
+                        ) {
+                            when {
+                                isLoading -> {
+                                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(28.dp),
+                                            color = colorScheme.primary,
+                                            strokeWidth = 2.dp,
+                                        )
+                                    }
+                                }
+                                lyricsResult is LyricsResult.Synced -> {
+                                    SelectionContainer {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .verticalScroll(scrollState)
+                                                .padding(horizontal = 18.dp, vertical = 16.dp),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            lyricsResult.lines.forEach { line ->
+                                                val timeLabel = remember(line.timeMs) { formatDurationMs(line.timeMs) }
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.Top,
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                ) {
+                                                    DisableSelection {
+                                                        Text(
+                                                            text = timeLabel,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = colorScheme.onSurfaceVariant.copy(alpha = 0.62f),
+                                                            modifier = Modifier.padding(top = 4.dp),
+                                                        )
+                                                    }
+                                                    Text(
+                                                        text = line.text,
+                                                        fontSize = 15.5.sp,
+                                                        lineHeight = 24.sp,
+                                                        color = colorScheme.onSurface.copy(alpha = 0.94f),
+                                                        modifier = Modifier.weight(1f),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                lyricsResult is LyricsResult.Plain -> {
+                                    SelectionContainer {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .verticalScroll(scrollState)
+                                                .padding(horizontal = 18.dp, vertical = 16.dp),
+                                        ) {
+                                            Text(
+                                                text = lyricsResult.text,
+                                                fontSize = 15.5.sp,
+                                                lineHeight = 25.sp,
+                                                color = colorScheme.onSurface.copy(alpha = 0.94f),
+                                            )
+                                        }
+                                    }
+                                }
+                                else -> {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(24.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Text(
+                                                text = strings.lyricsUnavailable,
+                                                fontSize = 16.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = colorScheme.onSurface,
+                                                textAlign = TextAlign.Center,
+                                            )
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Text(
+                                                text = strings.lyricsUnavailableSub,
+                                                fontSize = 13.sp,
+                                                color = colorScheme.onSurfaceVariant,
+                                                textAlign = TextAlign.Center,
+                                            )
+                                            Spacer(modifier = Modifier.height(14.dp))
+                                            OutlinedButton(
+                                                onClick = onRetry,
+                                                colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary),
+                                                border = BorderStroke(1.dp, colorScheme.outline),
+                                            ) {
+                                                Text(strings.retryAction)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
-            Spacer(modifier = Modifier.height(12.dp))
         }
     }
 }

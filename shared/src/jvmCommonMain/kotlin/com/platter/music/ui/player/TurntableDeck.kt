@@ -118,6 +118,7 @@ fun TurntableDeck(
     prevQueueCoverUrl: String?,
     recordSwapDirection: Int,
     accentColor: Color,
+    secondaryAccentColor: Color = accentColor,
     isPlaying: Boolean,
     isTonearmOnRecord: Boolean,
     medalStyle: DiscMedalStyle? = null,
@@ -812,7 +813,8 @@ fun TurntableDeck(
                             platterAngleProvider = { platterAngleDeg },
                             lightTiltProvider = { lightTiltState.value },
                             deckColors = deckColors,
-                            accentColor = colorScheme.primary,
+                            accentColor = accentColor,
+                            secondaryAccentColor = secondaryAccentColor,
                             translationXProvider = { -dir * slideStepPx * swapProgress.value },
                         )
                     }
@@ -840,7 +842,8 @@ fun TurntableDeck(
                             platterAngleProvider = { 0f },
                             lightTiltProvider = { lightTiltState.value },
                             deckColors = deckColors,
-                            accentColor = colorScheme.primary,
+                            accentColor = accentColor,
+                            secondaryAccentColor = secondaryAccentColor,
                             translationXProvider = { slideStepPx + liveSwipeOffset.value },
                         )
                     }
@@ -868,7 +871,8 @@ fun TurntableDeck(
                             platterAngleProvider = { 0f },
                             lightTiltProvider = { lightTiltState.value },
                             deckColors = deckColors,
-                            accentColor = colorScheme.primary,
+                            accentColor = accentColor,
+                            secondaryAccentColor = secondaryAccentColor,
                             translationXProvider = { -slideStepPx + liveSwipeOffset.value },
                         )
                     }
@@ -899,7 +903,8 @@ fun TurntableDeck(
                         engravingTitle = engravingTitle,
                         engravingPlayCount = engravingPlayCount,
                         deckColors = deckColors,
-                        accentColor = colorScheme.primary,
+                        accentColor = accentColor,
+                        secondaryAccentColor = secondaryAccentColor,
                         scrubDotRadiusFrac = scrubAnchorRadiusFrac,
                         scrubDotLocalAngleDeg = scrubAnchorLocalAngleDeg,
                         scrubDotAlphaProvider = { scrubDotAlphaState.value },
@@ -943,6 +948,7 @@ private fun VinylDiscVisual(
     lightTiltProvider: () -> Offset,
     deckColors: PlatterDeckColors,
     accentColor: Color,
+    secondaryAccentColor: Color = accentColor,
     medalStyle: DiscMedalStyle? = null,
     engravingArtist: String = "",
     engravingTitle: String = "",
@@ -976,7 +982,7 @@ private fun VinylDiscVisual(
             )
         }
 
-        // Textured crystal glass LP disc + normal-map reflections + live Snell refraction + optional metallic ring
+        // Frosted glass LP disc + pure hardware blur + 3 environment/tilt-reactive light sources + optional metallic ring
         PlatformVinylDiscSurface(
             platterCenter = platterCenter,
             platterRadius = platterRadius,
@@ -985,6 +991,7 @@ private fun VinylDiscVisual(
             lightTiltProvider = lightTiltProvider,
             isDark = deckColors.isDark,
             envColor = accentColor,
+            envSecondaryColor = secondaryAccentColor,
             translationXProvider = translationXProvider,
             modifier = Modifier.fillMaxSize(),
         )

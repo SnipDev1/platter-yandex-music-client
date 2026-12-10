@@ -67,6 +67,7 @@ expect fun PlatformVinylDiscSurface(
     lightTiltProvider: () -> Offset,
     isDark: Boolean,
     envColor: Color = Color(0xFF8AB4F8),
+    envSecondaryColor: Color = envColor,
     translationXProvider: () -> Float = { 0f },
     modifier: Modifier = Modifier,
 )

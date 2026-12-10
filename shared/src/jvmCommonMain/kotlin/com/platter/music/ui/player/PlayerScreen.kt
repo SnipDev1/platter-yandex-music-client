@@ -162,10 +162,12 @@ import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.formatDurationMs
 import com.platter.music.ui.theme.liquidGlass
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
+import kotlin.math.sin
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -254,6 +256,7 @@ fun PlayerScreen(
     onTakeOverRemotePlayback: () -> Unit = {},
     hideTopQueueCapsule: Boolean = false,
     queueOpenFractionProvider: () -> Float = { 0f },
+    menuFlipProgressProvider: () -> Float = { 0f },
     onQueueCapsuleBoundsChanged: ((Rect) -> Unit)? = null,
     onDeckCenterChanged: ((Offset) -> Unit)? = null,
     bottomNavClearance: Dp = 0.dp,
@@ -450,6 +453,7 @@ fun PlayerScreen(
                     onOpenTrackStats = onOpenTrackStats,
                     onCenterCoverClick = { track?.let(onOpenTrackMenu) },
                     onDeckCenterChanged = onDeckCenterChanged,
+                    menuFlipProgressProvider = menuFlipProgressProvider,
                     modifier = Modifier
                         .weight(leftWeight)
                         .fillMaxHeight(),
@@ -683,6 +687,7 @@ fun PlayerScreen(
                     onOpenTrackStats = onOpenTrackStats,
                     onCenterCoverClick = { track?.let(onOpenTrackMenu) },
                     onDeckCenterChanged = onDeckCenterChanged,
+                    menuFlipProgressProvider = menuFlipProgressProvider,
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
@@ -801,10 +806,11 @@ private fun PlayerDeckStage(
     onOpenTrackStats: (Track) -> Unit,
     onCenterCoverClick: () -> Unit,
     onDeckCenterChanged: ((Offset) -> Unit)? = null,
+    menuFlipProgressProvider: () -> Float = { 0f },
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val blurDp by animateDpAsState(targetValue = if (showLyrics) 10.dp else 0.dp, label = "deckBlur")
+    val blurDp by animateDpAsState(targetValue = if (showLyrics) 8.dp else 0.dp, label = "deckBlur")
     BoxWithConstraints(
         modifier = modifier,
         contentAlignment = Alignment.Center,
@@ -819,64 +825,91 @@ private fun PlayerDeckStage(
             contentAlignment = Alignment.Center,
         ) {
             val deckAnimationsActive = LocalPlatterAnimationsActive.current && !showLyrics
-            CompositionLocalProvider(LocalPlatterAnimationsActive provides deckAnimationsActive) {
-                TurntableDeck(
-                    coverUrl = track?.coverUrl(600),
-                    previousCoverUrl = playerState.previousCoverUrl,
-                    nextCoverUrl = playerState.nextCoverUrl,
-                    prevQueueCoverUrl = playerState.prevQueueCoverUrl,
-                    recordSwapDirection = playerState.recordSwapDirection,
-                    accentColor = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary,
-                    isPlaying = playerState.isVisuallyPlaying && !showLyrics,
-                    isTonearmOnRecord = playerState.isVisuallyTonearmOnRecord,
-                    medalStyle = currentMedalStyle,
-                    engravingArtist = track?.artists.orEmpty(),
-                    engravingTitle = track?.title.orEmpty(),
-                    engravingPlayCount = totalAllTimePlays,
-                    tiltLightingEnabled = tiltLightingEnabled,
-                    bpmDiscSpeedEnabled = bpmDiscSpeedEnabled,
-                    audioEnergyProvider = audioEnergyProvider,
-                    rhythmProvider = rhythmProvider,
-                    durationMs = playerState.durationMs,
-                    positionMsProvider = { positionMsFlow.value },
-                    recordSwapEpoch = playerState.recordSwapEpoch,
-                    lastAnimatedSwapEpoch = lastAnimatedSwapEpoch,
-                    onSwapEpochAnimated = onSwapEpochAnimated,
-                    hapticsEnabled = hapticsEnabled,
-                    onBeginScrub = onBeginScrub,
-                    onScrubPosition = onScrubPosition,
-                    onEndScrub = onEndScrub,
-                    onScrubVelocity = onScrubVelocity,
-                    onCommitLiveSwipeNext = onCommitLiveSwipeNext,
-                    onCommitLiveSwipePrev = onCommitLiveSwipePrev,
-                    hasNextTrack = !skipLocked && playerState.hasNextTrack,
-                    hasPrevTrack = !skipLocked && playerState.hasPrevTrack,
-                    controlsLocked = controlsLocked,
-                    skipLocked = skipLocked,
-                    onCenterCoverClick = onCenterCoverClick,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(
-                            if (blurDp > 0.dp && supportsAmbientImageBlur()) {
-                                Modifier.blur(blurDp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
-                            } else {
-                                Modifier
-                            },
-                        )
-                        .alpha(if (showLyrics) 0.42f else 1f),
-                )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val p = menuFlipProgressProvider().coerceIn(0f, 1f)
+                        if (p > 0.0005f) {
+                            cameraDistance = 14f * density
+                            val discFrac = (p / 0.5f).coerceIn(0f, 1f)
+                            rotationY = discFrac * 90f
+                            val s = 1f - 0.08f * sin(discFrac * PI.toFloat() * 0.5f)
+                            scaleX = s
+                            scaleY = s
+                            alpha = if (p >= 0.5f) 0f else ((0.5f - p) / 0.04f).coerceIn(0f, 1f)
+                        }
+                    },
+            ) {
+                CompositionLocalProvider(LocalPlatterAnimationsActive provides deckAnimationsActive) {
+                    TurntableDeck(
+                        coverUrl = track?.coverUrl(600),
+                        previousCoverUrl = playerState.previousCoverUrl,
+                        nextCoverUrl = playerState.nextCoverUrl,
+                        prevQueueCoverUrl = playerState.prevQueueCoverUrl,
+                        recordSwapDirection = playerState.recordSwapDirection,
+                        accentColor = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary,
+                        secondaryAccentColor = playerState.coverSecondaryArgb?.let(::Color) ?: colorScheme.secondary,
+                        isPlaying = playerState.isVisuallyPlaying && !showLyrics,
+                        isTonearmOnRecord = playerState.isVisuallyTonearmOnRecord,
+                        medalStyle = currentMedalStyle,
+                        engravingArtist = track?.artists.orEmpty(),
+                        engravingTitle = track?.title.orEmpty(),
+                        engravingPlayCount = totalAllTimePlays,
+                        tiltLightingEnabled = tiltLightingEnabled,
+                        bpmDiscSpeedEnabled = bpmDiscSpeedEnabled,
+                        audioEnergyProvider = audioEnergyProvider,
+                        rhythmProvider = rhythmProvider,
+                        durationMs = playerState.durationMs,
+                        positionMsProvider = { positionMsFlow.value },
+                        recordSwapEpoch = playerState.recordSwapEpoch,
+                        lastAnimatedSwapEpoch = lastAnimatedSwapEpoch,
+                        onSwapEpochAnimated = onSwapEpochAnimated,
+                        hapticsEnabled = hapticsEnabled,
+                        onBeginScrub = onBeginScrub,
+                        onScrubPosition = onScrubPosition,
+                        onEndScrub = onEndScrub,
+                        onScrubVelocity = onScrubVelocity,
+                        onCommitLiveSwipeNext = onCommitLiveSwipeNext,
+                        onCommitLiveSwipePrev = onCommitLiveSwipePrev,
+                        hasNextTrack = !skipLocked && playerState.hasNextTrack,
+                        hasPrevTrack = !skipLocked && playerState.hasPrevTrack,
+                        controlsLocked = controlsLocked,
+                        skipLocked = skipLocked,
+                        onCenterCoverClick = onCenterCoverClick,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(
+                                if (blurDp > 0.dp && supportsAmbientImageBlur()) {
+                                    Modifier.blur(blurDp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .alpha(if (showLyrics) 0.54f else 1f),
+                    )
+                }
             }
 
             AnimatedVisibility(
                 visible = showLyrics,
-                enter = fadeIn(),
-                exit = fadeOut(),
+                enter = fadeIn(tween(220)) + scaleIn(
+                    initialScale = 0.92f,
+                    animationSpec = spring(dampingRatio = 0.88f, stiffness = 380f),
+                ),
+                exit = fadeOut(tween(170)) + scaleOut(
+                    targetScale = 0.94f,
+                    animationSpec = tween(170),
+                ),
             ) {
                 LyricsOverlay(
                     lyricsResult = playerState.lyricsResult,
                     isLoading = playerState.isLyricsLoading,
                     positionMsFlow = positionMsFlow,
                     onSeekToMs = onSeekToMs,
+                    circular = true,
+                    tintColor = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary,
+                    modifier = Modifier.size(deckSize * 0.91f),
                 )
             }
         }

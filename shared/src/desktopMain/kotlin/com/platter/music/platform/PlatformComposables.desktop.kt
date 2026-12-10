@@ -499,6 +499,7 @@ actual fun PlatformVinylDiscSurface(
     lightTiltProvider: () -> Offset,
     isDark: Boolean,
     envColor: Color,
+    envSecondaryColor: Color,
     translationXProvider: () -> Float,
     modifier: Modifier,
 ) {
@@ -518,6 +519,7 @@ actual fun PlatformVinylDiscSurface(
                 medalStyle = medalStyle,
                 lightTilt = lightTiltProvider(),
                 envColor = envColor,
+                envSecondaryColor = envSecondaryColor,
                 isDark = isDark,
             )
         }
@@ -624,6 +626,8 @@ actual fun PlatformVinylDiscSurface(
                 rfBuilder.uniform("uLightTilt", tilt.x, tilt.y)
                 rfBuilder.uniform("uRingMode", ringMode)
                 rfBuilder.uniform("uIsDark", if (isDark) 1f else 0f)
+                rfBuilder.uniform("uEnvPrimary", envColor.red, envColor.green, envColor.blue)
+                rfBuilder.uniform("uEnvSecondary", envSecondaryColor.red, envSecondaryColor.green, envSecondaryColor.blue)
                 ImageFilter.makeRuntimeShader(
                     runtimeShaderBuilder = rfBuilder,
                     shaderName = "u_bg",
@@ -647,6 +651,7 @@ actual fun PlatformVinylDiscSurface(
             builder.uniform("uRingMode", ringMode)
             builder.uniform("uIsDark", if (isDark) 1f else 0f)
             builder.uniform("uEnvColor", envColor.red, envColor.green, envColor.blue)
+            builder.uniform("uEnvSecondary", envSecondaryColor.red, envSecondaryColor.green, envSecondaryColor.blue)
 
             val shader = builder.makeShader()
             val boundR = platterRadius * 1.015f

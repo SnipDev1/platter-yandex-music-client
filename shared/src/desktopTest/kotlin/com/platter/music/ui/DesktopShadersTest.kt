@@ -85,6 +85,7 @@ class DesktopShadersTest {
                         vinylBuilder.uniform("uRingMode", mode)
                         vinylBuilder.uniform("uIsDark", 1f)
                         vinylBuilder.uniform("uEnvColor", 0.35f, 0.55f, 0.95f)
+                        vinylBuilder.uniform("uEnvSecondary", 0.85f, 0.35f, 0.65f)
 
                         val vinylShader = vinylBuilder.makeShader()
                         val vinylPaint = Paint().apply { shader = vinylShader }
@@ -112,32 +113,40 @@ class DesktopShadersTest {
                 assertNotEquals(ringPixels[1f], ringPixels[2f])
                 assertNotEquals(ringPixels[2f], ringPixels[3f])
 
-                // Verify refracting Liquid Glass vinyl shader over colored backdrop
-                val refractVinylBuilder = RuntimeShaderBuilder(vinylRefractEffect).apply {
-                    child("uVinylAlbedo", vAlb)
-                    child("uVinylNormal", vNorm)
-                    child("uRingAlbedo", vAlb)
-                    child("uRingNormal", rNorm)
-                    uniform("u_resolution", 96f, 96f)
-                    uniform("uCenter", 48f, 48f)
-                    uniform("uRadius", 40f)
-                    uniform("uTexSize", DesktopVinylTextureCache.TEX_SIZE)
-                    uniform("uAngleRad", 0.5f)
-                    uniform("uLightTilt", 0.1f, -0.05f)
-                    uniform("uRingMode", 0f)
-                    uniform("uIsDark", 1f)
+                // Verify blurred Liquid Glass vinyl shader over colored backdrop with environment lighting
+                fun renderRefractDiscSample(primaryRgb: Triple<Float, Float, Float>, secondaryRgb: Triple<Float, Float, Float>): Int {
+                    val refractVinylBuilder = RuntimeShaderBuilder(vinylRefractEffect).apply {
+                        child("uVinylAlbedo", vAlb)
+                        child("uVinylNormal", vNorm)
+                        child("uRingAlbedo", vAlb)
+                        child("uRingNormal", rNorm)
+                        uniform("u_resolution", 96f, 96f)
+                        uniform("uCenter", 48f, 48f)
+                        uniform("uRadius", 40f)
+                        uniform("uTexSize", DesktopVinylTextureCache.TEX_SIZE)
+                        uniform("uAngleRad", 0.5f)
+                        uniform("uLightTilt", 0.1f, -0.05f)
+                        uniform("uRingMode", 0f)
+                        uniform("uIsDark", 1f)
+                        uniform("uEnvPrimary", primaryRgb.first, primaryRgb.second, primaryRgb.third)
+                        uniform("uEnvSecondary", secondaryRgb.first, secondaryRgb.second, secondaryRgb.third)
+                    }
+                    val rfFilter = ImageFilter.makeRuntimeShader(refractVinylBuilder, "u_bg", null)
+                    val rfPaint = Paint().apply { imageFilter = rfFilter }
+                    surface.canvas.clear(0)
+                    surface.canvas.drawRect(Rect.makeWH(96f, 96f), rfPaint)
+                    rfPaint.close()
+                    rfFilter.close()
+                    refractVinylBuilder.close()
+                    assertTrue(surface.readPixels(bitmap, 0, 0))
+                    return bitmap.getColor(48 + 26, 48 + 20)
                 }
-                val rfFilter = ImageFilter.makeRuntimeShader(refractVinylBuilder, "u_bg", null)
-                val rfPaint = Paint().apply { imageFilter = rfFilter }
-                surface.canvas.clear(0)
-                surface.canvas.drawRect(Rect.makeWH(96f, 96f), rfPaint)
-                rfPaint.close()
-                rfFilter.close()
-                refractVinylBuilder.close()
-                assertTrue(surface.readPixels(bitmap, 0, 0))
-                val rfGroovePx = bitmap.getColor(48 + 30, 48)
-                val rfGrooveA = (rfGroovePx ushr 24) and 0xFF
-                assertTrue("Refracting blurred glass disc pixel should have full optical coverage ($rfGrooveA)", rfGrooveA > 200)
+
+                val rfWarmPx = renderRefractDiscSample(Triple(0.95f, 0.30f, 0.20f), Triple(0.95f, 0.78f, 0.25f))
+                val rfCoolPx = renderRefractDiscSample(Triple(0.15f, 0.45f, 0.98f), Triple(0.25f, 0.92f, 0.85f))
+                val rfGrooveA = (rfWarmPx ushr 24) and 0xFF
+                assertTrue("Blurred multi-light glass disc pixel should have full optical coverage ($rfGrooveA)", rfGrooveA > 200)
+                assertNotEquals("Different environment palettes should alter disc lighting", rfWarmPx, rfCoolPx)
 
                 // Verify spindle normal-mapped pin renders opaque center pixels
                 val spindleBuilder = RuntimeShaderBuilder(spindleEffect)

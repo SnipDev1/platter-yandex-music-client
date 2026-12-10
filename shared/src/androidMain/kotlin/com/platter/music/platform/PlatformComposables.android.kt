@@ -474,6 +474,7 @@ actual fun PlatformVinylDiscSurface(
     lightTiltProvider: () -> Offset,
     isDark: Boolean,
     envColor: Color,
+    envSecondaryColor: Color,
     translationXProvider: () -> Float,
     modifier: Modifier,
 ) {
@@ -488,6 +489,7 @@ actual fun PlatformVinylDiscSurface(
             lightTiltProvider = lightTiltProvider,
             isDark = isDark,
             envColor = envColor,
+            envSecondaryColor = envSecondaryColor,
             translationXProvider = translationXProvider,
             modifier = modifier,
         )
@@ -499,6 +501,7 @@ actual fun PlatformVinylDiscSurface(
             medalStyle = medalStyle,
             lightTiltProvider = lightTiltProvider,
             envColor = envColor,
+            envSecondaryColor = envSecondaryColor,
             isDark = isDark,
             modifier = modifier,
         )
@@ -513,6 +516,7 @@ private fun FallbackAndroidVinylDiscSurface(
     medalStyle: DiscMedalStyle?,
     lightTiltProvider: () -> Offset,
     envColor: Color,
+    envSecondaryColor: Color,
     isDark: Boolean,
     modifier: Modifier,
 ) {
@@ -530,6 +534,7 @@ private fun FallbackAndroidVinylDiscSurface(
             medalStyle = medalStyle,
             lightTilt = lightTiltProvider(),
             envColor = envColor,
+            envSecondaryColor = envSecondaryColor,
             isDark = isDark,
         )
     }
@@ -545,6 +550,7 @@ private fun AgslVinylDiscSurface(
     lightTiltProvider: () -> Offset,
     isDark: Boolean,
     envColor: Color,
+    envSecondaryColor: Color,
     translationXProvider: () -> Float,
     modifier: Modifier,
 ) {
@@ -558,6 +564,7 @@ private fun AgslVinylDiscSurface(
             medalStyle = medalStyle,
             lightTiltProvider = lightTiltProvider,
             envColor = envColor,
+            envSecondaryColor = envSecondaryColor,
             isDark = isDark,
             modifier = modifier,
         )
@@ -658,6 +665,8 @@ private fun AgslVinylDiscSurface(
             rfShader.setFloatUniform("uLightTilt", tilt.x, tilt.y)
             rfShader.setFloatUniform("uRingMode", ringMode)
             rfShader.setFloatUniform("uIsDark", if (isDark) 1f else 0f)
+            rfShader.setFloatUniform("uEnvPrimary", envColor.red, envColor.green, envColor.blue)
+            rfShader.setFloatUniform("uEnvSecondary", envSecondaryColor.red, envSecondaryColor.green, envSecondaryColor.blue)
             val shaderEffect = RenderEffect.createRuntimeShaderEffect(rfShader, "u_bg")
             val finalEffect = if (cachedBlurEffect != null) {
                 RenderEffect.createChainEffect(shaderEffect, cachedBlurEffect)
@@ -679,6 +688,7 @@ private fun AgslVinylDiscSurface(
             shader.setFloatUniform("uRingMode", ringMode)
             shader.setFloatUniform("uIsDark", if (isDark) 1f else 0f)
             shader.setFloatUniform("uEnvColor", envColor.red, envColor.green, envColor.blue)
+            shader.setFloatUniform("uEnvSecondary", envSecondaryColor.red, envSecondaryColor.green, envSecondaryColor.blue)
 
             nativePaint.shader = null
             nativePaint.shader = shader

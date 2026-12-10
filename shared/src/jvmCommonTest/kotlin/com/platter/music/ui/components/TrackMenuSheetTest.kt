@@ -1,6 +1,9 @@
 package com.platter.music.ui.components
 
+import com.platter.music.domain.model.LrcLine
+import com.platter.music.domain.model.LyricsResult
 import com.platter.music.domain.model.Track
+import com.platter.music.ui.player.extractCopyableLyrics
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -21,5 +24,18 @@ class TrackMenuSheetTest {
 
         val local = withAlbum.copy(id = "local_99", albumId = null)
         assertEquals("Taylor Swift — Blank Space", buildTrackShareText(local))
+    }
+
+    @Test
+    fun extractCopyableLyricsHandlesSyncedPlainAndUnavailable() {
+        val synced = LyricsResult.Synced(
+            listOf(
+                LrcLine(timeMs = 1_000L, text = "First line  "),
+                LrcLine(timeMs = 4_500L, text = "Second line"),
+            ),
+        )
+        assertEquals("First line\nSecond line", extractCopyableLyrics(synced))
+        assertEquals("Plain verse", extractCopyableLyrics(LyricsResult.Plain("  Plain verse \n")))
+        assertEquals("", extractCopyableLyrics(LyricsResult.Unavailable))
     }
 }

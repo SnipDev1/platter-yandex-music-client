@@ -344,6 +344,8 @@ fun PlatterRoot(
     var recapErrorMessage by remember { mutableStateOf<String?>(null) }
     var recapReloadTick by remember { mutableIntStateOf(0) }
     var activeMenuTrack by remember { mutableStateOf<Track?>(null) }
+    var activeMenuFromDisc by remember { mutableStateOf(false) }
+    val discMenuFlipProgressState = remember { mutableFloatStateOf(0f) }
     var activeMenuRemoveAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
     var activeAllAlbumsRequest by remember { mutableStateOf<AllAlbumsSheetRequest?>(null) }
     var activeRepeatMenuRequest by remember { mutableStateOf<RepeatHoldMenuRequest?>(null) }
@@ -617,6 +619,8 @@ fun PlatterRoot(
         artistStack = emptyList()
         artistErrorMessage = null
         activeMenuTrack = null
+        activeMenuFromDisc = false
+        discMenuFlipProgressState.floatValue = 0f
         activeMenuRemoveAction = null
         activeAllAlbumsRequest = null
         activeRepeatMenuRequest = null
@@ -902,6 +906,24 @@ fun PlatterRoot(
 
     fun handleLongPressTrack(track: Track) {
         activeMenuRemoveAction = null
+        activeMenuFromDisc = false
+        discMenuFlipProgressState.floatValue = 0f
+        activeMenuTrack = track
+    }
+
+    fun openTrackMenuFromDisc(track: Track) {
+        activeMenuRemoveAction = null
+        val discVisible = !showLyrics &&
+            !showQueueSheet &&
+            openedCrate == null &&
+            artistStack.isEmpty() &&
+            !showSearch &&
+            !showSettings &&
+            !showRecap &&
+            activeRztTrack == null &&
+            pagerState.currentPage == PlatterTab.PLAYER.ordinal
+        activeMenuFromDisc = discVisible
+        discMenuFlipProgressState.floatValue = 0f
         activeMenuTrack = track
     }
 
@@ -943,6 +965,8 @@ fun PlatterRoot(
                         val tr = runUiCatching { app.repository.loadExternalTrack(link.trackId, link.albumId) }.getOrNull()
                         if (tr != null) {
                             activeMenuRemoveAction = null
+                            activeMenuFromDisc = false
+                            discMenuFlipProgressState.floatValue = 0f
                             activeMenuTrack = tr
                         } else {
                             snackbarHostState.showSnackbar(strings.linkOpenFailedMsg)
@@ -1190,6 +1214,13 @@ fun PlatterRoot(
 
     LaunchedEffect(showingQueueSheet) {
         if (!showingQueueSheet) queueOpenFractionState.floatValue = 0f
+    }
+
+    LaunchedEffect(activeMenuTrack) {
+        if (activeMenuTrack == null) {
+            activeMenuFromDisc = false
+            discMenuFlipProgressState.floatValue = 0f
+        }
     }
 
     val likedPulseNeeded = !showSettings &&
@@ -1448,13 +1479,16 @@ fun PlatterRoot(
                                     onOpenArtist = ::openArtist,
                                     onOpenAlbum = ::openAlbumForTrack,
                                     onLongPressTrack = ::handleLongPressTrack,
-                                    onOpenTrackMenu = ::handleLongPressTrack,
+                                    onOpenTrackMenu = ::openTrackMenuFromDisc,
                                     volume = desktopVolume,
                                     onVolumeChange = app.playbackController::setVolume,
                                     onToggleMute = app.playbackController::toggleMute,
                                     onTakeOverRemotePlayback = app.playbackController::takeOverRemotePlayback,
                                     hideTopQueueCapsule = showingQueueSheet,
                                     queueOpenFractionProvider = { queueOpenFractionState.floatValue },
+                                    menuFlipProgressProvider = {
+                                        if (activeMenuFromDisc) discMenuFlipProgressState.floatValue else 0f
+                                    },
                                     onQueueCapsuleBoundsChanged = { rect ->
                                         if (!pagerState.isScrollInProgress &&
                                             pagerState.currentPage == 0 &&
@@ -2158,6 +2192,8 @@ fun PlatterRoot(
                 onMoveQueueTrack = { from, to -> app.playbackController.moveQueueTrack(from, to) },
                 onRemoveQueueIndex = { index -> app.playbackController.removeQueueIndex(index) },
                 onOpenTrackMenu = { index, track ->
+                    activeMenuFromDisc = false
+                    discMenuFlipProgressState.floatValue = 0f
                     activeMenuRemoveAction = strings.removeFromQueueAction to {
                         app.playbackController.removeQueueIndex(index)
                     }
@@ -2251,6 +2287,8 @@ fun PlatterRoot(
                         }
                         else -> null
                     }
+                    activeMenuFromDisc = false
+                    discMenuFlipProgressState.floatValue = 0f
                     activeMenuTrack = track
                 },
                 onRemoveTrack = when (sheetCrate.type) {
@@ -2758,8 +2796,12 @@ fun PlatterRoot(
                 onFetchLyrics = { id -> app.repository.fetchLyrics(id) },
                 removeActionLabel = activeMenuRemoveAction?.first,
                 onRemoveAction = activeMenuRemoveAction?.second,
+                flipFromDisc = activeMenuFromDisc,
+                onFlipProgressChanged = { p -> discMenuFlipProgressState.floatValue = p },
                 onDismiss = {
                     activeMenuTrack = null
+                    activeMenuFromDisc = false
+                    discMenuFlipProgressState.floatValue = 0f
                     activeMenuRemoveAction = null
                 },
                 modifier = Modifier.zIndex(38f),

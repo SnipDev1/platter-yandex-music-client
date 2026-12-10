@@ -1154,6 +1154,24 @@ interface PlatterStrings {
         else -> "Code copied"
     }
 
+    val copyLyricsAction: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Копировать"
+        AppLanguage.UKRAINIAN -> "Копіювати"
+        else -> "Copy"
+    }
+
+    val lyricsCopiedMsg: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Скопировано"
+        AppLanguage.UKRAINIAN -> "Скопійовано"
+        else -> "Copied"
+    }
+
+    val lyricsSelectHint: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Удерживайте текст, чтобы выделить фрагмент"
+        AppLanguage.UKRAINIAN -> "Утримуйте текст, щоб виділити фрагмент"
+        else -> "Long-press text to select a fragment"
+    }
+
     val roomHostBadge: String get() = when (effectiveLanguage) {
         AppLanguage.RUSSIAN -> "Хост"
         AppLanguage.UKRAINIAN -> "Хост"
