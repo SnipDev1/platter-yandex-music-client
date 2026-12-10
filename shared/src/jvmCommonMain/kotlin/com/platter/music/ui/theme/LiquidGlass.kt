@@ -158,6 +158,7 @@ fun Modifier.liquidGlass(
     shapeOverride: Shape? = null,
     explicitBackdrop: LiquidGlassBackdrop? = null,
     translationOffsetProvider: (() -> Offset)? = null,
+    backdropMinIntervalMs: Long = 0L,
 ): Modifier = composed {
     val shape = shapeOverride ?: RoundedCornerShape(cornerRadius)
     val backdrop = explicitBackdrop ?: if (useContentBackdrop) {
@@ -219,6 +220,7 @@ fun Modifier.liquidGlass(
         darkEdgeFactor = darkEdgeFactor,
         shape = shape,
         translationOffsetProvider = translationOffsetProvider,
+        backdropMinIntervalMs = backdropMinIntervalMs,
     )
 
     if (platformModifier != null) {

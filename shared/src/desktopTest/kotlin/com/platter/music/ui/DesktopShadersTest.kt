@@ -34,6 +34,7 @@ class DesktopShadersTest {
     fun `all SkSL shaders compile on Skiko RuntimeEffect and vinyl textures load`() {
         assertNotNull("LIQUID_GLASS_AGSL_SHADER failed SkSL compilation", DesktopShaderCache.liquidGlassEffect)
         assertNotNull("VINYL_DISC_AGSL_SHADER failed SkSL compilation", DesktopShaderCache.vinylDiscEffect)
+        assertNotNull("VINYL_DISC_REFRACT_AGSL_SHADER failed SkSL compilation", DesktopShaderCache.vinylDiscRefractEffect)
         assertNotNull("VINYL_SPINDLE_AGSL_SHADER failed SkSL compilation", DesktopShaderCache.vinylSpindleEffect)
         assertNotNull("BEAT_RIPPLES_AGSL_SHADER failed SkSL compilation", DesktopShaderCache.beatRipplesEffect)
         assertNotNull("WATER_SURFACE_REFRACT_AGSL_SHADER failed SkSL compilation", DesktopShaderCache.waterRefractEffect)
@@ -46,6 +47,7 @@ class DesktopShadersTest {
     @Test
     fun `vinyl, spindle, ripple, water refract, and liquid glass shaders render cleanly onto raster Skia Surface`() {
         val vinylEffect = DesktopShaderCache.vinylDiscEffect!!
+        val vinylRefractEffect = DesktopShaderCache.vinylDiscRefractEffect!!
         val spindleEffect = DesktopShaderCache.vinylSpindleEffect!!
         val glassEffect = DesktopShaderCache.liquidGlassEffect!!
         val ripplesEffect = DesktopShaderCache.beatRipplesEffect!!
@@ -92,8 +94,14 @@ class DesktopShadersTest {
                         assertTrue(surface.readPixels(bitmap, 0, 0))
                         val groovePx = bitmap.getColor(48 + 30, 48)
                         val ringPx = bitmap.getColor(48 + 38, 48)
-                        assertTrue("Groove pixel alpha should be opaque for mode $mode", ((groovePx ushr 24) and 0xFF) > 200)
-                        assertTrue("Ring pixel alpha should be opaque for mode $mode", ((ringPx ushr 24) and 0xFF) > 200)
+                        val grooveA = (groovePx ushr 24) and 0xFF
+                        val ringA = (ringPx ushr 24) and 0xFF
+                        assertTrue("Glass groove pixel should be translucent ($grooveA) for mode $mode", grooveA in 30..245)
+                        if (mode > 0.5f) {
+                            assertTrue("Medal ring pixel should be opaque ($ringA) for mode $mode", ringA > 200)
+                        } else {
+                            assertTrue("Glass rim pixel should be translucent ($ringA) for plain mode", ringA in 30..245)
+                        }
                         ringPixels[mode] = ringPx
                     }
                 } finally {
@@ -102,6 +110,32 @@ class DesktopShadersTest {
                 assertNotEquals(ringPixels[0f], ringPixels[1f])
                 assertNotEquals(ringPixels[1f], ringPixels[2f])
                 assertNotEquals(ringPixels[2f], ringPixels[3f])
+
+                // Verify refracting Liquid Glass vinyl shader over colored backdrop
+                val refractVinylBuilder = RuntimeShaderBuilder(vinylRefractEffect).apply {
+                    child("uVinylAlbedo", vAlb)
+                    child("uVinylNormal", vNorm)
+                    child("uRingAlbedo", vAlb)
+                    child("uRingNormal", rNorm)
+                    uniform("u_resolution", 96f, 96f)
+                    uniform("uCenter", 48f, 48f)
+                    uniform("uRadius", 40f)
+                    uniform("uTexSize", DesktopVinylTextureCache.TEX_SIZE)
+                    uniform("uAngleRad", 0.5f)
+                    uniform("uLightTilt", 0.1f, -0.05f)
+                    uniform("uRingMode", 0f)
+                    uniform("uIsDark", 1f)
+                }
+                val rfFilter = ImageFilter.makeRuntimeShader(refractVinylBuilder, "u_bg", null)
+                val rfPaint = Paint().apply { imageFilter = rfFilter }
+                surface.canvas.clear(0xFF335588.toInt())
+                surface.canvas.drawRect(Rect.makeWH(96f, 96f), rfPaint)
+                rfPaint.close()
+                rfFilter.close()
+                refractVinylBuilder.close()
+                assertTrue(surface.readPixels(bitmap, 0, 0))
+                val rfGroovePx = bitmap.getColor(48 + 30, 48)
+                assertTrue("Refracting glass disc pixel should be visible", ((rfGroovePx ushr 24) and 0xFF) > 200)
 
                 // Verify spindle normal-mapped pin renders opaque center pixels
                 val spindleBuilder = RuntimeShaderBuilder(spindleEffect)

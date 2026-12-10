@@ -941,7 +941,7 @@ private fun MiniPlayerSeekPreviewPill(
 }
 
 @Composable
-private fun MiniQueueTrackRow(
+internal fun MiniQueueTrackRow(
     origIndex: Int,
     track: Track,
     isCurrent: Boolean,

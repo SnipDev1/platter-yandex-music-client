@@ -800,6 +800,7 @@ fun TurntableDeck(
                             lightTiltProvider = { lightTiltState.value },
                             deckColors = deckColors,
                             accentColor = colorScheme.primary,
+                            translationXProvider = { -dir * slideStepPx * swapProgress.value },
                         )
                     }
                 }
@@ -827,6 +828,7 @@ fun TurntableDeck(
                             lightTiltProvider = { lightTiltState.value },
                             deckColors = deckColors,
                             accentColor = colorScheme.primary,
+                            translationXProvider = { slideStepPx + liveSwipeOffset.value },
                         )
                     }
                 }
@@ -854,6 +856,7 @@ fun TurntableDeck(
                             lightTiltProvider = { lightTiltState.value },
                             deckColors = deckColors,
                             accentColor = colorScheme.primary,
+                            translationXProvider = { -slideStepPx + liveSwipeOffset.value },
                         )
                     }
                 }
@@ -887,6 +890,15 @@ fun TurntableDeck(
                         scrubDotRadiusFrac = scrubAnchorRadiusFrac,
                         scrubDotLocalAngleDeg = scrubAnchorLocalAngleDeg,
                         scrubDotAlphaProvider = { scrubDotAlphaState.value },
+                        translationXProvider = {
+                            val swapFraction = swapProgress.value
+                            val progOffset = if (swapFraction < 0.999f && recordSwapEpoch > 0) {
+                                dir * slideStepPx * (1f - swapFraction)
+                            } else {
+                                0f
+                            }
+                            progOffset + liveSwipeOffset.value
+                        },
                     )
                 }
             }
@@ -925,6 +937,7 @@ private fun VinylDiscVisual(
     scrubDotRadiusFrac: Float = 0.64f,
     scrubDotLocalAngleDeg: Float = 0f,
     scrubDotAlphaProvider: () -> Float = { 0f },
+    translationXProvider: () -> Float = { 0f },
 ) {
     val density = LocalDensity.current
     val surfaceVariant = MaterialTheme.colorScheme.surfaceVariant
@@ -934,7 +947,7 @@ private fun VinylDiscVisual(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Textured LP disc + normal-map reflections + optional beveled metallic ring
+        // Textured LP disc + normal-map reflections + live glass refraction + optional metallic ring
         PlatformVinylDiscSurface(
             platterCenter = platterCenter,
             platterRadius = platterRadius,
@@ -942,6 +955,7 @@ private fun VinylDiscVisual(
             medalStyle = medalStyle,
             lightTiltProvider = lightTiltProvider,
             isDark = deckColors.isDark,
+            translationXProvider = translationXProvider,
             modifier = Modifier.fillMaxSize(),
         )
 

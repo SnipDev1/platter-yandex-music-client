@@ -74,6 +74,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -422,19 +423,13 @@ fun RecordCrateSheet(
                         isDark = deckColors.isDark,
                         tint = colorScheme.primary.copy(alpha = 0.45f),
                         strong = true,
-                        useContentBackdrop = true,
+                        useContentBackdrop = false,
                         blurRadius = 12.dp,
                         refractionThickness = 18.dp,
                         dispersion = 4.4f,
                         glareFactor = 0.16f,
                         fresnelFactor = 0.06f,
                         shapeOverride = sheetShape,
-                        translationOffsetProvider = {
-                            val openFactor = sheetProgress.value.coerceIn(0f, 1f)
-                            val baseSlide = if (fromTop) -(1f - openFactor) * sheetHeightPx else (1f - openFactor) * sheetHeightPx
-                            val y = baseSlide + activeDragOffsetY()
-                            Offset(0f, if (fromTop) y.coerceAtMost(0f) else y.coerceAtLeast(0f))
-                        },
                     )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -1161,12 +1156,9 @@ private fun TrackCardsList(
             modifier = Modifier.fillMaxSize(),
             userScrollEnabled = draggedKey == null,
             contentPadding = PaddingValues(
-                start = 14.dp,
-                top = 8.dp,
-                end = 14.dp,
+                top = 4.dp,
                 bottom = 8.dp + bottomContentPadding,
             ),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             itemsIndexed(
                 items = previewEntries,
@@ -1177,6 +1169,7 @@ private fun TrackCardsList(
                 val origIdx = entry.origIndex
                 val itemKey = entry.key
                 val isDragging = draggedKey == itemKey
+                val isLast = idx == previewEntries.lastIndex
                 val isCurrent = isTrackRowCurrent(
                     origIndex = origIdx,
                     track = track,
@@ -1199,7 +1192,7 @@ private fun TrackCardsList(
                     else -> Modifier.fillMaxWidth()
                 }
 
-                Box(modifier = rowContainerModifier) {
+                Column(modifier = rowContainerModifier) {
                     SwipeToDeleteTrackWrapper(
                         itemKey = itemKey,
                         enabled = onRemove != null,
@@ -1236,6 +1229,13 @@ private fun TrackCardsList(
                             onDragToQueueMove = stableOnDragMove,
                             onDragToQueueEnd = stableOnDragEnd,
                             onDragToQueueCancel = stableOnDragCancel,
+                        )
+                    }
+                    if (!isLast) {
+                        HorizontalDivider(
+                            thickness = 0.5.dp,
+                            color = colorScheme.outlineVariant.copy(alpha = 0.22f),
+                            modifier = Modifier.padding(horizontal = 16.dp),
                         )
                     }
                 }
@@ -1507,37 +1507,37 @@ private fun QueueTrackRowCard(
     val strings = LocalPlatterStrings.current
     val haptics = LocalHapticFeedback.current
 
-    val cardTintBorder = Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.38f)
-    val borderWidth = when {
-        isDragging || isSelected -> 1.8.dp
-        isCurrent -> 1.5.dp
-        else -> 1.dp
-    }
-    val borderColor = if (isDragging || isSelected || isCurrent) colorScheme.primary else cardTintBorder
     val cardColor = when {
         isDragging -> colorScheme.primary
             .copy(alpha = if (deckColors.isDark) 0.24f else 0.18f)
             .compositeOver(
                 if (deckColors.isDark) Color(0xFF0E131D).copy(alpha = 0.36f) else Color.White.copy(alpha = 0.44f),
             )
-        isSelected -> colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.24f else 0.18f)
-        isCurrent -> colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.22f else 0.16f)
-        else -> if (deckColors.isDark) Color.White.copy(alpha = 0.05f) else Color.White.copy(alpha = 0.24f)
+        isSelected -> colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.20f else 0.14f)
+        isCurrent -> colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.16f else 0.10f)
+        else -> Color.Transparent
+    }
+
+    val rowShapeModifier = if (isDragging) {
+        Modifier
+            .clip(TRACK_ROW_SHAPE)
+            .border(1.5.dp, colorScheme.primary, TRACK_ROW_SHAPE)
+    } else {
+        Modifier
     }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(TRACK_ROW_SHAPE)
+            .then(rowShapeModifier)
             .background(cardColor)
-            .border(borderWidth, borderColor, TRACK_ROW_SHAPE)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .padding(horizontal = 14.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier
-                .width(16.dp)
-                .height(52.dp)
+                .width(18.dp)
+                .height(48.dp)
                 .clickable(enabled = !dragInteractionActive) { onSelect(idx, track) },
             contentAlignment = Alignment.Center,
         ) {
@@ -1548,19 +1548,17 @@ private fun QueueTrackRowCard(
                 color = if (isCurrent) colorScheme.primary else colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 softWrap = false,
-                modifier = Modifier.drawWithContent {
-                    rotate(-90f) { this@drawWithContent.drawContent() }
-                },
+                modifier = Modifier.graphicsLayer { rotationZ = -90f },
             )
         }
 
-        Spacer(modifier = Modifier.width(4.dp))
+        Spacer(modifier = Modifier.width(6.dp))
 
         val popularTrackIds = LocalPopularTrackIds.current
         Box(contentAlignment = Alignment.TopEnd) {
             VinylTrackCover(
                 coverUrl = track.coverUrl(200),
-                size = 54.dp,
+                size = 50.dp,
                 isActive = isCurrent,
                 isPopular = track.isPopular || popularTrackIds.contains(track.id),
                 isPersonalTop = isPersonalTop,

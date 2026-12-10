@@ -215,6 +215,7 @@ import com.platter.music.ui.components.VinylTrackCover
 import com.platter.music.ui.components.rememberSharedLikedPulseAlphaState
 import com.platter.music.ui.components.rememberVerticalSheetSwipeState
 import com.platter.music.ui.player.LocalOpenRepeatHoldMenu
+import com.platter.music.ui.player.PlayerQueueIslandOverlay
 import com.platter.music.ui.player.PlayerScreen
 import com.platter.music.ui.player.RecordCrateSheet
 import com.platter.music.ui.player.RepeatHoldContainer
@@ -1286,7 +1287,6 @@ fun PlatterRoot(
                     activeRztTrack,
                     showFloatingMiniPlayer,
                     showDragDropDock,
-                    activeSheetCrate,
                     showWaveTuner,
                     showListeningRoom,
                     activeMenuTrack,
@@ -1294,22 +1294,22 @@ fun PlatterRoot(
                     activeRepeatMenuRequest,
                     bottomNavBaseEligible,
                     showingQueueSheet,
+                    openedCrate,
                 ) {
                     derivedStateOf {
                         !showSettings &&
                             !showRecap &&
                             activeRztTrack == null &&
+                            openedCrate == null &&
                             (showFloatingMiniPlayer ||
                                 showDragDropDock ||
-                                activeSheetCrate != null ||
+                                showingQueueSheet ||
                                 showWaveTuner ||
                                 showListeningRoom ||
                                 activeMenuTrack != null ||
                                 activeAllAlbumsRequest != null ||
                                 activeRepeatMenuRequest != null ||
-                                (bottomNavBaseEligible &&
-                                    navNeedsContentBackdrop &&
-                                    (!showingQueueSheet || queueOpenFractionState.floatValue < 0.99f)))
+                                (bottomNavBaseEligible && navNeedsContentBackdrop))
                     }
                 }
                 // Keep player clearance constant when Queue opens/closes so the disc and controls do not shift vertically.
@@ -1368,10 +1368,11 @@ fun PlatterRoot(
                 modifier = areaModifier.onGloballyPositioned { mainPagerSizeRef.value = it.size },
             ) {
                 val pagerContent: @Composable PagerScope.(Int) -> Unit = { page ->
-                    // Keep turntable spinning behind translucent Liquid Glass sheets/menus; pause only behind opaque fullscreen routes.
+                    // Keep turntable spinning behind translucent Queue Island & sheets; pause behind opaque fullscreen routes and crate lists.
                     val isPageVisible = pagerState.currentPage == page &&
                         !showSearch &&
                         openedArtistId == null &&
+                        openedCrate == null &&
                         !showSettings &&
                         !showRecap &&
                         activeRztTrack == null
@@ -1662,7 +1663,7 @@ fun PlatterRoot(
                 originPxProvider = discOriginPxProvider,
                 modifier = Modifier.fillMaxSize(),
             )
-            if (hasTrackBackdrop && !mainAreaOccluded && !showRecap && activeRztTrack == null) {
+            if (hasTrackBackdrop && !mainAreaOccluded && openedCrate == null && !showRecap && activeRztTrack == null) {
                 BeatWaterRipplesBackground(
                     isPlaying = playerState.isPlaying,
                     rhythmProvider = rhythmProvider,
@@ -2098,14 +2099,47 @@ fun PlatterRoot(
             )
         }
 
-        if (activeSheetCrate != null) {
-            key(activeSheetCrate.id, showingQueueSheet) {
+        if (showingQueueSheet && playerState.activeCrate != null) {
+            val queueCrate = playerState.activeCrate!!
+            PlayerQueueIslandOverlay(
+                crate = queueCrate,
+                tracks = playerState.queue,
+                currentIndex = playerState.currentIndex,
+                personalTopTrackIds = personalTopTrackIds,
+                playStatsPeriod = playStatsPeriod,
+                listeningStats = listeningStats,
+                hapticsEnabled = settings.hapticsEnabled,
+                queueEditLocked = editQueueLocked,
+                isShuffleEnabled = playerState.isShuffleEnabled,
+                isReverseOrderEnabled = playerState.isReverseOrderEnabled,
+                audioEnergyProvider = energyProvider,
+                coverTint = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary,
+                onSelectQueueIndex = { index -> app.playbackController.selectQueueIndex(index) },
+                onMoveQueueTrack = { from, to -> app.playbackController.moveQueueTrack(from, to) },
+                onRemoveQueueIndex = { index -> app.playbackController.removeQueueIndex(index) },
+                onOpenTrackMenu = { index, track ->
+                    activeMenuRemoveAction = strings.removeFromQueueAction to {
+                        app.playbackController.removeQueueIndex(index)
+                    }
+                    activeMenuTrack = track
+                },
+                onShuffleQueue = { app.playbackController.shuffleQueue() },
+                onReverseQueue = { app.playbackController.reverseQueue() },
+                onOpenProgressChanged = { frac -> queueOpenFractionState.floatValue = frac },
+                onDismiss = {
+                    queueOpenFractionState.floatValue = 0f
+                    showQueueSheet = false
+                },
+            )
+        } else if (openedCrate != null) {
+            val sheetCrate = openedCrate!!
+            key(sheetCrate.id) {
                 RecordCrateSheet(
-                crate = activeSheetCrate,
-                tracks = if (showingQueueSheet) playerState.queue else openedCrateTracks,
-                isLoading = if (showingQueueSheet) false else isCrateLoading,
+                crate = sheetCrate,
+                tracks = openedCrateTracks,
+                isLoading = isCrateLoading,
                 activeTrackId = playerState.currentTrack?.id,
-                activeQueueIndex = if (showingQueueSheet) playerState.currentIndex else null,
+                activeQueueIndex = null,
                 likedTrackIds = likedTrackIds,
                 likedAlbumIds = likedAlbumIds,
                 personalTopTrackIds = personalTopTrackIds,
@@ -2117,24 +2151,20 @@ fun PlatterRoot(
                 audioEnergyProvider = energyProvider,
                 beatPulseProvider = beatProvider,
                 bottomContentPadding = scrollBottomClearance,
-                fromTop = showingQueueSheet,
-                headerLabel = if (showingQueueSheet) strings.queueHeaderCaps else null,
+                fromTop = false,
+                headerLabel = null,
                 onCyclePlayStatsPeriod = cycleStatsPeriod,
                 onOpenTrackStats = { statsTrack = it },
                 onSelectTrack = { index, tracks ->
-                    if (showingQueueSheet) {
-                        app.playbackController.selectQueueIndex(index)
-                    } else {
-                        app.playbackController.playCrate(activeSheetCrate, tracks, index)
-                    }
+                    app.playbackController.playCrate(sheetCrate, tracks, index)
                 },
                 onDownloadCrate = { tracks ->
                     app.offlineManager.enqueueCrate(tracks)
-                    scope.launch { snackbarHostState.showSnackbar(strings.downloadingNamedMsg(activeSheetCrate.title)) }
+                    scope.launch { snackbarHostState.showSnackbar(strings.downloadingNamedMsg(sheetCrate.title)) }
                 },
                 onToggleLikeTrack = { track -> app.playbackController.toggleLikeTrack(track) },
                 onToggleLikeAlbum = ::toggleLikeAlbum,
-                onEnqueueTracks = if (!showingQueueSheet && !editQueueLocked) {
+                onEnqueueTracks = if (!editQueueLocked) {
                     { tracksToAdd ->
                         if (tracksToAdd.isNotEmpty()) {
                             app.playbackController.addAllToQueue(tracksToAdd)
@@ -2152,17 +2182,14 @@ fun PlatterRoot(
                     null
                 },
                 onLongPressTrack = { index, track ->
-                    activeMenuRemoveAction = when {
-                        showingQueueSheet -> strings.removeFromQueueAction to {
-                            app.playbackController.removeQueueIndex(index)
-                        }
-                        activeSheetCrate.type == CrateType.HISTORY -> strings.removeFromHistoryAction to {
+                    activeMenuRemoveAction = when (sheetCrate.type) {
+                        CrateType.HISTORY -> strings.removeFromHistoryAction to {
                             val updatedList = openedCrateTracks.filterNot { it.id == track.id }
                             openedCrateTracks = updatedList
                             openedCrate = openedCrate?.copy(trackCount = updatedList.size)
                             scope.launch { app.repository.removeFromHistory(track.id) }
                         }
-                        activeSheetCrate.type == CrateType.USER_PLAYLIST -> strings.removeFromPlaylistAction to {
+                        CrateType.USER_PLAYLIST -> strings.removeFromPlaylistAction to {
                             val prevTracks = openedCrateTracks
                             val prevCrate = openedCrate
                             val nextTracks = prevTracks.toMutableList().also {
@@ -2171,7 +2198,7 @@ fun PlatterRoot(
                             openedCrateTracks = nextTracks
                             openedCrate = prevCrate?.copy(trackCount = nextTracks.size)
                             scope.launch {
-                                runUiCatching { app.repository.removeTrackFromPlaylist(activeSheetCrate, index) }
+                                runUiCatching { app.repository.removeTrackFromPlaylist(sheetCrate, index) }
                                     .onSuccess { updated ->
                                         openedCrate = updated
                                     }
@@ -2186,17 +2213,14 @@ fun PlatterRoot(
                     }
                     activeMenuTrack = track
                 },
-                onRemoveTrack = when {
-                    showingQueueSheet -> { index, _ ->
-                        app.playbackController.removeQueueIndex(index)
-                    }
-                    activeSheetCrate.type == CrateType.HISTORY -> { _, track ->
+                onRemoveTrack = when (sheetCrate.type) {
+                    CrateType.HISTORY -> { _, track ->
                         val updatedList = openedCrateTracks.filterNot { it.id == track.id }
                         openedCrateTracks = updatedList
                         openedCrate = openedCrate?.copy(trackCount = updatedList.size)
                         scope.launch { app.repository.removeFromHistory(track.id) }
                     }
-                    activeSheetCrate.type == CrateType.USER_PLAYLIST -> { index, _ ->
+                    CrateType.USER_PLAYLIST -> { index, _ ->
                         val prevTracks = openedCrateTracks
                         val prevCrate = openedCrate
                         val nextTracks = prevTracks.toMutableList().also {
@@ -2205,7 +2229,7 @@ fun PlatterRoot(
                         openedCrateTracks = nextTracks
                         openedCrate = prevCrate?.copy(trackCount = nextTracks.size)
                         scope.launch {
-                            runUiCatching { app.repository.removeTrackFromPlaylist(activeSheetCrate, index) }
+                            runUiCatching { app.repository.removeTrackFromPlaylist(sheetCrate, index) }
                                 .onSuccess { updated ->
                                     openedCrate = updated
                                 }
@@ -2218,11 +2242,8 @@ fun PlatterRoot(
                     }
                     else -> null
                 },
-                onMoveTrack = when {
-                    showingQueueSheet -> { from, to ->
-                        app.playbackController.moveQueueTrack(from, to)
-                    }
-                    activeSheetCrate.type == CrateType.USER_PLAYLIST -> { from, to ->
+                onMoveTrack = when (sheetCrate.type) {
+                    CrateType.USER_PLAYLIST -> { from, to ->
                         val prevTracks = openedCrateTracks
                         val prevCrate = openedCrate
                         val movedTrack = prevTracks.getOrNull(from)
@@ -2234,7 +2255,7 @@ fun PlatterRoot(
                             openedCrateTracks = reordered
                             scope.launch {
                                 runUiCatching {
-                                    app.repository.moveTrackInPlaylist(activeSheetCrate, movedTrack, from, to)
+                                    app.repository.moveTrackInPlaylist(sheetCrate, movedTrack, from, to)
                                 }.onSuccess { updated ->
                                     openedCrate = updated
                                 }.onFailure { err ->
@@ -2253,51 +2274,44 @@ fun PlatterRoot(
                     artistStack = emptyList()
                     startWaveFromCrate(c)
                 },
-                onRenamePlaylist = if (!showingQueueSheet &&
-                    activeSheetCrate.type == CrateType.USER_PLAYLIST &&
-                    (activeSheetCrate.ownerUid == null ||
+                onRenamePlaylist = if (
+                    sheetCrate.type == CrateType.USER_PLAYLIST &&
+                    (sheetCrate.ownerUid == null ||
                         settings.accountInfo?.uid == null ||
-                        activeSheetCrate.ownerUid == settings.accountInfo?.uid)
+                        sheetCrate.ownerUid == settings.accountInfo?.uid)
                 ) {
                     ::handleRenamePlaylist
                 } else {
                     null
                 },
-                onChangePlaylistCover = if (!showingQueueSheet && activeSheetCrate.type == CrateType.USER_PLAYLIST) {
+                onChangePlaylistCover = if (sheetCrate.type == CrateType.USER_PLAYLIST) {
                     { target ->
                         launchCoverPicker(target)
                     }
                 } else {
                     null
                 },
-                onDeletePlaylist = if (!showingQueueSheet &&
-                    activeSheetCrate.type == CrateType.USER_PLAYLIST &&
-                    (activeSheetCrate.ownerUid == null ||
+                onDeletePlaylist = if (
+                    sheetCrate.type == CrateType.USER_PLAYLIST &&
+                    (sheetCrate.ownerUid == null ||
                         settings.accountInfo?.uid == null ||
-                        activeSheetCrate.ownerUid == settings.accountInfo?.uid)
+                        sheetCrate.ownerUid == settings.accountInfo?.uid)
                 ) {
                     ::handleDeletePlaylist
                 } else {
                     null
                 },
                 playbackLocked = changeSourceLocked,
-                queueEditLocked = showingQueueSheet && editQueueLocked,
+                queueEditLocked = false,
                 isShuffleEnabled = playerState.isShuffleEnabled,
-                onShuffleQueue = if (showingQueueSheet) ({ app.playbackController.shuffleQueue() }) else null,
-                onDragTracksToQueueStart = if (!showingQueueSheet && !editQueueLocked) handleDragTracksToQueueStart else null,
-                onDragTracksToQueueMove = if (!showingQueueSheet && !editQueueLocked) handleDragTracksToQueueMove else null,
-                onDragTracksToQueueEnd = if (!showingQueueSheet && !editQueueLocked) handleDragTracksToQueueEnd else null,
+                onShuffleQueue = null,
+                onDragTracksToQueueStart = if (!editQueueLocked) handleDragTracksToQueueStart else null,
+                onDragTracksToQueueMove = if (!editQueueLocked) handleDragTracksToQueueMove else null,
+                onDragTracksToQueueEnd = if (!editQueueLocked) handleDragTracksToQueueEnd else null,
                 onDragTracksToQueueCancel = handleDragTracksToQueueCancel,
-                onOpenProgressChanged = { frac ->
-                    queueOpenFractionState.floatValue = if (showingQueueSheet) frac else 0f
-                },
+                onOpenProgressChanged = { _ -> },
                 onDismiss = {
-                    if (showingQueueSheet) {
-                        queueOpenFractionState.floatValue = 0f
-                        showQueueSheet = false
-                    } else {
-                        openedCrate = null
-                    }
+                    openedCrate = null
                 },
             )
             }

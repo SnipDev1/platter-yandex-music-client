@@ -52,6 +52,7 @@ expect fun rememberPlatformLiquidGlassModifier(
     darkEdgeFactor: Float,
     shape: Shape,
     translationOffsetProvider: (() -> Offset)? = null,
+    backdropMinIntervalMs: Long = 0L,
 ): Modifier?
 
 @Composable
@@ -65,6 +66,7 @@ expect fun PlatformVinylDiscSurface(
     medalStyle: DiscMedalStyle?,
     lightTiltProvider: () -> Offset,
     isDark: Boolean,
+    translationXProvider: () -> Float = { 0f },
     modifier: Modifier = Modifier,
 )
 

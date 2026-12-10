@@ -73,6 +73,7 @@ import com.platter.music.ui.components.DiscMedalStyle
 import com.platter.music.ui.components.FallbackBeatWaterRipplesCanvas
 import com.platter.music.ui.components.MAX_WATER_RIPPLES
 import com.platter.music.ui.components.VINYL_DISC_AGSL_SHADER
+import com.platter.music.ui.components.VINYL_DISC_REFRACT_AGSL_SHADER
 import com.platter.music.ui.components.VINYL_SPINDLE_AGSL_SHADER
 import com.platter.music.ui.components.WATER_SURFACE_REFRACT_AGSL_SHADER
 import com.platter.music.ui.components.computeWaterRippleParams
@@ -198,6 +199,7 @@ internal object DesktopShaderCache {
 
     val liquidGlassEffect: RuntimeEffect? by lazy { compileShader("liquid_glass", LIQUID_GLASS_AGSL_SHADER) }
     val vinylDiscEffect: RuntimeEffect? by lazy { compileShader("vinyl_disc", VINYL_DISC_AGSL_SHADER) }
+    val vinylDiscRefractEffect: RuntimeEffect? by lazy { compileShader("vinyl_disc_refract", VINYL_DISC_REFRACT_AGSL_SHADER) }
     val vinylSpindleEffect: RuntimeEffect? by lazy { compileShader("vinyl_spindle", VINYL_SPINDLE_AGSL_SHADER) }
     val beatRipplesEffect: RuntimeEffect? by lazy { compileShader("beat_ripples", BEAT_RIPPLES_AGSL_SHADER) }
     val waterRefractEffect: RuntimeEffect? by lazy { compileShader("water_refract", WATER_SURFACE_REFRACT_AGSL_SHADER) }
@@ -232,6 +234,7 @@ private class CachedDesktopGlassEffect(
     var glareAngleRad: Float = -1f,
     var darkEdgeFactor: Float = -1f,
     var effect: androidx.compose.ui.graphics.RenderEffect? = null,
+    var lastRecordNanos: Long = 0L,
 )
 
 @Composable
@@ -250,6 +253,7 @@ actual fun rememberPlatformLiquidGlassModifier(
     darkEdgeFactor: Float,
     shape: Shape,
     translationOffsetProvider: (() -> Offset)?,
+    backdropMinIntervalMs: Long,
 ): Modifier? {
     if (desktopSoftwareRenderDetected) return null
     val effect = DesktopShaderCache.liquidGlassEffect
@@ -299,13 +303,17 @@ actual fun rememberPlatformLiquidGlassModifier(
                 val dx = livePos.x - backdrop.rootPosition.x
                 val dy = livePos.y - backdrop.rootPosition.y
 
-                if (
-                    cachedEffect.lastBackdropVersion != backdropVersion ||
-                    cachedEffect.lastRecordedW != w ||
+                val nowNs = if (backdropMinIntervalMs > 0L) System.nanoTime() else 0L
+                val geometryOrSizeChanged = cachedEffect.lastRecordedW != w ||
                     cachedEffect.lastRecordedH != h ||
                     kotlin.math.abs(dx - cachedEffect.lastDx) > 0.25f ||
                     kotlin.math.abs(dy - cachedEffect.lastDy) > 0.25f
-                ) {
+                val versionChanged = cachedEffect.lastBackdropVersion != backdropVersion
+                val intervalElapsed = backdropMinIntervalMs <= 0L ||
+                    cachedEffect.lastRecordNanos == 0L ||
+                    (nowNs - cachedEffect.lastRecordNanos) >= backdropMinIntervalMs * 1_000_000L
+
+                if (geometryOrSizeChanged || (versionChanged && intervalElapsed)) {
                     panelLayer.record(size = IntSize(w, h)) {
                         translate(left = -dx, top = -dy) {
                             drawLayer(backdrop.layer)
@@ -316,6 +324,7 @@ actual fun rememberPlatformLiquidGlassModifier(
                     cachedEffect.lastRecordedH = h
                     cachedEffect.lastDx = dx
                     cachedEffect.lastDy = dy
+                    cachedEffect.lastRecordNanos = nowNs
                 }
 
                 resolveLiquidGlassCornerRadii(
@@ -488,6 +497,7 @@ actual fun PlatformVinylDiscSurface(
     medalStyle: DiscMedalStyle?,
     lightTiltProvider: () -> Offset,
     isDark: Boolean,
+    translationXProvider: () -> Float,
     modifier: Modifier,
 ) {
     val effect = DesktopShaderCache.vinylDiscEffect
@@ -510,10 +520,19 @@ actual fun PlatformVinylDiscSurface(
         return
     }
 
+    val moderateGlass = LocalModerateGlass.current
+    val bgBackdrop = LocalGlassBgBackdrop.current
+    val refractEffect = DesktopShaderCache.vinylDiscRefractEffect
+    val discBackdropLayer = rememberGraphicsLayer()
+    val cacheInt = remember { intArrayOf(-1, -1, -1) }
+    val cachePos = remember { floatArrayOf(Float.NaN, Float.NaN) }
+    var discBasePos by remember { mutableStateOf(Offset.Zero) }
+    val latestTranslationX by rememberUpdatedState(translationXProvider)
     val builder = remember(effect) { RuntimeShaderBuilder(effect) }
     val skiaPaint = remember { SkiaPaint().apply { isAntiAlias = true } }
-    DisposableEffect(skiaPaint, builder) {
+    DisposableEffect(skiaPaint, builder, discBackdropLayer) {
         onDispose {
+            discBackdropLayer.renderEffect = null
             runCatching { skiaPaint.close() }
             runCatching { builder.close() }
         }
@@ -526,8 +545,17 @@ actual fun PlatformVinylDiscSurface(
         null -> 0f
     }
 
-    Canvas(modifier = modifier) {
-        if (size.width <= 1f || size.height <= 1f || platterRadius <= 1f) return@Canvas
+    Canvas(
+        modifier = modifier.onGloballyPositioned { coords ->
+            val base = coords.positionInRoot() - Offset(latestTranslationX(), 0f)
+            if (kotlin.math.abs(base.x - discBasePos.x) > 0.5f || kotlin.math.abs(base.y - discBasePos.y) > 0.5f) {
+                discBasePos = base
+            }
+        },
+    ) {
+        val w = size.width.toInt()
+        val h = size.height.toInt()
+        if (w <= 1 || h <= 1 || platterRadius <= 1f) return@Canvas
         val vAlb = DesktopVinylTextureCache.shader("textures/vinyl_albedo.png") ?: return@Canvas
         val vNorm = DesktopVinylTextureCache.shader("textures/vinyl_normal.png") ?: return@Canvas
         val rNorm = DesktopVinylTextureCache.shader("textures/ring_normal.png") ?: return@Canvas
@@ -536,36 +564,93 @@ actual fun PlatformVinylDiscSurface(
         val angleRad = Math.toRadians(platterAngleProvider().toDouble()).toFloat()
         val tilt = lightTiltProvider()
 
-        builder.child("uVinylAlbedo", vAlb)
-        builder.child("uVinylNormal", vNorm)
-        builder.child("uRingAlbedo", rAlb)
-        builder.child("uRingNormal", rNorm)
-        builder.uniform("uCenter", platterCenter.x, platterCenter.y)
-        builder.uniform("uRadius", platterRadius)
-        builder.uniform("uTexSize", DesktopVinylTextureCache.TEX_SIZE)
-        builder.uniform("uAngleRad", angleRad)
-        builder.uniform("uLightTilt", tilt.x, tilt.y)
-        builder.uniform("uRingMode", ringMode)
-        builder.uniform("uIsDark", if (isDark) 1f else 0f)
+        val canRefract = !moderateGlass &&
+            refractEffect != null &&
+            bgBackdrop != null &&
+            bgBackdrop.isReady &&
+            bgBackdrop.layer.size.width > 0 &&
+            bgBackdrop.layer.size.height > 0
 
-        val shader = builder.makeShader()
-        val boundR = platterRadius * 1.015f
-        try {
-            skiaPaint.shader = shader
-            drawIntoCanvas { canvas ->
-                canvas.nativeCanvas.drawRect(
-                    org.jetbrains.skia.Rect.makeLTRB(
-                        platterCenter.x - boundR,
-                        platterCenter.y - boundR,
-                        platterCenter.x + boundR,
-                        platterCenter.y + boundR,
-                    ),
-                    skiaPaint,
-                )
+        if (canRefract) {
+            val backdrop = bgBackdrop!!
+            val rfEffect = refractEffect!!
+            val version = backdrop.frameVersion
+            val dx = (discBasePos.x + latestTranslationX()) - backdrop.rootPosition.x
+            val dy = discBasePos.y - backdrop.rootPosition.y
+            if (
+                cacheInt[0] != version ||
+                cacheInt[1] != w ||
+                cacheInt[2] != h ||
+                kotlin.math.abs(dx - cachePos[0]) > 0.5f ||
+                kotlin.math.abs(dy - cachePos[1]) > 0.5f
+            ) {
+                discBackdropLayer.record(size = IntSize(w, h)) {
+                    translate(left = -dx, top = -dy) {
+                        drawLayer(backdrop.layer)
+                    }
+                }
+                cacheInt[0] = version
+                cacheInt[1] = w
+                cacheInt[2] = h
+                cachePos[0] = dx
+                cachePos[1] = dy
             }
-        } finally {
-            skiaPaint.shader = null
-            shader.close()
+            val rfBuilder = RuntimeShaderBuilder(rfEffect)
+            val composeEffect = try {
+                rfBuilder.child("uVinylAlbedo", vAlb)
+                rfBuilder.child("uVinylNormal", vNorm)
+                rfBuilder.child("uRingAlbedo", rAlb)
+                rfBuilder.child("uRingNormal", rNorm)
+                rfBuilder.uniform("u_resolution", size.width, size.height)
+                rfBuilder.uniform("uCenter", platterCenter.x, platterCenter.y)
+                rfBuilder.uniform("uRadius", platterRadius)
+                rfBuilder.uniform("uTexSize", DesktopVinylTextureCache.TEX_SIZE)
+                rfBuilder.uniform("uAngleRad", angleRad)
+                rfBuilder.uniform("uLightTilt", tilt.x, tilt.y)
+                rfBuilder.uniform("uRingMode", ringMode)
+                rfBuilder.uniform("uIsDark", if (isDark) 1f else 0f)
+                ImageFilter.makeRuntimeShader(
+                    runtimeShaderBuilder = rfBuilder,
+                    shaderName = "u_bg",
+                    input = null,
+                ).asComposeRenderEffect()
+            } finally {
+                rfBuilder.close()
+            }
+            discBackdropLayer.renderEffect = composeEffect
+            drawLayer(discBackdropLayer)
+        } else {
+            builder.child("uVinylAlbedo", vAlb)
+            builder.child("uVinylNormal", vNorm)
+            builder.child("uRingAlbedo", rAlb)
+            builder.child("uRingNormal", rNorm)
+            builder.uniform("uCenter", platterCenter.x, platterCenter.y)
+            builder.uniform("uRadius", platterRadius)
+            builder.uniform("uTexSize", DesktopVinylTextureCache.TEX_SIZE)
+            builder.uniform("uAngleRad", angleRad)
+            builder.uniform("uLightTilt", tilt.x, tilt.y)
+            builder.uniform("uRingMode", ringMode)
+            builder.uniform("uIsDark", if (isDark) 1f else 0f)
+
+            val shader = builder.makeShader()
+            val boundR = platterRadius * 1.015f
+            try {
+                skiaPaint.shader = shader
+                drawIntoCanvas { canvas ->
+                    canvas.nativeCanvas.drawRect(
+                        org.jetbrains.skia.Rect.makeLTRB(
+                            platterCenter.x - boundR,
+                            platterCenter.y - boundR,
+                            platterCenter.x + boundR,
+                            platterCenter.y + boundR,
+                        ),
+                        skiaPaint,
+                    )
+                }
+            } finally {
+                skiaPaint.shader = null
+                shader.close()
+            }
         }
     }
 }

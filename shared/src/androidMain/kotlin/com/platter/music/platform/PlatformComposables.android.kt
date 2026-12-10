@@ -97,6 +97,7 @@ import com.platter.music.ui.components.DiscMedalStyle
 import com.platter.music.ui.components.FallbackBeatWaterRipplesCanvas
 import com.platter.music.ui.components.MAX_WATER_RIPPLES
 import com.platter.music.ui.components.VINYL_DISC_AGSL_SHADER
+import com.platter.music.ui.components.VINYL_DISC_REFRACT_AGSL_SHADER
 import com.platter.music.ui.components.VINYL_SPINDLE_AGSL_SHADER
 import com.platter.music.ui.components.WATER_SURFACE_REFRACT_AGSL_SHADER
 import com.platter.music.ui.components.computeWaterRippleParams
@@ -162,6 +163,7 @@ private class CachedAndroidGlassEffect(
     var cachedBlurPx: Float = -1f,
     var cachedBlurEffect: RenderEffect? = null,
     var effect: androidx.compose.ui.graphics.RenderEffect? = null,
+    var lastRecordNanos: Long = 0L,
 )
 
 @Composable
@@ -180,6 +182,7 @@ actual fun rememberPlatformLiquidGlassModifier(
     darkEdgeFactor: Float,
     shape: Shape,
     translationOffsetProvider: (() -> Offset)?,
+    backdropMinIntervalMs: Long,
 ): Modifier? {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || backdrop == null) {
         return null
@@ -230,13 +233,17 @@ actual fun rememberPlatformLiquidGlassModifier(
                 val dx = livePos.x - backdrop.rootPosition.x
                 val dy = livePos.y - backdrop.rootPosition.y
 
-                if (
-                    cachedEffect.lastBackdropVersion != backdropVersion ||
-                    cachedEffect.lastRecordedW != w ||
+                val nowNs = if (backdropMinIntervalMs > 0L) System.nanoTime() else 0L
+                val geometryOrSizeChanged = cachedEffect.lastRecordedW != w ||
                     cachedEffect.lastRecordedH != h ||
                     kotlin.math.abs(dx - cachedEffect.lastDx) > 0.25f ||
                     kotlin.math.abs(dy - cachedEffect.lastDy) > 0.25f
-                ) {
+                val versionChanged = cachedEffect.lastBackdropVersion != backdropVersion
+                val intervalElapsed = backdropMinIntervalMs <= 0L ||
+                    cachedEffect.lastRecordNanos == 0L ||
+                    (nowNs - cachedEffect.lastRecordNanos) >= backdropMinIntervalMs * 1_000_000L
+
+                if (geometryOrSizeChanged || (versionChanged && intervalElapsed)) {
                     panelLayer.record(size = IntSize(w, h)) {
                         translate(left = -dx, top = -dy) {
                             drawLayer(backdrop.layer)
@@ -247,6 +254,7 @@ actual fun rememberPlatformLiquidGlassModifier(
                     cachedEffect.lastRecordedH = h
                     cachedEffect.lastDx = dx
                     cachedEffect.lastDy = dy
+                    cachedEffect.lastRecordNanos = nowNs
                 }
 
                 resolveLiquidGlassCornerRadii(
@@ -464,6 +472,7 @@ actual fun PlatformVinylDiscSurface(
     medalStyle: DiscMedalStyle?,
     lightTiltProvider: () -> Offset,
     isDark: Boolean,
+    translationXProvider: () -> Float,
     modifier: Modifier,
 ) {
     val hasAgslShaders = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -476,6 +485,7 @@ actual fun PlatformVinylDiscSurface(
             medalStyle = medalStyle,
             lightTiltProvider = lightTiltProvider,
             isDark = isDark,
+            translationXProvider = translationXProvider,
             modifier = modifier,
         )
     } else {
@@ -525,9 +535,11 @@ private fun AgslVinylDiscSurface(
     medalStyle: DiscMedalStyle?,
     lightTiltProvider: () -> Offset,
     isDark: Boolean,
+    translationXProvider: () -> Float,
     modifier: Modifier,
 ) {
     val shader = remember { runCatching { RuntimeShader(VINYL_DISC_AGSL_SHADER) }.getOrNull() }
+    val refractShader = remember { runCatching { RuntimeShader(VINYL_DISC_REFRACT_AGSL_SHADER) }.getOrNull() }
     if (shader == null) {
         FallbackAndroidVinylDiscSurface(
             platterCenter = platterCenter,
@@ -538,6 +550,16 @@ private fun AgslVinylDiscSurface(
             modifier = modifier,
         )
         return
+    }
+    val moderateGlass = LocalModerateGlass.current
+    val bgBackdrop = LocalGlassBgBackdrop.current
+    val discBackdropLayer = rememberGraphicsLayer()
+    val cacheInt = remember { intArrayOf(-1, -1, -1) }
+    val cachePos = remember { floatArrayOf(Float.NaN, Float.NaN) }
+    var discBasePos by remember { mutableStateOf(Offset.Zero) }
+    val latestTranslationX by rememberUpdatedState(translationXProvider)
+    DisposableEffect(discBackdropLayer) {
+        onDispose { discBackdropLayer.renderEffect = null }
     }
     val nativePaint = remember {
         Paint().apply {
@@ -552,8 +574,17 @@ private fun AgslVinylDiscSurface(
         null -> 0f
     }
 
-    Canvas(modifier = modifier) {
-        if (size.width <= 1f || size.height <= 1f || platterRadius <= 1f) return@Canvas
+    Canvas(
+        modifier = modifier.onGloballyPositioned { coords ->
+            val base = coords.positionInRoot() - Offset(latestTranslationX(), 0f)
+            if (abs(base.x - discBasePos.x) > 0.5f || abs(base.y - discBasePos.y) > 0.5f) {
+                discBasePos = base
+            }
+        },
+    ) {
+        val w = size.width.toInt()
+        val h = size.height.toInt()
+        if (w <= 1 || h <= 1 || platterRadius <= 1f) return@Canvas
         val vAlb = AndroidVinylTextureCache.shader("textures/vinyl_albedo.png") ?: return@Canvas
         val vNorm = AndroidVinylTextureCache.shader("textures/vinyl_normal.png") ?: return@Canvas
         val rNorm = AndroidVinylTextureCache.shader("textures/ring_normal.png") ?: return@Canvas
@@ -562,29 +593,76 @@ private fun AgslVinylDiscSurface(
         val angleRad = Math.toRadians(platterAngleProvider().toDouble()).toFloat()
         val tilt = lightTiltProvider()
 
-        shader.setInputShader("uVinylAlbedo", vAlb)
-        shader.setInputShader("uVinylNormal", vNorm)
-        shader.setInputShader("uRingAlbedo", rAlb)
-        shader.setInputShader("uRingNormal", rNorm)
-        shader.setFloatUniform("uCenter", platterCenter.x, platterCenter.y)
-        shader.setFloatUniform("uRadius", platterRadius)
-        shader.setFloatUniform("uTexSize", AndroidVinylTextureCache.TEX_SIZE)
-        shader.setFloatUniform("uAngleRad", angleRad)
-        shader.setFloatUniform("uLightTilt", tilt.x, tilt.y)
-        shader.setFloatUniform("uRingMode", ringMode)
-        shader.setFloatUniform("uIsDark", if (isDark) 1f else 0f)
+        val canRefract = !moderateGlass &&
+            refractShader != null &&
+            bgBackdrop != null &&
+            bgBackdrop.isReady &&
+            bgBackdrop.layer.size.width > 0 &&
+            bgBackdrop.layer.size.height > 0
 
-        nativePaint.shader = null
-        nativePaint.shader = shader
-        val boundR = platterRadius * 1.015f
-        drawIntoCanvas { canvas ->
-            canvas.nativeCanvas.drawRect(
-                platterCenter.x - boundR,
-                platterCenter.y - boundR,
-                platterCenter.x + boundR,
-                platterCenter.y + boundR,
-                nativePaint,
-            )
+        if (canRefract) {
+            val backdrop = bgBackdrop!!
+            val rfShader = refractShader!!
+            val version = backdrop.frameVersion
+            val dx = (discBasePos.x + latestTranslationX()) - backdrop.rootPosition.x
+            val dy = discBasePos.y - backdrop.rootPosition.y
+            if (
+                cacheInt[0] != version ||
+                cacheInt[1] != w ||
+                cacheInt[2] != h ||
+                abs(dx - cachePos[0]) > 0.5f ||
+                abs(dy - cachePos[1]) > 0.5f
+            ) {
+                discBackdropLayer.record(size = IntSize(w, h)) {
+                    translate(left = -dx, top = -dy) {
+                        drawLayer(backdrop.layer)
+                    }
+                }
+                cacheInt[0] = version
+                cacheInt[1] = w
+                cacheInt[2] = h
+                cachePos[0] = dx
+                cachePos[1] = dy
+            }
+            rfShader.setInputShader("uVinylAlbedo", vAlb)
+            rfShader.setInputShader("uVinylNormal", vNorm)
+            rfShader.setInputShader("uRingAlbedo", rAlb)
+            rfShader.setInputShader("uRingNormal", rNorm)
+            rfShader.setFloatUniform("u_resolution", size.width, size.height)
+            rfShader.setFloatUniform("uCenter", platterCenter.x, platterCenter.y)
+            rfShader.setFloatUniform("uRadius", platterRadius)
+            rfShader.setFloatUniform("uTexSize", AndroidVinylTextureCache.TEX_SIZE)
+            rfShader.setFloatUniform("uAngleRad", angleRad)
+            rfShader.setFloatUniform("uLightTilt", tilt.x, tilt.y)
+            rfShader.setFloatUniform("uRingMode", ringMode)
+            rfShader.setFloatUniform("uIsDark", if (isDark) 1f else 0f)
+            discBackdropLayer.renderEffect = RenderEffect.createRuntimeShaderEffect(rfShader, "u_bg").asComposeRenderEffect()
+            drawLayer(discBackdropLayer)
+        } else {
+            shader.setInputShader("uVinylAlbedo", vAlb)
+            shader.setInputShader("uVinylNormal", vNorm)
+            shader.setInputShader("uRingAlbedo", rAlb)
+            shader.setInputShader("uRingNormal", rNorm)
+            shader.setFloatUniform("uCenter", platterCenter.x, platterCenter.y)
+            shader.setFloatUniform("uRadius", platterRadius)
+            shader.setFloatUniform("uTexSize", AndroidVinylTextureCache.TEX_SIZE)
+            shader.setFloatUniform("uAngleRad", angleRad)
+            shader.setFloatUniform("uLightTilt", tilt.x, tilt.y)
+            shader.setFloatUniform("uRingMode", ringMode)
+            shader.setFloatUniform("uIsDark", if (isDark) 1f else 0f)
+
+            nativePaint.shader = null
+            nativePaint.shader = shader
+            val boundR = platterRadius * 1.015f
+            drawIntoCanvas { canvas ->
+                canvas.nativeCanvas.drawRect(
+                    platterCenter.x - boundR,
+                    platterCenter.y - boundR,
+                    platterCenter.x + boundR,
+                    platterCenter.y + boundR,
+                    nativePaint,
+                )
+            }
         }
     }
 }

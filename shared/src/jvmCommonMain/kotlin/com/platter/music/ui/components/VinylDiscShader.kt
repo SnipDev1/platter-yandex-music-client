@@ -155,26 +155,36 @@ internal fun DrawScope.drawFallbackVinylDisc(
                 filterQuality = FilterQuality.High,
             )
         } else {
-            drawCircle(color = Color(0xFF16161A), radius = platterRadius, center = platterCenter)
+            drawCircle(color = Color(0x98DCE8F8), radius = platterRadius, center = platterCenter)
         }
     }
 
-    // Screen-space anisotropic groove sheen shifted gently by tilt
+    // Screen-space anisotropic prismatic glass groove sheen shifted gently by tilt
     val shift = ((lightTilt.x - lightTilt.y) * 0.08f).coerceIn(-0.08f, 0.08f)
     drawCircle(
         brush = Brush.sweepGradient(
             (0.00f).coerceIn(0f, 1f) to Color.Transparent,
-            (0.09f + shift).coerceIn(0.01f, 0.99f) to Color.White.copy(alpha = 0.11f),
-            (0.20f + shift).coerceIn(0.02f, 0.99f) to Color.Transparent,
+            (0.08f + shift).coerceIn(0.01f, 0.99f) to Color(0x42A8E4FF),
+            (0.14f + shift).coerceIn(0.015f, 0.99f) to Color(0x3EFFD2EE),
+            (0.22f + shift).coerceIn(0.02f, 0.99f) to Color.Transparent,
             0.50f to Color.Transparent,
-            (0.59f + shift).coerceIn(0.01f, 0.99f) to Color.White.copy(alpha = 0.09f),
-            (0.70f + shift).coerceIn(0.02f, 0.99f) to Color.Transparent,
+            (0.58f + shift).coerceIn(0.01f, 0.99f) to Color(0x3894C4FF),
+            (0.64f + shift).coerceIn(0.015f, 0.99f) to Color(0x34FFE2A8),
+            (0.72f + shift).coerceIn(0.02f, 0.99f) to Color.Transparent,
             1.00f to Color.Transparent,
             center = platterCenter,
         ),
         radius = platterRadius * 0.985f,
         center = platterCenter,
     )
+    if (medalStyle == null) {
+        drawCircle(
+            color = Color.White.copy(alpha = 0.42f),
+            radius = platterRadius * 0.992f,
+            center = platterCenter,
+            style = Stroke(width = (platterRadius * 0.012f).coerceAtLeast(1.2f)),
+        )
+    }
 
     if (medalStyle != null) {
         val ringWidth = platterRadius * 0.099f
@@ -225,9 +235,9 @@ internal fun DrawScope.drawFallbackVinylDisc(
 }
 
 /**
- * Single-pass AGSL / SkSL fragment shader rendering the spinning vinyl LP texture
- * and optional beveled Gold / Silver / Platinum medal ring under fixed studio lights
- * shifted dynamically by optional device tilt.
+ * Single-pass AGSL / SkSL fragment shader rendering the translucent Liquid Glass spinning vinyl LP
+ * (used when Moderate Glass is active or without a captured background) plus optional beveled
+ * Bronze / Silver / Gold medal ring under studio lights shifted by device tilt.
  */
 @Language("AGSL")
 const val VINYL_DISC_AGSL_SHADER = """
@@ -258,11 +268,11 @@ half4 main(float2 fragCoord) {
 
     half4 vAlb = uVinylAlbedo.eval(uv);
     float vAlpha = float(vAlb.a);
-    float3 vRgb = (vAlpha > 0.004) ? (float3(vAlb.rgb) / vAlpha) : float3(0.0);
+    float3 vRgb = (vAlpha > 0.004) ? (float3(vAlb.rgb) / vAlpha) : float3(0.88, 0.92, 0.98);
     float3 vnTex = float3(uVinylNormal.eval(uv).rgb) * 2.0 - 1.0;
     vnTex.y = -vnTex.y;
     float2 vnRot = float2(vnTex.x * c - vnTex.y * s, vnTex.x * s + vnTex.y * c);
-    float3 N = normalize(float3(vnRot.x * 1.15, vnRot.y * 1.15, max(vnTex.z, 0.25)));
+    float3 N = normalize(float3(vnRot.x * 1.25, vnRot.y * 1.25, max(vnTex.z, 0.25)));
 
     float3 L1 = normalize(float3(-0.52 + uLightTilt.x, -0.62 + uLightTilt.y, 1.0));
     float3 L2 = normalize(float3(0.58 + uLightTilt.x * 0.6, 0.48 + uLightTilt.y * 0.6, 0.95));
@@ -270,23 +280,44 @@ half4 main(float2 fragCoord) {
     float3 H1 = normalize(L1 + V);
     float3 H2 = normalize(L2 + V);
 
-    float diff = 0.72 + 0.28 * max(dot(N, L1), 0.0);
-    float spec1 = pow(max(dot(N, H1), 0.0), 42.0) * 0.28;
-    float spec2 = pow(max(dot(N, H2), 0.0), 28.0) * 0.14;
+    float diff = 0.76 + 0.24 * max(dot(N, L1), 0.0);
+    float spec1 = pow(max(dot(N, H1), 0.0), 46.0) * 0.34;
+    float spec2 = pow(max(dot(N, H2), 0.0), 30.0) * 0.18;
 
     float2 lightAxis = normalize(float2(0.76 - uLightTilt.x * 0.55, -0.65 - uLightTilt.y * 0.55));
     float2 safeP = (r > 0.001) ? (p / r) : float2(1.0, 0.0);
     float radialCos = dot(safeP, lightAxis);
-    float grooveZone = smoothstep(0.36, 0.44, r) * (1.0 - smoothstep(0.87, 0.91, r));
-    float bowtie = pow(abs(radialCos), 5.0) * grooveZone;
+    float grooveZone = smoothstep(0.35, 0.43, r) * (1.0 - smoothstep(0.88, 0.92, r));
+    float bowtie = pow(abs(radialCos), 4.5) * grooveZone;
 
-    float3 vinylCol = vRgb * diff + float3(1.0, 0.98, 0.96) * (spec1 + spec2 + bowtie * 0.12);
+    // Subtle prismatic diffraction rainbow along the anisotropic light bowtie
+    float prismPhase = atan(p.y, p.x) * 2.0 + radialCos * 4.5 + r * 5.0;
+    float3 prismCol = float3(
+        0.55 + 0.45 * cos(prismPhase),
+        0.55 + 0.45 * cos(prismPhase - 2.094),
+        0.55 + 0.45 * cos(prismPhase - 4.188)
+    );
+
+    float rimFresnel = smoothstep(0.91, 0.992, r) * (1.0 - smoothstep(0.992, 1.000, r));
+    float labelEdge = smoothstep(0.340, 0.355, r) * (1.0 - smoothstep(0.355, 0.382, r));
+    float3 frostedTint = (uIsDark > 0.5)
+        ? mix(float3(0.70, 0.78, 0.90), vRgb, 0.65)
+        : mix(float3(0.42, 0.50, 0.64), vRgb, 0.52);
+
+    float3 vinylCol = frostedTint * diff
+        + prismCol * (bowtie * 0.20)
+        + float3(0.96, 0.98, 1.0) * (spec1 + spec2 + bowtie * 0.18 + rimFresnel * 0.36 + labelEdge * 0.22);
+    float vinylAlpha = clamp(
+        vAlpha * mix(0.68, 0.88, bowtie + rimFresnel) + rimFresnel * 0.38 + spec1 * 0.32,
+        0.0,
+        0.92
+    );
 
     float hasRing = step(0.5, uRingMode);
     float innerShadow = smoothstep(0.884, 0.896, r) * (1.0 - smoothstep(0.896, 0.902, r));
-    vinylCol *= mix(1.0, 1.0 - 0.58 * innerShadow, hasRing);
+    vinylCol *= mix(1.0, 1.0 - 0.55 * innerShadow, hasRing);
 
-    float3 outCol = vinylCol;
+    float3 outCol = clamp(vinylCol, 0.0, 1.0);
     float rAlpha = 0.0;
     if (hasRing > 0.5 && r > 0.892) {
         half4 rAlb = uRingAlbedo.eval(uv);
@@ -303,14 +334,12 @@ half4 main(float2 fragCoord) {
             float rSpec1 = pow(max(dot(Nr, H1), 0.0), specExp) * specAmp;
             float rSpec2 = pow(max(dot(Nr, H2), 0.0), 30.0) * ((uRingMode > 2.5) ? 0.22 : 0.12);
 
-            // Anisotropic brushed-metal studio sheen anchored to screen light + phone tilt
             float ringAngle = atan(p.y, p.x);
             float anisoPhase = ringAngle - (0.62 - uLightTilt.x * 0.85 + uLightTilt.y * 0.45);
             float anisoBand = 0.5 + 0.5 * cos(2.0 * anisoPhase);
             float anisoTight = pow(anisoBand, (uRingMode > 2.5) ? 3.5 : 2.4);
 
             float3 baseMetal = float3(rAlb.rgb) / max(rAlpha, 0.004);
-            // uRingMode: 1 = Bronze, 2 = Silver, 3 = Gold
             float3 specTint = (uRingMode > 2.5)
                 ? float3(1.00, 0.92, 0.62)
                 : ((uRingMode > 1.5) ? float3(0.95, 0.97, 1.00) : float3(0.95, 0.72, 0.52));
@@ -321,12 +350,150 @@ half4 main(float2 fragCoord) {
                 baseMetal = mix(baseMetal, float3(0.98, 0.82, 0.36), 0.18) + float3(0.10, 0.08, 0.02) * goldGlint;
             }
             float3 ringCol = clamp(baseMetal * rDiff + anisoBoost + specTint * (rSpec1 + rSpec2), 0.0, 1.0);
-            outCol = mix(vinylCol, ringCol, rAlpha);
+            outCol = mix(outCol, ringCol, rAlpha);
         }
     }
 
     float edgeAa = 1.0 - smoothstep(0.992, 1.000, r);
-    float discAlpha = clamp(max(float(vAlb.a), rAlpha) * edgeAa, 0.0, 1.0);
+    float discAlpha = clamp(mix(vinylAlpha, 1.0, rAlpha) * edgeAa, 0.0, 1.0);
+    return half4(outCol * discAlpha, discAlpha);
+}
+"""
+
+/**
+ * Refracting Liquid Glass vinyl shader that warps [u_bg] through the spinning crystal grooves
+ * with subtle RGB chromatic dispersion, prismatic rainbow groove diffraction, and medal rings.
+ */
+@Language("AGSL")
+const val VINYL_DISC_REFRACT_AGSL_SHADER = """
+uniform shader u_bg;
+uniform shader uVinylAlbedo;
+uniform shader uVinylNormal;
+uniform shader uRingAlbedo;
+uniform shader uRingNormal;
+uniform float2 u_resolution;
+uniform float2 uCenter;
+uniform float uRadius;
+uniform float uTexSize;
+uniform float uAngleRad;
+uniform float2 uLightTilt;
+uniform float uRingMode;
+uniform float uIsDark;
+
+half4 main(float2 fragCoord) {
+    float rSafe = max(uRadius, 1.0);
+    float2 p = (fragCoord - uCenter) / rSafe;
+    float r = length(p);
+    if (r > 1.005) {
+        return half4(0.0);
+    }
+
+    float c = cos(uAngleRad);
+    float s = sin(uAngleRad);
+    float2 pRot = float2(p.x * c + p.y * s, -p.x * s + p.y * c);
+    float2 uv = (pRot * 0.5 + 0.5) * uTexSize;
+
+    half4 vAlb = uVinylAlbedo.eval(uv);
+    float vAlpha = float(vAlb.a);
+    float3 vRgb = (vAlpha > 0.004) ? (float3(vAlb.rgb) / vAlpha) : float3(0.90, 0.94, 0.99);
+    float3 vnTex = float3(uVinylNormal.eval(uv).rgb) * 2.0 - 1.0;
+    vnTex.y = -vnTex.y;
+    float2 vnRot = float2(vnTex.x * c - vnTex.y * s, vnTex.x * s + vnTex.y * c);
+    float3 N = normalize(float3(vnRot.x * 1.30, vnRot.y * 1.30, max(vnTex.z, 0.25)));
+
+    float3 L1 = normalize(float3(-0.52 + uLightTilt.x, -0.62 + uLightTilt.y, 1.0));
+    float3 L2 = normalize(float3(0.58 + uLightTilt.x * 0.6, 0.48 + uLightTilt.y * 0.6, 0.95));
+    float3 V = float3(0.0, 0.0, 1.0);
+    float3 H1 = normalize(L1 + V);
+    float3 H2 = normalize(L2 + V);
+
+    float diff = 0.74 + 0.26 * max(dot(N, L1), 0.0);
+    float spec1 = pow(max(dot(N, H1), 0.0), 46.0) * 0.36;
+    float spec2 = pow(max(dot(N, H2), 0.0), 30.0) * 0.18;
+
+    float2 lightAxis = normalize(float2(0.76 - uLightTilt.x * 0.55, -0.65 - uLightTilt.y * 0.55));
+    float2 safeP = (r > 0.001) ? (p / r) : float2(1.0, 0.0);
+    float radialCos = dot(safeP, lightAxis);
+    float grooveZone = smoothstep(0.35, 0.43, r) * (1.0 - smoothstep(0.88, 0.92, r));
+    float bowtie = pow(abs(radialCos), 4.5) * grooveZone;
+
+    // Live refraction of background artwork & water waves through the crystal disc
+    float2 grooveBend = float2(N.x, N.y) * (8.5 * grooveZone + 3.0);
+    float2 lensBend = safeP * (0.42 - 0.85 * r) * 11.0;
+    float2 disp = grooveBend + lensBend;
+    float2 maxCoord = max(u_resolution - float2(1.0), float2(1.0));
+    float2 bgR = clamp(fragCoord + disp * 1.12, float2(1.0), maxCoord);
+    float2 bgG = clamp(fragCoord + disp, float2(1.0), maxCoord);
+    float2 bgB = clamp(fragCoord + disp * 0.88, float2(1.0), maxCoord);
+    float3 refracted = float3(
+        float(u_bg.eval(bgR).r),
+        float(u_bg.eval(bgG).g),
+        float(u_bg.eval(bgB).b)
+    );
+
+    float prismPhase = atan(p.y, p.x) * 2.0 + radialCos * 4.5 + r * 5.0;
+    float3 prismCol = float3(
+        0.55 + 0.45 * cos(prismPhase),
+        0.55 + 0.45 * cos(prismPhase - 2.094),
+        0.55 + 0.45 * cos(prismPhase - 4.188)
+    );
+
+    float rimFresnel = smoothstep(0.91, 0.992, r) * (1.0 - smoothstep(0.992, 1.000, r));
+    float labelEdge = smoothstep(0.340, 0.355, r) * (1.0 - smoothstep(0.355, 0.382, r));
+    float frostDensity = clamp(mix(0.24, 0.46, vAlpha) * mix(1.0, 0.72, uIsDark), 0.14, 0.56);
+    float3 glassSurface = mix(refracted, vRgb * diff, frostDensity);
+    if (uIsDark < 0.5) {
+        glassSurface *= (1.0 - 0.16 * rimFresnel);
+    }
+    float3 glassCol = glassSurface
+        + prismCol * (bowtie * 0.22)
+        + float3(0.97, 0.98, 1.0) * (spec1 + spec2 + bowtie * 0.20 + rimFresnel * 0.38 + labelEdge * 0.22);
+
+    float hasRing = step(0.5, uRingMode);
+    float innerShadow = smoothstep(0.884, 0.896, r) * (1.0 - smoothstep(0.896, 0.902, r));
+    glassCol *= mix(1.0, 1.0 - 0.55 * innerShadow, hasRing);
+
+    float3 outCol = clamp(glassCol, 0.0, 1.0);
+    float rAlpha = 0.0;
+    if (hasRing > 0.5 && r > 0.892) {
+        half4 rAlb = uRingAlbedo.eval(uv);
+        rAlpha = float(rAlb.a);
+        if (rAlpha > 0.004) {
+            float3 rnTex = float3(uRingNormal.eval(uv).rgb) * 2.0 - 1.0;
+            rnTex.y = -rnTex.y;
+            float2 rnRot = float2(rnTex.x * c - rnTex.y * s, rnTex.x * s + rnTex.y * c);
+            float3 Nr = normalize(float3(rnRot.x * 1.15, rnRot.y * 1.15, max(rnTex.z, 0.35)));
+
+            float rDiff = 0.66 + 0.24 * max(dot(Nr, L1), 0.0) + 0.10 * max(dot(Nr, L2), 0.0);
+            float specExp = (uRingMode > 2.5) ? 56.0 : ((uRingMode > 1.5) ? 38.0 : 32.0);
+            float specAmp = (uRingMode > 2.5) ? 0.42 : ((uRingMode > 1.5) ? 0.24 : 0.22);
+            float rSpec1 = pow(max(dot(Nr, H1), 0.0), specExp) * specAmp;
+            float rSpec2 = pow(max(dot(Nr, H2), 0.0), 30.0) * ((uRingMode > 2.5) ? 0.22 : 0.12);
+
+            float ringAngle = atan(p.y, p.x);
+            float anisoPhase = ringAngle - (0.62 - uLightTilt.x * 0.85 + uLightTilt.y * 0.45);
+            float anisoBand = 0.5 + 0.5 * cos(2.0 * anisoPhase);
+            float anisoTight = pow(anisoBand, (uRingMode > 2.5) ? 3.5 : 2.4);
+
+            float3 baseMetal = float3(rAlb.rgb) / max(rAlpha, 0.004);
+            float3 specTint = (uRingMode > 2.5)
+                ? float3(1.00, 0.92, 0.62)
+                : ((uRingMode > 1.5) ? float3(0.95, 0.97, 1.00) : float3(0.95, 0.72, 0.52));
+            float3 anisoBoost = specTint * anisoTight * ((uRingMode > 2.5) ? 0.22 : ((uRingMode > 1.5) ? 0.13 : 0.12));
+
+            if (uRingMode > 2.5) {
+                float goldGlint = pow(max(0.0, 1.0 - abs(dot(safeP, normalize(float2(-0.65, 0.75))) - uLightTilt.x * 0.4)), 5.0);
+                baseMetal = mix(baseMetal, float3(0.98, 0.82, 0.36), 0.18) + float3(0.10, 0.08, 0.02) * goldGlint;
+            }
+            float3 ringCol = clamp(baseMetal * rDiff + anisoBoost + specTint * (rSpec1 + rSpec2), 0.0, 1.0);
+            outCol = mix(outCol, ringCol, rAlpha);
+        }
+    }
+
+    float edgeAa = 1.0 - smoothstep(0.992, 1.000, r);
+    // Center cutout stays transparent so underlying artwork / spindle shows natively; groove & ring are full refracted glass
+    float bodyMask = (hasRing > 0.5 && r > 0.892) ? max(rAlpha, smoothstep(0.335, 0.350, r)) : smoothstep(0.335, 0.350, r);
+    float discAlpha = clamp(bodyMask * edgeAa, 0.0, 1.0);
     return half4(outCol * discAlpha, discAlpha);
 }
 """

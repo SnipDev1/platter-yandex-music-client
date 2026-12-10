@@ -477,29 +477,33 @@ fun VinylTrackCover(
                     }
                     val sheenBrush = Brush.sweepGradient(
                         0.00f to Color.Transparent,
-                        0.06f to Color.White.copy(alpha = 0.14f),
-                        0.16f to Color.Transparent,
+                        0.06f to Color(0x4AAAE8FF),
+                        0.12f to Color(0x42FFD6EE),
+                        0.18f to Color.Transparent,
                         0.50f to Color.Transparent,
-                        0.56f to Color.White.copy(alpha = 0.11f),
-                        0.66f to Color.Transparent,
+                        0.56f to Color(0x429CC8FF),
+                        0.62f to Color(0x3CFFEAAD),
+                        0.68f to Color.Transparent,
                         1.00f to Color.Transparent,
                         center = c,
                     )
                     val textX = c.x + r * 0.72f
                     val textY = c.y
+                    val countColor = if (deckColors.isDark) Color.White.copy(alpha = 0.94f) else Color(0xFF1A2233)
+                    val countShadow = if (deckColors.isDark) Color.Black else Color.White.copy(alpha = 0.85f)
                     val textLayout = if (countText != null && textMeasurer != null) {
                         val fontPx = (r * 0.30f).coerceIn(7.5.dp.toPx(), 11.dp.toPx())
                         textMeasurer.measure(
                             text = countText,
                             style = TextStyle(
-                                color = Color.White.copy(alpha = 0.90f),
+                                color = countColor,
                                 fontSize = fontPx.toSp(),
                                 fontWeight = FontWeight.Bold,
                                 fontFamily = FontFamily.Monospace,
                                 shadow = Shadow(
-                                    color = Color.Black,
+                                    color = countShadow,
                                     offset = Offset.Zero,
-                                    blurRadius = 4f,
+                                    blurRadius = 4.5f,
                                 ),
                             ),
                             softWrap = false,
@@ -518,7 +522,7 @@ fun VinylTrackCover(
                             )
                         } else {
                             drawCircle(
-                                color = deckColors.vinylBody,
+                                color = if (deckColors.isDark) Color(0x90DCE8F8) else Color(0x7CB8CAE4),
                                 radius = r,
                                 center = c,
                             )
@@ -526,7 +530,7 @@ fun VinylTrackCover(
                             for (i in 0..grooveCount) {
                                 val frac = 0.42f + (i.toFloat() / grooveCount) * 0.53f
                                 drawCircle(
-                                    color = if (i % 3 == 0) deckColors.vinylGrooveLight else deckColors.vinylGrooveDark,
+                                    color = Color.White.copy(alpha = if (i % 3 == 0) 0.35f else 0.16f),
                                     radius = r * frac,
                                     center = c,
                                     style = grooveStroke,
@@ -559,7 +563,11 @@ fun VinylTrackCover(
                             )
                         } else {
                             drawCircle(
-                                color = deckColors.vinylOuterRim,
+                                color = if (deckColors.isDark) {
+                                    Color.White.copy(alpha = 0.36f)
+                                } else {
+                                    Color(0xFF4B5D7A).copy(alpha = 0.42f)
+                                },
                                 radius = r,
                                 center = c,
                                 style = outerStroke,
