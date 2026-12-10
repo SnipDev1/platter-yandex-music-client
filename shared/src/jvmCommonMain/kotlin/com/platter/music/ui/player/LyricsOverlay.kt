@@ -1,12 +1,14 @@
 package com.platter.music.ui.player
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -39,15 +41,20 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -198,47 +205,56 @@ fun LyricsOverlay(
                     }
                     val listState = rememberLazyListState()
                     var lastManualScrollAtMs by remember { mutableLongStateOf(0L) }
-                    LaunchedEffect(listState.isScrollInProgress) {
-                        if (listState.isScrollInProgress) {
-                            lastManualScrollAtMs = System.nanoTime() / 1_000_000L
+                    val manualScrollDetector = remember {
+                        object : NestedScrollConnection {
+                            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                                if (source == NestedScrollSource.UserInput && abs(available.y) > 0.5f) {
+                                    lastManualScrollAtMs = System.nanoTime() / 1_000_000L
+                                }
+                                return Offset.Zero
+                            }
                         }
                     }
 
                     LaunchedEffect(activeIdx, circular, viewportFallbackPx) {
-                        if (activeIdx >= 0 && !listState.isScrollInProgress) {
+                        if (activeIdx >= 0) {
                             val elapsedSinceScroll = (System.nanoTime() / 1_000_000L) - lastManualScrollAtMs
                             if (elapsedSinceScroll < 3_500L && lastManualScrollAtMs > 0L) {
                                 delay((3_500L - elapsedSinceScroll).coerceAtLeast(0L))
                             }
-                            if (!listState.isScrollInProgress) {
-                                if (circular) {
-                                    fun computeCenteredScrollOffset(): Int {
-                                        val info = listState.layoutInfo
-                                        val viewportH = info.viewportSize.height.takeIf { it > 0 }?.toFloat()
-                                            ?: viewportFallbackPx
-                                        val beforePad = info.beforeContentPadding.toFloat()
-                                        val itemH = info.visibleItemsInfo.firstOrNull { it.index == activeIdx }
-                                            ?.size?.toFloat() ?: defaultItemHeightPx
-                                        return -((viewportH - itemH) * 0.5f - beforePad).roundToInt()
+                            if (circular) {
+                                // Let the newly activated line measure at bold/active size before computing center offset.
+                                withFrameNanos { }
+                                suspend fun centerVisibleItem(durationMs: Int): Boolean {
+                                    val info = listState.layoutInfo
+                                    val visibleItem = info.visibleItemsInfo.firstOrNull { it.index == activeIdx } ?: return false
+                                    val viewportMid = (info.viewportStartOffset + info.viewportEndOffset) * 0.5f
+                                    val itemMid = visibleItem.offset + visibleItem.size * 0.5f
+                                    val delta = itemMid - viewportMid
+                                    if (abs(delta) > 1.5f) {
+                                        listState.animateScrollBy(
+                                            value = delta,
+                                            animationSpec = tween(durationMillis = durationMs, easing = FastOutSlowInEasing),
+                                        )
                                     }
-                                    val initialOffset = computeCenteredScrollOffset()
+                                    return true
+                                }
+                                if (!centerVisibleItem(durationMs = 200)) {
+                                    val info = listState.layoutInfo
+                                    val viewportH = info.viewportSize.height.takeIf { it > 0 }?.toFloat()
+                                        ?: viewportFallbackPx
+                                    val initialOffset = -((viewportH - defaultItemHeightPx) * 0.5f - info.beforeContentPadding).roundToInt()
                                     listState.animateScrollToItem(
                                         index = activeIdx,
                                         scrollOffset = initialOffset,
                                     )
-                                    // Refine once the item is laid out in case line-wrapping changed its height.
-                                    val refinedOffset = computeCenteredScrollOffset()
-                                    if (kotlin.math.abs(refinedOffset - initialOffset) > 4) {
-                                        listState.animateScrollToItem(
-                                            index = activeIdx,
-                                            scrollOffset = refinedOffset,
-                                        )
-                                    }
-                                } else {
-                                    listState.animateScrollToItem(
-                                        index = (activeIdx - 2).coerceAtLeast(0),
-                                    )
+                                    withFrameNanos { }
+                                    centerVisibleItem(durationMs = 130)
                                 }
+                            } else {
+                                listState.animateScrollToItem(
+                                    index = (activeIdx - 2).coerceAtLeast(0),
+                                )
                             }
                         }
                     }
@@ -247,6 +263,7 @@ fun LyricsOverlay(
                         state = listState,
                         modifier = Modifier
                             .fillMaxSize()
+                            .nestedScroll(manualScrollDetector)
                             .then(fadeMaskModifier),
                         contentPadding = PaddingValues(horizontal = hPad, vertical = vPad),
                         verticalArrangement = Arrangement.spacedBy(if (circular) 10.dp else 12.dp),

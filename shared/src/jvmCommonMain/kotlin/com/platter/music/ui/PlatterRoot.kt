@@ -1345,7 +1345,7 @@ fun PlatterRoot(
                                 showingQueueSheet ||
                                 showWaveTuner ||
                                 showListeningRoom ||
-                                activeMenuTrack != null ||
+                                (activeMenuTrack != null && !activeMenuFromDisc) ||
                                 activeAllAlbumsRequest != null ||
                                 activeRepeatMenuRequest != null ||
                                 (bottomNavBaseEligible && navNeedsContentBackdrop))

@@ -510,6 +510,7 @@ actual fun PlatformVinylDiscSurface(
     envColor: Color,
     envSecondaryColor: Color,
     translationXProvider: () -> Float,
+    freezeBackdropProvider: () -> Boolean,
     modifier: Modifier,
 ) {
     val effect = DesktopShaderCache.vinylDiscEffect

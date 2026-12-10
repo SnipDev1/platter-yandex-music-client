@@ -268,7 +268,7 @@ fun TrackMenuSheet(
                         flipAnim.snapTo(minOf(flipAnim.value, 0.5f))
                         flipAnim.animateTo(
                             targetValue = 0f,
-                            animationSpec = tween(220, easing = FastOutSlowInEasing),
+                            animationSpec = tween(320, easing = CubicBezierEasing(0.22f, 0.0f, 0.2f, 1.0f)),
                         ) {
                             latestOnFlipProgressChanged?.invoke(value)
                         }
@@ -290,7 +290,7 @@ fun TrackMenuSheet(
                 if (flipFromDisc) {
                     flipAnim.animateTo(
                         targetValue = 0f,
-                        animationSpec = tween(300, easing = FastOutSlowInEasing),
+                        animationSpec = tween(480, easing = CubicBezierEasing(0.22f, 0.0f, 0.18f, 1.0f)),
                     ) {
                         latestOnFlipProgressChanged?.invoke(value)
                     }
@@ -317,11 +317,11 @@ fun TrackMenuSheet(
     LaunchedEffect(flipFromDisc) {
         if (flipFromDisc) {
             entered = true
-            // Let initial composition + backdrop capture settle before starting the 3D flip clock.
+            // Let initial composition settle before driving the 3D flip clock at full refresh rate.
             withFrameNanos { }
             flipAnim.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(380, easing = CubicBezierEasing(0.22f, 0.0f, 0.18f, 1.0f)),
+                animationSpec = tween(580, easing = CubicBezierEasing(0.22f, 0.0f, 0.14f, 1.0f)),
             ) {
                 latestOnFlipProgressChanged?.invoke(value)
             }
@@ -401,12 +401,6 @@ fun TrackMenuSheet(
                     .nestedScroll(swipeState.nestedScrollConnection)
                     .onSizeChanged { swipeState.sheetHeightPx = it.height.toFloat() },
             ) {
-                    val menuFrac = if (flipFromDisc) {
-                        val p = flipAnim.value.coerceIn(0f, 1f)
-                        if (p <= 0.5f) 0f else ((p - 0.5f) / 0.5f).coerceIn(0f, 1f)
-                    } else {
-                        1f
-                    }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -414,14 +408,8 @@ fun TrackMenuSheet(
                                 val dragY = swipeState.dragOffsetY.value.coerceAtLeast(0f)
                                 if (flipFromDisc) {
                                     val p = flipAnim.value.coerceIn(0f, 1f)
-                                    if (p <= 0.001f) {
-                                        // Frame 0 rest geometry with alpha = 0f so GPU glass records static backdrop once cleanly
-                                        alpha = 0f
-                                        rotationX = 0f
-                                        scaleX = 1f
-                                        scaleY = 1f
-                                        translationY = 0f
-                                    } else if (p <= 0.5f) {
+                                    val menuFrac = if (p <= 0.5f) 0f else ((p - 0.5f) / 0.5f).coerceIn(0f, 1f)
+                                    if (p <= 0.5f) {
                                         alpha = 0f
                                         rotationX = -90f
                                         translationY = dragY
@@ -432,7 +420,7 @@ fun TrackMenuSheet(
                                         scaleX = s
                                         scaleY = s
                                         translationY = dragY + (1f - menuFrac) * 28.dp.toPx()
-                                        alpha = ((p - 0.5f) / 0.05f).coerceIn(0f, 1f) * lyricsHideAlpha
+                                        alpha = ((p - 0.5f) / 0.06f).coerceIn(0f, 1f) * lyricsHideAlpha
                                     }
                                 } else {
                                     translationY = dragY
@@ -447,15 +435,19 @@ fun TrackMenuSheet(
                                     isDark = deckColors.isDark,
                                     tint = colorScheme.primary,
                                     strong = true,
-                                    useContentBackdrop = true,
-                                    blurRadius = 16.dp,
+                                    useContentBackdrop = !flipFromDisc,
+                                    blurRadius = if (flipFromDisc) 0.dp else 16.dp,
                                     refractionThickness = 18.dp,
                                     dispersion = 4.4f,
                                     shapeOverride = RoundedCornerShape(28.dp),
-                                    translationOffsetProvider = { Offset(0f, swipeState.dragOffsetY.value.coerceAtLeast(0f)) },
+                                    translationOffsetProvider = if (flipFromDisc) null else {
+                                        { Offset(0f, swipeState.dragOffsetY.value.coerceAtLeast(0f)) }
+                                    },
                                     backdropMinIntervalMs = 120L,
-                                    freezeBackdropProvider = {
-                                        flipFromDisc && flipAnim.value in 0.001f..0.994f
+                                    freezeBackdropProvider = if (flipFromDisc) {
+                                        { flipAnim.value in 0.001f..0.998f }
+                                    } else {
+                                        null
                                     },
                                 )
                                 .drawWithContent {
@@ -463,6 +455,7 @@ fun TrackMenuSheet(
                                     if (flipFromDisc) {
                                         val p = flipAnim.value
                                         if (p in 0.50f..0.98f) {
+                                            val menuFrac = ((p - 0.5f) / 0.5f).coerceIn(0f, 1f)
                                             val edgeStrength = sin((1f - menuFrac) * (PI.toFloat() * 0.5f))
                                             val rimH = (5.dp.toPx() * edgeStrength).coerceAtLeast(0.5f)
                                             drawRect(

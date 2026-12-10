@@ -358,12 +358,8 @@ fun WaveTunerSheet(
                         ) {
                             Row(
                                 modifier = Modifier
-                                    .width(startWDp)
                                     .align(Alignment.Center)
-                                    .padding(horizontal = 12.dp)
-                                    .graphicsLayer {
-                                        alpha = (1f - visibleFracProvider() * 2.4f).coerceIn(0f, 1f)
-                                    },
+                                    .padding(horizontal = 46.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.Center,
                             ) {
@@ -371,71 +367,50 @@ fun WaveTunerSheet(
                                     imageVector = Icons.Rounded.GraphicEq,
                                     contentDescription = null,
                                     tint = colorScheme.primary,
-                                    modifier = Modifier.size(16.dp),
+                                    modifier = Modifier.size(18.dp),
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = strings.myWaveTitle,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                                Spacer(modifier = Modifier.width(7.dp))
+                                Column(
+                                    verticalArrangement = Arrangement.Center,
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Text(
+                                        text = strings.myWaveTitle,
+                                        fontSize = 13.5.sp,
+                                        lineHeight = 15.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                    Text(
+                                        text = strings.waveTunerRecSettings,
+                                        fontSize = 10.sp,
+                                        lineHeight = 12.sp,
+                                        color = colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                }
                             }
-                            Row(
+                            IconButton(
+                                onClick = triggerDismiss,
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .align(Alignment.CenterStart)
-                                    .padding(start = 16.dp, end = 10.dp)
+                                    .align(Alignment.CenterEnd)
+                                    .padding(end = 10.dp)
+                                    .size(34.dp)
                                     .graphicsLayer {
                                         alpha = ((visibleFracProvider() - 0.16f) / 0.54f).coerceIn(0f, 1f)
                                     },
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.GraphicEq,
-                                        contentDescription = null,
-                                        tint = colorScheme.primary,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = strings.myWaveTitle,
-                                            fontSize = 14.sp,
-                                            lineHeight = 16.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            text = strings.waveTunerRecSettings,
-                                            fontSize = 10.5.sp,
-                                            lineHeight = 12.sp,
-                                            color = colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-                                IconButton(
-                                    onClick = triggerDismiss,
-                                    modifier = Modifier.size(34.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = strings.close,
-                                        tint = colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(19.dp),
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = strings.close,
+                                    tint = colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(19.dp),
+                                )
                             }
                         }
 

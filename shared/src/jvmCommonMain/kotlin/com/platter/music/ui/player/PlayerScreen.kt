@@ -1000,7 +1000,7 @@ private fun PlayerDeckStage(
                 }
             }
 
-            val deckAnimationsActive = LocalPlatterAnimationsActive.current && !showLyrics && !isMenuFlipping
+            val deckAnimationsActive = LocalPlatterAnimationsActive.current && !showLyrics
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1031,7 +1031,7 @@ private fun PlayerDeckStage(
                         recordSwapDirection = playerState.recordSwapDirection,
                         accentColor = primaryColor,
                         secondaryAccentColor = secondaryColor,
-                        isPlaying = playerState.isVisuallyPlaying && !showLyrics && !isMenuFlipping,
+                        isPlaying = playerState.isVisuallyPlaying && !showLyrics,
                         isTonearmOnRecord = playerState.isVisuallyTonearmOnRecord,
                         medalStyle = currentMedalStyle,
                         engravingArtist = track?.artists.orEmpty(),
@@ -1057,6 +1057,7 @@ private fun PlayerDeckStage(
                         hasPrevTrack = !skipLocked && playerState.hasPrevTrack,
                         controlsLocked = controlsLocked,
                         skipLocked = skipLocked,
+                        freezeDiscEffectsProvider = { isMenuFlipping || menuFlipProgressProvider() > 0.001f },
                         onCenterCoverClick = onCenterCoverClick,
                         modifier = Modifier
                             .fillMaxSize()

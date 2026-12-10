@@ -145,6 +145,7 @@ fun TurntableDeck(
     hasPrevTrack: Boolean = prevQueueCoverUrl != null,
     controlsLocked: Boolean = false,
     skipLocked: Boolean = controlsLocked,
+    freezeDiscEffectsProvider: () -> Boolean = { false },
     onCenterCoverClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -157,6 +158,7 @@ fun TurntableDeck(
     val lightTiltState = rememberPlatformTiltLightOffset(enabled = tiltLightingEnabled)
 
     val latestIsPlaying by rememberUpdatedState(isPlaying)
+    val latestFreezeDiscEffects by rememberUpdatedState(freezeDiscEffectsProvider)
     val latestIsTonearmOnRecord by rememberUpdatedState(isTonearmOnRecord)
     val latestBpmDiscSpeedEnabled by rememberUpdatedState(bpmDiscSpeedEnabled)
     val latestRhythmProvider by rememberUpdatedState(rhythmProvider)
@@ -249,6 +251,7 @@ fun TurntableDeck(
             angularVelocityRef.value = startVel
         }
         fun shouldTickFrame(): Boolean {
+            if (latestFreezeDiscEffects()) return false
             if (latestIsPlaying || isCoastingScrub || dragMode != DragMode.NONE) return true
             if (abs(angularVelocityRef.value) > 0.2f) return true
             if (displayEnergy > 0.002f) return true
@@ -894,6 +897,7 @@ fun TurntableDeck(
                             }
                             progOffset + liveSwipeOffset.value
                         },
+                        freezeBackdropProvider = freezeDiscEffectsProvider,
                     )
                 }
             }
@@ -931,6 +935,7 @@ private fun VinylDiscVisual(
     engravingTitle: String = "",
     engravingPlayCount: Int = 0,
     translationXProvider: () -> Float = { 0f },
+    freezeBackdropProvider: () -> Boolean = { false },
 ) {
     val density = LocalDensity.current
     val surfaceVariant = MaterialTheme.colorScheme.surfaceVariant
@@ -966,6 +971,7 @@ private fun VinylDiscVisual(
             envColor = accentColor,
             envSecondaryColor = secondaryAccentColor,
             translationXProvider = translationXProvider,
+            freezeBackdropProvider = freezeBackdropProvider,
             modifier = Modifier.fillMaxSize(),
         )
 

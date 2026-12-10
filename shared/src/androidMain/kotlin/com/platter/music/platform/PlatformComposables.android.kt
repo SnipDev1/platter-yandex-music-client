@@ -485,6 +485,7 @@ actual fun PlatformVinylDiscSurface(
     envColor: Color,
     envSecondaryColor: Color,
     translationXProvider: () -> Float,
+    freezeBackdropProvider: () -> Boolean,
     modifier: Modifier,
 ) {
     val hasAgslShaders = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -500,6 +501,7 @@ actual fun PlatformVinylDiscSurface(
             envColor = envColor,
             envSecondaryColor = envSecondaryColor,
             translationXProvider = translationXProvider,
+            freezeBackdropProvider = freezeBackdropProvider,
             modifier = modifier,
         )
     } else {
@@ -561,6 +563,7 @@ private fun AgslVinylDiscSurface(
     envColor: Color,
     envSecondaryColor: Color,
     translationXProvider: () -> Float,
+    freezeBackdropProvider: () -> Boolean,
     modifier: Modifier,
 ) {
     val shader = remember { runCatching { RuntimeShader(VINYL_DISC_AGSL_SHADER) }.getOrNull() }
@@ -593,6 +596,7 @@ private fun AgslVinylDiscSurface(
     val lastRecordNanos = remember { longArrayOf(0L) }
     var discBasePos by remember { mutableStateOf(Offset.Zero) }
     val latestTranslationX by rememberUpdatedState(translationXProvider)
+    val latestFreezeBackdrop by rememberUpdatedState(freezeBackdropProvider)
     DisposableEffect(discBackdropLayer) {
         onDispose { discBackdropLayer.renderEffect = null }
     }
@@ -611,6 +615,7 @@ private fun AgslVinylDiscSurface(
 
     Canvas(
         modifier = modifier.onGloballyPositioned { coords ->
+            if (latestFreezeBackdrop() && discBasePos != Offset.Zero) return@onGloballyPositioned
             val base = coords.positionInRoot() - Offset(latestTranslationX(), 0f)
             if (abs(base.x - discBasePos.x) > 0.5f || abs(base.y - discBasePos.y) > 0.5f) {
                 discBasePos = base
@@ -648,8 +653,9 @@ private fun AgslVinylDiscSurface(
                 abs(dx - cachePos[0]) > 0.5f ||
                 abs(dy - cachePos[1]) > 0.5f
             val nowNs = System.nanoTime()
-            val intervalElapsed = lastRecordNanos[0] == 0L || (nowNs - lastRecordNanos[0]) >= 32_000_000L
-            if (geomChanged || (cacheInt[0] != version && intervalElapsed)) {
+            val intervalElapsed = lastRecordNanos[0] == 0L || (nowNs - lastRecordNanos[0]) >= 48_000_000L
+            val frozenDuringFlip = latestFreezeBackdrop() && cacheInt[1] == w && cacheInt[2] == h
+            if (!frozenDuringFlip && (geomChanged || (cacheInt[0] != version && intervalElapsed))) {
                 discBackdropLayer.record(size = IntSize(w, h)) {
                     translate(left = -dx, top = -dy) {
                         drawLayer(backdrop.layer)

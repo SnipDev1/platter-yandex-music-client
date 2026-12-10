@@ -70,6 +70,7 @@ expect fun PlatformVinylDiscSurface(
     envColor: Color = Color(0xFF8AB4F8),
     envSecondaryColor: Color = envColor,
     translationXProvider: () -> Float = { 0f },
+    freezeBackdropProvider: () -> Boolean = { false },
     modifier: Modifier = Modifier,
 )
 

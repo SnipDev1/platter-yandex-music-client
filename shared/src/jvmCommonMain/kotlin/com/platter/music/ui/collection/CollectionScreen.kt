@@ -442,46 +442,53 @@ fun CollectionScreen(
                         color = Color.Transparent,
                         shadowElevation = 0.dp,
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(start = 12.dp, end = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.GraphicEq,
-                                contentDescription = strings.waveTunerRecSettings,
-                                tint = colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.Center,
-                                horizontalAlignment = Alignment.Start,
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .padding(horizontal = 42.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
                             ) {
-                                Text(
-                                    text = strings.myWaveTitle,
-                                    fontSize = 13.sp,
-                                    lineHeight = 15.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                Icon(
+                                    imageVector = Icons.Rounded.GraphicEq,
+                                    contentDescription = strings.waveTunerRecSettings,
+                                    tint = colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
                                 )
-                                Text(
-                                    text = waveSubtitle,
-                                    fontSize = 10.sp,
-                                    lineHeight = 11.5.sp,
-                                    color = if (isWaveActive) colorScheme.primary else colorScheme.onSurfaceVariant,
-                                    fontWeight = if (isWaveActive) FontWeight.SemiBold else FontWeight.Normal,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                                Spacer(modifier = Modifier.width(7.dp))
+                                Column(
+                                    verticalArrangement = Arrangement.Center,
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Text(
+                                        text = strings.myWaveTitle,
+                                        fontSize = 13.5.sp,
+                                        lineHeight = 15.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                    Text(
+                                        text = waveSubtitle,
+                                        fontSize = 10.sp,
+                                        lineHeight = 12.sp,
+                                        color = if (isWaveActive) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                        fontWeight = if (isWaveActive) FontWeight.SemiBold else FontWeight.Normal,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                }
                             }
-                            Spacer(modifier = Modifier.width(6.dp))
                             Box(
                                 modifier = Modifier
+                                    .align(Alignment.CenterEnd)
+                                    .padding(end = 6.dp)
                                     .size(32.dp)
                                     .clip(CircleShape)
                                     .background(
@@ -1513,14 +1520,9 @@ internal fun AllAlbumsSheet(
                             .fillMaxSize()
                             .padding(start = 16.dp, end = 24.dp, top = 16.dp),
                     ) {
-                        Text(
-                            text = "$title (${filteredAlbums.size})",
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth(),
+                        SectionTitle(
+                            title = title,
+                            count = filteredAlbums.size,
                         )
                     Spacer(modifier = Modifier.height(10.dp))
                     val keyboardController = LocalSoftwareKeyboardController.current
@@ -1562,90 +1564,28 @@ internal fun AllAlbumsSheet(
                             )
                         }
                     } else {
+                        val albumColumns = if (maxSheetW >= 500.dp) 3 else 2
+                        val albumRows = remember(filteredAlbums, albumColumns) {
+                            filteredAlbums.chunked(albumColumns)
+                        }
                         LazyColumn(
                             state = albumListState,
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(bottom = 18.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            items(filteredAlbums, key = { it.id }, contentType = { "albumListRow" }) { album ->
-                                val isLiked = album.isLiked || likedAlbumIds.contains(album.id)
-                                val likedPulseState = rememberLikedPulseAlphaState(isLiked)
-                                Surface(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .likedPulseBorderAndTint(
-                                            enabled = isLiked,
-                                            alphaState = likedPulseState,
-                                            cornerRadius = 18.dp,
-                                            borderWidth = 1.4.dp,
-                                            tintAlphaFactor = 0.04f,
-                                        )
-                                        .clickable { onSelectAlbum(album) },
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = if (deckColors.isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.36f),
-                                    border = if (isLiked) null else BorderStroke(0.9.dp, cardTintBorder),
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        VinylTrackCover(
-                                            coverUrl = album.coverUrl(200),
-                                            size = 52.dp,
-                                            isActive = false,
-                                            isPopular = album.isPopular,
-                                            isPersonalTop = false,
-                                            playCount = 0,
-                                            playStatsPeriod = PlayStatsPeriod.ALL_TIME,
-                                            showCornerRibbon = false,
-                                            audioEnergyProvider = audioEnergyProvider,
-                                            animateEffects = animationsActive,
-                                        )
-                                        Spacer(modifier = Modifier.width(12.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = album.title,
-                                                fontSize = 14.5.sp,
-                                                lineHeight = 17.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = colorScheme.onSurface,
-                                                maxLines = 1,
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .basicMarquee(iterations = if (animationsActive) Int.MAX_VALUE else 0),
-                                            )
-                                            val metaParts = buildList {
-                                                if (album.subtitle.isNotBlank()) add(album.subtitle)
-                                                if (album.trackCount > 0) add(strings.formatTrackCount(album.trackCount))
-                                            }.joinToString(" · ")
-                                            if (metaParts.isNotBlank()) {
-                                                Spacer(modifier = Modifier.height(2.dp))
-                                                Text(
-                                                    text = metaParts,
-                                                    fontSize = 12.sp,
-                                                    lineHeight = 14.sp,
-                                                    color = colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .basicMarquee(iterations = if (animationsActive) Int.MAX_VALUE else 0),
-                                                )
-                                            }
-                                        }
-                                        if (isLiked) {
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Icon(
-                                                imageVector = Icons.Rounded.Favorite,
-                                                contentDescription = null,
-                                                tint = LikedPink,
-                                                modifier = Modifier.size(17.dp),
-                                            )
-                                        }
-                                    }
-                                }
+                            items(
+                                items = albumRows,
+                                key = { row -> "album_grid_${row.first().id}" },
+                                contentType = { "crateGridRow" },
+                            ) { rowItems ->
+                                CrateGridRow(
+                                    rowItems = rowItems,
+                                    columns = albumColumns,
+                                    onOpenCrate = onSelectAlbum,
+                                    audioEnergyProvider = audioEnergyProvider,
+                                    likedCrateIds = likedAlbumIds,
+                                )
                             }
                         }
                     }
@@ -1958,6 +1898,7 @@ private fun CrateGridRow(
     onOpenCrate: (Crate) -> Unit,
     audioEnergyProvider: () -> Float = { 0f },
     onLongClickCrate: ((Crate) -> Unit)? = null,
+    likedCrateIds: Set<String>? = null,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -1966,6 +1907,7 @@ private fun CrateGridRow(
         rowItems.forEach { crate ->
             CollectionCard(
                 crate = crate,
+                isLiked = if (likedCrateIds != null) crate.isLiked || likedCrateIds.contains(crate.id) else crate.isLiked,
                 audioEnergyProvider = audioEnergyProvider,
                 onClick = { onOpenCrate(crate) },
                 onLongClick = onLongClickCrate?.let { callback -> { callback(crate) } },
