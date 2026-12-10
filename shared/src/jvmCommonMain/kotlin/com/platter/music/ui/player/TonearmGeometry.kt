@@ -50,21 +50,39 @@ object TonearmGeometry {
     const val INNER_GROOVE_ANGLE_DEG = 30.5f
 
     const val MS_PER_FULL_ROTATION = 20_000L
-    const val RPM_33_DEG_PER_SEC = 66f
-    const val MIN_BPM_PLATTER_DEG_PER_SEC = 42f
-    const val MAX_BPM_PLATTER_DEG_PER_SEC = 105f
+    const val RPM_33_DEG_PER_SEC = 58f
+    const val MIN_BPM_PLATTER_DEG_PER_SEC = 28f
+    const val MAX_BPM_PLATTER_DEG_PER_SEC = 135f
 
     /**
-     * Maps detected tempo (60..180 BPM) smoothly onto platter angular velocity (`42..105 deg/sec`),
-     * blending gently from baseline [RPM_33_DEG_PER_SEC] once confidence crosses 0.25.
+     * Maps detected tempo (60..180 BPM) smoothly onto platter angular velocity (`28..135 deg/sec`),
+     * blending gently from baseline [RPM_33_DEG_PER_SEC] once confidence crosses 0.18.
      */
     fun bpmToPlatterDegPerSec(bpm: Float, confidence: Float): Float {
-        if (bpm <= 0f || confidence < 0.25f) return RPM_33_DEG_PER_SEC
+        if (bpm <= 0f || confidence < 0.18f) return RPM_33_DEG_PER_SEC
         val norm = ((bpm.coerceIn(60f, 180f) - 60f) / 120f).coerceIn(0f, 1f)
         val tempoSpeed = MIN_BPM_PLATTER_DEG_PER_SEC +
             (MAX_BPM_PLATTER_DEG_PER_SEC - MIN_BPM_PLATTER_DEG_PER_SEC) * norm
-        val blend = ((confidence - 0.25f) / 0.35f).coerceIn(0f, 1f)
+        val blend = ((confidence - 0.18f) / 0.30f).coerceIn(0f, 1f)
         return RPM_33_DEG_PER_SEC + (tempoSpeed - RPM_33_DEG_PER_SEC) * blend
+    }
+
+    /**
+     * Combines detected tempo with live loudness/onset [dynamism] and transient [beatPulse]
+     * so quiet chill tracks glide slowly (~24 deg/s) while high-energy drops spin rapidly (up to 165 deg/s).
+     */
+    fun rhythmToPlatterDegPerSec(
+        bpm: Float,
+        confidence: Float,
+        energy: Float,
+        dynamism: Float,
+        beatPulse: Float,
+    ): Float {
+        val baseTempo = bpmToPlatterDegPerSec(bpm, confidence)
+        val activity = (dynamism.coerceIn(0f, 1f) * 0.65f + energy.coerceIn(0f, 1f) * 0.35f).coerceIn(0f, 1f)
+        val dynFactor = 0.52f + activity * 0.96f
+        val pulseBoost = 1f + beatPulse.coerceIn(0f, 1f) * 0.14f
+        return (baseTempo * dynFactor * pulseBoost).coerceIn(24f, 165f)
     }
 
     const val SCRUB_FRICTION_PER_SEC = 4.2f

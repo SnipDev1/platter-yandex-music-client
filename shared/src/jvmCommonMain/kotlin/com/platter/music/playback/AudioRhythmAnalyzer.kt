@@ -18,6 +18,7 @@ data class AudioRhythmSnapshot(
     val highPulse: Float = 0f,
     val estimatedBpm: Float = 0f,
     val bpmConfidence: Float = 0f,
+    val dynamism: Float = 0f,
 ) {
     companion object {
         val ZERO = AudioRhythmSnapshot()
@@ -66,6 +67,7 @@ class AudioRhythmAnalyzer {
 
     private var estimatedBpm: Float = 0f
     private var bpmConfidence: Float = 0f
+    private var onsetDensity: Float = 0f
 
     fun reset(sampleRate: Int = this.sampleRate) {
         configureSampleRate(sampleRate)
@@ -95,6 +97,7 @@ class AudioRhythmAnalyzer {
         framesSinceTempoEval = 0
         estimatedBpm = 0f
         bpmConfidence = 0f
+        onsetDensity = 0f
     }
 
     fun analyzePcm16(mono: ShortArray, count: Int, sampleRate: Int): AudioRhythmSnapshot {
@@ -153,6 +156,7 @@ class AudioRhythmAnalyzer {
 
     fun currentSnapshot(): AudioRhythmSnapshot {
         val totalE = (bassEnergy * 0.50f + midEnergy * 0.35f + highEnergy * 0.15f).coerceIn(0f, 1f)
+        val dyn = (totalE * 0.55f + onsetDensity * 0.45f).coerceIn(0f, 1f)
         return AudioRhythmSnapshot(
             energy = totalE,
             bassEnergy = bassEnergy,
@@ -163,6 +167,7 @@ class AudioRhythmAnalyzer {
             highPulse = highPulse,
             estimatedBpm = estimatedBpm,
             bpmConfidence = bpmConfidence,
+            dynamism = dyn,
         )
     }
 
@@ -225,7 +230,15 @@ class AudioRhythmAnalyzer {
         avgMidFlux += 0.06f * (mFlux - avgMidFlux)
         avgHighFlux += 0.07f * (hFlux - avgHighFlux)
 
-        val onsetVal = bFlux * 0.72f + mFlux * 0.28f
+        val rawOnset = bFlux * 0.52f + mFlux * 0.30f + hFlux * 0.18f
+        onsetDensity = smoothBand(
+            cur = onsetDensity,
+            target = (rawOnset * 3.8f).coerceIn(0f, 1f),
+            attackRate = 0.28f,
+            releaseRate = 0.018f,
+        )
+
+        val onsetVal = bFlux * 0.58f + mFlux * 0.28f + hFlux * 0.14f
         onsetBuf[onsetWriteIdx] = onsetVal
         onsetWriteIdx = (onsetWriteIdx + 1) % ONSET_BUF_SIZE
         totalOnsetFrames++
@@ -290,7 +303,7 @@ class AudioRhythmAnalyzer {
         }
 
         val peakCorr = lagScores[bestLag]
-        if (peakCorr <= 0.08f) {
+        if (peakCorr <= 0.06f) {
             bpmConfidence = (bpmConfidence * 0.80f).coerceAtLeast(0f)
             return
         }
@@ -311,9 +324,9 @@ class AudioRhythmAnalyzer {
         }
 
         val detectedBpm = ((ONSET_HZ * 60f) / refinedLag).coerceIn(60f, 180f)
-        val rawConf = ((peakCorr - 0.12f) / 0.52f).coerceIn(0f, 1f)
+        val rawConf = ((peakCorr - 0.07f) / 0.38f).coerceIn(0f, 1f)
         bpmConfidence = bpmConfidence + 0.35f * (rawConf - bpmConfidence)
-        if (bpmConfidence >= 0.22f) {
+        if (bpmConfidence >= 0.16f) {
             estimatedBpm = if (estimatedBpm <= 0f) {
                 detectedBpm
             } else {
@@ -331,7 +344,7 @@ class AudioRhythmAnalyzer {
         const val INV_32768 = 1f / 32768f
         const val ONSET_HZ = 50
         const val ONSET_BUF_SIZE = 300 // 6 seconds at 50 Hz
-        const val MIN_TEMPO_FRAMES = 110 // ~2.2 seconds before first BPM lock
+        const val MIN_TEMPO_FRAMES = 75 // ~1.5 seconds before first BPM lock
         const val TEMPO_EVAL_HOP = 25 // ~0.5 seconds
         const val LAG_MIN = 16 // ~187.5 BPM
         const val LAG_MAX = 50 // 60 BPM

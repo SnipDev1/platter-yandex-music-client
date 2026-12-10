@@ -472,6 +472,7 @@ actual fun PlatformVinylDiscSurface(
     medalStyle: DiscMedalStyle?,
     lightTiltProvider: () -> Offset,
     isDark: Boolean,
+    envColor: Color,
     translationXProvider: () -> Float,
     modifier: Modifier,
 ) {
@@ -485,6 +486,7 @@ actual fun PlatformVinylDiscSurface(
             medalStyle = medalStyle,
             lightTiltProvider = lightTiltProvider,
             isDark = isDark,
+            envColor = envColor,
             translationXProvider = translationXProvider,
             modifier = modifier,
         )
@@ -495,6 +497,7 @@ actual fun PlatformVinylDiscSurface(
             platterAngleProvider = platterAngleProvider,
             medalStyle = medalStyle,
             lightTiltProvider = lightTiltProvider,
+            envColor = envColor,
             modifier = modifier,
         )
     }
@@ -507,6 +510,7 @@ private fun FallbackAndroidVinylDiscSurface(
     platterAngleProvider: () -> Float,
     medalStyle: DiscMedalStyle?,
     lightTiltProvider: () -> Offset,
+    envColor: Color,
     modifier: Modifier,
 ) {
     val vinylBmp = remember { AndroidVinylTextureCache.imageBitmap("textures/vinyl_albedo.png") }
@@ -522,6 +526,7 @@ private fun FallbackAndroidVinylDiscSurface(
             angleDeg = platterAngleProvider(),
             medalStyle = medalStyle,
             lightTilt = lightTiltProvider(),
+            envColor = envColor,
         )
     }
 }
@@ -535,6 +540,7 @@ private fun AgslVinylDiscSurface(
     medalStyle: DiscMedalStyle?,
     lightTiltProvider: () -> Offset,
     isDark: Boolean,
+    envColor: Color,
     translationXProvider: () -> Float,
     modifier: Modifier,
 ) {
@@ -547,6 +553,7 @@ private fun AgslVinylDiscSurface(
             platterAngleProvider = platterAngleProvider,
             medalStyle = medalStyle,
             lightTiltProvider = lightTiltProvider,
+            envColor = envColor,
             modifier = modifier,
         )
         return
@@ -650,6 +657,7 @@ private fun AgslVinylDiscSurface(
             shader.setFloatUniform("uLightTilt", tilt.x, tilt.y)
             shader.setFloatUniform("uRingMode", ringMode)
             shader.setFloatUniform("uIsDark", if (isDark) 1f else 0f)
+            shader.setFloatUniform("uEnvColor", envColor.red, envColor.green, envColor.blue)
 
             nativePaint.shader = null
             nativePaint.shader = shader

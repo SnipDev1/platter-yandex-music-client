@@ -462,6 +462,25 @@ class QueueModesTest {
         assertTrue("Expected slow < mid < fast ($slow, $mid, $fast)", slow < mid && mid < fast)
         assertEquals(TonearmGeometry.MIN_BPM_PLATTER_DEG_PER_SEC, slow, 1e-3f)
         assertEquals(TonearmGeometry.MAX_BPM_PLATTER_DEG_PER_SEC, fast, 1e-3f)
+
+        val quietSlow = TonearmGeometry.rhythmToPlatterDegPerSec(
+            bpm = 72f,
+            confidence = 0.85f,
+            energy = 0.08f,
+            dynamism = 0.08f,
+            beatPulse = 0f,
+        )
+        val energeticFast = TonearmGeometry.rhythmToPlatterDegPerSec(
+            bpm = 152f,
+            confidence = 0.85f,
+            energy = 0.85f,
+            dynamism = 0.85f,
+            beatPulse = 0.65f,
+        )
+        assertTrue(
+            "Expected energeticFast ($energeticFast) >> quietSlow ($quietSlow)",
+            energeticFast >= quietSlow * 2.2f,
+        )
     }
 
     @Test
@@ -472,12 +491,14 @@ class QueueModesTest {
         val silentSnap = analyzer.analyzeMono(silence, silence.size, sr)
         assertEquals(0f, silentSnap.energy, 1e-4f)
         assertEquals(0f, silentSnap.bpmConfidence, 1e-4f)
+        assertEquals(0f, silentSnap.dynamism, 1e-4f)
 
         // Feed 4 seconds of 120 BPM (0.5s period) 80 Hz kick bursts in 20ms chunks
         val hop = 882
         val chunk = FloatArray(hop)
         var lastSnap = silentSnap
         var maxBassPulse = 0f
+        var maxDynamism = 0f
         for (h in 0 until 200) {
             val beatPhaseSamples = (h * hop) % (sr / 2)
             val isKick = beatPhaseSamples < (hop * 3)
@@ -491,8 +512,11 @@ class QueueModesTest {
             }
             lastSnap = analyzer.analyzeMono(chunk, hop, sr)
             if (lastSnap.bassPulse > maxBassPulse) maxBassPulse = lastSnap.bassPulse
+            if (lastSnap.dynamism > maxDynamism) maxDynamism = lastSnap.dynamism
         }
         assertTrue("Expected bass pulse on kick train ($maxBassPulse)", maxBassPulse > 0.5f)
+        assertTrue("Expected peak dynamism ($maxDynamism) on kick train", maxDynamism > 0.25f)
+        assertTrue("Expected sustained dynamism (${lastSnap.dynamism}) across bar", lastSnap.dynamism > 0.15f)
         assertTrue("Expected confident tempo lock (${lastSnap.bpmConfidence})", lastSnap.bpmConfidence > 0.30f)
         assertTrue("Expected ~120 BPM, got ${lastSnap.estimatedBpm}", kotlin.math.abs(lastSnap.estimatedBpm - 120f) <= 10f)
 

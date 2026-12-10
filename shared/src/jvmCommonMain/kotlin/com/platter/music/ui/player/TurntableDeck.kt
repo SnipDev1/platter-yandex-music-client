@@ -242,7 +242,13 @@ fun TurntableDeck(
         } else if (abs(angularVelocityRef.value) < 0.2f) {
             val rhythm = latestRhythmProvider()
             val startVel = if (latestBpmDiscSpeedEnabled) {
-                TonearmGeometry.bpmToPlatterDegPerSec(rhythm.estimatedBpm, rhythm.bpmConfidence)
+                TonearmGeometry.rhythmToPlatterDegPerSec(
+                    bpm = rhythm.estimatedBpm,
+                    confidence = rhythm.bpmConfidence,
+                    energy = rhythm.energy,
+                    dynamism = rhythm.dynamism,
+                    beatPulse = maxOf(rhythm.bassPulse, rhythm.midPulse * 0.7f),
+                )
             } else {
                 TonearmGeometry.RPM_33_DEG_PER_SEC
             }
@@ -296,11 +302,18 @@ fun TurntableDeck(
                     } else if (dragMode != DragMode.PLATTER) {
                         val rhythm = latestRhythmProvider()
                         val desiredSpin = if (latestBpmDiscSpeedEnabled) {
-                            TonearmGeometry.bpmToPlatterDegPerSec(rhythm.estimatedBpm, rhythm.bpmConfidence)
+                            TonearmGeometry.rhythmToPlatterDegPerSec(
+                                bpm = rhythm.estimatedBpm,
+                                confidence = rhythm.bpmConfidence,
+                                energy = rhythm.energy,
+                                dynamism = rhythm.dynamism,
+                                beatPulse = maxOf(rhythm.bassPulse, rhythm.midPulse * 0.7f),
+                            )
                         } else {
                             TonearmGeometry.RPM_33_DEG_PER_SEC
                         }
-                        currentSpinDegPerSec = smoothExp(currentSpinDegPerSec, desiredSpin, ratePerSec = 1.4f, dtSec = dt)
+                        val spinRate = if (desiredSpin > currentSpinDegPerSec) 2.6f else 1.5f
+                        currentSpinDegPerSec = smoothExp(currentSpinDegPerSec, desiredSpin, ratePerSec = spinRate, dtSec = dt)
                         val targetVel = if (latestIsPlaying) currentSpinDegPerSec else 0f
                         val accel = if (latestIsPlaying) 3.8f else 2.6f
                         angularVelocityRef.value += (targetVel - angularVelocityRef.value) * (dt * accel).coerceAtMost(1f)
@@ -947,7 +960,23 @@ private fun VinylDiscVisual(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Textured LP disc + normal-map reflections + live glass refraction + optional metallic ring
+        // Subtle ambient elevation shadow so the crystal platter floats over background artwork
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            if (platterRadius <= 1f) return@Canvas
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0.82f to Color.Transparent,
+                    0.95f to Color.Black.copy(alpha = 0.22f),
+                    1.00f to Color.Transparent,
+                    center = platterCenter + Offset(0f, platterRadius * 0.025f),
+                    radius = platterRadius * 1.07f,
+                ),
+                radius = platterRadius * 1.07f,
+                center = platterCenter + Offset(0f, platterRadius * 0.025f),
+            )
+        }
+
+        // Textured crystal glass LP disc + normal-map reflections + live Snell refraction + optional metallic ring
         PlatformVinylDiscSurface(
             platterCenter = platterCenter,
             platterRadius = platterRadius,
@@ -955,6 +984,7 @@ private fun VinylDiscVisual(
             medalStyle = medalStyle,
             lightTiltProvider = lightTiltProvider,
             isDark = deckColors.isDark,
+            envColor = accentColor,
             translationXProvider = translationXProvider,
             modifier = Modifier.fillMaxSize(),
         )

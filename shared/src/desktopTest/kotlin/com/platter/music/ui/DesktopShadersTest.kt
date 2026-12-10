@@ -84,6 +84,7 @@ class DesktopShadersTest {
                         vinylBuilder.uniform("uLightTilt", 0.12f, -0.08f)
                         vinylBuilder.uniform("uRingMode", mode)
                         vinylBuilder.uniform("uIsDark", 1f)
+                        vinylBuilder.uniform("uEnvColor", 0.35f, 0.55f, 0.95f)
 
                         val vinylShader = vinylBuilder.makeShader()
                         val vinylPaint = Paint().apply { shader = vinylShader }
@@ -96,11 +97,11 @@ class DesktopShadersTest {
                         val ringPx = bitmap.getColor(48 + 38, 48)
                         val grooveA = (groovePx ushr 24) and 0xFF
                         val ringA = (ringPx ushr 24) and 0xFF
-                        assertTrue("Glass groove pixel should be translucent ($grooveA) for mode $mode", grooveA in 30..245)
+                        assertTrue("Glass groove pixel should be translucent ($grooveA) for mode $mode", grooveA in 20..220)
                         if (mode > 0.5f) {
                             assertTrue("Medal ring pixel should be opaque ($ringA) for mode $mode", ringA > 200)
                         } else {
-                            assertTrue("Glass rim pixel should be translucent ($ringA) for plain mode", ringA in 30..245)
+                            assertTrue("Glass rim pixel should be translucent ($ringA) for plain mode", ringA in 20..245)
                         }
                         ringPixels[mode] = ringPx
                     }
@@ -128,14 +129,15 @@ class DesktopShadersTest {
                 }
                 val rfFilter = ImageFilter.makeRuntimeShader(refractVinylBuilder, "u_bg", null)
                 val rfPaint = Paint().apply { imageFilter = rfFilter }
-                surface.canvas.clear(0xFF335588.toInt())
+                surface.canvas.clear(0)
                 surface.canvas.drawRect(Rect.makeWH(96f, 96f), rfPaint)
                 rfPaint.close()
                 rfFilter.close()
                 refractVinylBuilder.close()
                 assertTrue(surface.readPixels(bitmap, 0, 0))
                 val rfGroovePx = bitmap.getColor(48 + 30, 48)
-                assertTrue("Refracting glass disc pixel should be visible", ((rfGroovePx ushr 24) and 0xFF) > 200)
+                val rfGrooveA = (rfGroovePx ushr 24) and 0xFF
+                assertTrue("Refracting glass groove pixel should remain semi-transparent ($rfGrooveA) so ripples show through", rfGrooveA in 20..220)
 
                 // Verify spindle normal-mapped pin renders opaque center pixels
                 val spindleBuilder = RuntimeShaderBuilder(spindleEffect)

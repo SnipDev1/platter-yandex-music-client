@@ -147,7 +147,8 @@ fun PlayerQueueIslandOverlay(
     val searchFocusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
 
-    val listState = rememberLazyListState()
+    val initialIdx = if (currentIndex in tracks.indices) (currentIndex - 1).coerceAtLeast(0) else 0
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIdx)
     val latestOnDismiss by rememberUpdatedState(onDismiss)
     val latestOnOpenProgressChanged by rememberUpdatedState(onOpenProgressChanged)
 
@@ -187,14 +188,11 @@ fun PlayerQueueIslandOverlay(
     }
 
     LaunchedEffect(Unit) {
-        if (currentIndex in tracks.indices) {
-            listState.scrollToItem((currentIndex - 1).coerceAtLeast(0))
-        }
         expandAnim.animateTo(
             targetValue = 1f,
             animationSpec = spring(
                 dampingRatio = 0.88f,
-                stiffness = 400f,
+                stiffness = 440f,
             ),
         )
     }
@@ -373,7 +371,7 @@ fun PlayerQueueIslandOverlay(
 
                     // Collapsible body expanding out of the capsule
                     val visibleFrac = visibleFracProvider()
-                    if (visibleFrac > 0.002f) {
+                    if (!isDismissing || visibleFrac > 0.002f) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()

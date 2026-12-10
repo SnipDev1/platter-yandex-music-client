@@ -411,14 +411,16 @@ internal fun CollectionMiniPlayerBar(
     LaunchedEffect(hasExpandedQueue) {
         if (hasExpandedQueue) {
             queueSwipeState.reset()
-            if (playerState.currentIndex in playerState.queue.indices) {
-                queueListState.animateScrollToItem((playerState.currentIndex - 1).coerceAtLeast(0))
+            launch {
+                if (playerState.currentIndex in playerState.queue.indices) {
+                    queueListState.scrollToItem((playerState.currentIndex - 1).coerceAtLeast(0))
+                }
             }
             drawerExpandAnim.animateTo(
                 targetValue = 1f,
                 animationSpec = spring(
-                    dampingRatio = 0.86f,
-                    stiffness = 380f,
+                    dampingRatio = 0.88f,
+                    stiffness = 460f,
                 ),
             )
         } else {

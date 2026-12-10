@@ -497,6 +497,7 @@ actual fun PlatformVinylDiscSurface(
     medalStyle: DiscMedalStyle?,
     lightTiltProvider: () -> Offset,
     isDark: Boolean,
+    envColor: Color,
     translationXProvider: () -> Float,
     modifier: Modifier,
 ) {
@@ -515,6 +516,7 @@ actual fun PlatformVinylDiscSurface(
                 angleDeg = platterAngleProvider(),
                 medalStyle = medalStyle,
                 lightTilt = lightTiltProvider(),
+                envColor = envColor,
             )
         }
         return
@@ -631,6 +633,7 @@ actual fun PlatformVinylDiscSurface(
             builder.uniform("uLightTilt", tilt.x, tilt.y)
             builder.uniform("uRingMode", ringMode)
             builder.uniform("uIsDark", if (isDark) 1f else 0f)
+            builder.uniform("uEnvColor", envColor.red, envColor.green, envColor.blue)
 
             val shader = builder.makeShader()
             val boundR = platterRadius * 1.015f
