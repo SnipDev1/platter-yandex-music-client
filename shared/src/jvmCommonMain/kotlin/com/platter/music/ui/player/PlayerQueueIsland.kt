@@ -57,6 +57,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -209,6 +210,7 @@ fun PlayerQueueIslandOverlay(
     }
 
     LaunchedEffect(Unit) {
+        withFrameNanos { }
         expandAnim.animateTo(
             targetValue = 1f,
             animationSpec = spring(
@@ -361,6 +363,7 @@ fun PlayerQueueIslandOverlay(
                 .widthIn(max = maxIslandWDp)
                 .graphicsLayer {
                     translationX = curLeftPxProvider() - targetLeft
+                    alpha = (visibleFracProvider() * 8f).coerceIn(0f, 1f)
                 }
                 .nestedScroll(queueNestedScroll),
         ) {
@@ -378,10 +381,10 @@ fun PlayerQueueIslandOverlay(
                         cornerRadius = 24.dp,
                         isDark = deckColors.isDark,
                         tint = coverTint,
-                        strong = true,
+                        strong = false,
                         useContentBackdrop = true,
-                        blurRadius = 16.dp,
-                        refractionThickness = 18.dp,
+                        blurRadius = 12.dp,
+                        refractionThickness = 16.dp,
                         dispersion = 4.4f,
                         shapeOverride = islandShape,
                         translationOffsetProvider = { Offset(curLeftPxProvider() - targetLeft, 0f) },
@@ -398,9 +401,16 @@ fun PlayerQueueIslandOverlay(
                 shadowElevation = 0.dp,
             ) {
                 // Measure child layout at fixed maxIslandW so LazyColumn never re-measures row widths per frame.
+                val extraFrostColor = if (deckColors.isDark) Color(0xFF0E1118) else Color.White
                 Column(
                     modifier = Modifier
                         .clipToBounds()
+                        .drawBehind {
+                            val extraAlpha = visibleFracProvider() * 0.22f
+                            if (extraAlpha > 0.002f) {
+                                drawRect(extraFrostColor.copy(alpha = extraAlpha))
+                            }
+                        }
                         .layout { measurable, constraints ->
                             val fullW = maxIslandW.roundToInt().coerceAtLeast(96)
                             val placeable = measurable.measure(

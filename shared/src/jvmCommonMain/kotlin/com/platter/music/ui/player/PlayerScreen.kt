@@ -72,7 +72,6 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Smartphone
-import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -108,6 +107,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -133,7 +133,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
-import com.platter.music.data.api.RztLookupState
 import com.platter.music.domain.ListeningStatsSnapshot
 import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.domain.model.ArtistRef
@@ -156,6 +155,7 @@ import com.platter.music.ui.components.HoldReactionButton
 import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.LocalPopularTrackIds
 import com.platter.music.ui.components.VinylTrackCover
+import com.platter.music.ui.components.medalMetallicBrush
 import com.platter.music.ui.components.resolveDiscMedalStyle
 import com.platter.music.ui.theme.GlassCircleButton
 import com.platter.music.ui.theme.LocalPlatterDeckColors
@@ -164,6 +164,7 @@ import com.platter.music.ui.theme.formatDurationMs
 import com.platter.music.ui.theme.liquidGlass
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
@@ -214,8 +215,6 @@ fun PlayerScreen(
     onSwapEpochAnimated: (Int) -> Unit,
     onCyclePlayStatsPeriod: () -> Unit = {},
     onOpenTrackStats: (Track) -> Unit = {},
-    rztState: RztLookupState = RztLookupState.Idle,
-    onOpenRzt: () -> Unit = {},
     showLyrics: Boolean = false,
     onToggleLyrics: () -> Unit = {},
     artistAvatarUrl: String? = null,
@@ -256,6 +255,7 @@ fun PlayerScreen(
     onTakeOverRemotePlayback: () -> Unit = {},
     hideTopQueueCapsule: Boolean = false,
     queueOpenFractionProvider: () -> Float = { 0f },
+    isMenuFlipping: Boolean = false,
     menuFlipProgressProvider: () -> Float = { 0f },
     onQueueCapsuleBoundsChanged: ((Rect) -> Unit)? = null,
     onDeckCenterChanged: ((Offset) -> Unit)? = null,
@@ -439,6 +439,7 @@ fun PlayerScreen(
                     onSwapEpochAnimated = onSwapEpochAnimated,
                     hapticsEnabled = hapticsEnabled,
                     showLyrics = showLyrics,
+                    isMenuFlipping = isMenuFlipping,
                     controlsLocked = playbackLocked,
                     skipLocked = skipLocked,
                     onTogglePlayPause = onTogglePlayPause,
@@ -533,8 +534,6 @@ fun PlayerScreen(
                                 durationMs = playerState.durationMs,
                                 seekPreviewMs = seekPreviewMs,
                                 showRoomLockBadge = isGuestLocked,
-                                rztState = rztState,
-                                onOpenRzt = onOpenRzt,
                                 compact = compactLandscape,
                                 onOpenTrackStats = { track?.let(onOpenTrackStats) },
                                 onOpenAlbum = { track?.let(onOpenAlbum) },
@@ -673,6 +672,7 @@ fun PlayerScreen(
                     onSwapEpochAnimated = onSwapEpochAnimated,
                     hapticsEnabled = hapticsEnabled,
                     showLyrics = showLyrics,
+                    isMenuFlipping = isMenuFlipping,
                     controlsLocked = playbackLocked,
                     skipLocked = skipLocked,
                     onTogglePlayPause = onTogglePlayPause,
@@ -706,8 +706,6 @@ fun PlayerScreen(
                         durationMs = playerState.durationMs,
                         seekPreviewMs = seekPreviewMs,
                         showRoomLockBadge = isGuestLocked,
-                        rztState = rztState,
-                        onOpenRzt = onOpenRzt,
                         compact = false,
                         onOpenTrackStats = { track?.let(onOpenTrackStats) },
                         onOpenAlbum = { track?.let(onOpenAlbum) },
@@ -792,6 +790,7 @@ private fun PlayerDeckStage(
     onSwapEpochAnimated: (Int) -> Unit,
     hapticsEnabled: Boolean,
     showLyrics: Boolean,
+    isMenuFlipping: Boolean = false,
     controlsLocked: Boolean,
     skipLocked: Boolean,
     onTogglePlayPause: () -> Unit,
@@ -816,6 +815,9 @@ private fun PlayerDeckStage(
         contentAlignment = Alignment.Center,
     ) {
         val deckSize = minOf(maxWidth, maxHeight)
+        val primaryColor = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary
+        val secondaryColor = playerState.coverSecondaryArgb?.let(::Color) ?: colorScheme.secondary
+        val edgeBaseColor = androidx.compose.ui.graphics.lerp(colorScheme.surface, primaryColor, 0.28f)
         Box(
             modifier = Modifier
                 .size(deckSize)
@@ -824,20 +826,114 @@ private fun PlayerDeckStage(
                 },
             contentAlignment = Alignment.Center,
         ) {
-            val deckAnimationsActive = LocalPlatterAnimationsActive.current && !showLyrics
+            // Extruded 3D cylindrical rim wall + floor shadow rendered behind the tilting platter
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val p = menuFlipProgressProvider().coerceIn(0f, 1f)
+                if (p <= 0.001f || p > 0.52f) return@Canvas
+                val discFrac = (p / 0.5f).coerceIn(0f, 1f)
+                val theta = discFrac * (PI.toFloat() * 0.5f)
+                val sinT = sin(theta)
+                val cosT = cos(theta)
+                val edgeAlpha = if (p <= 0.48f) 1f else ((0.52f - p) / 0.04f).coerceIn(0f, 1f)
+                val s = 1f - 0.06f * sinT
+                val cx = size.width * 0.5f
+                val cy = size.height * 0.5f
+                val r = minOf(size.width, size.height) * 0.455f * s
+                val thicknessPx = (r * 0.074f).coerceIn(8.dp.toPx(), 14.dp.toPx())
+                val halfT = thicknessPx * 0.5f
+                val edgeShift = halfT * sinT
+                val rx = (r * cosT).coerceAtLeast(0.5f)
+                val backCx = cx - edgeShift
+                val frontCx = cx + edgeShift
+
+                // Dynamic floor shadow under the tilting disc
+                val shadowW = maxOf(rx * 1.15f, thicknessPx * 1.4f)
+                drawOval(
+                    color = Color.Black.copy(alpha = 0.28f * sinT * edgeAlpha),
+                    topLeft = Offset(cx - shadowW, cy + r * 0.94f),
+                    size = Size(shadowW * 2f, thicknessPx * 1.15f),
+                )
+
+                // Darkened back face disc silhouette visible at steeper tilt angles
+                drawOval(
+                    color = edgeBaseColor.copy(alpha = 0.68f * edgeAlpha),
+                    topLeft = Offset(backCx - rx, cy - r),
+                    size = Size(rx * 2f, r * 2f),
+                )
+
+                // Extruded cylindrical platter wall connecting back and front arcs
+                val rimPath = Path().apply {
+                    moveTo(backCx, cy - r)
+                    arcTo(
+                        rect = Rect(backCx - rx, cy - r, backCx + rx, cy + r),
+                        startAngleDegrees = 270f,
+                        sweepAngleDegrees = -180f,
+                        forceMoveTo = false,
+                    )
+                    lineTo(frontCx, cy + r)
+                    arcTo(
+                        rect = Rect(frontCx - rx, cy - r, frontCx + rx, cy + r),
+                        startAngleDegrees = 90f,
+                        sweepAngleDegrees = 180f,
+                        forceMoveTo = false,
+                    )
+                    close()
+                }
+                val rimBrush = if (currentMedalStyle != null) {
+                    medalMetallicBrush(
+                        style = currentMedalStyle,
+                        start = Offset(0f, cy - r),
+                        end = Offset(0f, cy + r),
+                    )
+                } else {
+                    Brush.verticalGradient(
+                        0.00f to Color.White.copy(alpha = 0.88f * edgeAlpha),
+                        0.26f to primaryColor.copy(alpha = 0.74f * edgeAlpha),
+                        0.52f to secondaryColor.copy(alpha = 0.82f * edgeAlpha),
+                        0.78f to primaryColor.copy(alpha = 0.68f * edgeAlpha),
+                        1.00f to Color.White.copy(alpha = 0.85f * edgeAlpha),
+                        startY = cy - r,
+                        endY = cy + r,
+                    )
+                }
+                drawPath(path = rimPath, brush = rimBrush)
+                drawPath(
+                    path = rimPath,
+                    color = Color.Black.copy(alpha = 0.18f * edgeAlpha),
+                    style = Stroke(width = 1.dp.toPx()),
+                )
+
+                // Specular rim ridge along the visible glass/metal edge
+                if (sinT > 0.25f) {
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.54f * sinT * edgeAlpha),
+                        start = Offset(cx, cy - r * 0.94f),
+                        end = Offset(cx, cy + r * 0.94f),
+                        strokeWidth = 1.5.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                }
+            }
+
+            val deckAnimationsActive = LocalPlatterAnimationsActive.current && !showLyrics && !isMenuFlipping
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
                         val p = menuFlipProgressProvider().coerceIn(0f, 1f)
                         if (p > 0.0005f) {
-                            cameraDistance = 14f * density
+                            cameraDistance = 16f * this.density
                             val discFrac = (p / 0.5f).coerceIn(0f, 1f)
+                            val theta = discFrac * (PI.toFloat() * 0.5f)
+                            val sinT = sin(theta)
+                            val s = 1f - 0.06f * sinT
+                            val r = minOf(size.width, size.height) * 0.455f * s
+                            val halfT = (r * 0.074f).coerceIn(8.dp.toPx(), 14.dp.toPx()) * 0.5f
+                            translationX = halfT * sinT
                             rotationY = discFrac * 90f
-                            val s = 1f - 0.08f * sin(discFrac * PI.toFloat() * 0.5f)
                             scaleX = s
                             scaleY = s
-                            alpha = if (p >= 0.5f) 0f else ((0.5f - p) / 0.04f).coerceIn(0f, 1f)
+                            alpha = if (p >= 0.5f) 0f else ((0.5f - p) / 0.05f).coerceIn(0f, 1f)
                         }
                     },
             ) {
@@ -848,9 +944,9 @@ private fun PlayerDeckStage(
                         nextCoverUrl = playerState.nextCoverUrl,
                         prevQueueCoverUrl = playerState.prevQueueCoverUrl,
                         recordSwapDirection = playerState.recordSwapDirection,
-                        accentColor = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary,
-                        secondaryAccentColor = playerState.coverSecondaryArgb?.let(::Color) ?: colorScheme.secondary,
-                        isPlaying = playerState.isVisuallyPlaying && !showLyrics,
+                        accentColor = primaryColor,
+                        secondaryAccentColor = secondaryColor,
+                        isPlaying = playerState.isVisuallyPlaying && !showLyrics && !isMenuFlipping,
                         isTonearmOnRecord = playerState.isVisuallyTonearmOnRecord,
                         medalStyle = currentMedalStyle,
                         engravingArtist = track?.artists.orEmpty(),
@@ -889,6 +985,20 @@ private fun PlayerDeckStage(
                             .alpha(if (showLyrics) 0.54f else 1f),
                     )
                 }
+
+                // Subtle directional dimming on the tilting platter surface away from overhead light
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val p = menuFlipProgressProvider().coerceIn(0f, 1f)
+                    if (p <= 0.001f || p >= 0.5f) return@Canvas
+                    val discFrac = (p / 0.5f).coerceIn(0f, 1f)
+                    val sinT = sin(discFrac * (PI.toFloat() * 0.5f))
+                    val r = minOf(size.width, size.height) * 0.455f
+                    drawCircle(
+                        color = Color.Black.copy(alpha = 0.22f * sinT),
+                        radius = r,
+                        center = Offset(size.width * 0.5f, size.height * 0.5f),
+                    )
+                }
             }
 
             AnimatedVisibility(
@@ -925,8 +1035,6 @@ private fun PlayerTrackMetaAboveSeekbar(
     durationMs: Long,
     seekPreviewMs: Long? = null,
     showRoomLockBadge: Boolean,
-    rztState: RztLookupState = RztLookupState.Idle,
-    onOpenRzt: () -> Unit = {},
     compact: Boolean,
     onOpenTrackStats: () -> Unit,
     onOpenAlbum: () -> Unit,
@@ -947,65 +1055,25 @@ private fun PlayerTrackMetaAboveSeekbar(
                 if (track != null) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onOpenTrackStats)
+                            .padding(vertical = 1.dp, horizontal = 2.dp),
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable(onClick = onOpenTrackStats)
-                                .padding(vertical = 1.dp, horizontal = 2.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.MusicNote,
-                                contentDescription = null,
-                                tint = colorScheme.primary,
-                                modifier = Modifier.size(if (compact) 11.dp else 13.dp),
-                            )
-                            Text(
-                                text = totalAllTimePlays.toString(),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                            )
-                        }
-
-                        val showRztFound = rztState is RztLookupState.Found
-                        val showRztAction = rztState is RztLookupState.CaptchaRequired || rztState is RztLookupState.Unavailable
-                        if (showRztFound || showRztAction) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (showRztFound) {
-                                            colorScheme.primary.copy(alpha = 0.14f)
-                                        } else {
-                                            colorScheme.onSurface.copy(alpha = 0.08f)
-                                        },
-                                    )
-                                    .clickable(onClick = onOpenRzt)
-                                    .padding(horizontal = 7.dp, vertical = 2.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Star,
-                                    contentDescription = null,
-                                    tint = if (showRztFound) colorScheme.primary else colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(if (compact) 10.dp else 11.dp),
-                                )
-                                Text(
-                                    text = if (showRztFound) strings.rztAvailableBadge else strings.rztVerifyBadge,
-                                    fontSize = if (compact) 10.sp else 10.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (showRztFound) colorScheme.primary else colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.MusicNote,
+                            contentDescription = null,
+                            tint = colorScheme.primary,
+                            modifier = Modifier.size(if (compact) 11.dp else 13.dp),
+                        )
+                        Text(
+                            text = totalAllTimePlays.toString(),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
                     }
                 }
                 Text(
@@ -1661,7 +1729,7 @@ private fun TopQueueBar(
                 tint = if (roomState.isActive) colorScheme.primary else coverTint,
                 useContentBackdrop = false,
                 modifier = Modifier.graphicsLayer {
-                    alpha = (1f - queueOpenFractionProvider() * 2.6f).coerceIn(0f, 1f)
+                    alpha = (1f - queueOpenFractionProvider() * 4.5f).coerceIn(0f, 1f)
                 },
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -1696,7 +1764,12 @@ private fun TopQueueBar(
                         onCapsuleBoundsChanged?.invoke(coords.boundsInRoot())
                     }
                     .graphicsLayer {
-                        alpha = if (hideCapsule) 0f else 1f
+                        val qFrac = queueOpenFractionProvider()
+                        alpha = if (hideCapsule && qFrac > 0.001f) {
+                            (1f - qFrac * 8f).coerceIn(0f, 1f)
+                        } else {
+                            1f
+                        }
                     }
                     .liquidGlass(
                         cornerRadius = barHeight / 2,
@@ -1708,7 +1781,7 @@ private fun TopQueueBar(
                         dispersion = 4.4f,
                         shapeOverride = CircleShape,
                     )
-                    .clickable { onExpand() },
+                    .clickable(enabled = !hideCapsule) { onExpand() },
                 shape = CircleShape,
                 color = Color.Transparent,
                 shadowElevation = 0.dp,
@@ -1770,7 +1843,7 @@ private fun TopQueueBar(
                 tint = coverTint,
                 useContentBackdrop = false,
                 modifier = Modifier.graphicsLayer {
-                    alpha = (1f - queueOpenFractionProvider() * 2.6f).coerceIn(0f, 1f)
+                    alpha = (1f - queueOpenFractionProvider() * 4.5f).coerceIn(0f, 1f)
                 },
             ) {
                 Icon(

@@ -815,15 +815,18 @@ fun TopArtistsSection(
         modifier = Modifier
             .fillMaxWidth()
             .liquidGlass(
-                cornerRadius = 22.dp,
+                cornerRadius = 26.dp,
                 isDark = deckColors.isDark,
-                strong = true,
+                tint = colorScheme.primary,
+                strong = false,
                 useContentBackdrop = false,
+                blurRadius = 0.dp,
                 refractionThickness = 18.dp,
                 dispersion = 4.4f,
             ),
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(26.dp),
         color = Color.Transparent,
+        border = BorderStroke(0.9.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.50f)),
         shadowElevation = 0.dp,
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -890,8 +893,20 @@ fun TopArtistsSection(
                         }
                     }
                     if (snapshot.topArtists.size > 5) {
-                        TextButton(onClick = onShowAll) {
-                            Text("${strings.allCountPrefix} (${snapshot.topArtists.size})", color = colorScheme.primary, fontSize = 12.sp)
+                        Surface(
+                            onClick = onShowAll,
+                            shape = CircleShape,
+                            color = Color.White.copy(alpha = if (deckColors.isDark) 0.08f else 0.44f),
+                            border = BorderStroke(0.8.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.54f)),
+                            shadowElevation = 0.dp,
+                        ) {
+                            Text(
+                                text = "${strings.allCountPrefix} (${snapshot.topArtists.size})",
+                                color = colorScheme.primary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
                         }
                     }
                 }
@@ -916,7 +931,7 @@ fun TopArtistsSection(
             }
             HorizontalDivider(
                 modifier = Modifier.padding(vertical = 8.dp),
-                color = colorScheme.outline.copy(alpha = 0.7f),
+                color = Color.White.copy(alpha = if (deckColors.isDark) 0.10f else 0.34f),
             )
 
             snapshot.topArtists.take(5).forEachIndexed { idx, artist ->

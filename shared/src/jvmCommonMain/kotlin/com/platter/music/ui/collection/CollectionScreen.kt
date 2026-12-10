@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -68,19 +69,17 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -132,14 +131,11 @@ import com.platter.music.ui.components.rememberLikedPulseAlphaState
 import com.platter.music.ui.components.rememberVerticalSheetSwipeState
 import com.platter.music.ui.components.trackTextInputFocus
 import com.platter.music.ui.theme.GlassCircleButton
-import com.platter.music.ui.theme.LocalModerateGlass
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.PlatterStrings
 import com.platter.music.ui.theme.glassSheetScrimColor
 import com.platter.music.ui.theme.liquidGlass
-import com.platter.music.ui.theme.liquidGlassSurface
-import com.platter.music.ui.theme.modalGlassContainerColor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -264,13 +260,14 @@ fun CollectionScreen(
             Column(modifier = m, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     if (likesCrate != null) {
                         QuickCollectionTile(
                             title = strings.crateTitle(likesCrate),
                             subtitle = strings.formatTrackCount(likesCrate.trackCount),
-                            icon = { Icon(Icons.Rounded.Favorite, contentDescription = null, tint = LikedPink) },
+                            tint = LikedPink,
+                            icon = { Icon(Icons.Rounded.Favorite, contentDescription = null, tint = LikedPink, modifier = Modifier.size(19.dp)) },
                             onClick = { onOpenCrate(likesCrate) },
                             modifier = Modifier.weight(1f),
                         )
@@ -279,16 +276,15 @@ fun CollectionScreen(
                         QuickCollectionTile(
                             title = strings.crateTitle(historyCrate),
                             subtitle = strings.formatTrackCount(historyCrate.trackCount),
-                            icon = { Icon(Icons.Rounded.History, contentDescription = null, tint = colorScheme.primary) },
+                            icon = { Icon(Icons.Rounded.History, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(19.dp)) },
                             onClick = { onOpenCrate(historyCrate) },
-                            alignEnd = true,
                             modifier = Modifier.weight(1f),
                         )
                     } else {
                         QuickCollectionTile(
                             title = strings.historyTitle,
                             subtitle = strings.historySubtitle,
-                            icon = { Icon(Icons.Rounded.History, contentDescription = null, tint = colorScheme.primary) },
+                            icon = { Icon(Icons.Rounded.History, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(19.dp)) },
                             onClick = {
                                 onOpenCrate(
                                     Crate(
@@ -299,20 +295,19 @@ fun CollectionScreen(
                                     ),
                                 )
                             },
-                            alignEnd = true,
                             modifier = Modifier.weight(1f),
                         )
                     }
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     if (offlineCrate != null) {
                         QuickCollectionTile(
                             title = strings.crateTitle(offlineCrate),
                             subtitle = "$offlineCount ${strings.savedOfflineSuffix}",
-                            icon = { Icon(DownloadedTrayIconVector, contentDescription = null, tint = colorScheme.primary) },
+                            icon = { Icon(DownloadedTrayIconVector, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(19.dp)) },
                             onClick = { onOpenCrate(offlineCrate) },
                             modifier = Modifier.weight(1f),
                         )
@@ -320,9 +315,8 @@ fun CollectionScreen(
                     QuickCollectionTile(
                         title = strings.onDeviceTitle,
                         subtitle = if (hasLocalPermission) strings.formatTrackCount(localDeviceCount) else strings.openFilesSubtitle,
-                        icon = { Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, tint = colorScheme.primary) },
+                        icon = { Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(19.dp)) },
                         onClick = onOpenLocalDevice,
-                        alignEnd = true,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -356,45 +350,85 @@ fun CollectionScreen(
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         item(contentType = "collectionHeader") {
-            Box(modifier = Modifier.fillMaxWidth()) {
+            val deckColors = LocalPlatterDeckColors.current
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 GlassCircleButton(
                     onClick = onOpenSettings,
-                    size = 42.dp,
+                    size = 44.dp,
                     tint = colorScheme.primary,
                     useContentBackdrop = false,
-                    modifier = Modifier.align(Alignment.CenterStart),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Settings,
                         contentDescription = strings.settingsTitle,
-                        tint = androidx.compose.ui.graphics.lerp(colorScheme.onBackground, colorScheme.primary, 0.25f),
-                        modifier = Modifier.size(20.dp),
+                        tint = androidx.compose.ui.graphics.lerp(colorScheme.onBackground, colorScheme.primary, 0.28f),
+                        modifier = Modifier.size(21.dp),
                     )
                 }
-                Text(
-                    text = strings.collectionTitle,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colorScheme.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
+                Surface(
                     modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(horizontal = 54.dp),
-                )
+                        .weight(1f)
+                        .height(44.dp)
+                        .liquidGlass(
+                            cornerRadius = 22.dp,
+                            isDark = deckColors.isDark,
+                            tint = colorScheme.primary,
+                            useContentBackdrop = false,
+                            blurRadius = 0.dp,
+                            refractionThickness = 16.dp,
+                            dispersion = 4.4f,
+                            shapeOverride = CircleShape,
+                        )
+                        .clickable { onPlayMyWave() },
+                    shape = CircleShape,
+                    color = Color.Transparent,
+                    shadowElevation = 0.dp,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 14.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = strings.collectionTitle,
+                            fontSize = 12.5.sp,
+                            lineHeight = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                        )
+                        likesCrate?.let { likes ->
+                            Text(
+                                text = strings.formatTrackCount(likes.trackCount),
+                                fontSize = 10.sp,
+                                lineHeight = 11.5.sp,
+                                color = colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                }
                 GlassCircleButton(
                     onClick = onOpenSearch,
-                    size = 42.dp,
+                    size = 44.dp,
                     tint = colorScheme.primary,
                     useContentBackdrop = false,
-                    modifier = Modifier.align(Alignment.CenterEnd),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Search,
                         contentDescription = strings.searchDesc,
-                        tint = androidx.compose.ui.graphics.lerp(colorScheme.onBackground, colorScheme.primary, 0.25f),
-                        modifier = Modifier.size(20.dp),
+                        tint = androidx.compose.ui.graphics.lerp(colorScheme.onBackground, colorScheme.primary, 0.28f),
+                        modifier = Modifier.size(21.dp),
                     )
                 }
             }
@@ -478,23 +512,28 @@ fun CollectionScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                SectionTitle("${strings.playlistsSection} (${userPlaylists.size})")
+                SectionTitle(title = strings.playlistsSection, count = userPlaylists.size)
                 val deckColors = LocalPlatterDeckColors.current
                 Surface(
                     onClick = { showCreateDialog = true },
                     shape = CircleShape,
                     color = Color.Transparent,
+                    border = BorderStroke(0.9.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.56f)),
                     shadowElevation = 0.dp,
-                    modifier = Modifier.liquidGlass(
-                        cornerRadius = 50.dp,
-                        isDark = deckColors.isDark,
-                        useContentBackdrop = false,
-                        refractionThickness = 12.dp,
-                        shapeOverride = CircleShape,
-                    ),
+                    modifier = Modifier
+                        .height(34.dp)
+                        .liquidGlass(
+                            cornerRadius = 50.dp,
+                            isDark = deckColors.isDark,
+                            tint = colorScheme.primary,
+                            useContentBackdrop = false,
+                            blurRadius = 0.dp,
+                            refractionThickness = 12.dp,
+                            shapeOverride = CircleShape,
+                        ),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
@@ -504,7 +543,7 @@ fun CollectionScreen(
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text(strings.create, fontSize = 12.sp, color = colorScheme.onSurface)
+                        Text(strings.create, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = colorScheme.onSurface)
                     }
                 }
             }
@@ -537,7 +576,7 @@ fun CollectionScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    SectionTitle("${strings.albumsSection} (${albums.size})")
+                    SectionTitle(title = strings.albumsSection, count = albums.size)
                     val deckColors = LocalPlatterDeckColors.current
                     val openAllAlbums = LocalOpenAllAlbumsSheet.current
                     Surface(
@@ -557,17 +596,22 @@ fun CollectionScreen(
                         },
                         shape = CircleShape,
                         color = Color.Transparent,
+                        border = BorderStroke(0.9.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.56f)),
                         shadowElevation = 0.dp,
-                        modifier = Modifier.liquidGlass(
-                            cornerRadius = 50.dp,
-                            isDark = deckColors.isDark,
-                            useContentBackdrop = false,
-                            refractionThickness = 12.dp,
-                            shapeOverride = CircleShape,
-                        ),
+                        modifier = Modifier
+                            .height(34.dp)
+                            .liquidGlass(
+                                cornerRadius = 50.dp,
+                                isDark = deckColors.isDark,
+                                tint = colorScheme.primary,
+                                useContentBackdrop = false,
+                                blurRadius = 0.dp,
+                                refractionThickness = 12.dp,
+                                shapeOverride = CircleShape,
+                            ),
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(
@@ -577,7 +621,7 @@ fun CollectionScreen(
                                 modifier = Modifier.size(16.dp),
                             )
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text(strings.listLabel, fontSize = 12.sp, color = colorScheme.onSurface)
+                            Text(strings.listLabel, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = colorScheme.onSurface)
                         }
                     }
                 }
@@ -612,7 +656,7 @@ fun CollectionScreen(
         // Favorite Artists
         if (artists.isNotEmpty()) {
             item(contentType = "artistsRowSection") {
-                SectionTitle("${strings.artistsSection} (${artists.size})")
+                SectionTitle(title = strings.artistsSection, count = artists.size)
                 Spacer(modifier = Modifier.height(10.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(artists, key = { it.id }, contentType = { "artistTile" }) { crate ->
@@ -690,202 +734,330 @@ fun CollectionScreen(
 
     playlistActionTarget?.let { target ->
         val deckColors = LocalPlatterDeckColors.current
-        ModalBottomSheet(
-            onDismissRequest = { playlistActionTarget = null },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = modalGlassContainerColor(deckColors.isDark, LocalModerateGlass.current),
-            scrimColor = glassSheetScrimColor(deckColors.isDark),
-            contentColor = colorScheme.onSurface,
+        val scope = rememberCoroutineScope()
+        var entered by remember(target.id) { mutableStateOf(false) }
+        var isExiting by remember(target.id) { mutableStateOf(false) }
+        val triggerDismiss: () -> Unit = {
+            if (!isExiting) {
+                isExiting = true
+                entered = false
+                scope.launch {
+                    delay(175L)
+                    playlistActionTarget = null
+                }
+            }
+        }
+        PlatformBackHandler(onBack = triggerDismiss)
+        LaunchedEffect(target.id) { entered = true }
+
+        val swipeState = rememberVerticalSheetSwipeState(
+            isAtTop = { true },
+            isScrollInProgress = { false },
+            onDismiss = { playlistActionTarget = null },
+        )
+        val cardFill = if (deckColors.isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.44f)
+        val cardBorder = BorderStroke(0.8.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.56f))
+        val hairlineColor = Color.White.copy(alpha = if (deckColors.isDark) 0.10f else 0.34f)
+        val sheetShape = RoundedCornerShape(28.dp)
+
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.BottomCenter,
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 18.dp, vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+            AnimatedVisibility(
+                visible = entered,
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(150)),
+                modifier = Modifier.fillMaxSize(),
             ) {
-                // Playlist Header -> opens playlist
-                Row(
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(glassSheetScrimColor(deckColors.isDark))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = triggerDismiss,
+                        ),
+                )
+            }
+
+            AnimatedVisibility(
+                visible = entered,
+                enter = slideInVertically(tween(220)) { it / 2 } + fadeIn(tween(180)),
+                exit = slideOutVertically(tween(170)) { it / 2 } + fadeOut(tween(150)),
+            ) {
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable {
-                            playlistActionTarget = null
-                            onOpenCrate(target)
-                        }
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(colorScheme.surfaceVariant),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        val coverUrl = target.coverUrl(200)
-                        if (coverUrl != null) {
-                            AsyncImage(
-                                model = coverUrl,
-                                contentDescription = target.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.Album,
-                                contentDescription = null,
-                                tint = colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(26.dp),
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = strings.crateTypeLabel(target.type),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colorScheme.primary,
+                        .widthIn(max = 540.dp)
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .displayCutoutPadding()
+                        .padding(
+                            start = 12.dp,
+                            end = 12.dp,
+                            top = 10.dp,
+                            bottom = 10.dp + bottomContentPadding,
                         )
-                        Text(
-                            text = target.title,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = colorScheme.onSurface,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = strings.formatTrackCount(target.trackCount),
-                            fontSize = 12.5.sp,
-                            color = colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-
-                // Quick Primary Pills: Play & Wave
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        .nestedScroll(swipeState.nestedScrollConnection)
+                        .onSizeChanged { swipeState.sheetHeightPx = it.height.toFloat() },
                 ) {
                     Surface(
-                        onClick = {
-                            playlistActionTarget = null
-                            onPlayCrate(target)
-                        },
-                        shape = CircleShape,
-                        color = colorScheme.primary,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PlayArrow,
-                                contentDescription = null,
-                                tint = colorScheme.onPrimary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = strings.playPlaylistAction,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colorScheme.onPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                    Surface(
-                        onClick = {
-                            playlistActionTarget = null
-                            onStartWaveFromCrate(target)
-                        },
-                        shape = CircleShape,
+                        shape = sheetShape,
                         color = Color.Transparent,
+                        contentColor = colorScheme.onSurface,
                         shadowElevation = 0.dp,
                         modifier = Modifier
-                            .weight(1f)
-                            .liquidGlassSurface(
-                                shape = CircleShape,
+                            .fillMaxWidth()
+                            .graphicsLayer { translationY = swipeState.dragOffsetY.value.coerceAtLeast(0f) }
+                            .liquidGlass(
+                                cornerRadius = 28.dp,
                                 isDark = deckColors.isDark,
                                 tint = colorScheme.primary,
+                                strong = true,
+                                useContentBackdrop = false,
+                                blurRadius = 0.dp,
+                                refractionThickness = 18.dp,
+                                dispersion = 4.4f,
+                                shapeOverride = sheetShape,
+                            )
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {},
                             ),
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically,
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.GraphicEq,
-                                contentDescription = null,
-                                tint = colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = strings.recapWaveShort,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .then(swipeState.handleDragModifier)
+                                    .padding(top = 12.dp, bottom = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(40.dp)
+                                        .height(4.dp)
+                                        .clip(CircleShape)
+                                        .background(colorScheme.outline.copy(alpha = 0.72f)),
+                                )
+                            }
+
+                            // Unified Glass Header Card
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(20.dp),
+                                color = cardFill,
+                                border = cardBorder,
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            playlistActionTarget = null
+                                            onOpenCrate(target)
+                                        }
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(56.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(colorScheme.surfaceVariant),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        val coverUrl = target.coverUrl(200)
+                                        if (coverUrl != null) {
+                                            AsyncImage(
+                                                model = coverUrl,
+                                                contentDescription = target.title,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Album,
+                                                contentDescription = null,
+                                                tint = colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(26.dp),
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = strings.crateTypeLabel(target.type),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colorScheme.primary,
+                                        )
+                                        Text(
+                                            text = target.title,
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = colorScheme.onSurface,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = strings.formatTrackCount(target.trackCount),
+                                            fontSize = 12.5.sp,
+                                            color = colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            // Quick Primary Pills: Play & Wave (matching PlayerScreen glass pill style)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                val playSheen = Brush.linearGradient(
+                                    0.0f to colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.34f else 0.24f),
+                                    0.55f to colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.16f else 0.10f),
+                                    1.0f to Color.White.copy(alpha = if (deckColors.isDark) 0.06f else 0.28f),
+                                )
+                                Surface(
+                                    onClick = {
+                                        playlistActionTarget = null
+                                        onPlayCrate(target)
+                                    },
+                                    shape = CircleShape,
+                                    color = Color.Transparent,
+                                    border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.56f)),
+                                    shadowElevation = 0.dp,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .background(brush = playSheen, shape = CircleShape),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PlayArrow,
+                                            contentDescription = null,
+                                            tint = androidx.compose.ui.graphics.lerp(colorScheme.onSurface, colorScheme.primary, 0.45f),
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = strings.playPlaylistAction,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    onClick = {
+                                        playlistActionTarget = null
+                                        onStartWaveFromCrate(target)
+                                    },
+                                    shape = CircleShape,
+                                    color = cardFill,
+                                    border = cardBorder,
+                                    shadowElevation = 0.dp,
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.GraphicEq,
+                                            contentDescription = null,
+                                            tint = colorScheme.primary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = strings.recapWaveShort,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            // Grouped Glass Actions Card
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(20.dp),
+                                color = cardFill,
+                                border = cardBorder,
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                ) {
+                                    PlaylistMenuActionRow(
+                                        icon = Icons.Rounded.Image,
+                                        label = strings.changeCoverAction,
+                                        tint = colorScheme.onSurface,
+                                        iconTint = colorScheme.primary,
+                                        onClick = {
+                                            playlistActionTarget = null
+                                            onChangePlaylistCover(target)
+                                        },
+                                    )
+                                    val canManagePlaylist = target.ownerUid == null ||
+                                        accountUid == null ||
+                                        target.ownerUid == accountUid
+                                    if (canManagePlaylist) {
+                                        HorizontalDivider(color = hairlineColor)
+                                        PlaylistMenuActionRow(
+                                            icon = Icons.Rounded.Edit,
+                                            label = strings.renameAction,
+                                            tint = colorScheme.onSurface,
+                                            iconTint = colorScheme.onSurfaceVariant,
+                                            onClick = {
+                                                playlistActionTarget = null
+                                                renamePlaylistDraft = target.title
+                                                playlistRenameTarget = target
+                                            },
+                                        )
+                                        HorizontalDivider(color = hairlineColor)
+                                        PlaylistMenuActionRow(
+                                            icon = Icons.Rounded.DeleteOutline,
+                                            label = strings.deletePlaylistAction,
+                                            tint = colorScheme.error,
+                                            iconTint = colorScheme.error,
+                                            onClick = {
+                                                playlistActionTarget = null
+                                                playlistDeleteTarget = target
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(16.dp))
                         }
                     }
                 }
-
-                // Action Cards
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PlaylistMenuActionRow(
-                        icon = Icons.Rounded.Image,
-                        label = strings.changeCoverAction,
-                        tint = colorScheme.onSurface,
-                        iconTint = colorScheme.primary,
-                        isDark = deckColors.isDark,
-                        onClick = {
-                            playlistActionTarget = null
-                            onChangePlaylistCover(target)
-                        },
-                    )
-                    val canManagePlaylist = target.ownerUid == null ||
-                        accountUid == null ||
-                        target.ownerUid == accountUid
-                    if (canManagePlaylist) {
-                        PlaylistMenuActionRow(
-                            icon = Icons.Rounded.Edit,
-                            label = strings.renameAction,
-                            tint = colorScheme.onSurface,
-                            iconTint = colorScheme.onSurfaceVariant,
-                            isDark = deckColors.isDark,
-                            onClick = {
-                                playlistActionTarget = null
-                                renamePlaylistDraft = target.title
-                                playlistRenameTarget = target
-                            },
-                        )
-                        PlaylistMenuActionRow(
-                            icon = Icons.Rounded.DeleteOutline,
-                            label = strings.deletePlaylistAction,
-                            tint = colorScheme.error,
-                            iconTint = colorScheme.error,
-                            isDark = deckColors.isDark,
-                            accentTint = colorScheme.error,
-                            onClick = {
-                                playlistActionTarget = null
-                                playlistDeleteTarget = target
-                            },
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
             }
         }
     }
@@ -1323,22 +1495,38 @@ private fun HeroWaveCard(
         }
         else -> tuningSummary
     }
+    val heroBorderColor = if (isWaveActive) {
+        colorScheme.primary.copy(alpha = 0.72f)
+    } else {
+        Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.52f)
+    }
+    val playSheenBrush = Brush.linearGradient(
+        0.0f to colorScheme.primary.copy(alpha = if (isWavePlaying) (if (deckColors.isDark) 0.36f else 0.24f) else (if (deckColors.isDark) 0.20f else 0.14f)),
+        0.5f to Color.White.copy(alpha = if (deckColors.isDark) 0.10f else 0.44f),
+        1.0f to colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.14f else 0.08f),
+    )
+    val playRimColor = if (isWavePlaying) {
+        colorScheme.primary.copy(alpha = 0.65f)
+    } else {
+        Color.White.copy(alpha = if (deckColors.isDark) 0.22f else 0.68f)
+    }
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .liquidGlass(
-                cornerRadius = 26.dp,
+                cornerRadius = 28.dp,
                 isDark = deckColors.isDark,
                 tint = colorScheme.primary,
-                strong = true,
+                strong = false,
                 useContentBackdrop = false,
+                blurRadius = 0.dp,
                 refractionThickness = 18.dp,
                 dispersion = 4.4f,
             )
             .clickable { onClick() },
-        shape = RoundedCornerShape(26.dp),
+        shape = RoundedCornerShape(28.dp),
         color = Color.Transparent,
-        border = if (isWaveActive) BorderStroke(1.5.dp, colorScheme.primary.copy(alpha = 0.78f)) else null,
+        border = BorderStroke(1.dp, heroBorderColor),
         shadowElevation = 0.dp,
     ) {
         Box(
@@ -1346,12 +1534,12 @@ private fun HeroWaveCard(
                 .fillMaxWidth()
                 .background(
                     Brush.horizontalGradient(
-                        0.0f to colorScheme.primary.copy(alpha = if (isWaveActive) (if (deckColors.isDark) 0.34f else 0.22f) else (if (deckColors.isDark) 0.24f else 0.14f)),
+                        0.0f to colorScheme.primary.copy(alpha = if (isWaveActive) (if (deckColors.isDark) 0.26f else 0.18f) else (if (deckColors.isDark) 0.16f else 0.10f)),
                         0.6f to Color.Transparent,
-                        1.0f to colorScheme.primary.copy(alpha = if (isWaveActive) (if (deckColors.isDark) 0.22f else 0.14f) else (if (deckColors.isDark) 0.14f else 0.08f)),
+                        1.0f to colorScheme.primary.copy(alpha = if (isWaveActive) (if (deckColors.isDark) 0.16f else 0.10f) else (if (deckColors.isDark) 0.08f else 0.05f)),
                     ),
                 )
-                .padding(horizontal = 18.dp, vertical = 16.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1364,29 +1552,35 @@ private fun HeroWaveCard(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(50.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
-                            .background(colorScheme.primary.copy(alpha = 0.92f))
+                            .background(
+                                Brush.linearGradient(
+                                    0.0f to colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.34f else 0.24f),
+                                    1.0f to Color.White.copy(alpha = if (deckColors.isDark) 0.08f else 0.42f),
+                                ),
+                            )
+                            .border(1.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.22f else 0.64f), CircleShape)
                             .clickable(onClick = onOpenTuner),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             Icons.Rounded.GraphicEq,
                             contentDescription = tuningSummary,
-                            tint = colorScheme.onPrimary,
-                            modifier = Modifier.size(27.dp),
+                            tint = androidx.compose.ui.graphics.lerp(colorScheme.onSurface, colorScheme.primary, 0.55f),
+                            modifier = Modifier.size(25.dp),
                         )
                     }
-                    Spacer(modifier = Modifier.width(14.dp))
+                    Spacer(modifier = Modifier.width(12.dp))
                     Column(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(10.dp))
                             .clickable(onClick = onOpenTuner)
                             .padding(end = 6.dp, top = 2.dp, bottom = 2.dp),
                     ) {
                         Text(
                             text = strings.myWaveTitle,
-                            fontSize = 19.sp,
+                            fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
                             color = colorScheme.onSurface,
                         )
@@ -1403,17 +1597,16 @@ private fun HeroWaveCard(
                 Spacer(modifier = Modifier.width(10.dp))
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(46.dp)
                         .clip(CircleShape)
-                        .background(
-                            if (isWavePlaying) colorScheme.primary else colorScheme.primary.copy(alpha = 0.18f),
-                        ),
+                        .background(playSheenBrush)
+                        .border(1.dp, playRimColor, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = if (isWavePlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = if (isWavePlaying) strings.pauseDesc else strings.startMyWaveDesc,
-                        tint = if (isWavePlaying) colorScheme.onPrimary else colorScheme.primary,
+                        tint = androidx.compose.ui.graphics.lerp(colorScheme.onSurface, colorScheme.primary, if (isWavePlaying) 0.45f else 0.25f),
                         modifier = Modifier.size(24.dp),
                     )
                 }
@@ -1429,58 +1622,62 @@ private fun QuickCollectionTile(
     icon: @Composable () -> Unit,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    alignEnd: Boolean = false,
+    tint: Color = MaterialTheme.colorScheme.primary,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     Surface(
         modifier = modifier
             .liquidGlass(
-                cornerRadius = 24.dp,
+                cornerRadius = 22.dp,
                 isDark = deckColors.isDark,
-                tint = colorScheme.primary.copy(alpha = 0.42f),
+                tint = tint.copy(alpha = 0.36f),
+                strong = false,
                 useContentBackdrop = false,
-                refractionThickness = 16.dp,
-                dispersion = 4.2f,
+                blurRadius = 0.dp,
+                refractionThickness = 14.dp,
+                dispersion = 4.0f,
             )
             .clickable { onClick() },
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(22.dp),
         color = Color.Transparent,
+        border = BorderStroke(0.9.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.50f)),
         shadowElevation = 0.dp,
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start,
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(38.dp)
                     .clip(CircleShape)
-                    .background(colorScheme.primary.copy(alpha = 0.14f)),
+                    .background(tint.copy(alpha = if (deckColors.isDark) 0.16f else 0.12f))
+                    .border(0.8.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.18f else 0.55f), CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 icon()
             }
-            Spacer(modifier = Modifier.height(10.dp))
-            Text(
-                text = title,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = if (alignEnd) TextAlign.End else TextAlign.Start,
-            )
-            Text(
-                text = subtitle,
-                fontSize = 12.sp,
-                color = colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = if (alignEnd) TextAlign.End else TextAlign.Start,
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    fontSize = 11.5.sp,
+                    color = colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
@@ -1501,107 +1698,115 @@ fun CollectionCard(
     val strings = LocalPlatterStrings.current
     val isPulsingLiked = crate.type == CrateType.ALBUM && isLiked
     val pulseAlphaState = rememberLikedPulseAlphaState(enabled = isPulsingLiked)
-    val cardShape = RoundedCornerShape(16.dp)
+    val glassCardShape = RoundedCornerShape(22.dp)
+    val coverShape = RoundedCornerShape(15.dp)
+    val glassFill = if (deckColors.isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.36f)
     val cardBorder = when {
         isPulsingLiked -> null
-        isPopular -> BorderStroke(1.6.dp, medalMetallicBrush(DiscMedalStyle.BRONZE))
-        else -> BorderStroke(1.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.48f))
+        isPopular -> BorderStroke(1.5.dp, medalMetallicBrush(DiscMedalStyle.BRONZE))
+        else -> BorderStroke(0.9.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.50f))
     }
     val crateDisplayTitle = strings.crateTitle(crate)
 
-    Column(
-        modifier = modifier.combinedClickable(
-            onClick = onClick,
-            onLongClick = onLongClick,
-        ),
+    Surface(
+        modifier = modifier
+            .likedPulseBorderAndTint(
+                enabled = isPulsingLiked,
+                alphaState = pulseAlphaState,
+                cornerRadius = 22.dp,
+                borderWidth = 1.8.dp,
+            )
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            ),
+        shape = glassCardShape,
+        color = glassFill,
+        border = cardBorder,
+        shadowElevation = 0.dp,
     ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
-            val coverHeight = 132.dp
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(coverHeight)
-                    .likedPulseBorderAndTint(
-                        enabled = isPulsingLiked,
-                        alphaState = pulseAlphaState,
-                        cornerRadius = 16.dp,
-                        borderWidth = 2.dp,
-                    ),
-                shape = cardShape,
-                color = if (deckColors.isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.32f),
-                border = cardBorder,
-            ) {
-                val coverUrl = crate.coverUrl(400)
-                if (coverUrl != null) {
-                    AsyncImage(
-                        model = coverUrl,
-                        contentDescription = crateDisplayTitle,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(colorScheme.surfaceVariant),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.Rounded.Album,
-                            contentDescription = null,
-                            tint = colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(38.dp),
-                        )
-                    }
-                }
-            }
-
-            if (isPopular) {
+        Column(modifier = Modifier.padding(8.dp)) {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                val coverHeight = 128.dp
                 Box(
                     modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(8.dp)
-                        .size(10.dp)
-                        .clip(CircleShape)
-                        .background(medalMetallicBrush(DiscMedalStyle.BRONZE))
-                        .border(0.8.dp, Color.White.copy(alpha = 0.45f), CircleShape),
-                )
-            }
+                        .fillMaxWidth()
+                        .height(coverHeight)
+                        .clip(coverShape)
+                        .background(colorScheme.surfaceVariant.copy(alpha = 0.55f)),
+                ) {
+                    val coverUrl = crate.coverUrl(400)
+                    if (coverUrl != null) {
+                        AsyncImage(
+                            model = coverUrl,
+                            contentDescription = crateDisplayTitle,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Rounded.Album,
+                                contentDescription = null,
+                                tint = colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(38.dp),
+                            )
+                        }
+                    }
+                }
 
-            Surface(
-                shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.54f),
-                border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.20f)),
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(8.dp),
-            ) {
-                Text(
-                    text = strings.formatTrackCount(crate.trackCount),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontSize = 10.5.sp,
-                    color = Color.White,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                )
+                if (isPopular) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(7.dp)
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(medalMetallicBrush(DiscMedalStyle.BRONZE))
+                            .border(0.8.dp, Color.White.copy(alpha = 0.45f), CircleShape),
+                    )
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.46f),
+                    border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.24f)),
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(7.dp),
+                ) {
+                    Text(
+                        text = strings.formatTrackCount(crate.trackCount),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 10.sp,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.5.dp),
+                    )
+                }
             }
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = crateDisplayTitle,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = colorScheme.onBackground,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (crate.subtitle.isNotBlank()) {
+            Spacer(modifier = Modifier.height(7.dp))
             Text(
-                text = crate.subtitle,
-                fontSize = 11.sp,
-                color = colorScheme.onSurfaceVariant,
+                text = crateDisplayTitle,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 2.dp),
             )
+            if (crate.subtitle.isNotBlank()) {
+                Text(
+                    text = crate.subtitle,
+                    fontSize = 11.sp,
+                    color = colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 2.dp),
+                )
+            }
         }
     }
 }
@@ -1615,16 +1820,11 @@ private fun ArtistTile(
     val deckColors = LocalPlatterDeckColors.current
     Surface(
         modifier = Modifier
-            .width(120.dp)
-            .liquidGlass(
-                cornerRadius = 24.dp,
-                isDark = deckColors.isDark,
-                useContentBackdrop = false,
-                refractionThickness = 16.dp,
-            )
+            .width(116.dp)
             .clickable { onClick() },
-        shape = RoundedCornerShape(24.dp),
-        color = Color.Transparent,
+        shape = RoundedCornerShape(22.dp),
+        color = if (deckColors.isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.36f),
+        border = BorderStroke(0.9.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.50f)),
         shadowElevation = 0.dp,
     ) {
         Column(
@@ -1634,8 +1834,9 @@ private fun ArtistTile(
             Box(
                 modifier = Modifier
                     .size(72.dp)
-                    .clip(RoundedCornerShape(36.dp))
-                    .background(colorScheme.surfaceVariant),
+                    .clip(CircleShape)
+                    .background(colorScheme.surfaceVariant)
+                    .border(1.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.18f else 0.60f), CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 val url = crate.coverUrl(200)
@@ -1653,11 +1854,12 @@ private fun ArtistTile(
             Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = crate.title,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
                 color = colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
             )
         }
     }
@@ -1691,13 +1893,39 @@ private fun CrateGridRow(
 }
 
 @Composable
-private fun SectionTitle(text: String) {
-    Text(
-        text = text,
-        fontSize = 16.sp,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.onBackground,
-    )
+private fun SectionTitle(
+    title: String,
+    count: Int? = null,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = title,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.Bold,
+            color = colorScheme.onBackground,
+        )
+        if (count != null) {
+            Surface(
+                shape = CircleShape,
+                color = Color.White.copy(alpha = if (deckColors.isDark) 0.08f else 0.42f),
+                border = BorderStroke(0.8.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.54f)),
+                shadowElevation = 0.dp,
+            ) {
+                Text(
+                    text = count.toString(),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -1706,44 +1934,30 @@ private fun PlaylistMenuActionRow(
     label: String,
     tint: Color,
     iconTint: Color,
-    isDark: Boolean,
-    accentTint: Color = Color.Transparent,
     onClick: () -> Unit,
 ) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        color = Color.Transparent,
-        shadowElevation = 0.dp,
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .liquidGlassSurface(
-                shape = RoundedCornerShape(14.dp),
-                isDark = isDark,
-                tint = accentTint,
-            ),
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 13.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = iconTint,
-                modifier = Modifier.size(20.dp),
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Text(
-                text = label,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-                color = tint,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = iconTint,
+            modifier = Modifier.size(20.dp),
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Text(
+            text = label,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Medium,
+            color = tint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }

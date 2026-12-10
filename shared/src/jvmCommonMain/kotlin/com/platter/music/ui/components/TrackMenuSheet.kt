@@ -87,11 +87,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -128,6 +131,8 @@ import com.platter.music.ui.theme.glassSheetScrimColor
 import com.platter.music.ui.theme.liquidGlass
 import com.platter.music.ui.theme.liquidGlassSurface
 import com.platter.music.ui.theme.modalGlassContainerColor
+import kotlin.math.PI
+import kotlin.math.sin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -235,7 +240,7 @@ fun TrackMenuSheet(
                 if (flipFromDisc) {
                     flipAnim.animateTo(
                         targetValue = 0f,
-                        animationSpec = tween(340, easing = FastOutSlowInEasing),
+                        animationSpec = tween(300, easing = FastOutSlowInEasing),
                     ) {
                         latestOnFlipProgressChanged?.invoke(value)
                     }
@@ -262,9 +267,11 @@ fun TrackMenuSheet(
     LaunchedEffect(flipFromDisc) {
         if (flipFromDisc) {
             entered = true
+            // Let initial composition + backdrop capture settle before starting the 3D flip clock.
+            withFrameNanos { }
             flipAnim.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(420, easing = CubicBezierEasing(0.22f, 0.0f, 0.18f, 1.0f)),
+                animationSpec = tween(380, easing = CubicBezierEasing(0.22f, 0.0f, 0.18f, 1.0f)),
             ) {
                 latestOnFlipProgressChanged?.invoke(value)
             }
@@ -384,7 +391,24 @@ fun TrackMenuSheet(
                                 dispersion = 4.4f,
                                 shapeOverride = RoundedCornerShape(28.dp),
                                 translationOffsetProvider = { Offset(0f, swipeState.dragOffsetY.value.coerceAtLeast(0f)) },
+                                backdropMinIntervalMs = 120L,
                             )
+                            .drawWithContent {
+                                drawContent()
+                                if (flipFromDisc) {
+                                    val p = flipAnim.value
+                                    if (p in 0.50f..0.98f) {
+                                        val menuFrac = ((p - 0.5f) / 0.5f).coerceIn(0f, 1f)
+                                        val edgeStrength = sin((1f - menuFrac) * (PI.toFloat() * 0.5f))
+                                        val rimW = (5.dp.toPx() * edgeStrength).coerceAtLeast(0.5f)
+                                        drawRect(
+                                            color = Color.White.copy(alpha = 0.28f * edgeStrength),
+                                            topLeft = Offset(size.width - rimW, 0f),
+                                            size = Size(rimW, size.height),
+                                        )
+                                    }
+                                }
+                            }
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
@@ -1118,6 +1142,7 @@ private fun TrackLyricsModal(
                             dispersion = 4.4f,
                             shapeOverride = RoundedCornerShape(28.dp),
                             translationOffsetProvider = { Offset(0f, swipeState.dragOffsetY.value.coerceAtLeast(0f)) },
+                            backdropMinIntervalMs = 120L,
                         )
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },

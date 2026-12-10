@@ -1433,8 +1433,6 @@ fun PlatterRoot(
                                     onSwapEpochAnimated = { lastAnimatedSwapEpoch = it },
                                     onCyclePlayStatsPeriod = cycleStatsPeriod,
                                     onOpenTrackStats = { statsTrack = it },
-                                    rztState = currentTrackRztState,
-                                    onOpenRzt = { playerState.currentTrack?.let { activeRztTrack = it } },
                                     showLyrics = showLyrics,
                                     onToggleLyrics = { showLyrics = !showLyrics },
                                     artistAvatarUrl = currentArtistAvatarUrl,
@@ -1486,6 +1484,7 @@ fun PlatterRoot(
                                     onTakeOverRemotePlayback = app.playbackController::takeOverRemotePlayback,
                                     hideTopQueueCapsule = showingQueueSheet,
                                     queueOpenFractionProvider = { queueOpenFractionState.floatValue },
+                                    isMenuFlipping = activeMenuTrack != null && activeMenuFromDisc,
                                     menuFlipProgressProvider = {
                                         if (activeMenuFromDisc) discMenuFlipProgressState.floatValue else 0f
                                     },
