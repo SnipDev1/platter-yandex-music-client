@@ -181,6 +181,7 @@ import com.platter.music.domain.model.RepeatMode
 import com.platter.music.domain.model.ThemeMode
 import com.platter.music.domain.model.Track
 import com.platter.music.domain.model.formatYandexCoverUrl
+import com.platter.music.playback.AudioRhythmSnapshot
 import com.platter.music.playback.PlayerState
 import com.platter.music.playback.RoomNoticeType
 import com.platter.music.playback.RoomSyncRules
@@ -205,6 +206,7 @@ import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.ListeningRecapOverlay
 import com.platter.music.ui.components.ListeningRoomSheet
 import com.platter.music.ui.components.LocalLikedPulseAlpha
+import com.platter.music.ui.components.LocalPopularTrackIds
 import com.platter.music.ui.components.LocalVinylTextMeasurer
 import com.platter.music.ui.components.RztReleaseScreen
 import com.platter.music.ui.components.TrackMenuSheet
@@ -470,6 +472,7 @@ fun PlatterRoot(
     val dislikedArtistIds by app.repository.dislikedArtistIdsFlow.collectAsStateWithLifecycle(initialValue = emptySet())
     val wavePresets by app.repository.wavePresetsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val personalTopTrackIds by app.repository.personalTopIdsFlow.collectAsStateWithLifecycle(initialValue = emptySet())
+    val popularTrackIds by app.repository.popularTrackIdsFlow.collectAsStateWithLifecycle(initialValue = emptySet())
     val playScores by app.repository.playScoresFlow.collectAsStateWithLifecycle()
     val listeningStats by app.repository.listeningStatsFlow.collectAsStateWithLifecycle()
     val localDeviceTracks by app.repository.localDeviceTracksFlow.collectAsStateWithLifecycle()
@@ -477,6 +480,7 @@ fun PlatterRoot(
     val offlineBytes by app.offlineManager.totalOfflineBytes.collectAsStateWithLifecycle(initialValue = 0L)
     val energyProvider = remember(app) { { app.scrubAudioBuffer.liveAudioEnergy } }
     val beatProvider = remember(app) { { app.scrubAudioBuffer.liveBeatPulse } }
+    val rhythmProvider = remember(app) { { app.scrubAudioBuffer.liveRhythm } }
     val currentArtistAvatarUrl by produceState<String?>(
         initialValue = null,
         key1 = playerState.currentTrack?.artistRefs?.firstOrNull()?.id,
@@ -1204,6 +1208,7 @@ fun PlatterRoot(
             LocalModerateGlass provides settings.moderateGlassEnabled,
             LocalLikedPulseAlpha provides sharedLikedPulseAlpha,
             LocalVinylTextMeasurer provides sharedVinylTextMeasurer,
+            LocalPopularTrackIds provides popularTrackIds,
             LocalOpenAllAlbumsSheet provides openAllAlbumsSheet,
             LocalOpenRepeatHoldMenu provides openRepeatHoldMenu,
         ) {
@@ -1382,6 +1387,7 @@ fun PlatterRoot(
                                     positionMsFlow = app.playbackController.positionMsFlow,
                                     hapticsEnabled = settings.hapticsEnabled,
                                     tiltLightingEnabled = settings.tiltLightingEnabled,
+                                    bpmDiscSpeedEnabled = settings.bpmDiscSpeedEnabled,
                                     likedTrackIds = likedTrackIds,
                                     personalTopTrackIds = personalTopTrackIds,
                                     playScores = playScores,
@@ -1409,6 +1415,7 @@ fun PlatterRoot(
                                     onOpenSearch = { showSearch = true },
                                     audioEnergyProvider = energyProvider,
                                     beatPulseProvider = beatProvider,
+                                    rhythmProvider = rhythmProvider,
                                     onTogglePlayPause = { app.playbackController.togglePlayPause() },
                                     onBeginScrub = { app.playbackController.beginPlatterScrub() },
                                     onScrubPosition = { ms -> app.playbackController.updateScrubPosition(ms) },
@@ -1658,8 +1665,7 @@ fun PlatterRoot(
             if (hasTrackBackdrop && !mainAreaOccluded && !showRecap && activeRztTrack == null) {
                 BeatWaterRipplesBackground(
                     isPlaying = playerState.isPlaying,
-                    beatProvider = beatProvider,
-                    energyProvider = energyProvider,
+                    rhythmProvider = rhythmProvider,
                     originPxProvider = discOriginPxProvider,
                     rippleColor = colorScheme.primary,
                     isDark = deckColors.isDark,
@@ -1850,6 +1856,7 @@ fun PlatterRoot(
                             onToggleNeedleSound = { app.preferences.setNeedleSoundEnabled(it) },
                             onToggleCrackle = { app.preferences.setVinylCrackleEnabled(it) },
                             onToggleTiltLighting = { app.preferences.setTiltLightingEnabled(it) },
+                            onToggleBpmDiscSpeed = { app.preferences.setBpmDiscSpeedEnabled(it) },
                             onToggleAutoSyncDevices = { app.preferences.setAutoSyncAcrossDevicesEnabled(it) },
                             onToggleCloudStats = { app.preferences.setCloudStatsEnabled(it) },
                             onClearOffline = { scope.launch { app.offlineManager.clearAll() } },

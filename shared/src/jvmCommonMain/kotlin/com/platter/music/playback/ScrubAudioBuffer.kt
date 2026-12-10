@@ -32,13 +32,30 @@ class ScrubAudioBuffer(
     var liveBeatPulse: Float = 0f
         private set
 
+    @Volatile
+    var liveRhythm: AudioRhythmSnapshot = AudioRhythmSnapshot.ZERO
+        private set
+
     private var writeCursor: Int = 0
     private var validCount: Int = 0
     private var latestEndMs: Long = 0L
 
+    fun updateRhythm(snapshot: AudioRhythmSnapshot) {
+        liveRhythm = snapshot
+        liveAudioEnergy = snapshot.energy.coerceIn(0f, 1f)
+        liveBeatPulse = maxOf(snapshot.bassPulse, snapshot.midPulse * 0.65f).coerceIn(0f, 1f)
+    }
+
     fun updateAudioMetrics(energy: Float, beat: Float) {
-        liveAudioEnergy = energy.coerceIn(0f, 1f)
-        liveBeatPulse = beat.coerceIn(0f, 1f)
+        val e = energy.coerceIn(0f, 1f)
+        val b = beat.coerceIn(0f, 1f)
+        liveAudioEnergy = e
+        liveBeatPulse = b
+        liveRhythm = AudioRhythmSnapshot(
+            energy = e,
+            bassEnergy = e,
+            bassPulse = b,
+        )
     }
 
     @Synchronized
@@ -50,6 +67,7 @@ class ScrubAudioBuffer(
         this.latestEndMs = 0L
         this.liveAudioEnergy = 0f
         this.liveBeatPulse = 0f
+        this.liveRhythm = AudioRhythmSnapshot.ZERO
     }
 
     @Synchronized

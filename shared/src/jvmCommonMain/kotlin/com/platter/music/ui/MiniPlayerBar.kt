@@ -199,6 +199,7 @@ import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.ListeningRecapOverlay
 import com.platter.music.ui.components.ListeningRoomSheet
 import com.platter.music.ui.components.LocalLikedPulseAlpha
+import com.platter.music.ui.components.LocalPopularTrackIds
 import com.platter.music.ui.components.TrackMenuSheet
 import com.platter.music.ui.components.TrackStatsSheet
 import com.platter.music.ui.components.VinylTrackCover
@@ -368,6 +369,7 @@ internal fun CollectionMiniPlayerBar(
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
+    val popularTrackIds = LocalPopularTrackIds.current
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
@@ -957,6 +959,7 @@ private fun MiniQueueTrackRow(
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
+    val popularTrackIds = LocalPopularTrackIds.current
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -999,7 +1002,7 @@ private fun MiniQueueTrackRow(
                 coverUrl = track.coverUrl(200),
                 size = 42.dp,
                 isActive = isCurrent,
-                isPopular = track.isPopular,
+                isPopular = track.isPopular || popularTrackIds.contains(track.id),
                 isPersonalTop = personalTopTrackIds.contains(track.id),
                 playCount = listeningStats.countFor(track.id, PlayStatsPeriod.ALL_TIME, track.playCount),
                 playStatsPeriod = playStatsPeriod,

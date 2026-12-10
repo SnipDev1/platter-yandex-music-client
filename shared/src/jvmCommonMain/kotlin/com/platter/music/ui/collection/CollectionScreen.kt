@@ -1504,7 +1504,7 @@ fun CollectionCard(
     val cardShape = RoundedCornerShape(16.dp)
     val cardBorder = when {
         isPulsingLiked -> null
-        isPopular -> BorderStroke(1.6.dp, medalMetallicBrush(DiscMedalStyle.GOLD))
+        isPopular -> BorderStroke(1.6.dp, medalMetallicBrush(DiscMedalStyle.BRONZE))
         else -> BorderStroke(1.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.48f))
     }
     val crateDisplayTitle = strings.crateTitle(crate)
@@ -1563,7 +1563,7 @@ fun CollectionCard(
                         .padding(8.dp)
                         .size(10.dp)
                         .clip(CircleShape)
-                        .background(medalMetallicBrush(DiscMedalStyle.GOLD))
+                        .background(medalMetallicBrush(DiscMedalStyle.BRONZE))
                         .border(0.8.dp, Color.White.copy(alpha = 0.45f), CircleShape),
                 )
             }

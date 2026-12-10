@@ -46,6 +46,7 @@ data class AppSettings(
     val needleSoundEnabled: Boolean = true,
     val vinylCrackleEnabled: Boolean = false,
     val tiltLightingEnabled: Boolean = true,
+    val bpmDiscSpeedEnabled: Boolean = true,
     val moderateGlassEnabled: Boolean = false,
     val autoSyncAcrossDevices: Boolean = true,
     val cloudStatsEnabled: Boolean = true,
@@ -109,6 +110,11 @@ class AppPreferences(
     fun setTiltLightingEnabled(enabled: Boolean) {
         store.putBoolean(KEY_TILT_LIGHTING, enabled)
         _settings.update { it.copy(tiltLightingEnabled = enabled) }
+    }
+
+    fun setBpmDiscSpeedEnabled(enabled: Boolean) {
+        store.putBoolean(KEY_BPM_DISC_SPEED, enabled)
+        _settings.update { it.copy(bpmDiscSpeedEnabled = enabled) }
     }
 
     fun setModerateGlassEnabled(enabled: Boolean) {
@@ -411,6 +417,7 @@ class AppPreferences(
             needleSoundEnabled = store.getBoolean(KEY_NEEDLE_SOUND, true),
             vinylCrackleEnabled = store.getBoolean(KEY_CRACKLE, false),
             tiltLightingEnabled = store.getBoolean(KEY_TILT_LIGHTING, true),
+            bpmDiscSpeedEnabled = store.getBoolean(KEY_BPM_DISC_SPEED, true),
             moderateGlassEnabled = store.getBoolean(KEY_MODERATE_GLASS, false),
             autoSyncAcrossDevices = store.getBoolean(KEY_AUTO_SYNC_ACROSS_DEVICES, true),
             cloudStatsEnabled = store.getBoolean(KEY_CLOUD_STATS_ENABLED, true),
@@ -428,6 +435,7 @@ class AppPreferences(
         const val KEY_NEEDLE_SOUND = "needle_sound_enabled"
         const val KEY_CRACKLE = "vinyl_crackle_enabled"
         const val KEY_TILT_LIGHTING = "tilt_lighting_enabled"
+        const val KEY_BPM_DISC_SPEED = "bpm_disc_speed_enabled"
         const val KEY_MODERATE_GLASS = "moderate_glass_enabled"
         const val KEY_ACCOUNT = "account_info"
         const val KEY_HIDDEN_HISTORY = "hidden_history_track_ids"

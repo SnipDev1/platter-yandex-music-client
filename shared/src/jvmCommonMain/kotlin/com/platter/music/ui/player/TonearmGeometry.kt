@@ -51,6 +51,21 @@ object TonearmGeometry {
 
     const val MS_PER_FULL_ROTATION = 20_000L
     const val RPM_33_DEG_PER_SEC = 66f
+    const val MIN_BPM_PLATTER_DEG_PER_SEC = 42f
+    const val MAX_BPM_PLATTER_DEG_PER_SEC = 105f
+
+    /**
+     * Maps detected tempo (60..180 BPM) smoothly onto platter angular velocity (`42..105 deg/sec`),
+     * blending gently from baseline [RPM_33_DEG_PER_SEC] once confidence crosses 0.25.
+     */
+    fun bpmToPlatterDegPerSec(bpm: Float, confidence: Float): Float {
+        if (bpm <= 0f || confidence < 0.25f) return RPM_33_DEG_PER_SEC
+        val norm = ((bpm.coerceIn(60f, 180f) - 60f) / 120f).coerceIn(0f, 1f)
+        val tempoSpeed = MIN_BPM_PLATTER_DEG_PER_SEC +
+            (MAX_BPM_PLATTER_DEG_PER_SEC - MIN_BPM_PLATTER_DEG_PER_SEC) * norm
+        val blend = ((confidence - 0.25f) / 0.35f).coerceIn(0f, 1f)
+        return RPM_33_DEG_PER_SEC + (tempoSpeed - RPM_33_DEG_PER_SEC) * blend
+    }
 
     const val SCRUB_FRICTION_PER_SEC = 4.2f
     const val SCRUB_COAST_STOP_DEG_PER_SEC = 26f

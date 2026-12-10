@@ -34,26 +34,33 @@ class DesktopShadersTest {
     fun `all SkSL shaders compile on Skiko RuntimeEffect and vinyl textures load`() {
         assertNotNull("LIQUID_GLASS_AGSL_SHADER failed SkSL compilation", DesktopShaderCache.liquidGlassEffect)
         assertNotNull("VINYL_DISC_AGSL_SHADER failed SkSL compilation", DesktopShaderCache.vinylDiscEffect)
+        assertNotNull("VINYL_SPINDLE_AGSL_SHADER failed SkSL compilation", DesktopShaderCache.vinylSpindleEffect)
         assertNotNull("BEAT_RIPPLES_AGSL_SHADER failed SkSL compilation", DesktopShaderCache.beatRipplesEffect)
+        assertNotNull("WATER_SURFACE_REFRACT_AGSL_SHADER failed SkSL compilation", DesktopShaderCache.waterRefractEffect)
         assertFalse("Unexpected SkSL shader compile failure", DesktopShaderCache.hasShaderCompileFailure)
         assertTrue("Expected bundled vinyl & ring textures to load", DesktopVinylTextureCache.hasFullShaders)
+        assertTrue("Expected bundled spindle textures to load", DesktopVinylTextureCache.hasSpindleShaders)
         assertNotNull("Expected mini vinyl bitmap to load", DesktopVinylTextureCache.imageBitmap("textures/vinyl_albedo_mini.png"))
     }
 
     @Test
-    fun `vinyl, ripple, and liquid glass shaders render cleanly onto raster Skia Surface`() {
+    fun `vinyl, spindle, ripple, water refract, and liquid glass shaders render cleanly onto raster Skia Surface`() {
         val vinylEffect = DesktopShaderCache.vinylDiscEffect!!
+        val spindleEffect = DesktopShaderCache.vinylSpindleEffect!!
         val glassEffect = DesktopShaderCache.liquidGlassEffect!!
         val ripplesEffect = DesktopShaderCache.beatRipplesEffect!!
+        val waterRefractEffect = DesktopShaderCache.waterRefractEffect!!
 
         val vAlb = DesktopVinylTextureCache.shader("textures/vinyl_albedo.png")!!
         val vNorm = DesktopVinylTextureCache.shader("textures/vinyl_normal.png")!!
         val rNorm = DesktopVinylTextureCache.shader("textures/ring_normal.png")!!
+        val spAlb = DesktopVinylTextureCache.shader("textures/spindle_albedo.png")!!
+        val spNorm = DesktopVinylTextureCache.shader("textures/spindle_normal.png")!!
         val medalShaders = mapOf(
             0f to vAlb,
-            1f to DesktopVinylTextureCache.shader(DesktopVinylTextureCache.ringPath(DiscMedalStyle.GOLD))!!,
+            1f to DesktopVinylTextureCache.shader(DesktopVinylTextureCache.ringPath(DiscMedalStyle.BRONZE))!!,
             2f to DesktopVinylTextureCache.shader(DesktopVinylTextureCache.ringPath(DiscMedalStyle.SILVER))!!,
-            3f to DesktopVinylTextureCache.shader(DesktopVinylTextureCache.ringPath(DiscMedalStyle.PLATINUM))!!,
+            3f to DesktopVinylTextureCache.shader(DesktopVinylTextureCache.ringPath(DiscMedalStyle.GOLD))!!,
         )
 
         Surface.makeRasterN32Premul(96, 96).use { surface ->
@@ -95,6 +102,28 @@ class DesktopShadersTest {
                 assertNotEquals(ringPixels[0f], ringPixels[1f])
                 assertNotEquals(ringPixels[1f], ringPixels[2f])
                 assertNotEquals(ringPixels[2f], ringPixels[3f])
+
+                // Verify spindle normal-mapped pin renders opaque center pixels
+                val spindleBuilder = RuntimeShaderBuilder(spindleEffect)
+                try {
+                    surface.canvas.clear(0)
+                    spindleBuilder.child("uSpindleAlbedo", spAlb)
+                    spindleBuilder.child("uSpindleNormal", spNorm)
+                    spindleBuilder.uniform("uCenter", 48f, 48f)
+                    spindleBuilder.uniform("uRadius", 16f)
+                    spindleBuilder.uniform("uTexSize", DesktopVinylTextureCache.SPINDLE_TEX_SIZE)
+                    spindleBuilder.uniform("uLightTilt", 0.1f, -0.05f)
+                    val spShader = spindleBuilder.makeShader()
+                    val spPaint = Paint().apply { shader = spShader }
+                    surface.canvas.drawRect(Rect.makeWH(96f, 96f), spPaint)
+                    spPaint.close()
+                    spShader.close()
+                    assertTrue(surface.readPixels(bitmap, 0, 0))
+                    val centerPinPx = bitmap.getColor(48, 48)
+                    assertTrue("Spindle center pin should be opaque", ((centerPinPx ushr 24) and 0xFF) > 220)
+                } finally {
+                    spindleBuilder.close()
+                }
             } finally {
                 bitmap.close()
             }
@@ -125,9 +154,12 @@ class DesktopShadersTest {
                 uniform("u_center", 48f, 48f)
                 uniform("u_rippleColor", 0.9f, 0.35f, 0.6f)
                 uniform("u_isDark", 1f)
-                uniform("u_ring0", 28f, 10f, 0.7f, 0.14f)
-                uniform("u_ring1", 44f, 12f, 0.45f, 0.28f)
-                for (i in 2..6) {
+                uniform("u_time", 1.25f)
+                uniform("u_energy", 0.55f)
+                uniform("u_highEnergy", 0.35f)
+                uniform("u_ring0", 28f, 10f, 0.7f, 0f)
+                uniform("u_ring1", 44f, 12f, 0.45f, 1f)
+                for (i in 2..7) {
                     uniform("u_ring$i", 0f, 0f, 0f, 0f)
                 }
             }
@@ -137,6 +169,27 @@ class DesktopShadersTest {
             ripplePaint.close()
             rippleShader.close()
             rippleBuilder.close()
+
+            val refractBuilder = RuntimeShaderBuilder(waterRefractEffect).apply {
+                uniform("u_resolution", 96f, 96f)
+                uniform("u_center", 48f, 48f)
+                uniform("u_rippleColor", 0.9f, 0.35f, 0.6f)
+                uniform("u_isDark", 1f)
+                uniform("u_time", 1.25f)
+                uniform("u_energy", 0.55f)
+                uniform("u_highEnergy", 0.35f)
+                uniform("u_ring0", 28f, 10f, 0.7f, 0f)
+                uniform("u_ring1", 44f, 12f, 0.45f, 1f)
+                for (i in 2..7) {
+                    uniform("u_ring$i", 0f, 0f, 0f, 0f)
+                }
+            }
+            val refractFilter = ImageFilter.makeRuntimeShader(refractBuilder, "u_bg", null)
+            val refractPaint = Paint().apply { imageFilter = refractFilter }
+            surface.canvas.drawRect(Rect.makeWH(96f, 96f), refractPaint)
+            refractPaint.close()
+            refractFilter.close()
+            refractBuilder.close()
         }
     }
 

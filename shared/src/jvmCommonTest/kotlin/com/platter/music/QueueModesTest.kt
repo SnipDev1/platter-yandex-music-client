@@ -8,6 +8,7 @@ import com.platter.music.domain.model.Track
 import com.platter.music.domain.model.WaveTuning
 import com.platter.music.domain.model.formatYandexCoverUrl
 import com.platter.music.domain.model.normalizeYandexCoverSize
+import com.platter.music.playback.AudioRhythmAnalyzer
 import com.platter.music.playback.PlayerState
 import com.platter.music.playback.QueueOrderAction
 import com.platter.music.playback.buildWavePlayedIds
@@ -24,6 +25,7 @@ import com.platter.music.ui.components.DiscMedalStyle
 import com.platter.music.ui.components.buildEngravingRingText
 import com.platter.music.ui.components.buildEngravingRingUnit
 import com.platter.music.ui.components.resolveDiscMedalStyle
+import com.platter.music.ui.player.TonearmGeometry
 import com.platter.music.ui.player.VisibleDragSlot
 import com.platter.music.ui.player.buildQueueDragEntries
 import com.platter.music.ui.player.computeEdgeAutoScrollSpeedPx
@@ -167,10 +169,10 @@ class QueueModesTest {
     }
 
     @Test
-    fun `resolveDiscMedalStyle distinguishes gold, silver, platinum, and plain discs`() {
-        assertEquals(DiscMedalStyle.GOLD, resolveDiscMedalStyle(isPopular = true, isPersonalTop = false))
+    fun `resolveDiscMedalStyle distinguishes bronze, silver, gold, and plain discs`() {
+        assertEquals(DiscMedalStyle.BRONZE, resolveDiscMedalStyle(isPopular = true, isPersonalTop = false))
         assertEquals(DiscMedalStyle.SILVER, resolveDiscMedalStyle(isPopular = false, isPersonalTop = true))
-        assertEquals(DiscMedalStyle.PLATINUM, resolveDiscMedalStyle(isPopular = true, isPersonalTop = true))
+        assertEquals(DiscMedalStyle.GOLD, resolveDiscMedalStyle(isPopular = true, isPersonalTop = true))
         assertEquals(null, resolveDiscMedalStyle(isPopular = false, isPersonalTop = false))
     }
 
@@ -449,5 +451,63 @@ class QueueModesTest {
             .upcomingTracks(4)
             .map { it.second.id }
         assertEquals(listOf("A", "B", "D"), upcomingAfter)
+    }
+
+    @Test
+    fun `TonearmGeometry bpmToPlatterDegPerSec scales monotonically and falls back when confidence is low`() {
+        assertEquals(TonearmGeometry.RPM_33_DEG_PER_SEC, TonearmGeometry.bpmToPlatterDegPerSec(140f, 0.10f), 1e-3f)
+        val slow = TonearmGeometry.bpmToPlatterDegPerSec(60f, 0.90f)
+        val mid = TonearmGeometry.bpmToPlatterDegPerSec(120f, 0.90f)
+        val fast = TonearmGeometry.bpmToPlatterDegPerSec(180f, 0.90f)
+        assertTrue("Expected slow < mid < fast ($slow, $mid, $fast)", slow < mid && mid < fast)
+        assertEquals(TonearmGeometry.MIN_BPM_PLATTER_DEG_PER_SEC, slow, 1e-3f)
+        assertEquals(TonearmGeometry.MAX_BPM_PLATTER_DEG_PER_SEC, fast, 1e-3f)
+    }
+
+    @Test
+    fun `AudioRhythmAnalyzer detects silence, 120 BPM kick pulse train, and high-frequency tone`() {
+        val sr = 44_100
+        val analyzer = AudioRhythmAnalyzer()
+        val silence = FloatArray(882)
+        val silentSnap = analyzer.analyzeMono(silence, silence.size, sr)
+        assertEquals(0f, silentSnap.energy, 1e-4f)
+        assertEquals(0f, silentSnap.bpmConfidence, 1e-4f)
+
+        // Feed 4 seconds of 120 BPM (0.5s period) 80 Hz kick bursts in 20ms chunks
+        val hop = 882
+        val chunk = FloatArray(hop)
+        var lastSnap = silentSnap
+        var maxBassPulse = 0f
+        for (h in 0 until 200) {
+            val beatPhaseSamples = (h * hop) % (sr / 2)
+            val isKick = beatPhaseSamples < (hop * 3)
+            for (i in 0 until hop) {
+                val t = (h * hop + i) / sr.toDouble()
+                chunk[i] = if (isKick) {
+                    (kotlin.math.sin(2.0 * kotlin.math.PI * 80.0 * t) * 0.75).toFloat()
+                } else {
+                    0f
+                }
+            }
+            lastSnap = analyzer.analyzeMono(chunk, hop, sr)
+            if (lastSnap.bassPulse > maxBassPulse) maxBassPulse = lastSnap.bassPulse
+        }
+        assertTrue("Expected bass pulse on kick train ($maxBassPulse)", maxBassPulse > 0.5f)
+        assertTrue("Expected confident tempo lock (${lastSnap.bpmConfidence})", lastSnap.bpmConfidence > 0.30f)
+        assertTrue("Expected ~120 BPM, got ${lastSnap.estimatedBpm}", kotlin.math.abs(lastSnap.estimatedBpm - 120f) <= 10f)
+
+        // Feed continuous 6 kHz tone -> highEnergy should dominate bassEnergy
+        analyzer.reset(sr)
+        for (h in 0 until 20) {
+            for (i in 0 until hop) {
+                val t = (h * hop + i) / sr.toDouble()
+                chunk[i] = (kotlin.math.sin(2.0 * kotlin.math.PI * 6000.0 * t) * 0.45).toFloat()
+            }
+            lastSnap = analyzer.analyzeMono(chunk, hop, sr)
+        }
+        assertTrue(
+            "Expected highEnergy (${lastSnap.highEnergy}) > bassEnergy (${lastSnap.bassEnergy})",
+            lastSnap.highEnergy > lastSnap.bassEnergy,
+        )
     }
 }

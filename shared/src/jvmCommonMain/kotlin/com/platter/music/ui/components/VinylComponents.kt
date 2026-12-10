@@ -132,6 +132,8 @@ val LocalLikedPulseAlpha = staticCompositionLocalOf<State<Float>> { ZeroPulseAlp
 
 val LocalVinylTextMeasurer = staticCompositionLocalOf<TextMeasurer?> { null }
 
+val LocalPopularTrackIds = staticCompositionLocalOf<Set<String>> { emptySet() }
+
 @Composable
 fun rememberSharedLikedPulseAlphaState(enabled: Boolean = true): State<Float> {
     if (!enabled || !LocalPlatterAnimationsActive.current) return ZeroPulseAlphaState
@@ -233,7 +235,7 @@ fun FloatingHeartsOverlay(
                 swayDp = 3.5f + (seed % 4) * 1.2f,
                 swayFreq = 1.05f + (seed % 3) * 0.22f,
                 maxTiltDeg = if (i % 2 == 0) 9f else -9f,
-                peakAlpha = (0.11f + (seed % 4) * 0.025f),
+                peakAlpha = (0.22f + (seed % 5) * 0.045f),
             )
         }
     }
@@ -274,20 +276,30 @@ fun FloatingHeartsOverlay(
         if (w <= 1f || h <= 1f) return@Canvas
         val t = timeSec
         val beat = smoothedBeat
-        val beatScale = 1f + beat * 0.18f
-        val beatAlpha = 1f + beat * 0.42f
+        val beatScale = 1f + beat * 0.22f
+        val beatAlpha = 1f + beat * 0.45f
         particles.forEach { p ->
             val life = (p.phase + t * p.speed) % 1f
-            val fadeIn = (life / 0.20f).coerceIn(0f, 1f)
-            val fadeOut = ((1f - life) / 0.28f).coerceIn(0f, 1f)
-            val alpha = (fadeIn * fadeOut * p.peakAlpha * intensity * beatAlpha).coerceIn(0f, 0.42f)
+            val fadeIn = (life / 0.18f).coerceIn(0f, 1f)
+            val fadeOut = ((1f - life) / 0.26f).coerceIn(0f, 1f)
+            val alpha = (fadeIn * fadeOut * p.peakAlpha * intensity * beatAlpha).coerceIn(0f, 0.78f)
             if (alpha <= 0.008f) return@forEach
 
             val cx = w * p.xFrac + sin(t * p.swayFreq + p.phase * 6.28f) * p.swayDp.dp.toPx()
             val cy = h * (1.06f - life * 1.14f)
-            val halfSize = (p.sizeDp.dp.toPx() * (0.85f + 0.18f * life) * beatScale) * 0.5f
+            val halfSize = (p.sizeDp.dp.toPx() * (0.88f + 0.18f * life) * beatScale) * 0.5f
             val tilt = sin(t * p.swayFreq * 0.8f + p.phase * 4f) * p.maxTiltDeg
 
+            withTransform({
+                translate(left = cx, top = cy)
+                rotate(degrees = tilt, pivot = Offset.Zero)
+                scale(scaleX = halfSize * 1.32f, scaleY = halfSize * 1.32f, pivot = Offset.Zero)
+            }) {
+                drawPath(
+                    path = heartPath,
+                    color = Color(0xFFFF6CA8).copy(alpha = alpha * 0.28f),
+                )
+            }
             withTransform({
                 translate(left = cx, top = cy)
                 rotate(degrees = tilt, pivot = Offset.Zero)
@@ -295,7 +307,7 @@ fun FloatingHeartsOverlay(
             }) {
                 drawPath(
                     path = heartPath,
-                    color = LikedPink.copy(alpha = alpha),
+                    color = Color(0xFFFF4D8D).copy(alpha = alpha),
                 )
             }
         }
@@ -540,7 +552,7 @@ fun VinylTrackCover(
                                 style = rimStroke,
                             )
                             drawCircle(
-                                color = if (medalStyle == DiscMedalStyle.PLATINUM) Color(0xD8E8F6FF) else Color.White.copy(alpha = 0.36f),
+                                color = if (medalStyle == DiscMedalStyle.GOLD) Color(0xD8FFF2B8) else Color.White.copy(alpha = 0.36f),
                                 radius = r - rimBevelStroke.width * 0.5f,
                                 center = c,
                                 style = rimBevelStroke,

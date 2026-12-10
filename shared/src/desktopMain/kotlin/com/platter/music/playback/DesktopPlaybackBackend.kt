@@ -354,11 +354,8 @@ class DesktopPlaybackBackend(
     private var preopenState: PreopenState? = null
     internal val preopenedTransitionsCount = AtomicInteger(0)
 
-    // Energy / beat pulse tracker matching Android ScrubAudioBufferProcessor
-    private var bassLp: Float = 0f
-    private var avgBassRms: Float = 0.05f
-    private var smoothedEnergy: Float = 0f
-    private var beatLevel: Float = 0f
+    // 3-band + BPM rhythm analyzer matching Android ScrubAudioBufferProcessor
+    private val rhythmAnalyzer = AudioRhythmAnalyzer()
     private val timelineSamples = AtomicLong(0L)
 
     override val isConnected: Boolean = true
@@ -751,7 +748,7 @@ class DesktopPlaybackBackend(
         if (playingState == playing) return null
         playingState = playing
         if (!playing) {
-            scrubAudioBuffer.updateAudioMetrics(0f, 0f)
+            scrubAudioBuffer.updateRhythm(AudioRhythmSnapshot.ZERO)
         }
         return playing
     }
@@ -784,11 +781,8 @@ class DesktopPlaybackBackend(
     }
 
     private fun resetAudioMetrics() {
-        bassLp = 0f
-        avgBassRms = 0.05f
-        smoothedEnergy = 0f
-        beatLevel = 0f
-        scrubAudioBuffer.updateAudioMetrics(0f, 0f)
+        rhythmAnalyzer.reset(OUTPUT_SAMPLE_RATE)
+        scrubAudioBuffer.updateRhythm(AudioRhythmSnapshot.ZERO)
     }
 
     private fun prepareWorkerLocked(item: QueuedTrack, initialSeekMs: Long): Pair<Long, AtomicBoolean> {
@@ -1263,9 +1257,7 @@ class DesktopPlaybackBackend(
                     outStereoBuf?.position(0)
                     outStereoBuf?.get(outByteArray, 0, rawByteCount)
 
-                    // Convert LE bytes -> ShortArray & feed ScrubAudioBuffer + energy/beat metrics
-                    var sumSq = 0.0
-                    var bassSumSq = 0.0
+                    // Convert LE bytes -> ShortArray & feed ScrubAudioBuffer + rhythm analyzer
                     for (f in 0 until convertedFrames) {
                         val bi = f * 4
                         val l = (outByteArray[bi].toInt() and 0xFF) or (outByteArray[bi + 1].toInt() shl 8)
@@ -1276,10 +1268,6 @@ class DesktopPlaybackBackend(
                         pcmShorts[f * 2 + 1] = rShort
                         val mono = (lShort.toInt() + rShort.toInt()) / 2
                         monoScratch[f] = mono.toShort()
-                        val norm = mono / 32768f
-                        sumSq += norm * norm
-                        bassLp += 0.06f * (norm - bassLp)
-                        bassSumSq += bassLp * bassLp
                     }
 
                     val endSamples = timelineSamples.addAndGet(convertedFrames.toLong())
@@ -1289,17 +1277,8 @@ class DesktopPlaybackBackend(
                         positionMsState = endMs
                     }
 
-                    val rms = sqrt(sumSq / convertedFrames).toFloat()
-                    val bassRms = sqrt(bassSumSq / convertedFrames).toFloat()
-                    val rawEnergy = (rms * 3.2f).coerceIn(0f, 1f)
-                    smoothedEnergy = smoothedEnergy * 0.72f + rawEnergy * 0.28f
-                    if (bassRms > avgBassRms * 1.28f && bassRms > 0.045f) {
-                        beatLevel = 1f
-                    } else {
-                        beatLevel *= 0.84f
-                    }
-                    avgBassRms = avgBassRms * 0.94f + bassRms * 0.06f
-                    scrubAudioBuffer.updateAudioMetrics(smoothedEnergy, beatLevel)
+                    val rhythm = rhythmAnalyzer.analyzePcm16(monoScratch, convertedFrames, OUTPUT_SAMPLE_RATE)
+                    scrubAudioBuffer.updateRhythm(rhythm)
 
                     if (pendingSeekMs.get() >= 0L || localStop.get() || sessionGeneration != gen) {
                         break

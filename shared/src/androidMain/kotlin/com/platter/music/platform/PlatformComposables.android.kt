@@ -97,11 +97,16 @@ import com.platter.music.ui.components.DiscMedalStyle
 import com.platter.music.ui.components.FallbackBeatWaterRipplesCanvas
 import com.platter.music.ui.components.MAX_WATER_RIPPLES
 import com.platter.music.ui.components.VINYL_DISC_AGSL_SHADER
+import com.platter.music.ui.components.VINYL_SPINDLE_AGSL_SHADER
+import com.platter.music.ui.components.WATER_SURFACE_REFRACT_AGSL_SHADER
 import com.platter.music.ui.components.computeWaterRippleParams
 import com.platter.music.ui.components.drawFallbackVinylDisc
+import com.platter.music.ui.components.drawFallbackVinylSpindle
 import com.platter.music.ui.components.smoothExp
 import com.platter.music.ui.theme.LIQUID_GLASS_AGSL_SHADER
 import com.platter.music.ui.theme.LiquidGlassBackdrop
+import com.platter.music.ui.theme.LocalGlassBgBackdrop
+import com.platter.music.ui.theme.LocalModerateGlass
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.resolveLiquidGlassCornerRadii
 import com.platter.music.platform.LocalPlatterAnimationsActive
@@ -349,6 +354,7 @@ private object AndroidVinylTextureCache {
     private val shaderCache = HashMap<String, BitmapShader?>()
 
     const val TEX_SIZE = 768f
+    const val SPINDLE_TEX_SIZE = 256f
 
     private fun loadBitmap(path: String): Bitmap? = synchronized(lock) {
         if (bitmapCache.containsKey(path)) return bitmapCache[path]
@@ -388,18 +394,22 @@ private object AndroidVinylTextureCache {
     }
 
     fun ringPath(style: DiscMedalStyle): String = when (style) {
-        DiscMedalStyle.GOLD -> "textures/ring_gold.png"
+        DiscMedalStyle.BRONZE -> "textures/ring_bronze.png"
         DiscMedalStyle.SILVER -> "textures/ring_silver.png"
-        DiscMedalStyle.PLATINUM -> "textures/ring_platinum.png"
+        DiscMedalStyle.GOLD -> "textures/ring_gold.png"
     }
 
     val hasFullShaders: Boolean
         get() = shader("textures/vinyl_albedo.png") != null &&
             shader("textures/vinyl_normal.png") != null &&
             shader("textures/ring_normal.png") != null &&
-            shader("textures/ring_gold.png") != null &&
+            shader("textures/ring_bronze.png") != null &&
             shader("textures/ring_silver.png") != null &&
-            shader("textures/ring_platinum.png") != null
+            shader("textures/ring_gold.png") != null
+
+    val hasSpindleShaders: Boolean
+        get() = shader("textures/spindle_albedo.png") != null &&
+            shader("textures/spindle_normal.png") != null
 }
 
 private val ZeroTiltOffsetState: State<Offset> = mutableStateOf(Offset.Zero)
@@ -536,9 +546,9 @@ private fun AgslVinylDiscSurface(
         }
     }
     val ringMode = when (medalStyle) {
-        DiscMedalStyle.GOLD -> 1f
+        DiscMedalStyle.BRONZE -> 1f
         DiscMedalStyle.SILVER -> 2f
-        DiscMedalStyle.PLATINUM -> 3f
+        DiscMedalStyle.GOLD -> 3f
         null -> 0f
     }
 
@@ -579,8 +589,92 @@ private fun AgslVinylDiscSurface(
     }
 }
 
+@Composable
+actual fun PlatformVinylSpindleOverlay(
+    platterCenter: Offset,
+    spindleOuterRadius: Float,
+    lightTiltProvider: () -> Offset,
+    modifier: Modifier,
+) {
+    val hasAgsl = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        remember { AndroidVinylTextureCache.hasSpindleShaders }
+    if (hasAgsl) {
+        AgslVinylSpindleOverlay(
+            platterCenter = platterCenter,
+            spindleOuterRadius = spindleOuterRadius,
+            lightTiltProvider = lightTiltProvider,
+            modifier = modifier,
+        )
+    } else {
+        val spindleBmp = remember { AndroidVinylTextureCache.imageBitmap("textures/spindle_albedo.png") }
+        Canvas(modifier = modifier) {
+            drawFallbackVinylSpindle(
+                spindleBitmap = spindleBmp,
+                platterCenter = platterCenter,
+                spindleOuterRadius = spindleOuterRadius,
+                lightTilt = lightTiltProvider(),
+            )
+        }
+    }
+}
+
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+@Composable
+private fun AgslVinylSpindleOverlay(
+    platterCenter: Offset,
+    spindleOuterRadius: Float,
+    lightTiltProvider: () -> Offset,
+    modifier: Modifier,
+) {
+    val shader = remember { runCatching { RuntimeShader(VINYL_SPINDLE_AGSL_SHADER) }.getOrNull() }
+    if (shader == null) {
+        val spindleBmp = remember { AndroidVinylTextureCache.imageBitmap("textures/spindle_albedo.png") }
+        Canvas(modifier = modifier) {
+            drawFallbackVinylSpindle(
+                spindleBitmap = spindleBmp,
+                platterCenter = platterCenter,
+                spindleOuterRadius = spindleOuterRadius,
+                lightTilt = lightTiltProvider(),
+            )
+        }
+        return
+    }
+    val nativePaint = remember {
+        Paint().apply {
+            isAntiAlias = true
+            isFilterBitmap = true
+        }
+    }
+    Canvas(modifier = modifier) {
+        if (size.width <= 1f || size.height <= 1f || spindleOuterRadius <= 1f) return@Canvas
+        val spAlb = AndroidVinylTextureCache.shader("textures/spindle_albedo.png") ?: return@Canvas
+        val spNorm = AndroidVinylTextureCache.shader("textures/spindle_normal.png") ?: return@Canvas
+        val tilt = lightTiltProvider()
+
+        shader.setInputShader("uSpindleAlbedo", spAlb)
+        shader.setInputShader("uSpindleNormal", spNorm)
+        shader.setFloatUniform("uCenter", platterCenter.x, platterCenter.y)
+        shader.setFloatUniform("uRadius", spindleOuterRadius)
+        shader.setFloatUniform("uTexSize", AndroidVinylTextureCache.SPINDLE_TEX_SIZE)
+        shader.setFloatUniform("uLightTilt", tilt.x, tilt.y)
+
+        nativePaint.shader = null
+        nativePaint.shader = shader
+        val boundR = spindleOuterRadius * 1.04f
+        drawIntoCanvas { canvas ->
+            canvas.nativeCanvas.drawRect(
+                platterCenter.x - boundR,
+                platterCenter.y - boundR,
+                platterCenter.x + boundR,
+                platterCenter.y + boundR,
+                nativePaint,
+            )
+        }
+    }
+}
+
 private val RIPPLE_UNIFORM_NAMES = arrayOf(
-    "u_ring0", "u_ring1", "u_ring2", "u_ring3", "u_ring4", "u_ring5", "u_ring6",
+    "u_ring0", "u_ring1", "u_ring2", "u_ring3", "u_ring4", "u_ring5", "u_ring6", "u_ring7",
 )
 
 @Composable
@@ -588,6 +682,9 @@ actual fun PlatformBeatWaterRipplesCanvas(
     ringDataProvider: () -> FloatArray,
     ringCountProvider: () -> Int,
     frameTickProvider: () -> Int,
+    timeSecProvider: () -> Float,
+    energyProvider: () -> Float,
+    highEnergyProvider: () -> Float,
     originPxProvider: () -> Offset,
     rippleColor: Color,
     isDark: Boolean,
@@ -598,6 +695,9 @@ actual fun PlatformBeatWaterRipplesCanvas(
             ringDataProvider = ringDataProvider,
             ringCountProvider = ringCountProvider,
             frameTickProvider = frameTickProvider,
+            timeSecProvider = timeSecProvider,
+            energyProvider = energyProvider,
+            highEnergyProvider = highEnergyProvider,
             originPxProvider = originPxProvider,
             rippleColor = rippleColor,
             isDark = isDark,
@@ -622,40 +722,98 @@ private fun AgslBeatWaterRipplesCanvas(
     ringDataProvider: () -> FloatArray,
     ringCountProvider: () -> Int,
     frameTickProvider: () -> Int,
+    timeSecProvider: () -> Float,
+    energyProvider: () -> Float,
+    highEnergyProvider: () -> Float,
     originPxProvider: () -> Offset,
     rippleColor: Color,
     isDark: Boolean,
     modifier: Modifier,
 ) {
-    val shader = remember { RuntimeShader(BEAT_RIPPLES_AGSL_SHADER) }
+    val moderateGlass = LocalModerateGlass.current
+    val bgBackdrop = LocalGlassBgBackdrop.current
+    val refractShader = remember { runCatching { RuntimeShader(WATER_SURFACE_REFRACT_AGSL_SHADER) }.getOrNull() }
+    val overlayShader = remember { RuntimeShader(BEAT_RIPPLES_AGSL_SHADER) }
+    val waterLayer = rememberGraphicsLayer()
+    val layerCacheState = remember { intArrayOf(-1, -1, -1) }
     val nativePaint = remember { Paint() }
     val ringParams = remember { FloatArray(MAX_WATER_RIPPLES * 4) }
 
     Canvas(modifier = modifier) {
         @Suppress("UNUSED_VARIABLE")
         val tick = frameTickProvider()
+        val w = size.width.toInt()
+        val h = size.height.toInt()
         val count = ringCountProvider().coerceIn(0, MAX_WATER_RIPPLES)
-        if (count <= 0 || size.width <= 1f || size.height <= 1f) return@Canvas
+        val energy = energyProvider()
+        if ((count <= 0 && energy < 0.015f) || w <= 1 || h <= 1) return@Canvas
+
         val center = originPxProvider()
+        val timeSec = timeSecProvider()
+        val highEnergy = highEnergyProvider()
         computeWaterRippleParams(ringDataProvider(), count, size.width, size.height, ringParams)
 
-        shader.setFloatUniform("u_center", center.x, center.y)
-        shader.setFloatUniform("u_rippleColor", rippleColor.red, rippleColor.green, rippleColor.blue)
-        shader.setFloatUniform("u_isDark", if (isDark) 1f else 0f)
-        for (i in 0 until MAX_WATER_RIPPLES) {
-            val p = i * 4
-            shader.setFloatUniform(
-                RIPPLE_UNIFORM_NAMES[i],
-                ringParams[p],
-                ringParams[p + 1],
-                ringParams[p + 2],
-                ringParams[p + 3],
-            )
-        }
-        nativePaint.shader = null
-        nativePaint.shader = shader
-        drawIntoCanvas { canvas ->
-            canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, nativePaint)
+        val canRefract = !moderateGlass &&
+            refractShader != null &&
+            bgBackdrop != null &&
+            bgBackdrop.isReady &&
+            bgBackdrop.layer.size.width > 0 &&
+            bgBackdrop.layer.size.height > 0
+
+        if (canRefract) {
+            val backdrop = bgBackdrop!!
+            val shader = refractShader!!
+            @Suppress("UNUSED_VARIABLE")
+            val version = backdrop.frameVersion
+            if (layerCacheState[0] != version || layerCacheState[1] != w || layerCacheState[2] != h) {
+                waterLayer.record(size = IntSize(w, h)) {
+                    drawLayer(backdrop.layer)
+                }
+                layerCacheState[0] = version
+                layerCacheState[1] = w
+                layerCacheState[2] = h
+            }
+            shader.setFloatUniform("u_resolution", size.width, size.height)
+            shader.setFloatUniform("u_center", center.x, center.y)
+            shader.setFloatUniform("u_rippleColor", rippleColor.red, rippleColor.green, rippleColor.blue)
+            shader.setFloatUniform("u_isDark", if (isDark) 1f else 0f)
+            shader.setFloatUniform("u_time", timeSec)
+            shader.setFloatUniform("u_energy", energy)
+            shader.setFloatUniform("u_highEnergy", highEnergy)
+            for (i in 0 until MAX_WATER_RIPPLES) {
+                val p = i * 4
+                shader.setFloatUniform(
+                    RIPPLE_UNIFORM_NAMES[i],
+                    ringParams[p],
+                    ringParams[p + 1],
+                    ringParams[p + 2],
+                    ringParams[p + 3],
+                )
+            }
+            waterLayer.renderEffect = RenderEffect.createRuntimeShaderEffect(shader, "u_bg").asComposeRenderEffect()
+            drawLayer(waterLayer)
+        } else {
+            overlayShader.setFloatUniform("u_center", center.x, center.y)
+            overlayShader.setFloatUniform("u_rippleColor", rippleColor.red, rippleColor.green, rippleColor.blue)
+            overlayShader.setFloatUniform("u_isDark", if (isDark) 1f else 0f)
+            overlayShader.setFloatUniform("u_time", timeSec)
+            overlayShader.setFloatUniform("u_energy", energy)
+            overlayShader.setFloatUniform("u_highEnergy", highEnergy)
+            for (i in 0 until MAX_WATER_RIPPLES) {
+                val p = i * 4
+                overlayShader.setFloatUniform(
+                    RIPPLE_UNIFORM_NAMES[i],
+                    ringParams[p],
+                    ringParams[p + 1],
+                    ringParams[p + 2],
+                    ringParams[p + 3],
+                )
+            }
+            nativePaint.shader = null
+            nativePaint.shader = overlayShader
+            drawIntoCanvas { canvas ->
+                canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, nativePaint)
+            }
         }
     }
 }

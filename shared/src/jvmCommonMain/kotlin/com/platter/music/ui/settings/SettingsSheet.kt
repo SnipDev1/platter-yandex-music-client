@@ -78,6 +78,7 @@ fun SettingsScreen(
     onToggleNeedleSound: (Boolean) -> Unit,
     onToggleCrackle: (Boolean) -> Unit,
     onToggleTiltLighting: (Boolean) -> Unit = {},
+    onToggleBpmDiscSpeed: (Boolean) -> Unit = {},
     onToggleAutoSyncDevices: (Boolean) -> Unit = {},
     onToggleCloudStats: (Boolean) -> Unit = {},
     onClearOffline: () -> Unit,
@@ -366,6 +367,12 @@ fun SettingsScreen(
                 onCheckedChange = onToggleTiltLighting,
             )
         }
+        SettingToggleRow(
+            title = strings.bpmDiscSpeedTitle,
+            subtitle = strings.bpmDiscSpeedSubtitle,
+            checked = settings.bpmDiscSpeedEnabled,
+            onCheckedChange = onToggleBpmDiscSpeed,
+        )
         SettingToggleRow(
             title = strings.autoSyncDevicesTitle,
             subtitle = strings.autoSyncDevicesSubtitle,

@@ -89,6 +89,7 @@ import com.platter.music.domain.model.Track
 import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.ui.collection.CollectionCard
 import com.platter.music.ui.components.LikedPink
+import com.platter.music.ui.components.LocalPopularTrackIds
 import com.platter.music.ui.components.VinylTrackCover
 import com.platter.music.ui.components.likedPulseBorderAndTint
 import com.platter.music.ui.components.rememberLikedPulseAlphaState
@@ -312,6 +313,7 @@ fun SearchScreen(
                                 },
                             ) {
                                 Box(modifier = Modifier.fillMaxWidth()) {
+                                    val popularTrackIds = LocalPopularTrackIds.current
                                     Row(
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -319,7 +321,7 @@ fun SearchScreen(
                                         VinylTrackCover(
                                             coverUrl = track.coverUrl(200),
                                             size = 48.dp,
-                                            isPopular = track.isPopular,
+                                            isPopular = track.isPopular || popularTrackIds.contains(track.id),
                                             isPersonalTop = personalTopTrackIds.contains(track.id),
                                             playCount = listeningStats.countFor(track.id, playStatsPeriod, track.playCount),
                                             playStatsPeriod = playStatsPeriod,

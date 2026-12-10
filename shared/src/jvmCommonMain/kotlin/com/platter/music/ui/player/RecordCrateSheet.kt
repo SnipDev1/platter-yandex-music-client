@@ -133,7 +133,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import kotlin.math.roundToInt
 import com.platter.music.domain.ListeningStatsSnapshot
-import com.platter.music.domain.PersonalTopCalculator
 import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
@@ -143,6 +142,7 @@ import com.platter.music.ui.components.DownloadedTrayIconVector
 import com.platter.music.ui.components.FloatingHeartsOverlay
 import com.platter.music.ui.components.LikeHeartButton
 import com.platter.music.ui.components.LikedPink
+import com.platter.music.ui.components.LocalPopularTrackIds
 import com.platter.music.ui.components.VinylTrackCover
 import com.platter.music.ui.components.rememberVerticalSheetSwipeState
 import com.platter.music.ui.components.trackCoverDragToQueue
@@ -320,14 +320,6 @@ fun RecordCrateSheet(
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val isAlbumLiked = crate.type == CrateType.ALBUM && (crate.isLiked || likedAlbumIds.contains(crate.id))
-    val effectivePersonalTopIds = remember(crate.id, crate.type, tracks, personalTopTrackIds, playScores) {
-        when (crate.type) {
-            CrateType.ALBUM -> PersonalTopCalculator.computeAlbumTop(tracks.map { it.id }, playScores, maxCount = 2)
-            CrateType.USER_PLAYLIST, CrateType.SMART_PLAYLIST ->
-                personalTopTrackIds + PersonalTopCalculator.computeAlbumTop(tracks.map { it.id }, playScores, maxCount = 2)
-            else -> personalTopTrackIds
-        }
-    }
 
     val filteredIndexedTracks = remember(tracks, searchQuery) {
         if (searchQuery.isBlank()) {
@@ -908,7 +900,7 @@ fun RecordCrateSheet(
                                     likedTrackIds = likedTrackIds,
                                     selectedTrackIds = selectedIdSet,
                                     offlineTrackIds = offlineTrackIds,
-                                    personalTopTrackIds = effectivePersonalTopIds,
+                                    personalTopTrackIds = personalTopTrackIds,
                                     playStatsPeriod = playStatsPeriod,
                                     listeningStats = listeningStats,
                                     hapticsEnabled = hapticsEnabled,
@@ -1564,12 +1556,13 @@ private fun QueueTrackRowCard(
 
         Spacer(modifier = Modifier.width(4.dp))
 
+        val popularTrackIds = LocalPopularTrackIds.current
         Box(contentAlignment = Alignment.TopEnd) {
             VinylTrackCover(
                 coverUrl = track.coverUrl(200),
                 size = 54.dp,
                 isActive = isCurrent,
-                isPopular = track.isPopular,
+                isPopular = track.isPopular || popularTrackIds.contains(track.id),
                 isPersonalTop = isPersonalTop,
                 playCount = allTimePlays,
                 showCornerRibbon = false,

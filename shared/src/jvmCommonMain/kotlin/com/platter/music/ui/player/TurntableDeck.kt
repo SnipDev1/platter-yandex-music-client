@@ -76,8 +76,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.platter.music.playback.AudioRhythmSnapshot
 import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.PlatformVinylDiscSurface
+import com.platter.music.platform.PlatformVinylSpindleOverlay
 import com.platter.music.platform.rememberPlatformTiltLightOffset
 import com.platter.music.ui.components.DiscMedalStyle
 import com.platter.music.ui.components.buildEngravingRingUnit
@@ -123,7 +125,9 @@ fun TurntableDeck(
     engravingTitle: String = "",
     engravingPlayCount: Int = 0,
     tiltLightingEnabled: Boolean = true,
+    bpmDiscSpeedEnabled: Boolean = true,
     audioEnergyProvider: () -> Float = { 0f },
+    rhythmProvider: () -> AudioRhythmSnapshot = { AudioRhythmSnapshot.ZERO },
     durationMs: Long,
     positionMsProvider: () -> Long,
     recordSwapEpoch: Int,
@@ -153,6 +157,8 @@ fun TurntableDeck(
 
     val latestIsPlaying by rememberUpdatedState(isPlaying)
     val latestIsTonearmOnRecord by rememberUpdatedState(isTonearmOnRecord)
+    val latestBpmDiscSpeedEnabled by rememberUpdatedState(bpmDiscSpeedEnabled)
+    val latestRhythmProvider by rememberUpdatedState(rhythmProvider)
     val latestPositionMsProvider by rememberUpdatedState(positionMsProvider)
     val latestDurationMs by rememberUpdatedState(durationMs)
     val latestHapticsEnabled by rememberUpdatedState(hapticsEnabled)
@@ -168,6 +174,7 @@ fun TurntableDeck(
 
     var platterAngleDeg by remember { mutableFloatStateOf(0f) }
     val angularVelocityRef = remember { FloatHolder(0f) }
+    var currentSpinDegPerSec by remember { mutableFloatStateOf(TonearmGeometry.RPM_33_DEG_PER_SEC) }
     var dragMode by remember { mutableStateOf(DragMode.NONE) }
     var displayEnergy by remember { mutableFloatStateOf(0f) }
 
@@ -233,7 +240,14 @@ fun TurntableDeck(
             angularVelocityRef.value = 0f
             displayEnergy = 0f
         } else if (abs(angularVelocityRef.value) < 0.2f) {
-            angularVelocityRef.value = TonearmGeometry.RPM_33_DEG_PER_SEC
+            val rhythm = latestRhythmProvider()
+            val startVel = if (latestBpmDiscSpeedEnabled) {
+                TonearmGeometry.bpmToPlatterDegPerSec(rhythm.estimatedBpm, rhythm.bpmConfidence)
+            } else {
+                TonearmGeometry.RPM_33_DEG_PER_SEC
+            }
+            currentSpinDegPerSec = startVel
+            angularVelocityRef.value = startVel
         }
         fun shouldTickFrame(): Boolean {
             if (latestIsPlaying || isCoastingScrub || dragMode != DragMode.NONE) return true
@@ -280,7 +294,14 @@ fun TurntableDeck(
                             onEndScrub(scrubPreviewMs)
                         }
                     } else if (dragMode != DragMode.PLATTER) {
-                        val targetVel = if (latestIsPlaying) TonearmGeometry.RPM_33_DEG_PER_SEC else 0f
+                        val rhythm = latestRhythmProvider()
+                        val desiredSpin = if (latestBpmDiscSpeedEnabled) {
+                            TonearmGeometry.bpmToPlatterDegPerSec(rhythm.estimatedBpm, rhythm.bpmConfidence)
+                        } else {
+                            TonearmGeometry.RPM_33_DEG_PER_SEC
+                        }
+                        currentSpinDegPerSec = smoothExp(currentSpinDegPerSec, desiredSpin, ratePerSec = 1.4f, dtSec = dt)
+                        val targetVel = if (latestIsPlaying) currentSpinDegPerSec else 0f
                         val accel = if (latestIsPlaying) 3.8f else 2.6f
                         angularVelocityRef.value += (targetVel - angularVelocityRef.value) * (dt * accel).coerceAtMost(1f)
                         if (abs(angularVelocityRef.value) > 0.2f) {
@@ -1001,7 +1022,7 @@ private fun VinylDiscVisual(
             }
         }
 
-        // Pressed label inner edge border + brushed steel turntable spindle pin
+        // Pressed label inner edge border
         Canvas(modifier = Modifier.fillMaxSize()) {
             if (platterRadius <= 1f) return@Canvas
             val labelR = platterRadius * DISC_LABEL_RADIUS_FRAC
@@ -1011,29 +1032,14 @@ private fun VinylDiscVisual(
                 center = platterCenter,
                 style = Stroke(width = 1.dp.toPx()),
             )
-            val collarR = platterRadius * (DISC_SPINDLE_RADIUS_FRAC * 1.45f)
-            val holeR = platterRadius * DISC_SPINDLE_RADIUS_FRAC
-            val pinR = (holeR * 0.78f).coerceAtLeast(2.2.dp.toPx())
-            drawCircle(
-                color = Color.Black.copy(alpha = 0.42f),
-                radius = collarR,
-                center = platterCenter,
-            )
-            drawCircle(
-                color = Color(0xFF0B0B0D),
-                radius = holeR,
-                center = platterCenter,
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color(0xFFF6F7FA), Color(0xFFA7B0BA), Color(0xFF454B54)),
-                    center = platterCenter - Offset(pinR * 0.25f, pinR * 0.25f),
-                    radius = pinR * 1.4f,
-                ),
-                radius = pinR,
-                center = platterCenter,
-            )
         }
+        // Normal-mapped brushed stainless steel spindle pin + embossed center hole collar
+        PlatformVinylSpindleOverlay(
+            platterCenter = platterCenter,
+            spindleOuterRadius = platterRadius * (DISC_SPINDLE_RADIUS_FRAC * 2.4f),
+            lightTiltProvider = lightTiltProvider,
+            modifier = Modifier.fillMaxSize(),
+        )
     }
 }
 

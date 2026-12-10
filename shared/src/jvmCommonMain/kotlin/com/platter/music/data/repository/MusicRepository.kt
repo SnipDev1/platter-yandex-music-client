@@ -67,6 +67,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -74,6 +75,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -119,6 +121,10 @@ class MusicRepository(
 
     private val _personalTopTrackIds = MutableStateFlow<Set<String>>(emptySet())
     val personalTopIdsFlow: StateFlow<Set<String>> = _personalTopTrackIds.asStateFlow()
+
+    val popularTrackIdsFlow: StateFlow<Set<String>> = dao.observePopularTrackIds()
+        .map { it.toSet() }
+        .stateIn(repoScope, SharingStarted.Eagerly, emptySet())
 
     private val _playScores = MutableStateFlow<Map<String, Int>>(emptyMap())
     val playScoresFlow: StateFlow<Map<String, Int>> = _playScores.asStateFlow()
@@ -871,9 +877,34 @@ class MusicRepository(
         account
     } }
 
+    private suspend fun enrichPopularFlags(
+        list: List<Track>,
+        extraPopularIds: Set<String> = emptySet(),
+    ): List<Track> {
+        if (list.isEmpty()) return list
+        val currentKnown = popularTrackIdsFlow.value
+        val newlyPopular = list.filter { it.isPopular && it.id !in currentKnown && !it.id.startsWith("local_") }
+        if (newlyPopular.isNotEmpty()) {
+            runCatching { dao.upsertTracksPreservingFlags(newlyPopular.map { it.toEntity() }) }
+        }
+        val missingPopIds = list.asSequence().filter { !it.isPopular }.map { it.id }.distinct().toList()
+        if (missingPopIds.isEmpty()) return list
+        val knownPop = HashSet<String>(currentKnown.size + extraPopularIds.size)
+        knownPop.addAll(currentKnown)
+        knownPop.addAll(extraPopularIds)
+        val uncachedCheck = missingPopIds.filter { it !in knownPop }
+        for (chunk in uncachedCheck.chunked(200)) {
+            dao.getTracksByIds(chunk).forEach { entity ->
+                if (entity.isPopular) knownPop.add(entity.id)
+            }
+        }
+        if (knownPop.isEmpty()) return list
+        return list.map { t -> if (!t.isPopular && t.id in knownPop) t.copy(isPopular = true) else t }
+    }
+
     suspend fun getCachedCrateTracks(crate: Crate): List<Track> = withContext(Dispatchers.IO) {
         if (crate.type == CrateType.OFFLINE) {
-            return@withContext offlineTracksFlow.first()
+            return@withContext enrichPopularFlags(offlineTracksFlow.first())
         }
         if (crate.type == CrateType.LOCAL_DEVICE) {
             return@withContext _localDeviceTracks.value
@@ -884,7 +915,7 @@ class MusicRepository(
         if (visible.isEmpty()) return@withContext emptyList()
         val likedIds = _likedTrackIds.value
         val dislikedIds = dao.observeDislikedTrackIds().first().toSet()
-        visible.map { t ->
+        enrichPopularFlags(visible).map { t ->
             t.copy(
                 isLiked = likedIds.contains(t.id),
                 isDisliked = t.isDisliked || dislikedIds.contains(t.id),
@@ -894,24 +925,9 @@ class MusicRepository(
 
     suspend fun loadCrateTracks(crate: Crate): Pair<Crate, List<Track>> = withContext(Dispatchers.IO) {
         val cached = dao.getTracksForCrate(crate.id).map { it.toDomain() }
+        val cachedPopularIds = cached.asSequence().filter { it.isPopular }.map { it.id }.toSet()
         val likedIds = _likedTrackIds.value
         val dislikedIds = dao.observeDislikedTrackIds().first().toSet()
-
-        suspend fun preserveKnownPopular(list: List<Track>): List<Track> {
-            val missingPopIds = list.asSequence().filter { !it.isPopular }.map { it.id }.distinct().toList()
-            if (missingPopIds.isEmpty()) return list
-            val knownPop = HashSet<String>()
-            for (c in cached) {
-                if (c.isPopular) knownPop.add(c.id)
-            }
-            for (chunk in missingPopIds.chunked(200)) {
-                dao.getTracksByIds(chunk).forEach { entity ->
-                    if (entity.isPopular) knownPop.add(entity.id)
-                }
-            }
-            if (knownPop.isEmpty()) return list
-            return list.map { t -> if (!t.isPopular && t.id in knownPop) t.copy(isPopular = true) else t }
-        }
 
         fun decorate(list: List<Track>): List<Track> = list.map { t ->
             t.copy(
@@ -923,7 +939,7 @@ class MusicRepository(
         when (crate.type) {
             CrateType.OFFLINE -> {
                 val offline = offlineTracksFlow.first()
-                crate.copy(trackCount = offline.size) to decorate(offline)
+                crate.copy(trackCount = offline.size) to decorate(enrichPopularFlags(offline))
             }
             CrateType.LOCAL_DEVICE -> {
                 val local = refreshLocalDeviceTracks()
@@ -957,7 +973,7 @@ class MusicRepository(
                     remoteHistoryTracks = remoteFiltered,
                     limit = 100,
                 )
-                val decorated = decorate(preserveKnownPopular(merged))
+                val decorated = decorate(enrichPopularFlags(merged, cachedPopularIds))
                 if (decorated.isNotEmpty()) {
                     dao.replaceCrateTracks(HISTORY_CRATE_ID, decorated.map { it.toEntity() })
                 } else {
@@ -983,11 +999,11 @@ class MusicRepository(
                     null
                 }
                 if (refreshed != null) {
-                    val decorated = decorate(preserveKnownPopular(refreshed))
+                    val decorated = decorate(enrichPopularFlags(refreshed, cachedPopularIds))
                     dao.replaceCrateTracks(crate.id, decorated.map { it.toEntity() })
                     crate.copy(trackCount = decorated.size) to decorated
                 } else {
-                    crate to decorate(cached)
+                    crate to decorate(enrichPopularFlags(cached, cachedPopularIds))
                 }
             }
             CrateType.USER_PLAYLIST, CrateType.SMART_PLAYLIST -> {
@@ -1017,12 +1033,12 @@ class MusicRepository(
                 if (refreshed != null) {
                     val (updatedCrate, tracks) = refreshed
                     val mergedCrate = applyCustomPlaylistCover(updatedCrate.copy(id = crate.id, type = crate.type))
-                    val decorated = decorate(preserveKnownPopular(tracks))
+                    val decorated = decorate(enrichPopularFlags(tracks, cachedPopularIds))
                     upsertCratePreservingOrder(mergedCrate, defaultSortOrder = 20)
                     dao.replaceCrateTracks(crate.id, decorated.map { it.toEntity() })
                     mergedCrate to decorated
                 } else {
-                    crate to decorate(cached)
+                    crate to decorate(enrichPopularFlags(cached, cachedPopularIds))
                 }
             }
             CrateType.ALBUM -> {
@@ -1039,11 +1055,11 @@ class MusicRepository(
                         id = crate.id,
                         isLiked = crate.isLiked || likedAlbums.contains(crate.id),
                     )
-                    val decorated = decorate(tracks)
+                    val decorated = decorate(enrichPopularFlags(tracks, cachedPopularIds))
                     dao.replaceCrateTracks(crate.id, decorated.map { it.toEntity() })
                     mergedCrate to decorated
                 } else {
-                    crate to decorate(cached)
+                    crate to decorate(enrichPopularFlags(cached, cachedPopularIds))
                 }
             }
             CrateType.ARTIST -> {
@@ -1054,14 +1070,15 @@ class MusicRepository(
                     null
                 }
                 if (refreshed != null) {
-                    val decorated = decorate(refreshed)
+                    val decorated = decorate(enrichPopularFlags(refreshed, cachedPopularIds))
                     dao.replaceCrateTracks(crate.id, decorated.map { it.toEntity() })
                     crate.copy(trackCount = decorated.size) to decorated
                 } else {
-                    crate to decorate(cached)
+                    crate to decorate(enrichPopularFlags(cached, cachedPopularIds))
                 }
             }
-            CrateType.MY_WAVE, CrateType.CUSTOM_WAVE, CrateType.SEARCH -> crate to decorate(cached)
+            CrateType.MY_WAVE, CrateType.CUSTOM_WAVE, CrateType.SEARCH ->
+                crate to decorate(enrichPopularFlags(cached, cachedPopularIds))
         }
     }
 
@@ -1320,10 +1337,11 @@ class MusicRepository(
         val fetched = runCatching { api.getTracksByIds(ids) }.getOrDefault(emptyList())
         val likedIds = _likedTrackIds.value
         val byId = fetched.associateBy { it.id }
-        ids.mapNotNull { raw ->
+        val resolved = ids.mapNotNull { raw ->
             val numeric = raw.substringBefore(":")
             byId[numeric]?.copy(isLiked = likedIds.contains(numeric))
         }
+        enrichPopularFlags(resolved)
     }
 
     private fun applyCustomPlaylistCover(crate: Crate): Crate {
@@ -1486,7 +1504,8 @@ class MusicRepository(
 
     suspend fun getLocalPlaybackSnapshot(): PlaybackResumeSnapshot? = withContext(Dispatchers.IO) {
         val uid = prefs.settings.value.accountInfo?.uid
-        prefs.getPlaybackResumeSnapshot(expectedUid = uid)
+        val snap = prefs.getPlaybackResumeSnapshot(expectedUid = uid) ?: return@withContext null
+        snap.copy(queue = enrichPopularFlags(snap.queue))
     }
 
     suspend fun savePlaybackState(
@@ -1554,11 +1573,13 @@ class MusicRepository(
         val remote = withStatsJwt { jwt, _ -> statsApi.getPlaybackState(jwt) } ?: return@withContext null
         if (!remote.exists || remote.crate == null || remote.queue.isEmpty()) return@withContext null
         val likedIds = _likedTrackIds.value
-        val tracks = remote.queue.map { dto ->
-            dto.toDomain().let { t ->
-                t.copy(isLiked = t.isLiked || likedIds.contains(t.id))
-            }
-        }
+        val tracks = enrichPopularFlags(
+            remote.queue.map { dto ->
+                dto.toDomain().let { t ->
+                    t.copy(isLiked = t.isLiked || likedIds.contains(t.id))
+                }
+            },
+        )
         val safeIdx = remote.currentIndex.coerceIn(0, tracks.lastIndex)
         val repeat = RepeatMode.entries.firstOrNull { it.name == remote.repeatMode } ?: RepeatMode.OFF
         PlaybackResumeSnapshot(
@@ -1574,11 +1595,15 @@ class MusicRepository(
         )
     }
 
-    suspend fun startWave(seeds: List<String>, queue: List<String> = emptyList()): RotorBatch =
-        api.startRotorSession(seeds, queue)
+    suspend fun startWave(seeds: List<String>, queue: List<String> = emptyList()): RotorBatch = withContext(Dispatchers.IO) {
+        val batch = api.startRotorSession(seeds, queue)
+        batch.copy(tracks = enrichPopularFlags(batch.tracks))
+    }
 
-    suspend fun nextWaveTracks(sessionId: String, queue: List<String>): RotorBatch =
-        api.getRotorSessionTracks(sessionId, queue)
+    suspend fun nextWaveTracks(sessionId: String, queue: List<String>): RotorBatch = withContext(Dispatchers.IO) {
+        val batch = api.getRotorSessionTracks(sessionId, queue)
+        batch.copy(tracks = enrichPopularFlags(batch.tracks))
+    }
 
     suspend fun sendWaveFeedback(
         sessionId: String,
@@ -1653,8 +1678,10 @@ class MusicRepository(
         }
     }
 
-    suspend fun search(query: String, type: String = "all"): GlobalSearchResults =
-        api.search(query, type)
+    suspend fun search(query: String, type: String = "all"): GlobalSearchResults = withContext(Dispatchers.IO) {
+        val res = api.search(query, type)
+        res.copy(tracks = enrichPopularFlags(res.tracks))
+    }
 
     suspend fun getArtistAvatar(artistId: Long): String? = withContext(Dispatchers.IO) {
         if (artistId <= 0L) return@withContext null
@@ -1691,6 +1718,7 @@ class MusicRepository(
             _listeningStats.update { cur -> applyKnownArtistAvatars(cur, lastArtistAvatars) }
         }
         info.copy(
+            popularTracks = enrichPopularFlags(info.popularTracks),
             isLiked = _likedArtistIds.value.contains(resolvedId),
             isDisliked = _dislikedArtistIds.value.contains(resolvedId),
         )
@@ -1832,8 +1860,9 @@ class MusicRepository(
         return mergedById.values.sortedByDescending { it.updatedAtMs }.take(24)
     }
 
-    suspend fun getArtistTracksPage(artistId: Long, page: Int, pageSize: Int = 50): List<Track> =
-        api.getArtistTracksPage(artistId, page, pageSize)
+    suspend fun getArtistTracksPage(artistId: Long, page: Int, pageSize: Int = 50): List<Track> = withContext(Dispatchers.IO) {
+        enrichPopularFlags(api.getArtistTracksPage(artistId, page, pageSize))
+    }
 
     suspend fun resolveYandexDeepLink(link: YandexMusicDeepLink): YandexMusicDeepLink? = withContext(Dispatchers.IO) {
         if (link !is YandexMusicDeepLink.DeferredRedirect) return@withContext link
@@ -1846,9 +1875,10 @@ class MusicRepository(
         val reqId = if (!albumId.isNullOrBlank()) "$trackId:$albumId" else trackId
         val liked = _likedTrackIds.value
         val disliked = dao.observeDislikedTrackIds().first().toSet()
-        api.getTracksByIds(listOf(reqId)).firstOrNull()?.let { t ->
+        val fetched = api.getTracksByIds(listOf(reqId)).firstOrNull()?.let { t ->
             t.copy(isLiked = liked.contains(t.id), isDisliked = disliked.contains(t.id))
-        }
+        } ?: return@withContext null
+        enrichPopularFlags(listOf(fetched)).firstOrNull()
     }
 
     suspend fun loadExternalAlbum(albumId: Long): Pair<Crate, List<Track>> = withContext(Dispatchers.IO) {
@@ -1860,9 +1890,11 @@ class MusicRepository(
             id = "alb_$albumId",
             isLiked = likedAlbums.contains("alb_$albumId"),
         )
-        val outTracks = tracks.map { t ->
-            t.copy(isLiked = liked.contains(t.id), isDisliked = t.isDisliked || disliked.contains(t.id))
-        }
+        val outTracks = enrichPopularFlags(
+            tracks.map { t ->
+                t.copy(isLiked = liked.contains(t.id), isDisliked = t.isDisliked || disliked.contains(t.id))
+            },
+        )
         outCrate to outTracks
     }
 
@@ -1881,9 +1913,11 @@ class MusicRepository(
         )
         val liked = _likedTrackIds.value
         val disliked = dao.observeDislikedTrackIds().first().toSet()
-        val outTracks = tracks.map { t ->
-            t.copy(isLiked = liked.contains(t.id), isDisliked = t.isDisliked || disliked.contains(t.id))
-        }
+        val outTracks = enrichPopularFlags(
+            tracks.map { t ->
+                t.copy(isLiked = liked.contains(t.id), isDisliked = t.isDisliked || disliked.contains(t.id))
+            },
+        )
         crate to outTracks
     }
 

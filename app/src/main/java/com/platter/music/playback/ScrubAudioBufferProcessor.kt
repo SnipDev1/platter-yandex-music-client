@@ -9,10 +9,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
-import kotlin.math.PI
-import kotlin.math.exp
 import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
 /**
  * Pass-through ExoPlayer AudioProcessor that taps decoded PCM frames into [ScrubAudioBuffer]
@@ -30,10 +27,7 @@ class ScrubAudioBufferProcessor(
     private val timelineSamples = AtomicLong(0L)
     private var monoScratch = ShortArray(2048)
 
-    private var bassLp: Float = 0f
-    private var avgBassRms: Float = 0.05f
-    private var smoothedEnergy: Float = 0f
-    private var beatLevel: Float = 0f
+    private val rhythmAnalyzer = AudioRhythmAnalyzer()
 
     fun syncTimelineMs(positionMs: Long) {
         val sr = activeSampleRate.get().coerceAtLeast(8_000)
@@ -55,17 +49,15 @@ class ScrubAudioBufferProcessor(
         if (prevSr != sr || scrubBuffer.sampleRate != sr) {
             val currentMs = (timelineSamples.get() * 1000L) / prevSr.coerceAtLeast(8_000)
             timelineSamples.set((currentMs * sr) / 1000L)
+            rhythmAnalyzer.reset(sr)
             scrubBuffer.reset(scrubBuffer.trackId, sr)
         }
         return inputAudioFormat
     }
 
     override fun onFlush() {
-        bassLp = 0f
-        avgBassRms = 0.05f
-        smoothedEnergy = 0f
-        beatLevel = 0f
-        scrubBuffer.updateAudioMetrics(0f, 0f)
+        rhythmAnalyzer.reset(activeSampleRate.get())
+        scrubBuffer.updateRhythm(AudioRhythmSnapshot.ZERO)
     }
 
     private fun readNormalizedSample(src: ByteBuffer, offset: Int, encoding: Int): Float = when (encoding) {
@@ -100,29 +92,18 @@ class ScrubAudioBufferProcessor(
                 inputBuffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
             }
             val sr = activeSampleRate.get().coerceAtLeast(8_000)
-            val lpAlpha = ((2.0 * PI * 180.0) / sr.toDouble()).toFloat().coerceIn(0.01f, 0.5f)
             var pos = inputBuffer.position()
-            var sumSq = 0.0
-            var bassSumSq = 0.0
             if (encoding == C.ENCODING_PCM_16BIT && channels == 2) {
                 for (f in 0 until frameCount) {
                     val mono = (src.getShort(pos).toInt() + src.getShort(pos + 2).toInt()) shr 1
                     pos += 4
                     monoScratch[f] = mono.toShort()
-                    val norm = mono * INV_32768
-                    sumSq += norm * norm
-                    bassLp += lpAlpha * (norm - bassLp)
-                    bassSumSq += bassLp * bassLp
                 }
             } else if (encoding == C.ENCODING_PCM_16BIT && channels == 1) {
                 for (f in 0 until frameCount) {
                     val mono = src.getShort(pos).toInt()
                     pos += 2
                     monoScratch[f] = mono.toShort()
-                    val norm = mono * INV_32768
-                    sumSq += norm * norm
-                    bassLp += lpAlpha * (norm - bassLp)
-                    bassSumSq += bassLp * bassLp
                 }
             } else {
                 val invChannels = 1f / channels.toFloat()
@@ -136,32 +117,13 @@ class ScrubAudioBufferProcessor(
                     monoScratch[f] = (norm * 32767f).roundToInt()
                         .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
                         .toShort()
-                    sumSq += norm * norm
-                    bassLp += lpAlpha * (norm - bassLp)
-                    bassSumSq += bassLp * bassLp
                 }
             }
             val endSamples = timelineSamples.addAndGet(frameCount.toLong())
             val endMs = (endSamples * 1000L) / sr
             scrubBuffer.appendPcm16(monoScratch, frameCount, endMs)
-
-            val dtSec = (frameCount.toDouble() / sr.toDouble()).coerceIn(0.001, 0.25)
-            val energyAlpha = (1.0 - exp(-dtSec / 0.065)).toFloat()
-            val beatDecay = exp(-dtSec / 0.14).toFloat()
-            val avgAlpha = (1.0 - exp(-dtSec / 0.40)).toFloat()
-
-            val rms = sqrt(sumSq / frameCount).toFloat()
-            val bassRms = sqrt(bassSumSq / frameCount).toFloat()
-            val rawEnergy = (rms * 3.2f).coerceIn(0f, 1f)
-            smoothedEnergy += energyAlpha * (rawEnergy - smoothedEnergy)
-
-            beatLevel = if (bassRms > avgBassRms * 1.28f && bassRms > 0.045f) {
-                1f
-            } else {
-                beatLevel * beatDecay
-            }
-            avgBassRms += avgAlpha * (bassRms - avgBassRms)
-            scrubBuffer.updateAudioMetrics(smoothedEnergy, beatLevel)
+            val rhythm = rhythmAnalyzer.analyzePcm16(monoScratch, frameCount, sr)
+            scrubBuffer.updateRhythm(rhythm)
         }
 
         val out = replaceOutputBuffer(remaining)

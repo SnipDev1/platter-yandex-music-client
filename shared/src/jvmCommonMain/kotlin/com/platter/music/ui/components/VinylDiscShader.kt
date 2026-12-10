@@ -15,18 +15,18 @@ import kotlin.math.roundToInt
 import org.intellij.lang.annotations.Language
 
 enum class DiscMedalStyle {
-    GOLD,
+    BRONZE,
     SILVER,
-    PLATINUM,
+    GOLD,
 }
 
 fun resolveDiscMedalStyle(
     isPopular: Boolean,
     isPersonalTop: Boolean,
 ): DiscMedalStyle? = when {
-    isPopular && isPersonalTop -> DiscMedalStyle.PLATINUM
+    isPopular && isPersonalTop -> DiscMedalStyle.GOLD
     isPersonalTop -> DiscMedalStyle.SILVER
-    isPopular -> DiscMedalStyle.GOLD
+    isPopular -> DiscMedalStyle.BRONZE
     else -> null
 }
 
@@ -85,15 +85,15 @@ private fun clipEngravingPart(raw: String, maxChars: Int): String {
 }
 
 internal fun medalRingBaseColor(style: DiscMedalStyle): Color = when (style) {
-    DiscMedalStyle.GOLD -> Color(0xFFD8A846)
+    DiscMedalStyle.BRONZE -> Color(0xFFB87444)
     DiscMedalStyle.SILVER -> Color(0xFFA8B0B8)
-    DiscMedalStyle.PLATINUM -> Color(0xFFDDE7F3)
+    DiscMedalStyle.GOLD -> Color(0xFFE3B84F)
 }
 
 internal fun medalEngravingInkColor(style: DiscMedalStyle): Color = when (style) {
-    DiscMedalStyle.GOLD -> Color(0xFF3E2605)
+    DiscMedalStyle.BRONZE -> Color(0xFF2D1607)
     DiscMedalStyle.SILVER -> Color(0xFF232830)
-    DiscMedalStyle.PLATINUM -> Color(0xFF0E1726)
+    DiscMedalStyle.GOLD -> Color(0xFF3E2605)
 }
 
 internal fun medalMetallicBrush(
@@ -101,12 +101,12 @@ internal fun medalMetallicBrush(
     start: Offset = Offset.Zero,
     end: Offset = Offset.Infinite,
 ): Brush = when (style) {
-    DiscMedalStyle.GOLD -> Brush.linearGradient(
-        0.00f to Color(0xFF8A5E14),
-        0.24f to Color(0xFFFFE58A),
-        0.48f to Color(0xFFD29E38),
-        0.74f to Color(0xFFFFF3BA),
-        1.00f to Color(0xFF7B5210),
+    DiscMedalStyle.BRONZE -> Brush.linearGradient(
+        0.00f to Color(0xFF6B3E1E),
+        0.24f to Color(0xFFE29E6B),
+        0.50f to Color(0xFFB37041),
+        0.76f to Color(0xFFF0B483),
+        1.00f to Color(0xFF5D3418),
         start = start,
         end = end,
     )
@@ -119,13 +119,12 @@ internal fun medalMetallicBrush(
         start = start,
         end = end,
     )
-    DiscMedalStyle.PLATINUM -> Brush.linearGradient(
-        0.00f to Color(0xFF5D789E),
-        0.22f to Color(0xFFFFFFFF),
-        0.46f to Color(0xFFAAD6FF),
-        0.70f to Color(0xFFF3FAFF),
-        0.86f to Color(0xFF7FA3CA),
-        1.00f to Color(0xFFEAF6FF),
+    DiscMedalStyle.GOLD -> Brush.linearGradient(
+        0.00f to Color(0xFF8A5E14),
+        0.24f to Color(0xFFFFE58A),
+        0.48f to Color(0xFFD29E38),
+        0.74f to Color(0xFFFFF3BA),
+        1.00f to Color(0xFF7B5210),
         start = start,
         end = end,
     )
@@ -203,9 +202,9 @@ internal fun DrawScope.drawFallbackVinylDisc(
             )
         }
         val specColor = when (medalStyle) {
-            DiscMedalStyle.GOLD -> Color(0xFFFFF2B8).copy(alpha = 0.28f)
-            DiscMedalStyle.SILVER -> Color(0xFFFFFFFF).copy(alpha = 0.22f)
-            DiscMedalStyle.PLATINUM -> Color(0xFFD8EEFF).copy(alpha = 0.34f)
+            DiscMedalStyle.BRONZE -> Color(0xFFEBB486).copy(alpha = 0.25f)
+            DiscMedalStyle.SILVER -> Color(0xFFFFFFFF).copy(alpha = 0.24f)
+            DiscMedalStyle.GOLD -> Color(0xFFFFF2B8).copy(alpha = 0.34f)
         }
         drawCircle(
             brush = Brush.sweepGradient(
@@ -299,8 +298,8 @@ half4 main(float2 fragCoord) {
             float3 Nr = normalize(float3(rnRot.x * 1.15, rnRot.y * 1.15, max(rnTex.z, 0.35)));
 
             float rDiff = 0.66 + 0.24 * max(dot(Nr, L1), 0.0) + 0.10 * max(dot(Nr, L2), 0.0);
-            float specExp = (uRingMode > 2.5) ? 64.0 : ((uRingMode > 1.5) ? 36.0 : 44.0);
-            float specAmp = (uRingMode > 2.5) ? 0.44 : ((uRingMode > 1.5) ? 0.24 : 0.34);
+            float specExp = (uRingMode > 2.5) ? 56.0 : ((uRingMode > 1.5) ? 38.0 : 32.0);
+            float specAmp = (uRingMode > 2.5) ? 0.42 : ((uRingMode > 1.5) ? 0.24 : 0.22);
             float rSpec1 = pow(max(dot(Nr, H1), 0.0), specExp) * specAmp;
             float rSpec2 = pow(max(dot(Nr, H2), 0.0), 30.0) * ((uRingMode > 2.5) ? 0.22 : 0.12);
 
@@ -308,17 +307,18 @@ half4 main(float2 fragCoord) {
             float ringAngle = atan(p.y, p.x);
             float anisoPhase = ringAngle - (0.62 - uLightTilt.x * 0.85 + uLightTilt.y * 0.45);
             float anisoBand = 0.5 + 0.5 * cos(2.0 * anisoPhase);
-            float anisoTight = pow(anisoBand, (uRingMode > 2.5) ? 4.0 : 2.5);
+            float anisoTight = pow(anisoBand, (uRingMode > 2.5) ? 3.5 : 2.4);
 
             float3 baseMetal = float3(rAlb.rgb) / max(rAlpha, 0.004);
+            // uRingMode: 1 = Bronze, 2 = Silver, 3 = Gold
             float3 specTint = (uRingMode > 2.5)
-                ? float3(0.80, 0.92, 1.00)
-                : ((uRingMode > 1.5) ? float3(0.94, 0.96, 0.99) : float3(1.00, 0.90, 0.58));
-            float3 anisoBoost = specTint * anisoTight * ((uRingMode > 2.5) ? 0.22 : ((uRingMode > 1.5) ? 0.12 : 0.16));
+                ? float3(1.00, 0.92, 0.62)
+                : ((uRingMode > 1.5) ? float3(0.95, 0.97, 1.00) : float3(0.95, 0.72, 0.52));
+            float3 anisoBoost = specTint * anisoTight * ((uRingMode > 2.5) ? 0.22 : ((uRingMode > 1.5) ? 0.13 : 0.12));
 
             if (uRingMode > 2.5) {
-                float iceGlint = pow(max(0.0, 1.0 - abs(dot(safeP, normalize(float2(-0.65, 0.75))) - uLightTilt.x * 0.4)), 6.0);
-                baseMetal = mix(baseMetal, float3(0.76, 0.88, 1.00), 0.28) + float3(0.06, 0.12, 0.20) * iceGlint;
+                float goldGlint = pow(max(0.0, 1.0 - abs(dot(safeP, normalize(float2(-0.65, 0.75))) - uLightTilt.x * 0.4)), 5.0);
+                baseMetal = mix(baseMetal, float3(0.98, 0.82, 0.36), 0.18) + float3(0.10, 0.08, 0.02) * goldGlint;
             }
             float3 ringCol = clamp(baseMetal * rDiff + anisoBoost + specTint * (rSpec1 + rSpec2), 0.0, 1.0);
             outCol = mix(vinylCol, ringCol, rAlpha);
@@ -328,5 +328,111 @@ half4 main(float2 fragCoord) {
     float edgeAa = 1.0 - smoothstep(0.992, 1.000, r);
     float discAlpha = clamp(max(float(vAlb.a), rAlpha) * edgeAa, 0.0, 1.0);
     return half4(outCol * discAlpha, discAlpha);
+}
+"""
+
+internal fun DrawScope.drawFallbackVinylSpindle(
+    spindleBitmap: ImageBitmap?,
+    platterCenter: Offset,
+    spindleOuterRadius: Float,
+    lightTilt: Offset,
+) {
+    if (spindleOuterRadius <= 1f) return
+    // Cast bottom-right drop shadow away from the top-left key light L1
+    val shOffset = Offset(
+        x = spindleOuterRadius * (0.065f - lightTilt.x * 0.035f),
+        y = spindleOuterRadius * (0.075f - lightTilt.y * 0.035f),
+    )
+    drawCircle(
+        color = Color.Black.copy(alpha = 0.42f),
+        radius = spindleOuterRadius * 0.39f,
+        center = platterCenter + shOffset,
+    )
+    if (spindleBitmap != null) {
+        val left = (platterCenter.x - spindleOuterRadius).roundToInt()
+        val top = (platterCenter.y - spindleOuterRadius).roundToInt()
+        val diam = (spindleOuterRadius * 2f).roundToInt().coerceAtLeast(1)
+        drawImage(
+            image = spindleBitmap,
+            dstOffset = IntOffset(left, top),
+            dstSize = IntSize(diam, diam),
+            filterQuality = FilterQuality.High,
+        )
+    } else {
+        drawCircle(
+            color = Color(0xFF14161A),
+            radius = spindleOuterRadius * 0.44f,
+            center = platterCenter,
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                0.0f to Color(0xFFECEFF4),
+                0.65f to Color(0xFFAFB7C2),
+                1.0f to Color(0xFF565D68),
+                center = platterCenter + Offset(-spindleOuterRadius * 0.08f, -spindleOuterRadius * 0.08f),
+                radius = spindleOuterRadius * 0.34f,
+            ),
+            radius = spindleOuterRadius * 0.34f,
+            center = platterCenter,
+        )
+    }
+}
+
+/**
+ * Normal-mapped brushed stainless steel spindle pin + embossed center hole collar.
+ */
+@Language("AGSL")
+const val VINYL_SPINDLE_AGSL_SHADER = """
+uniform shader uSpindleAlbedo;
+uniform shader uSpindleNormal;
+uniform float2 uCenter;
+uniform float uRadius;
+uniform float uTexSize;
+uniform float2 uLightTilt;
+
+half4 main(float2 fragCoord) {
+    float rSafe = max(uRadius, 1.0);
+    float2 p = (fragCoord - uCenter) / rSafe;
+    float r = length(p);
+    if (r > 1.02) {
+        return half4(0.0);
+    }
+
+    float2 uv = (clamp(p, -1.0, 1.0) * 0.5 + 0.5) * uTexSize;
+    half4 alb = uSpindleAlbedo.eval(uv);
+    float alpha = float(alb.a);
+
+    float2 shOff = float2(0.065 - uLightTilt.x * 0.035, 0.075 - uLightTilt.y * 0.035);
+    float shDist = length(p - shOff);
+    float pinShadow = smoothstep(0.54, 0.24, shDist) * smoothstep(0.26, 0.40, r) * 0.44;
+
+    if (alpha <= 0.004 && pinShadow <= 0.004) {
+        return half4(0.0);
+    }
+
+    float3 baseCol = (alpha > 0.004) ? (float3(alb.rgb) / alpha) : float3(0.0);
+    float3 nTex = float3(uSpindleNormal.eval(uv).rgb) * 2.0 - 1.0;
+    nTex.y = -nTex.y;
+    float3 N = normalize(float3(nTex.x * 1.15, nTex.y * 1.15, max(nTex.z, 0.25)));
+
+    float3 L1 = normalize(float3(-0.52 + uLightTilt.x, -0.62 + uLightTilt.y, 1.0));
+    float3 L2 = normalize(float3(0.58 + uLightTilt.x * 0.6, 0.48 + uLightTilt.y * 0.6, 0.95));
+    float3 V = float3(0.0, 0.0, 1.0);
+    float3 H1 = normalize(L1 + V);
+    float3 H2 = normalize(L2 + V);
+
+    float isMetal = 1.0 - smoothstep(0.32, 0.37, r);
+    float diff = 0.68 + 0.24 * max(dot(N, L1), 0.0) + 0.08 * max(dot(N, L2), 0.0);
+    float spec1 = pow(max(dot(N, H1), 0.0), mix(18.0, 56.0, isMetal)) * mix(0.14, 0.58, isMetal);
+    float spec2 = pow(max(dot(N, H2), 0.0), mix(12.0, 32.0, isMetal)) * mix(0.08, 0.24, isMetal);
+
+    float ang = atan(p.y, p.x);
+    float brush = pow(0.5 + 0.5 * cos(2.0 * (ang - (0.62 - uLightTilt.x * 0.8 + uLightTilt.y * 0.4))), 3.0) * 0.16 * isMetal;
+
+    float3 lit = clamp(baseCol * diff + float3(0.95, 0.97, 1.0) * (spec1 + spec2 + brush), 0.0, 1.0);
+    float collarFade = mix(1.0, 0.28, smoothstep(0.42, 0.50, r));
+    float effAlpha = alpha * collarFade;
+    float outAlpha = clamp(effAlpha + (1.0 - effAlpha) * pinShadow, 0.0, 1.0);
+    return half4(lit * effAlpha, outAlpha);
 }
 """

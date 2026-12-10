@@ -95,6 +95,7 @@ import com.platter.music.ui.components.DownloadedTrayIconVector
 import com.platter.music.ui.components.FloatingHeartsOverlay
 import com.platter.music.ui.components.LikeHeartButton
 import com.platter.music.ui.components.LikedPink
+import com.platter.music.ui.components.LocalPopularTrackIds
 import com.platter.music.ui.components.VinylTrackCover
 import com.platter.music.ui.components.trackCoverDragToQueue
 import com.platter.music.ui.theme.GlassCircleButton
@@ -487,11 +488,12 @@ fun ArtistScreen(
 
                                 Spacer(modifier = Modifier.width(4.dp))
 
+                                val popularTrackIds = LocalPopularTrackIds.current
                                 VinylTrackCover(
                                     coverUrl = track.coverUrl(200),
                                     size = 54.dp,
                                     isActive = isCurrent,
-                                    isPopular = track.isPopular,
+                                    isPopular = track.isPopular || popularTrackIds.contains(track.id),
                                     isPersonalTop = personalTopTrackIds.contains(track.id),
                                     playCount = allTimePlays,
                                     playStatsPeriod = playStatsPeriod,

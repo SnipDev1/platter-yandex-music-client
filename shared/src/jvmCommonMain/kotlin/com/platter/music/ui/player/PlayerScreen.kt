@@ -121,7 +121,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.platter.music.data.api.RztLookupState
 import com.platter.music.domain.ListeningStatsSnapshot
-import com.platter.music.domain.PersonalTopCalculator
 import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.domain.model.ArtistRef
 import com.platter.music.domain.model.Crate
@@ -129,6 +128,7 @@ import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.RepeatMode
 import com.platter.music.domain.model.Track
 import com.platter.music.domain.model.WaveTuning
+import com.platter.music.playback.AudioRhythmSnapshot
 import com.platter.music.playback.ListeningRoomState
 import com.platter.music.playback.PlayerState
 import com.platter.music.platform.LocalPlatformUiActions
@@ -140,6 +140,7 @@ import com.platter.music.ui.components.DiscMedalStyle
 import com.platter.music.ui.components.FloatingHeartsOverlay
 import com.platter.music.ui.components.HoldReactionButton
 import com.platter.music.ui.components.LikedPink
+import com.platter.music.ui.components.LocalPopularTrackIds
 import com.platter.music.ui.components.VinylTrackCover
 import com.platter.music.ui.components.resolveDiscMedalStyle
 import com.platter.music.ui.theme.GlassCircleButton
@@ -187,6 +188,7 @@ fun PlayerScreen(
     positionMsFlow: StateFlow<Long>,
     hapticsEnabled: Boolean,
     tiltLightingEnabled: Boolean = true,
+    bpmDiscSpeedEnabled: Boolean = true,
     likedTrackIds: Set<String>,
     personalTopTrackIds: Set<String> = emptySet(),
     playScores: Map<String, Int> = emptyMap(),
@@ -211,6 +213,7 @@ fun PlayerScreen(
     onOpenSearch: () -> Unit = {},
     audioEnergyProvider: () -> Float = { 0f },
     beatPulseProvider: () -> Float = { 0f },
+    rhythmProvider: () -> AudioRhythmSnapshot = { AudioRhythmSnapshot.ZERO },
     onTogglePlayPause: () -> Unit,
     onBeginScrub: () -> Unit,
     onScrubPosition: (Long) -> Unit,
@@ -254,17 +257,11 @@ fun PlayerScreen(
     val activeCrate = playerState.activeCrate
     var seekPreviewMs by remember(track?.id) { mutableStateOf<Long?>(null) }
     val isTrackLiked = track != null && likedTrackIds.contains(track.id)
-    val effectivePersonalTopIds = remember(activeCrate?.id, activeCrate?.type, playerState.queue, personalTopTrackIds, playScores) {
-        if (activeCrate?.type == CrateType.ALBUM) {
-            PersonalTopCalculator.computeAlbumTop(playerState.queue.map { it.id }, playScores, maxCount = 2)
-        } else {
-            personalTopTrackIds
-        }
-    }
+    val popularTrackIds = LocalPopularTrackIds.current
     val currentMedalStyle = if (track != null) {
         resolveDiscMedalStyle(
-            isPopular = track.isPopular,
-            isPersonalTop = effectivePersonalTopIds.contains(track.id),
+            isPopular = track.isPopular || popularTrackIds.contains(track.id),
+            isPersonalTop = personalTopTrackIds.contains(track.id),
         )
     } else {
         null
@@ -382,16 +379,12 @@ fun PlayerScreen(
         val compactLandscape = isLandscape && maxHeight < 430.dp
 
         if (isTrackLiked) {
-            CompositionLocalProvider(
-                LocalPlatterAnimationsActive provides (LocalPlatterAnimationsActive.current && playerState.isPlaying),
-            ) {
-                FloatingHeartsOverlay(
-                    modifier = Modifier.fillMaxSize(),
-                    heartCount = if (isLandscape) 10 else 8,
-                    intensity = 0.72f,
-                    beatProvider = beatPulseProvider,
-                )
-            }
+            FloatingHeartsOverlay(
+                modifier = Modifier.fillMaxSize(),
+                heartCount = if (isLandscape) 10 else 8,
+                intensity = 0.88f,
+                beatProvider = beatPulseProvider,
+            )
         }
 
         if (isLandscape) {
@@ -416,10 +409,12 @@ fun PlayerScreen(
                     currentMedalStyle = currentMedalStyle,
                     totalAllTimePlays = currentTrackAllTimePlays,
                     tiltLightingEnabled = tiltLightingEnabled,
+                    bpmDiscSpeedEnabled = bpmDiscSpeedEnabled,
                     playStatsPeriod = playStatsPeriod,
                     listeningStats = listeningStats,
                     audioEnergyProvider = audioEnergyProvider,
                     beatPulseProvider = beatPulseProvider,
+                    rhythmProvider = rhythmProvider,
                     lastAnimatedSwapEpoch = lastAnimatedSwapEpoch,
                     onSwapEpochAnimated = onSwapEpochAnimated,
                     hapticsEnabled = hapticsEnabled,
@@ -469,7 +464,7 @@ fun PlayerScreen(
                             currentIndex = playerState.currentIndex,
                             totalCount = playerState.queue.size,
                             upcoming = upcoming,
-                            personalTopTrackIds = effectivePersonalTopIds,
+                            personalTopTrackIds = personalTopTrackIds,
                             playStatsPeriod = playStatsPeriod,
                             listeningStats = listeningStats,
                             isReverseOrderEnabled = playerState.isReverseOrderEnabled,
@@ -594,7 +589,7 @@ fun PlayerScreen(
                     currentIndex = playerState.currentIndex,
                     totalCount = playerState.queue.size,
                     upcoming = upcoming,
-                    personalTopTrackIds = effectivePersonalTopIds,
+                    personalTopTrackIds = personalTopTrackIds,
                     playStatsPeriod = playStatsPeriod,
                     listeningStats = listeningStats,
                     isReverseOrderEnabled = playerState.isReverseOrderEnabled,
@@ -641,10 +636,12 @@ fun PlayerScreen(
                     currentMedalStyle = currentMedalStyle,
                     totalAllTimePlays = currentTrackAllTimePlays,
                     tiltLightingEnabled = tiltLightingEnabled,
+                    bpmDiscSpeedEnabled = bpmDiscSpeedEnabled,
                     playStatsPeriod = playStatsPeriod,
                     listeningStats = listeningStats,
                     audioEnergyProvider = audioEnergyProvider,
                     beatPulseProvider = beatPulseProvider,
+                    rhythmProvider = rhythmProvider,
                     lastAnimatedSwapEpoch = lastAnimatedSwapEpoch,
                     onSwapEpochAnimated = onSwapEpochAnimated,
                     hapticsEnabled = hapticsEnabled,
@@ -757,10 +754,12 @@ private fun PlayerDeckStage(
     currentMedalStyle: DiscMedalStyle?,
     totalAllTimePlays: Int,
     tiltLightingEnabled: Boolean,
+    bpmDiscSpeedEnabled: Boolean,
     playStatsPeriod: PlayStatsPeriod,
     listeningStats: ListeningStatsSnapshot,
     audioEnergyProvider: () -> Float,
     beatPulseProvider: () -> Float,
+    rhythmProvider: () -> AudioRhythmSnapshot,
     lastAnimatedSwapEpoch: Int,
     onSwapEpochAnimated: (Int) -> Unit,
     hapticsEnabled: Boolean,
@@ -812,7 +811,9 @@ private fun PlayerDeckStage(
                     engravingTitle = track?.title.orEmpty(),
                     engravingPlayCount = totalAllTimePlays,
                     tiltLightingEnabled = tiltLightingEnabled,
+                    bpmDiscSpeedEnabled = bpmDiscSpeedEnabled,
                     audioEnergyProvider = audioEnergyProvider,
+                    rhythmProvider = rhythmProvider,
                     durationMs = playerState.durationMs,
                     positionMsProvider = { positionMsFlow.value },
                     recordSwapEpoch = playerState.recordSwapEpoch,
@@ -1887,6 +1888,7 @@ private fun TopQueueUpcomingCard(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
+    val popularTrackIds = LocalPopularTrackIds.current
     Column(
         modifier = Modifier
             .width(if (compact) 68.dp else 86.dp)
@@ -1923,7 +1925,7 @@ private fun TopQueueUpcomingCard(
             coverUrl = nextTrack.coverUrl(200),
             size = if (compact) 46.dp else 62.dp,
             isActive = isDragging,
-            isPopular = nextTrack.isPopular,
+            isPopular = nextTrack.isPopular || popularTrackIds.contains(nextTrack.id),
             isPersonalTop = isPersonalTop,
             playCount = allTimePlays,
             playStatsPeriod = playStatsPeriod,

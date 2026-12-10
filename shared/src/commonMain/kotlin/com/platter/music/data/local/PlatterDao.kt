@@ -201,6 +201,9 @@ interface PlatterDao {
     @Query("SELECT id FROM tracks WHERE isDisliked = 1")
     fun observeDislikedTrackIds(): Flow<List<String>>
 
+    @Query("SELECT id FROM tracks WHERE isPopular = 1")
+    fun observePopularTrackIds(): Flow<List<String>>
+
     @Query("UPDATE crates SET isLiked = :liked WHERE id = :crateId")
     suspend fun updateCrateLikeState(crateId: String, liked: Boolean)
 

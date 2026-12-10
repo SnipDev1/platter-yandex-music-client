@@ -68,6 +68,14 @@ expect fun PlatformVinylDiscSurface(
     modifier: Modifier = Modifier,
 )
 
+@Composable
+expect fun PlatformVinylSpindleOverlay(
+    platterCenter: Offset,
+    spindleOuterRadius: Float,
+    lightTiltProvider: () -> Offset,
+    modifier: Modifier = Modifier,
+)
+
 expect fun loadPlatformMiniVinylBitmap(): ImageBitmap?
 
 @Composable
@@ -75,6 +83,9 @@ expect fun PlatformBeatWaterRipplesCanvas(
     ringDataProvider: () -> FloatArray,
     ringCountProvider: () -> Int,
     frameTickProvider: () -> Int,
+    timeSecProvider: () -> Float,
+    energyProvider: () -> Float,
+    highEnergyProvider: () -> Float,
     originPxProvider: () -> Offset,
     rippleColor: Color,
     isDark: Boolean,
