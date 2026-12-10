@@ -32,6 +32,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -43,14 +44,12 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -65,6 +64,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -72,6 +72,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -210,6 +211,9 @@ fun SearchScreen(
                     val searchListState = rememberLazyListState()
                     val isListScrolling by remember { derivedStateOf { searchListState.isScrollInProgress } }
                     val animationsActive = LocalPlatterAnimationsActive.current
+                    CompositionLocalProvider(
+                        LocalPlatterAnimationsActive provides (animationsActive && !isListScrolling),
+                    ) {
                     LazyColumn(
                         state = searchListState,
                         modifier = Modifier
@@ -496,6 +500,7 @@ fun SearchScreen(
                     }
                         item(contentType = "bottomSpacer") { Spacer(modifier = Modifier.height(18.dp)) }
                     }
+                    }
                 }
             }
         }
@@ -522,7 +527,9 @@ fun SearchScreen(
                     },
                     size = 44.dp,
                     tint = colorScheme.primary,
-                    useContentBackdrop = false,
+                    blurRadius = 12.dp,
+                    explicitBackdrop = searchScrollBackdrop,
+                    backdropMinIntervalMs = 50L,
                 ) {
                     Icon(
                         Icons.AutoMirrored.Rounded.ArrowBack,
@@ -531,45 +538,95 @@ fun SearchScreen(
                         modifier = Modifier.size(21.dp),
                     )
                 }
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = { Text(strings.searchMusicPlaceholder, fontSize = 14.sp) },
-                    leadingIcon = {
-                        Icon(Icons.Rounded.Search, contentDescription = null, tint = colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
-                    },
-                    trailingIcon = {
-                        if (query.isNotEmpty()) {
-                            IconButton(onClick = { query = "" }) {
-                                Icon(Icons.Rounded.Close, contentDescription = strings.clear, tint = colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(
-                        onSearch = {
-                            hideKeyboard()
-                            val trimmed = query.trim()
-                            if (trimmed.length >= 2) {
-                                onSearch(trimmed, selectedType)
-                            }
-                        },
-                    ),
+                Surface(
                     shape = CircleShape,
+                    color = Color.Transparent,
+                    shadowElevation = 0.dp,
                     modifier = Modifier
                         .weight(1f)
-                        .focusRequester(searchFocusRequester)
-                        .trackTextInputFocus(),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.72f),
-                        unfocusedContainerColor = Color.White.copy(alpha = if (deckColors.isDark) 0.10f else 0.60f),
-                        focusedBorderColor = colorScheme.primary.copy(alpha = 0.76f),
-                        unfocusedBorderColor = Color.White.copy(alpha = if (deckColors.isDark) 0.18f else 0.58f),
-                        focusedTextColor = colorScheme.onSurface,
-                        unfocusedTextColor = colorScheme.onSurface,
-                    ),
-                )
+                        .height(44.dp)
+                        .liquidGlass(
+                            cornerRadius = 22.dp,
+                            isDark = deckColors.isDark,
+                            tint = colorScheme.primary,
+                            blurRadius = 12.dp,
+                            refractionThickness = 16.dp,
+                            dispersion = 4.4f,
+                            shapeOverride = CircleShape,
+                            explicitBackdrop = searchScrollBackdrop,
+                            backdropMinIntervalMs = 50L,
+                        ),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(start = 14.dp, end = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = colorScheme.primary,
+                            modifier = Modifier.size(19.dp),
+                        )
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (query.isEmpty()) {
+                                Text(
+                                    text = strings.searchMusicPlaceholder,
+                                    fontSize = 14.sp,
+                                    color = colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            BasicTextField(
+                                value = query,
+                                onValueChange = { query = it },
+                                singleLine = true,
+                                textStyle = TextStyle(
+                                    color = colorScheme.onSurface,
+                                    fontSize = 14.sp,
+                                ),
+                                cursorBrush = SolidColor(colorScheme.primary),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(
+                                    onSearch = {
+                                        hideKeyboard()
+                                        val trimmed = query.trim()
+                                        if (trimmed.length >= 2) {
+                                            onSearch(trimmed, selectedType)
+                                        }
+                                    },
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(searchFocusRequester)
+                                    .trackTextInputFocus(),
+                            )
+                        }
+                        if (query.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(colorScheme.onSurface.copy(alpha = 0.08f))
+                                    .clickable { query = "" },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = strings.clear,
+                                    tint = colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -588,20 +645,25 @@ fun SearchScreen(
                     Surface(
                         onClick = { selectedType = key },
                         shape = CircleShape,
-                        color = if (selected) {
-                            colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.28f else 0.18f)
+                        color = Color.Transparent,
+                        border = if (selected) {
+                            BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.72f))
                         } else {
-                            Color.White.copy(alpha = if (deckColors.isDark) 0.08f else 0.52f)
+                            null
                         },
-                        border = BorderStroke(
-                            width = 0.9.dp,
-                            color = if (selected) {
-                                colorScheme.primary.copy(alpha = 0.72f)
-                            } else {
-                                Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.64f)
-                            },
-                        ),
                         shadowElevation = 0.dp,
+                        modifier = Modifier.liquidGlass(
+                            cornerRadius = 18.dp,
+                            isDark = deckColors.isDark,
+                            tint = if (selected) colorScheme.primary else Color.Transparent,
+                            strong = selected,
+                            blurRadius = 10.dp,
+                            refractionThickness = 12.dp,
+                            dispersion = 3.8f,
+                            shapeOverride = CircleShape,
+                            explicitBackdrop = searchScrollBackdrop,
+                            backdropMinIntervalMs = 60L,
+                        ),
                     ) {
                         Text(
                             text = label,

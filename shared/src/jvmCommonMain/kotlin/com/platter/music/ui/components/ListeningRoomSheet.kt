@@ -219,9 +219,9 @@ fun ListeningRoomSheet(
     val effectiveTint = if (glassTint != Color.Transparent) {
         glassTint
     } else {
-        colorScheme.primary.copy(alpha = 0.25f)
+        colorScheme.primary
     }
-    val islandShape = RoundedCornerShape(30.dp)
+    val islandShape = RoundedCornerShape(24.dp)
     val baseScrim = glassSheetScrimColor(deckColors.isDark)
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -236,7 +236,7 @@ fun ListeningRoomSheet(
             modifier = Modifier
                 .fillMaxSize()
                 .drawBehind {
-                    drawRect(baseScrim.copy(alpha = baseScrim.alpha * openFraction()))
+                    drawRect(baseScrim.copy(alpha = baseScrim.alpha * 0.65f * openFraction()))
                 }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -271,13 +271,13 @@ fun ListeningRoomSheet(
                         alpha = f
                     }
                     .liquidGlass(
-                        cornerRadius = 30.dp,
+                        cornerRadius = 24.dp,
                         isDark = deckColors.isDark,
                         tint = effectiveTint,
                         strong = true,
                         useContentBackdrop = true,
-                        blurRadius = 18.dp,
-                        refractionThickness = 18.dp,
+                        blurRadius = 12.dp,
+                        refractionThickness = 16.dp,
                         dispersion = 4.4f,
                         glareFactor = 0.16f,
                         fresnelFactor = 0.06f,
@@ -285,6 +285,10 @@ fun ListeningRoomSheet(
                         translationOffsetProvider = {
                             val f = sheetProgress.value.coerceIn(0f, 1f)
                             Offset(0f, (1f - f) * slideHeightPx + swipeState.dragOffsetY.value.coerceAtLeast(0f))
+                        },
+                        backdropMinIntervalMs = 50L,
+                        freezeBackdropProvider = {
+                            sheetProgress.isRunning || isExiting || swipeState.dragOffsetY.value > 0.5f
                         },
                     )
                     .clickable(

@@ -54,6 +54,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -109,6 +110,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -123,6 +125,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -425,8 +428,8 @@ fun RecordCrateSheet(
                         tint = colorScheme.primary.copy(alpha = 0.45f),
                         strong = true,
                         useContentBackdrop = false,
-                        blurRadius = 12.dp,
-                        refractionThickness = 18.dp,
+                        blurRadius = 0.dp,
+                        refractionThickness = 16.dp,
                         dispersion = 4.4f,
                         glareFactor = 0.16f,
                         fresnelFactor = 0.06f,
@@ -493,48 +496,62 @@ fun RecordCrateSheet(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 4.dp),
+                                        .height(52.dp)
+                                        .padding(horizontal = 16.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    OutlinedTextField(
-                                        value = searchQuery,
-                                        onValueChange = { searchQuery = it },
-                                        placeholder = { Text(strings.searchTracksPlaceholder, fontSize = 13.sp) },
-                                        leadingIcon = {
-                                            Icon(
-                                                Icons.Rounded.Search,
-                                                contentDescription = null,
-                                                tint = colorScheme.onSurfaceVariant,
-                                            )
-                                        },
-                                        singleLine = true,
-                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                        keyboardActions = KeyboardActions(onSearch = { keyboardController?.hide() }),
-                                        shape = CircleShape,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .focusRequester(searchFocusRequester)
-                                            .trackTextInputFocus(),
-                                        colors = OutlinedTextFieldDefaults.colors(
-                                            focusedContainerColor = Color.White.copy(alpha = if (deckColors.isDark) 0.10f else 0.56f),
-                                            unfocusedContainerColor = Color.White.copy(alpha = if (deckColors.isDark) 0.07f else 0.42f),
-                                            focusedBorderColor = colorScheme.primary.copy(alpha = 0.72f),
-                                            unfocusedBorderColor = Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.50f),
-                                            focusedTextColor = colorScheme.onSurface,
-                                            unfocusedTextColor = colorScheme.onSurface,
-                                        ),
+                                    Icon(
+                                        imageVector = Icons.Rounded.Search,
+                                        contentDescription = null,
+                                        tint = colorScheme.primary,
+                                        modifier = Modifier.size(20.dp),
                                     )
-                                    IconButton(
-                                        onClick = {
-                                            searchQuery = ""
-                                            isSearchOpen = false
-                                        },
+                                    Box(
+                                        modifier = Modifier.weight(1f),
+                                        contentAlignment = Alignment.CenterStart,
+                                    ) {
+                                        if (searchQuery.isEmpty()) {
+                                            Text(
+                                                text = strings.searchTracksPlaceholder,
+                                                fontSize = 13.5.sp,
+                                                color = colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                                maxLines = 1,
+                                            )
+                                        }
+                                        BasicTextField(
+                                            value = searchQuery,
+                                            onValueChange = { searchQuery = it },
+                                            singleLine = true,
+                                            textStyle = TextStyle(
+                                                color = colorScheme.onSurface,
+                                                fontSize = 13.5.sp,
+                                            ),
+                                            cursorBrush = SolidColor(colorScheme.primary),
+                                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                            keyboardActions = KeyboardActions(onSearch = { keyboardController?.hide() }),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .focusRequester(searchFocusRequester)
+                                                .trackTextInputFocus(),
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(colorScheme.onSurface.copy(alpha = 0.07f))
+                                            .clickable {
+                                                searchQuery = ""
+                                                isSearchOpen = false
+                                            },
+                                        contentAlignment = Alignment.Center,
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Close,
                                             contentDescription = strings.close,
-                                            tint = if (deckColors.isDark) Color.White else colorScheme.onBackground,
+                                            tint = colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp),
                                         )
                                     }
                                 }

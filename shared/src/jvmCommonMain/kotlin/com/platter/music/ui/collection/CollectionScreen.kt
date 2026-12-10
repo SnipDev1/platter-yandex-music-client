@@ -2,6 +2,7 @@ package com.platter.music.ui.collection
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -52,6 +53,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -89,6 +91,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
@@ -100,14 +103,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -124,6 +132,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -752,99 +761,98 @@ fun CollectionScreen(
     playlistActionTarget?.let { target ->
         val deckColors = LocalPlatterDeckColors.current
         val scope = rememberCoroutineScope()
-        var entered by remember(target.id) { mutableStateOf(false) }
+        val sheetOpenAnim = remember(target.id) { Animatable(0f) }
         var isExiting by remember(target.id) { mutableStateOf(false) }
-        val triggerDismiss: () -> Unit = {
-            if (!isExiting) {
-                isExiting = true
-                entered = false
-                scope.launch {
-                    delay(175L)
-                    playlistActionTarget = null
-                }
-            }
-        }
-        PlatformBackHandler(onBack = triggerDismiss)
-        LaunchedEffect(target.id) { entered = true }
-
         val swipeState = rememberVerticalSheetSwipeState(
             isAtTop = { true },
             isScrollInProgress = { false },
             onDismiss = { playlistActionTarget = null },
         )
+        val triggerDismiss: () -> Unit = {
+            if (!isExiting && !swipeState.isDismissing) {
+                isExiting = true
+                scope.launch {
+                    sheetOpenAnim.animateTo(0f, tween(175, easing = FastOutSlowInEasing))
+                    playlistActionTarget = null
+                }
+            }
+        }
+        PlatformBackHandler(onBack = triggerDismiss)
+        LaunchedEffect(target.id) {
+            withFrameNanos { }
+            sheetOpenAnim.animateTo(1f, spring(dampingRatio = 0.90f, stiffness = 360f))
+        }
+
         val cardFill = if (deckColors.isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.44f)
         val cardBorder = BorderStroke(0.8.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.56f))
         val hairlineColor = Color.White.copy(alpha = if (deckColors.isDark) 0.10f else 0.34f)
-        val sheetShape = RoundedCornerShape(28.dp)
+        val sheetShape = RoundedCornerShape(24.dp)
+        val baseScrim = glassSheetScrimColor(deckColors.isDark)
 
         Box(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.BottomCenter,
         ) {
-            AnimatedVisibility(
-                visible = entered,
-                enter = fadeIn(tween(180)),
-                exit = fadeOut(tween(150)),
-                modifier = Modifier.fillMaxSize(),
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = sheetOpenAnim.value.coerceIn(0f, 1f) }
+                    .background(baseScrim.copy(alpha = baseScrim.alpha * 0.72f))
+                    .clickable(
+                        enabled = !isExiting,
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = triggerDismiss,
+                    ),
+            )
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 540.dp)
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .displayCutoutPadding()
+                    .padding(
+                        start = 12.dp,
+                        end = 12.dp,
+                        top = 10.dp,
+                        bottom = 10.dp + bottomContentPadding,
+                    )
+                    .nestedScroll(swipeState.nestedScrollConnection)
+                    .onSizeChanged { swipeState.sheetHeightPx = it.height.toFloat() },
             ) {
-                Box(
+                Surface(
+                    shape = sheetShape,
+                    color = Color.Transparent,
+                    contentColor = colorScheme.onSurface,
+                    shadowElevation = 0.dp,
                     modifier = Modifier
-                        .fillMaxSize()
-                        .background(glassSheetScrimColor(deckColors.isDark))
+                        .fillMaxWidth()
+                        .graphicsLayer {
+                            val openF = sheetOpenAnim.value.coerceIn(0f, 1f)
+                            val slideDist = swipeState.sheetHeightPx.takeIf { it > 0f }?.times(0.45f)
+                                ?: 160.dp.toPx()
+                            translationY = (1f - openF) * slideDist + swipeState.dragOffsetY.value.coerceAtLeast(0f)
+                            alpha = (openF * 1.35f).coerceIn(0f, 1f)
+                        }
+                        .liquidGlass(
+                            cornerRadius = 24.dp,
+                            isDark = deckColors.isDark,
+                            tint = colorScheme.primary,
+                            strong = true,
+                            useContentBackdrop = false,
+                            blurRadius = 0.dp,
+                            refractionThickness = 16.dp,
+                            dispersion = 4.4f,
+                            shapeOverride = sheetShape,
+                        )
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                            onClick = triggerDismiss,
+                            onClick = {},
                         ),
-                )
-            }
-
-            AnimatedVisibility(
-                visible = entered,
-                enter = slideInVertically(tween(220)) { it / 2 } + fadeIn(tween(180)),
-                exit = slideOutVertically(tween(170)) { it / 2 } + fadeOut(tween(150)),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = 540.dp)
-                        .statusBarsPadding()
-                        .navigationBarsPadding()
-                        .displayCutoutPadding()
-                        .padding(
-                            start = 12.dp,
-                            end = 12.dp,
-                            top = 10.dp,
-                            bottom = 10.dp + bottomContentPadding,
-                        )
-                        .nestedScroll(swipeState.nestedScrollConnection)
-                        .onSizeChanged { swipeState.sheetHeightPx = it.height.toFloat() },
                 ) {
-                    Surface(
-                        shape = sheetShape,
-                        color = Color.Transparent,
-                        contentColor = colorScheme.onSurface,
-                        shadowElevation = 0.dp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .graphicsLayer { translationY = swipeState.dragOffsetY.value.coerceAtLeast(0f) }
-                            .liquidGlass(
-                                cornerRadius = 28.dp,
-                                isDark = deckColors.isDark,
-                                tint = colorScheme.primary,
-                                strong = true,
-                                useContentBackdrop = false,
-                                blurRadius = 0.dp,
-                                refractionThickness = 18.dp,
-                                dispersion = 4.4f,
-                                shapeOverride = sheetShape,
-                            )
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = {},
-                            ),
-                    ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1077,7 +1085,6 @@ fun CollectionScreen(
                 }
             }
         }
-    }
 
     playlistRenameTarget?.let { target ->
         AlertDialog(
@@ -1370,8 +1377,11 @@ internal fun AllAlbumsSheet(
     val animationsActive = LocalPlatterAnimationsActive.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val keyboardController = LocalSoftwareKeyboardController.current
 
+    var isSearchOpen by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
+    val searchFocusRequester = remember { FocusRequester() }
     val filteredAlbums = remember(albums, query) {
         val q = query.trim().lowercase()
         if (q.isEmpty()) albums
@@ -1380,25 +1390,45 @@ internal fun AllAlbumsSheet(
         }
     }
     val albumListState = rememberLazyListState()
+    val isListScrolling by remember { derivedStateOf { albumListState.isScrollInProgress } }
 
-    var entered by remember { mutableStateOf(false) }
+    val openAnim = remember { Animatable(0f) }
     var isExiting by remember { mutableStateOf(false) }
     val dragOffsetX = remember { Animatable(0f) }
     var sheetWidthPx by remember { mutableFloatStateOf(with(density) { 420.dp.toPx() }) }
-    val dismissThresholdPx = with(density) { 84.dp.toPx() }
+    val dismissThresholdPx = with(density) { 78.dp.toPx() }
+    val latestOnDismiss by rememberUpdatedState(onDismiss)
 
     val triggerDismiss: () -> Unit = {
         if (!isExiting) {
             isExiting = true
-            entered = false
             scope.launch {
-                delay(180L)
-                onDismiss()
+                openAnim.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                )
+                latestOnDismiss()
             }
         }
     }
-    PlatformBackHandler(onBack = triggerDismiss)
-    LaunchedEffect(Unit) { entered = true }
+    PlatformBackHandler {
+        if (isSearchOpen) {
+            query = ""
+            isSearchOpen = false
+        } else {
+            triggerDismiss()
+        }
+    }
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        openAnim.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(dampingRatio = 0.90f, stiffness = 360f),
+        )
+    }
+    LaunchedEffect(isSearchOpen) {
+        if (isSearchOpen) searchFocusRequester.requestFocus()
+    }
 
     val leftSwipeDismissModifier = Modifier.pointerInput(dismissThresholdPx) {
         val velTracker = VelocityTracker()
@@ -1407,30 +1437,32 @@ internal fun AllAlbumsSheet(
                 velTracker.resetTracking()
             },
             onDragCancel = {
-                scope.launch {
-                    dragOffsetX.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium))
+                if (!isExiting) {
+                    scope.launch {
+                        dragOffsetX.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow))
+                    }
                 }
             },
             onDragEnd = {
                 val vx = velTracker.calculateVelocity().x
                 val draggedLeftPx = -dragOffsetX.value
-                if (draggedLeftPx >= dismissThresholdPx || (vx <= -540f && draggedLeftPx > 18f)) {
+                if (draggedLeftPx >= dismissThresholdPx || (vx <= -480f && draggedLeftPx > 16f)) {
                     if (!isExiting) {
                         isExiting = true
                         scope.launch {
-                            dragOffsetX.animateTo(-sheetWidthPx.coerceAtLeast(320f), tween(165))
-                            onDismiss()
+                            dragOffsetX.animateTo(-sheetWidthPx.coerceAtLeast(320f), tween(170, easing = FastOutSlowInEasing))
+                            latestOnDismiss()
                         }
                     }
                 } else {
                     scope.launch {
-                        dragOffsetX.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium))
+                        dragOffsetX.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow))
                     }
                 }
             },
         ) { change, dragAmount ->
             val next = (dragOffsetX.value + dragAmount).coerceAtMost(0f)
-            if (dragAmount < 0f || dragOffsetX.value < 0f) {
+            if (!isExiting && (dragAmount < 0f || dragOffsetX.value < 0f)) {
                 change.consume()
                 velTracker.addPosition(change.uptimeMillis, change.position)
                 scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -1440,8 +1472,9 @@ internal fun AllAlbumsSheet(
         }
     }
 
-    val sheetShape = RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp, topEnd = 30.dp, bottomEnd = 30.dp)
-    val cardTintBorder = Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.48f)
+    val sheetShape = remember { RoundedCornerShape(24.dp) }
+    val baseScrim = glassSheetScrimColor(deckColors.isDark)
+    val extraFrostColor = if (deckColors.isDark) Color(0xFF0E1118) else Color.White
 
     BoxWithConstraints(
         modifier = modifier.fillMaxSize(),
@@ -1449,146 +1482,253 @@ internal fun AllAlbumsSheet(
     ) {
         val maxSheetH = (maxHeight * 0.88f).coerceAtLeast(320.dp)
         val maxSheetW = (maxWidth * 0.92f).coerceAtMost(540.dp)
-        AnimatedVisibility(
-            visible = entered,
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(150)),
-            modifier = Modifier.fillMaxSize(),
+
+        // Same translucent backdrop scrim weight & live fade as Queue Island
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawBehind {
+                    val dragFrac = (-dragOffsetX.value / sheetWidthPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    val openFrac = (openAnim.value * (1f - dragFrac)).coerceIn(0f, 1f)
+                    drawRect(baseScrim.copy(alpha = baseScrim.alpha * 0.65f * openFrac))
+                }
+                .clickable(
+                    enabled = !isExiting,
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = triggerDismiss,
+                ),
+        )
+
+        Box(
+            modifier = Modifier
+                .width(maxSheetW)
+                .heightIn(max = maxSheetH)
+                .imePadding()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .displayCutoutPadding()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .onSizeChanged { sheetWidthPx = it.width.toFloat().coerceAtLeast(1f) }
+                .then(leftSwipeDismissModifier),
         ) {
-            Box(
+            val translationXProvider: () -> Float = {
+                val slideOut = -(1f - openAnim.value.coerceIn(0f, 1f)) * sheetWidthPx
+                slideOut + dragOffsetX.value.coerceAtMost(0f)
+            }
+            Surface(
+                shape = sheetShape,
+                color = Color.Transparent,
+                contentColor = colorScheme.onSurface,
+                shadowElevation = 0.dp,
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(glassSheetScrimColor(deckColors.isDark))
+                    .graphicsLayer {
+                        translationX = translationXProvider()
+                        alpha = (openAnim.value * 4f).coerceIn(0f, 1f)
+                    }
+                    .liquidGlass(
+                        cornerRadius = 24.dp,
+                        isDark = deckColors.isDark,
+                        tint = colorScheme.primary,
+                        strong = false,
+                        useContentBackdrop = true,
+                        blurRadius = 12.dp,
+                        refractionThickness = 16.dp,
+                        dispersion = 4.4f,
+                        shapeOverride = sheetShape,
+                        translationOffsetProvider = { Offset(translationXProvider(), 0f) },
+                        backdropMinIntervalMs = 50L,
+                        freezeBackdropProvider = { openAnim.isRunning || isExiting || dragOffsetX.value < -0.5f },
+                    )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = triggerDismiss,
+                        onClick = {},
                     ),
-            )
-        }
-
-        AnimatedVisibility(
-            visible = entered,
-            enter = slideInHorizontally(tween(240)) { -it } + fadeIn(tween(180)),
-            exit = slideOutHorizontally(tween(175)) { -it } + fadeOut(tween(150)),
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(maxSheetW)
-                    .heightIn(max = maxSheetH)
-                    .imePadding()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .displayCutoutPadding()
-                    .padding(start = 8.dp, end = 8.dp, top = 10.dp, bottom = 10.dp)
-                    .onSizeChanged { sheetWidthPx = it.width.toFloat() }
-                    .then(leftSwipeDismissModifier),
             ) {
-                Surface(
-                    shape = sheetShape,
-                    color = Color.Transparent,
-                    contentColor = colorScheme.onSurface,
-                    shadowElevation = 0.dp,
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer {
-                            translationX = dragOffsetX.value.coerceAtMost(0f)
-                        }
-                        .liquidGlass(
-                            cornerRadius = 30.dp,
-                            isDark = deckColors.isDark,
-                            tint = Color.Transparent,
-                            strong = true,
-                            useContentBackdrop = true,
-                            blurRadius = 18.dp,
-                            refractionThickness = 18.dp,
-                            dispersion = 4.4f,
-                            glareFactor = 0.16f,
-                            fresnelFactor = 0.06f,
-                            shapeOverride = sheetShape,
-                            translationOffsetProvider = { Offset(dragOffsetX.value.coerceAtMost(0f), 0f) },
-                        )
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {},
-                        ),
-                ) {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(start = 16.dp, end = 24.dp, top = 16.dp),
-                    ) {
-                        SectionTitle(
-                            title = title,
-                            count = filteredAlbums.size,
-                        )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    val keyboardController = LocalSoftwareKeyboardController.current
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        placeholder = { Text(strings.filterByTitleOrAuthor, fontSize = 13.sp) },
-                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = colorScheme.onSurfaceVariant) },
-                        trailingIcon = {
-                            if (query.isNotEmpty()) {
-                                IconButton(onClick = { query = "" }) {
-                                    Icon(Icons.Rounded.Close, contentDescription = strings.clear, tint = colorScheme.onSurfaceVariant)
-                                }
+                        .drawBehind {
+                            val dragFrac = (-dragOffsetX.value / sheetWidthPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                            val extraAlpha = openAnim.value.coerceIn(0f, 1f) * (1f - dragFrac) * 0.22f
+                            if (extraAlpha > 0.002f) {
+                                drawRect(extraFrostColor.copy(alpha = extraAlpha))
                             }
                         },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { keyboardController?.hide() }),
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .trackTextInputFocus(),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = Color.White.copy(alpha = if (deckColors.isDark) 0.10f else 0.56f),
-                            unfocusedContainerColor = Color.White.copy(alpha = if (deckColors.isDark) 0.07f else 0.42f),
-                            focusedBorderColor = colorScheme.primary.copy(alpha = 0.72f),
-                            unfocusedBorderColor = Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.50f),
-                            focusedTextColor = colorScheme.onSurface,
-                            unfocusedTextColor = colorScheme.onSurface,
-                        ),
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    if (filteredAlbums.isEmpty()) {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text(
-                                text = strings.nothingFound,
-                                color = colorScheme.onSurfaceVariant,
-                                fontSize = 14.sp,
-                            )
-                        }
-                    } else {
-                        val albumColumns = if (maxSheetW >= 500.dp) 3 else 2
-                        val albumRows = remember(filteredAlbums, albumColumns) {
-                            filteredAlbums.chunked(albumColumns)
-                        }
-                        LazyColumn(
-                            state = albumListState,
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(bottom = 18.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            items(
-                                items = albumRows,
-                                key = { row -> "album_grid_${row.first().id}" },
-                                contentType = { "crateGridRow" },
-                            ) { rowItems ->
-                                CrateGridRow(
-                                    rowItems = rowItems,
-                                    columns = albumColumns,
-                                    onOpenCrate = onSelectAlbum,
-                                    audioEnergyProvider = audioEnergyProvider,
-                                    likedCrateIds = likedAlbumIds,
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        // Queue-matched header row with inline expandable glass search strip
+                        if (isSearchOpen) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(54.dp)
+                                    .padding(start = 16.dp, end = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    tint = colorScheme.primary,
+                                    modifier = Modifier.size(20.dp),
                                 )
+                                Box(
+                                    modifier = Modifier.weight(1f),
+                                    contentAlignment = Alignment.CenterStart,
+                                ) {
+                                    if (query.isEmpty()) {
+                                        Text(
+                                            text = strings.filterByTitleOrAuthor,
+                                            fontSize = 13.5.sp,
+                                            color = colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = query,
+                                        onValueChange = { query = it },
+                                        singleLine = true,
+                                        textStyle = TextStyle(
+                                            color = colorScheme.onSurface,
+                                            fontSize = 13.5.sp,
+                                        ),
+                                        cursorBrush = SolidColor(colorScheme.primary),
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                        keyboardActions = KeyboardActions(onSearch = { keyboardController?.hide() }),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .focusRequester(searchFocusRequester)
+                                            .trackTextInputFocus(),
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(colorScheme.onSurface.copy(alpha = 0.07f))
+                                        .clickable {
+                                            query = ""
+                                            isSearchOpen = false
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = strings.close,
+                                        tint = colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(54.dp)
+                                    .padding(start = 16.dp, end = 22.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Box(modifier = Modifier.weight(1f)) {
+                                    SectionTitle(
+                                        title = title,
+                                        count = filteredAlbums.size,
+                                    )
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(colorScheme.onSurface.copy(alpha = 0.07f))
+                                            .clickable { isSearchOpen = true },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Search,
+                                            contentDescription = strings.searchDesc,
+                                            tint = colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(colorScheme.onSurface.copy(alpha = 0.07f))
+                                            .clickable(enabled = !isExiting, onClick = triggerDismiss),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = strings.close,
+                                            tint = colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(19.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
-                    }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .background(colorScheme.outline.copy(alpha = 0.16f)),
+                        )
+
+                        if (filteredAlbums.isEmpty()) {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = strings.nothingFound,
+                                    color = colorScheme.onSurfaceVariant,
+                                    fontSize = 14.sp,
+                                )
+                            }
+                        } else {
+                            val albumColumns = if (maxSheetW >= 500.dp) 3 else 2
+                            val albumRows = remember(filteredAlbums, albumColumns) {
+                                filteredAlbums.chunked(albumColumns)
+                            }
+                            CompositionLocalProvider(
+                                LocalPlatterAnimationsActive provides (animationsActive && !isListScrolling),
+                            ) {
+                                LazyColumn(
+                                    state = albumListState,
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(
+                                        start = 14.dp,
+                                        end = 22.dp,
+                                        top = 12.dp,
+                                        bottom = 18.dp,
+                                    ),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    items(
+                                        items = albumRows,
+                                        key = { row -> "album_grid_${row.first().id}" },
+                                        contentType = { "crateGridRow" },
+                                    ) { rowItems ->
+                                        CrateGridRow(
+                                            rowItems = rowItems,
+                                            columns = albumColumns,
+                                            onOpenCrate = onSelectAlbum,
+                                            audioEnergyProvider = audioEnergyProvider,
+                                            likedCrateIds = likedAlbumIds,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     // Vertical swipe handle ("язычок") on the right edge for closing left-to-right / right-to-left
@@ -1604,10 +1744,9 @@ internal fun AllAlbumsSheet(
                                 .width(4.dp)
                                 .height(46.dp)
                                 .clip(CircleShape)
-                                .background(colorScheme.onSurfaceVariant.copy(alpha = 0.46f)),
+                                .background(colorScheme.onSurfaceVariant.copy(alpha = 0.42f)),
                         )
                     }
-                }
                 }
             }
         }
@@ -1726,10 +1865,13 @@ fun CollectionCard(
     val glassCardShape = RoundedCornerShape(22.dp)
     val coverShape = RoundedCornerShape(15.dp)
     val glassFill = if (deckColors.isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.36f)
-    val cardBorder = when {
-        isPulsingLiked -> null
-        isPopular -> BorderStroke(1.5.dp, medalMetallicBrush(DiscMedalStyle.BRONZE))
-        else -> BorderStroke(0.9.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.50f))
+    val bronzeBorderBrush = remember { medalMetallicBrush(DiscMedalStyle.BRONZE) }
+    val cardBorder = remember(isPulsingLiked, isPopular, deckColors.isDark) {
+        when {
+            isPulsingLiked -> null
+            isPopular -> BorderStroke(1.5.dp, bronzeBorderBrush)
+            else -> BorderStroke(0.9.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.50f))
+        }
     }
     val crateDisplayTitle = strings.crateTitle(crate)
 
@@ -1790,7 +1932,7 @@ fun CollectionCard(
                             .padding(7.dp)
                             .size(10.dp)
                             .clip(CircleShape)
-                            .background(medalMetallicBrush(DiscMedalStyle.BRONZE))
+                            .background(bronzeBorderBrush)
                             .border(0.8.dp, Color.White.copy(alpha = 0.45f), CircleShape),
                     )
                 }

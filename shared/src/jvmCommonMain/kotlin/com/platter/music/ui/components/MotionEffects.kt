@@ -501,20 +501,27 @@ half4 main(float2 fragCoord) {
 
     float dispPx = clamp(totalSlope * 18.0, -24.0, 24.0);
     float2 maxCoord = max(u_resolution - float2(1.0), float2(1.0));
-    float2 uvR = clamp(fragCoord + dir * dispPx * 1.14, float2(1.0), maxCoord);
-    float2 uvG = clamp(fragCoord + dir * dispPx, float2(1.0), maxCoord);
-    float2 uvB = clamp(fragCoord + dir * dispPx * 0.86, float2(1.0), maxCoord);
-
-    float r = float(u_bg.eval(uvR).r);
-    float g = float(u_bg.eval(uvG).g);
-    float b = float(u_bg.eval(uvB).b);
-    float3 refracted = float3(r, g, b);
+    float3 refracted;
+    if (abs(dispPx) < 0.25) {
+        refracted = float3(u_bg.eval(clamp(fragCoord, float2(1.0), maxCoord)).rgb);
+    } else {
+        float2 uvR = clamp(fragCoord + dir * dispPx * 1.14, float2(1.0), maxCoord);
+        float2 uvG = clamp(fragCoord + dir * dispPx, float2(1.0), maxCoord);
+        float2 uvB = clamp(fragCoord + dir * dispPx * 0.86, float2(1.0), maxCoord);
+        refracted = float3(float(u_bg.eval(uvR).r), float(u_bg.eval(uvG).g), float(u_bg.eval(uvB).b));
+    }
 
     float3 N = normalize(float3(-dir.x * totalSlope * 0.68, -dir.y * totalSlope * 0.68, 1.0));
     float3 L = normalize(float3(-0.42, -0.58, 1.0));
     float3 H = normalize(L + float3(0.0, 0.0, 1.0));
     float slopeMag = min(abs(totalSlope), 1.3);
-    float spec = pow(max(dot(N, H), 0.0), 40.0) * slopeMag * (u_isDark > 0.5 ? 0.34 : 0.28);
+    float nh = max(dot(N, H), 0.0);
+    float nh2 = nh * nh;
+    float nh4 = nh2 * nh2;
+    float nh8 = nh4 * nh4;
+    float nh16 = nh8 * nh8;
+    float nh32 = nh16 * nh16;
+    float spec = (nh32 * nh8) * slopeMag * (u_isDark > 0.5 ? 0.34 : 0.28);
     float caustic = max(totalSlope, 0.0) * (u_isDark > 0.5 ? 0.13 : 0.10);
     float trough = max(-totalSlope, 0.0) * (u_isDark > 0.5 ? 0.10 : 0.05);
 

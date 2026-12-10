@@ -535,10 +535,12 @@ internal fun PortraitBottomNavIsland(
                         tint = glassTint,
                         strong = true,
                         useContentBackdrop = useLiveContentBackdrop,
-                        blurRadius = if (useLiveContentBackdrop) 14.dp else 0.dp,
+                        blurRadius = if (useLiveContentBackdrop) 12.dp else 0.dp,
                         refractionThickness = 16.dp,
                         dispersion = 4.4f,
                         shapeOverride = CircleShape,
+                        backdropMinIntervalMs = 56L,
+                        freezeBackdropProvider = { revealProvider() < 0.99f || pagerState.isScrollInProgress },
                     ),
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -569,10 +571,12 @@ internal fun PortraitBottomNavIsland(
                         tint = glassTint,
                         strong = true,
                         useContentBackdrop = useLiveContentBackdrop,
-                        blurRadius = if (useLiveContentBackdrop) 14.dp else 0.dp,
+                        blurRadius = if (useLiveContentBackdrop) 12.dp else 0.dp,
                         refractionThickness = 18.dp,
                         dispersion = 4.4f,
                         shapeOverride = CircleShape,
+                        backdropMinIntervalMs = 56L,
+                        freezeBackdropProvider = { revealProvider() < 0.99f || pagerState.isScrollInProgress },
                     ),
             ) {
                 BoxWithConstraints(modifier = Modifier.padding(3.dp)) {
@@ -667,10 +671,12 @@ internal fun PortraitBottomNavIsland(
                             tint = glassTint,
                             strong = true,
                             useContentBackdrop = useLiveContentBackdrop,
-                            blurRadius = if (useLiveContentBackdrop) 14.dp else 0.dp,
+                            blurRadius = if (useLiveContentBackdrop) 12.dp else 0.dp,
                             refractionThickness = 16.dp,
                             dispersion = 4.4f,
                             shapeOverride = CircleShape,
+                            backdropMinIntervalMs = 56L,
+                            freezeBackdropProvider = { revealProvider() < 0.99f || pagerState.isScrollInProgress },
                         ),
                 ) {
                     Box(contentAlignment = Alignment.Center) {

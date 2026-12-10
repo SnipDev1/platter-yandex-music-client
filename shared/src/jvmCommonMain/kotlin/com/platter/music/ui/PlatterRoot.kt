@@ -1316,8 +1316,7 @@ fun PlatterRoot(
                     derivedStateOf {
                         showSearch ||
                             showLyrics ||
-                            pagerState.currentPage != PlatterTab.PLAYER.ordinal ||
-                            kotlin.math.abs(pagerState.currentPageOffsetFraction) > 0.005f
+                            (pagerState.currentPage != PlatterTab.PLAYER.ordinal && !pagerState.isScrollInProgress)
                     }
                 }
                 val needsContentBackdrop by remember(
@@ -1720,17 +1719,23 @@ fun PlatterRoot(
                     Offset(baseCenter.x - pageOffset * pagerW, baseCenter.y)
                 }
             }
+            val isPlayerVisibleInPager by remember(pagerState) {
+                derivedStateOf {
+                    pagerState.currentPage == PlatterTab.PLAYER.ordinal ||
+                        kotlin.math.abs(pagerState.currentPageOffsetFraction) > 0.005f
+                }
+            }
             val needsDiscBackdrop by remember(
                 settings.moderateGlassEnabled,
                 mainAreaOccluded,
                 openedCrate,
-                pagerState,
+                isPlayerVisibleInPager,
             ) {
                 derivedStateOf {
                     !settings.moderateGlassEnabled &&
                         !mainAreaOccluded &&
                         openedCrate == null &&
-                        pagerState.currentPage == PlatterTab.PLAYER.ordinal
+                        isPlayerVisibleInPager
                 }
             }
             Box(
@@ -1749,7 +1754,7 @@ fun PlatterRoot(
                     originPxProvider = discOriginPxProvider,
                     modifier = Modifier.fillMaxSize(),
                 )
-                if (hasTrackBackdrop && !mainAreaOccluded && openedCrate == null && !showRecap && activeRztTrack == null) {
+                if (hasTrackBackdrop && !mainAreaOccluded && openedCrate == null && !showRecap && activeRztTrack == null && isPlayerVisibleInPager) {
                     BeatWaterRipplesBackground(
                         isPlaying = playerState.isPlaying,
                         rhythmProvider = rhythmProvider,
@@ -2016,6 +2021,7 @@ fun PlatterRoot(
                                     dispersion = 4.4f,
                                     shapeOverride = CircleShape,
                                     explicitBackdrop = settingsScrollBackdrop,
+                                    backdropMinIntervalMs = 50L,
                                 ),
                         ) {
                             Text(

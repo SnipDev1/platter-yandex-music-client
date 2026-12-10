@@ -104,6 +104,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
@@ -113,6 +114,8 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -143,7 +146,10 @@ import com.platter.music.ui.theme.liquidGlass
 import com.platter.music.ui.theme.liquidGlassSurface
 import com.platter.music.ui.theme.modalGlassContainerColor
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -250,9 +256,10 @@ fun TrackMenuSheet(
     var lyricsReloadSeq by remember(track.id) { mutableStateOf(0) }
     var fetchedLyrics by remember(track.id) { mutableStateOf<LyricsResult>(LyricsResult.Unavailable) }
 
-    var entered by remember { mutableStateOf(false) }
     var isExiting by remember { mutableStateOf(false) }
     val flipAnim = remember { Animatable(0f) }
+    val sheetOpenAnim = remember { Animatable(if (flipFromDisc) 1f else 0f) }
+    var flipScrubbing by remember { mutableStateOf(false) }
     val latestOnFlipProgressChanged by rememberUpdatedState(onFlipProgressChanged)
     val latestOnDismiss by rememberUpdatedState(onDismiss)
     val scrollState = rememberScrollState()
@@ -261,47 +268,175 @@ fun TrackMenuSheet(
         isAtTop = { scrollState.value == 0 },
         isScrollInProgress = { scrollState.isScrollInProgress },
         onDismiss = {
-            if (flipFromDisc) {
-                if (!isExiting) {
-                    isExiting = true
-                    scope.launch {
-                        flipAnim.snapTo(minOf(flipAnim.value, 0.5f))
-                        flipAnim.animateTo(
-                            targetValue = 0f,
-                            animationSpec = tween(320, easing = CubicBezierEasing(0.22f, 0.0f, 0.2f, 1.0f)),
-                        ) {
-                            latestOnFlipProgressChanged?.invoke(value)
-                        }
-                        latestOnFlipProgressChanged?.invoke(0f)
-                        latestOnDismiss()
-                    }
-                }
-            } else {
+            if (!isExiting) {
+                isExiting = true
                 latestOnDismiss()
             }
         },
     )
 
+    fun finishFlipDismiss() {
+        if (isExiting) return
+        isExiting = true
+        scope.launch {
+            val cur = flipAnim.value.coerceIn(0f, 1f)
+            val durMs = (460f * cur).roundToInt().coerceIn(130, 460)
+            flipAnim.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durMs, easing = CubicBezierEasing(0.22f, 0.0f, 0.16f, 1.0f)),
+            ) {
+                latestOnFlipProgressChanged?.invoke(value)
+            }
+            latestOnFlipProgressChanged?.invoke(0f)
+            latestOnDismiss()
+        }
+    }
+
     val triggerDismiss: () -> Unit = {
         if (!isExiting && !swipeState.isDismissing) {
-            isExiting = true
-            entered = false
-            scope.launch {
-                if (flipFromDisc) {
-                    flipAnim.animateTo(
-                        targetValue = 0f,
-                        animationSpec = tween(480, easing = CubicBezierEasing(0.22f, 0.0f, 0.18f, 1.0f)),
-                    ) {
-                        latestOnFlipProgressChanged?.invoke(value)
-                    }
-                    latestOnFlipProgressChanged?.invoke(0f)
-                } else {
-                    delay(175L)
+            if (flipFromDisc) {
+                finishFlipDismiss()
+            } else {
+                isExiting = true
+                scope.launch {
+                    sheetOpenAnim.animateTo(0f, tween(175, easing = FastOutSlowInEasing))
+                    latestOnDismiss()
                 }
-                latestOnDismiss()
             }
         }
     }
+
+    val flipDragDistancePx = with(density) { 260.dp.toPx() }
+    val flipFlingVelPx = with(density) { 260.dp.toPx() }
+    val flipNestedScroll = remember(flipFromDisc, flipDragDistancePx, flipFlingVelPx) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (flipFromDisc && !isExiting && source == NestedScrollSource.UserInput &&
+                    flipAnim.value < 0.999f && available.y < 0f
+                ) {
+                    val deltaFrac = -available.y / flipDragDistancePx
+                    val next = (flipAnim.value + deltaFrac).coerceIn(0.02f, 1f)
+                    val consumedFrac = next - flipAnim.value
+                    flipScrubbing = next < 0.999f
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        flipAnim.snapTo(next)
+                        latestOnFlipProgressChanged?.invoke(next)
+                    }
+                    return Offset(0f, -consumedFrac * flipDragDistancePx)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                if (flipFromDisc && !isExiting && source == NestedScrollSource.UserInput &&
+                    scrollState.value == 0 && available.y > 0f
+                ) {
+                    flipScrubbing = true
+                    val next = (flipAnim.value - available.y / flipDragDistancePx).coerceIn(0.02f, 1f)
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        flipAnim.snapTo(next)
+                        latestOnFlipProgressChanged?.invoke(next)
+                    }
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (flipFromDisc && !isExiting && (flipScrubbing || flipAnim.value < 0.998f)) {
+                    flipScrubbing = false
+                    val shouldDismiss = flipAnim.value <= 0.78f ||
+                        (available.y > flipFlingVelPx && flipAnim.value < 0.96f)
+                    if (shouldDismiss) {
+                        finishFlipDismiss()
+                    } else {
+                        flipAnim.animateTo(
+                            targetValue = 1f,
+                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                        ) {
+                            latestOnFlipProgressChanged?.invoke(value)
+                        }
+                    }
+                    return available
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+
+    var flipHandleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val flipHandleModifier = if (flipFromDisc) {
+        Modifier
+            .onGloballyPositioned { flipHandleCoords = it }
+            .pointerInput(flipDragDistancePx, flipFlingVelPx) {
+                val velTracker = VelocityTracker()
+                var startRootY = 0f
+                var prevRootY = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { startOffset ->
+                        if (isExiting) return@detectVerticalDragGestures
+                        velTracker.resetTracking()
+                        flipScrubbing = true
+                        val coords = flipHandleCoords?.takeIf { it.isAttached }
+                        val rootOffset = coords?.localToRoot(startOffset) ?: startOffset
+                        startRootY = rootOffset.y
+                        prevRootY = rootOffset.y
+                    },
+                    onDragEnd = {
+                        if (isExiting) return@detectVerticalDragGestures
+                        flipScrubbing = false
+                        val vy = velTracker.calculateVelocity().y
+                        val shouldDismiss = flipAnim.value <= 0.78f ||
+                            (vy > flipFlingVelPx && flipAnim.value < 0.96f)
+                        if (shouldDismiss) {
+                            finishFlipDismiss()
+                        } else {
+                            scope.launch {
+                                flipAnim.animateTo(
+                                    targetValue = 1f,
+                                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                                ) {
+                                    latestOnFlipProgressChanged?.invoke(value)
+                                }
+                            }
+                        }
+                    },
+                    onDragCancel = {
+                        flipScrubbing = false
+                        if (!isExiting) {
+                            scope.launch {
+                                flipAnim.animateTo(
+                                    targetValue = 1f,
+                                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                                ) {
+                                    latestOnFlipProgressChanged?.invoke(value)
+                                }
+                            }
+                        }
+                    },
+                ) { change, dragAmount ->
+                    if (isExiting) return@detectVerticalDragGestures
+                    change.consume()
+                    val coords = flipHandleCoords?.takeIf { it.isAttached }
+                    val rootPos = coords?.localToRoot(change.position) ?: change.position
+                    val deltaY = if (coords != null) (rootPos.y - prevRootY) else dragAmount
+                    prevRootY = rootPos.y
+                    velTracker.addPosition(change.uptimeMillis, Offset(rootPos.x, rootPos.y - startRootY))
+                    val next = (flipAnim.value - deltaY / flipDragDistancePx).coerceIn(0.02f, 1f)
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        flipAnim.snapTo(next)
+                        latestOnFlipProgressChanged?.invoke(next)
+                    }
+                }
+            }
+    } else {
+        swipeState.handleDragModifier
+    }
+
     PlatformBackHandler(
         onBack = {
             when {
@@ -316,17 +451,19 @@ fun TrackMenuSheet(
     }
     LaunchedEffect(flipFromDisc) {
         if (flipFromDisc) {
-            entered = true
-            // Let initial composition settle before driving the 3D flip clock at full refresh rate.
             withFrameNanos { }
             flipAnim.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(580, easing = CubicBezierEasing(0.22f, 0.0f, 0.14f, 1.0f)),
+                animationSpec = tween(560, easing = CubicBezierEasing(0.22f, 0.0f, 0.14f, 1.0f)),
             ) {
                 latestOnFlipProgressChanged?.invoke(value)
             }
         } else {
-            entered = true
+            withFrameNanos { }
+            sheetOpenAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 0.90f, stiffness = 360f),
+            )
         }
     }
 
@@ -353,43 +490,28 @@ fun TrackMenuSheet(
         contentAlignment = Alignment.BottomCenter,
     ) {
         val baseScrim = glassSheetScrimColor(deckColors.isDark)
-        if (flipFromDisc) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        alpha = flipAnim.value.coerceIn(0f, 1f) * lyricsHideAlpha
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val reveal = if (flipFromDisc) {
+                        flipAnim.value.coerceIn(0f, 1f)
+                    } else {
+                        sheetOpenAnim.value.coerceIn(0f, 1f)
                     }
-                    .background(baseScrim)
-                    .clickable(
-                        enabled = !showLyricsModal && !isExiting,
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = triggerDismiss,
-                    ),
-            )
-        } else {
-            AnimatedVisibility(
-                visible = entered && !showLyricsModal,
-                enter = fadeIn(tween(180)),
-                exit = fadeOut(tween(150)),
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(baseScrim)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = triggerDismiss,
-                        ),
-                )
-            }
-        }
+                    alpha = reveal * lyricsHideAlpha
+                }
+                .background(baseScrim.copy(alpha = (baseScrim.alpha * 0.78f).coerceIn(0f, 0.75f)))
+                .clickable(
+                    enabled = !showLyricsModal && !isExiting,
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = triggerDismiss,
+                ),
+        )
 
         val sheetContainerContent: @Composable () -> Unit = {
-            // Attach nestedScroll & pointer drag OUTSIDE translationY graphicsLayer so pointer coordinates do not oscillate.
+            // Attach nestedScroll & pointer drag OUTSIDE graphicsLayer so pointer coordinates do not oscillate.
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -398,32 +520,40 @@ fun TrackMenuSheet(
                     .navigationBarsPadding()
                     .displayCutoutPadding()
                     .padding(horizontal = 12.dp, vertical = 10.dp)
-                    .nestedScroll(swipeState.nestedScrollConnection)
+                    .nestedScroll(if (flipFromDisc) flipNestedScroll else swipeState.nestedScrollConnection)
                     .onSizeChanged { swipeState.sheetHeightPx = it.height.toFloat() },
             ) {
+                    val sheetShape = RoundedCornerShape(24.dp)
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .graphicsLayer {
                                 val dragY = swipeState.dragOffsetY.value.coerceAtLeast(0f)
                                 if (flipFromDisc) {
+                                    transformOrigin = TransformOrigin(0.5f, 0.44f)
                                     val p = flipAnim.value.coerceIn(0f, 1f)
                                     val menuFrac = if (p <= 0.5f) 0f else ((p - 0.5f) / 0.5f).coerceIn(0f, 1f)
                                     if (p <= 0.5f) {
                                         alpha = 0f
                                         rotationX = -90f
-                                        translationY = dragY
+                                        scaleX = 0.88f
+                                        scaleY = 0.88f
+                                        translationY = -40.dp.toPx()
                                     } else {
                                         cameraDistance = 16f * this.density
                                         rotationX = -90f * (1f - menuFrac)
-                                        val s = 0.92f + 0.08f * menuFrac
+                                        val s = 0.88f + 0.12f * menuFrac
                                         scaleX = s
                                         scaleY = s
-                                        translationY = dragY + (1f - menuFrac) * 28.dp.toPx()
-                                        alpha = ((p - 0.5f) / 0.06f).coerceIn(0f, 1f) * lyricsHideAlpha
+                                        translationY = -(1f - menuFrac) * 40.dp.toPx()
+                                        alpha = ((p - 0.5f) / 0.05f).coerceIn(0f, 1f) * lyricsHideAlpha
                                     }
                                 } else {
-                                    translationY = dragY
+                                    val openF = sheetOpenAnim.value.coerceIn(0f, 1f)
+                                    val slideDist = swipeState.sheetHeightPx.takeIf { it > 0f }?.times(0.45f)
+                                        ?: 180.dp.toPx()
+                                    translationY = (1f - openF) * slideDist + dragY
+                                    alpha = (openF * 1.35f).coerceIn(0f, 1f) * lyricsHideAlpha
                                 }
                             },
                     ) {
@@ -431,23 +561,29 @@ fun TrackMenuSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .liquidGlass(
-                                    cornerRadius = 28.dp,
+                                    cornerRadius = 24.dp,
                                     isDark = deckColors.isDark,
                                     tint = colorScheme.primary,
                                     strong = true,
                                     useContentBackdrop = !flipFromDisc,
-                                    blurRadius = if (flipFromDisc) 0.dp else 16.dp,
-                                    refractionThickness = 18.dp,
+                                    blurRadius = if (flipFromDisc) 0.dp else 12.dp,
+                                    refractionThickness = 16.dp,
                                     dispersion = 4.4f,
-                                    shapeOverride = RoundedCornerShape(28.dp),
-                                    translationOffsetProvider = if (flipFromDisc) null else {
-                                        { Offset(0f, swipeState.dragOffsetY.value.coerceAtLeast(0f)) }
-                                    },
-                                    backdropMinIntervalMs = 120L,
-                                    freezeBackdropProvider = if (flipFromDisc) {
-                                        { flipAnim.value in 0.001f..0.998f }
-                                    } else {
+                                    shapeOverride = sheetShape,
+                                    translationOffsetProvider = if (flipFromDisc) {
                                         null
+                                    } else {
+                                        {
+                                            val openF = sheetOpenAnim.value.coerceIn(0f, 1f)
+                                            val slideDist = swipeState.sheetHeightPx.takeIf { it > 0f }?.times(0.45f) ?: 0f
+                                            Offset(0f, (1f - openF) * slideDist + swipeState.dragOffsetY.value.coerceAtLeast(0f))
+                                        }
+                                    },
+                                    backdropMinIntervalMs = 56L,
+                                    freezeBackdropProvider = if (flipFromDisc) {
+                                        { flipScrubbing || flipAnim.value in 0.001f..0.998f }
+                                    } else {
+                                        { sheetOpenAnim.isRunning || isExiting || swipeState.dragOffsetY.value > 0.5f }
                                     },
                                 )
                                 .drawWithContent {
@@ -457,10 +593,10 @@ fun TrackMenuSheet(
                                         if (p in 0.50f..0.98f) {
                                             val menuFrac = ((p - 0.5f) / 0.5f).coerceIn(0f, 1f)
                                             val edgeStrength = sin((1f - menuFrac) * (PI.toFloat() * 0.5f))
-                                            val rimH = (5.dp.toPx() * edgeStrength).coerceAtLeast(0.5f)
+                                            val rimH = (4.dp.toPx() * edgeStrength).coerceAtLeast(0.5f)
                                             drawRect(
-                                                color = Color.White.copy(alpha = 0.28f * edgeStrength),
-                                                topLeft = Offset(0f, size.height - rimH),
+                                                color = Color.White.copy(alpha = 0.24f * edgeStrength),
+                                                topLeft = Offset(0f, 0f),
                                                 size = Size(size.width, rimH),
                                             )
                                         }
@@ -471,7 +607,7 @@ fun TrackMenuSheet(
                                 indication = null,
                                 onClick = {},
                             ),
-                        shape = RoundedCornerShape(28.dp),
+                        shape = sheetShape,
                         color = Color.Transparent,
                         contentColor = colorScheme.onSurface,
                         shadowElevation = 0.dp,
@@ -485,7 +621,7 @@ fun TrackMenuSheet(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .then(swipeState.handleDragModifier)
+                                .then(flipHandleModifier)
                                 .padding(top = 12.dp, bottom = 6.dp),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -930,19 +1066,7 @@ fun TrackMenuSheet(
             }
         }
         }
-        if (flipFromDisc) {
-            sheetContainerContent()
-        } else {
-            AnimatedVisibility(
-                visible = entered && !showLyricsModal,
-                enter = slideInVertically(
-                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
-                ) { it / 2 } + fadeIn(tween(180)),
-                exit = slideOutVertically(tween(170)) { it / 2 } + fadeOut(tween(150)),
-            ) {
-                sheetContainerContent()
-            }
-        }
+        sheetContainerContent()
 
         if (showLyricsModal) {
             TrackLyricsModal(
@@ -1308,7 +1432,7 @@ private fun TrackLyricsModal(
     val uiActions = LocalPlatformUiActions.current
     val scope = rememberCoroutineScope()
 
-    var entered by remember { mutableStateOf(false) }
+    val sheetOpenAnim = remember { Animatable(0f) }
     var isExiting by remember { mutableStateOf(false) }
     var copiedJustNow by remember(track.id, lyricsResult) { mutableStateOf(false) }
     val scrollState = rememberScrollState()
@@ -1321,15 +1445,17 @@ private fun TrackLyricsModal(
     val triggerDismiss: () -> Unit = {
         if (!isExiting && !swipeState.isDismissing) {
             isExiting = true
-            entered = false
             scope.launch {
-                delay(175L)
+                sheetOpenAnim.animateTo(0f, tween(175, easing = FastOutSlowInEasing))
                 onDismiss()
             }
         }
     }
     PlatformBackHandler(onBack = triggerDismiss)
-    LaunchedEffect(Unit) { entered = true }
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        sheetOpenAnim.animateTo(1f, spring(dampingRatio = 0.90f, stiffness = 360f))
+    }
     LaunchedEffect(copiedJustNow) {
         if (copiedJustNow) {
             delay(1800L)
@@ -1340,76 +1466,79 @@ private fun TrackLyricsModal(
     val copyableText = remember(lyricsResult) { extractCopyableLyrics(lyricsResult) }
     val cardFill = if (deckColors.isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.44f)
     val cardBorder = BorderStroke(0.8.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.56f))
+    val modalShape = RoundedCornerShape(24.dp)
+    val baseScrim = glassSheetScrimColor(deckColors.isDark)
 
     Box(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.BottomCenter,
     ) {
-        AnimatedVisibility(
-            visible = entered,
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(150)),
-            modifier = Modifier.fillMaxSize(),
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = sheetOpenAnim.value.coerceIn(0f, 1f) }
+                .background(baseScrim.copy(alpha = baseScrim.alpha * 0.78f))
+                .clickable(
+                    enabled = !isExiting,
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = triggerDismiss,
+                ),
+        )
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 540.dp)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .displayCutoutPadding()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .nestedScroll(swipeState.nestedScrollConnection)
+                .onSizeChanged { swipeState.sheetHeightPx = it.height.toFloat() },
         ) {
-            Box(
+            Surface(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .background(glassSheetScrimColor(deckColors.isDark))
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.82f)
+                    .heightIn(min = 320.dp, max = 680.dp)
+                    .graphicsLayer {
+                        val openF = sheetOpenAnim.value.coerceIn(0f, 1f)
+                        val slideDist = swipeState.sheetHeightPx.takeIf { it > 0f }?.times(0.45f)
+                            ?: 180.dp.toPx()
+                        translationY = (1f - openF) * slideDist + swipeState.dragOffsetY.value.coerceAtLeast(0f)
+                        alpha = (openF * 1.35f).coerceIn(0f, 1f)
+                    }
+                    .liquidGlass(
+                        cornerRadius = 24.dp,
+                        isDark = deckColors.isDark,
+                        tint = colorScheme.primary,
+                        strong = true,
+                        useContentBackdrop = true,
+                        blurRadius = 12.dp,
+                        refractionThickness = 16.dp,
+                        dispersion = 4.4f,
+                        shapeOverride = modalShape,
+                        translationOffsetProvider = {
+                            val openF = sheetOpenAnim.value.coerceIn(0f, 1f)
+                            val slideDist = swipeState.sheetHeightPx.takeIf { it > 0f }?.times(0.45f) ?: 0f
+                            Offset(0f, (1f - openF) * slideDist + swipeState.dragOffsetY.value.coerceAtLeast(0f))
+                        },
+                        backdropMinIntervalMs = 50L,
+                        freezeBackdropProvider = {
+                            sheetOpenAnim.isRunning || isExiting || swipeState.dragOffsetY.value > 0.5f
+                        },
+                    )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = triggerDismiss,
+                        onClick = {},
                     ),
-            )
-        }
-
-        AnimatedVisibility(
-            visible = entered,
-            enter = slideInVertically(
-                animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
-            ) { it / 2 } + fadeIn(tween(180)),
-            exit = slideOutVertically(tween(170)) { it / 2 } + fadeOut(tween(150)),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 540.dp)
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .displayCutoutPadding()
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
-                    .nestedScroll(swipeState.nestedScrollConnection)
-                    .onSizeChanged { swipeState.sheetHeightPx = it.height.toFloat() },
+                shape = modalShape,
+                color = Color.Transparent,
+                contentColor = colorScheme.onSurface,
+                shadowElevation = 0.dp,
             ) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .fillMaxHeight(0.82f)
-                        .heightIn(min = 320.dp, max = 680.dp)
-                        .graphicsLayer { translationY = swipeState.dragOffsetY.value.coerceAtLeast(0f) }
-                        .liquidGlass(
-                            cornerRadius = 28.dp,
-                            isDark = deckColors.isDark,
-                            tint = colorScheme.primary,
-                            strong = true,
-                            useContentBackdrop = true,
-                            blurRadius = 16.dp,
-                            refractionThickness = 18.dp,
-                            dispersion = 4.4f,
-                            shapeOverride = RoundedCornerShape(28.dp),
-                            translationOffsetProvider = { Offset(0f, swipeState.dragOffsetY.value.coerceAtLeast(0f)) },
-                            backdropMinIntervalMs = 120L,
-                        )
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {},
-                        ),
-                    shape = RoundedCornerShape(28.dp),
-                    color = Color.Transparent,
-                    contentColor = colorScheme.onSurface,
-                    shadowElevation = 0.dp,
-                ) {
                     Column(
                         modifier = Modifier.fillMaxSize(),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1666,7 +1795,6 @@ private fun TrackLyricsModal(
                 }
             }
         }
-    }
 }
 
 @Composable

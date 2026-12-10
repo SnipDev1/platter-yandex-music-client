@@ -486,7 +486,9 @@ fun ArtistScreen(
                 onClick = onBack,
                 size = 44.dp,
                 tint = colorScheme.primary,
-                useContentBackdrop = false,
+                blurRadius = 12.dp,
+                explicitBackdrop = artistScrollBackdrop,
+                backdropMinIntervalMs = 50L,
                 modifier = Modifier.align(Alignment.CenterStart),
             ) {
                 Icon(
@@ -513,11 +515,12 @@ fun ArtistScreen(
                             cornerRadius = 24.dp,
                             isDark = deckColors.isDark,
                             tint = colorScheme.primary,
-                            useContentBackdrop = false,
-                            blurRadius = 0.dp,
+                            blurRadius = 12.dp,
                             refractionThickness = 16.dp,
                             dispersion = 4.4f,
                             shapeOverride = CircleShape,
+                            explicitBackdrop = artistScrollBackdrop,
+                            backdropMinIntervalMs = 50L,
                         ),
                 ) {
                     Text(

@@ -161,7 +161,7 @@ fun Modifier.liquidGlass(
     shapeOverride: Shape? = null,
     explicitBackdrop: LiquidGlassBackdrop? = null,
     translationOffsetProvider: (() -> Offset)? = null,
-    backdropMinIntervalMs: Long = 0L,
+    backdropMinIntervalMs: Long = if (useContentBackdrop || explicitBackdrop != null) 48L else 0L,
     freezeBackdropProvider: (() -> Boolean)? = null,
 ): Modifier = composed {
     val shape = shapeOverride ?: RoundedCornerShape(cornerRadius)
@@ -199,12 +199,12 @@ fun Modifier.liquidGlass(
     }
 
     val bgBackdropRef = LocalGlassBgBackdrop.current
-    val isAlreadyBlurredBgBackdrop = backdrop === bgBackdropRef && !useContentBackdrop && explicitBackdrop == null
-    val baseBlurDp = if (explicitBackdrop != null && blurRadius == 0.dp) 14.dp else blurRadius
+    val isAlreadyBlurredBgBackdrop = backdrop === bgBackdropRef && explicitBackdrop == null
+    val baseBlurDp = if (explicitBackdrop != null && blurRadius == 0.dp) 12.dp else blurRadius
     val effectiveBlurDp = when {
-        moderateGlass && baseBlurDp > 0.dp -> (baseBlurDp + 6.dp).coerceAtLeast(20.dp)
-        moderateGlass && isAlreadyBlurredBgBackdrop -> 0.dp
-        moderateGlass -> 16.dp
+        isAlreadyBlurredBgBackdrop -> 0.dp
+        moderateGlass && baseBlurDp > 0.dp -> (baseBlurDp + 6.dp).coerceAtLeast(18.dp)
+        moderateGlass -> 14.dp
         baseBlurDp == 0.dp && (explicitBackdrop != null || useContentBackdrop) -> 8.dp
         else -> baseBlurDp
     }
@@ -255,6 +255,7 @@ fun GlassCircleButton(
     useContentBackdrop: Boolean = false,
     blurRadius: Dp = if (useContentBackdrop) 12.dp else 0.dp,
     explicitBackdrop: LiquidGlassBackdrop? = null,
+    backdropMinIntervalMs: Long = if (useContentBackdrop || explicitBackdrop != null) 48L else 0L,
     useSurfaceFallback: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
@@ -278,6 +279,7 @@ fun GlassCircleButton(
             refractionThickness = (size * 0.34f).coerceIn(10.dp, 18.dp),
             shapeOverride = CircleShape,
             explicitBackdrop = explicitBackdrop,
+            backdropMinIntervalMs = backdropMinIntervalMs,
         )
     }
     Box(

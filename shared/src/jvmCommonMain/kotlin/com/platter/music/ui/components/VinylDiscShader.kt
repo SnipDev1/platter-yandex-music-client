@@ -282,7 +282,7 @@ half4 main(float2 fragCoord) {
     float rSafe = max(uRadius, 1.0);
     float2 p = (fragCoord - uCenter) / rSafe;
     float r = length(p);
-    if (r > 1.005) {
+    if (r > 1.005 || r < 0.332) {
         return half4(0.0);
     }
 
@@ -312,18 +312,38 @@ half4 main(float2 fragCoord) {
     float3 colEnv2 = uEnvSecondary;
 
     float diff = 0.68 + 0.22 * max(dot(N, L1), 0.0) + 0.10 * max(dot(N, L2), 0.0);
-    float spec1 = pow(max(dot(N, H1), 0.0), 56.0) * 0.38;
-    float spec2 = pow(max(dot(N, H2), 0.0), 28.0) * 0.26;
-    float spec3 = pow(max(dot(N, H3), 0.0), 32.0) * 0.22;
+    float nh1 = max(dot(N, H1), 0.0);
+    float nh1_2 = nh1 * nh1;
+    float nh1_4 = nh1_2 * nh1_2;
+    float nh1_8 = nh1_4 * nh1_4;
+    float nh1_16 = nh1_8 * nh1_8;
+    float spec1 = nh1_16 * nh1_16 * nh1_16 * nh1_8 * 0.38;
+    float nh2 = max(dot(N, H2), 0.0);
+    float nh2_2 = nh2 * nh2;
+    float nh2_4 = nh2_2 * nh2_2;
+    float nh2_8 = nh2_4 * nh2_4;
+    float spec2 = nh2_8 * nh2_8 * nh2_8 * nh2_4 * 0.26;
+    float nh3 = max(dot(N, H3), 0.0);
+    float nh3_2 = nh3 * nh3;
+    float nh3_4 = nh3_2 * nh3_2;
+    float nh3_8 = nh3_4 * nh3_4;
+    float nh3_16 = nh3_8 * nh3_8;
+    float spec3 = nh3_16 * nh3_16 * 0.22;
 
     float2 safeP = (r > 0.001) ? (p / r) : float2(1.0, 0.0);
     float grooveZone = smoothstep(0.35, 0.43, r) * (1.0 - smoothstep(0.88, 0.92, r));
     float2 axis1 = normalize(float2(0.74 - uLightTilt.x * 0.55, -0.67 - uLightTilt.y * 0.55));
     float2 axis2 = normalize(float2(-0.62 + uLightTilt.x * 0.45, 0.78 + uLightTilt.y * 0.45));
     float2 axis3 = normalize(float2(-0.78 - uLightTilt.x * 0.40, -0.62 + uLightTilt.y * 0.40));
-    float anisoKey = pow(abs(dot(safeP, axis1)), 5.0) * grooveZone;
-    float anisoEnv1 = pow(abs(dot(safeP, axis2)), 4.0) * grooveZone;
-    float anisoEnv2 = pow(abs(dot(safeP, axis3)), 4.0) * grooveZone;
+    float ak1 = abs(dot(safeP, axis1));
+    float ak1_2 = ak1 * ak1;
+    float anisoKey = (ak1_2 * ak1_2 * ak1) * grooveZone;
+    float ak2 = abs(dot(safeP, axis2));
+    float ak2_2 = ak2 * ak2;
+    float anisoEnv1 = (ak2_2 * ak2_2) * grooveZone;
+    float ak3 = abs(dot(safeP, axis3));
+    float ak3_2 = ak3 * ak3;
+    float anisoEnv2 = (ak3_2 * ak3_2) * grooveZone;
 
     float outerBand = smoothstep(0.84, 0.992, r);
     float rimFresnel = clamp(0.05 + 0.95 * pow(outerBand, 2.6), 0.0, 1.0);
