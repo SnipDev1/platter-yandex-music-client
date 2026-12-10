@@ -83,6 +83,9 @@ class LiquidGlassBackdrop(
 /** Captures the ambient full-screen cover backdrop (safe for cards inside Player & Collection). */
 val LocalGlassBgBackdrop = compositionLocalOf<LiquidGlassBackdrop?> { null }
 
+/** Captures background artwork + live ripples/fireworks for genuine blurred disc refraction. */
+val LocalGlassDiscBackdrop = compositionLocalOf<LiquidGlassBackdrop?> { null }
+
 /** Captures the live scrolling screen content (safe for floating chrome, nav bars, and sheets). */
 val LocalGlassContentBackdrop = compositionLocalOf<LiquidGlassBackdrop?> { null }
 

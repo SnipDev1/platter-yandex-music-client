@@ -137,7 +137,7 @@ class DesktopShadersTest {
                 assertTrue(surface.readPixels(bitmap, 0, 0))
                 val rfGroovePx = bitmap.getColor(48 + 30, 48)
                 val rfGrooveA = (rfGroovePx ushr 24) and 0xFF
-                assertTrue("Refracting glass groove pixel should remain semi-transparent ($rfGrooveA) so ripples show through", rfGrooveA in 20..220)
+                assertTrue("Refracting blurred glass disc pixel should have full optical coverage ($rfGrooveA)", rfGrooveA > 200)
 
                 // Verify spindle normal-mapped pin renders opaque center pixels
                 val spindleBuilder = RuntimeShaderBuilder(spindleEffect)

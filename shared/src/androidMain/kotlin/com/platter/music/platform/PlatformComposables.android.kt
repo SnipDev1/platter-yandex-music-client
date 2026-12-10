@@ -107,6 +107,7 @@ import com.platter.music.ui.components.smoothExp
 import com.platter.music.ui.theme.LIQUID_GLASS_AGSL_SHADER
 import com.platter.music.ui.theme.LiquidGlassBackdrop
 import com.platter.music.ui.theme.LocalGlassBgBackdrop
+import com.platter.music.ui.theme.LocalGlassDiscBackdrop
 import com.platter.music.ui.theme.LocalModerateGlass
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.resolveLiquidGlassCornerRadii
@@ -563,10 +564,17 @@ private fun AgslVinylDiscSurface(
         return
     }
     val moderateGlass = LocalModerateGlass.current
+    val discBackdrop = LocalGlassDiscBackdrop.current
     val bgBackdrop = LocalGlassBgBackdrop.current
+    val density = LocalDensity.current
+    val blurPx = with(density) { 14.dp.toPx() }
+    val cachedBlurEffect = remember(blurPx) {
+        if (blurPx > 0.5f) RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP) else null
+    }
     val discBackdropLayer = rememberGraphicsLayer()
     val cacheInt = remember { intArrayOf(-1, -1, -1) }
     val cachePos = remember { floatArrayOf(Float.NaN, Float.NaN) }
+    val lastRecordNanos = remember { longArrayOf(0L) }
     var discBasePos by remember { mutableStateOf(Offset.Zero) }
     val latestTranslationX by rememberUpdatedState(translationXProvider)
     DisposableEffect(discBackdropLayer) {
@@ -604,26 +612,28 @@ private fun AgslVinylDiscSurface(
         val angleRad = Math.toRadians(platterAngleProvider().toDouble()).toFloat()
         val tilt = lightTiltProvider()
 
+        val activeBackdrop = discBackdrop?.takeIf {
+            it.isReady && it.layer.size.width > 0 && it.layer.size.height > 0
+        } ?: bgBackdrop?.takeIf {
+            it.isReady && it.layer.size.width > 0 && it.layer.size.height > 0
+        }
         val canRefract = !moderateGlass &&
             refractShader != null &&
-            bgBackdrop != null &&
-            bgBackdrop.isReady &&
-            bgBackdrop.layer.size.width > 0 &&
-            bgBackdrop.layer.size.height > 0
+            activeBackdrop != null
 
         if (canRefract) {
-            val backdrop = bgBackdrop!!
+            val backdrop = activeBackdrop!!
             val rfShader = refractShader!!
             val version = backdrop.frameVersion
             val dx = (discBasePos.x + latestTranslationX()) - backdrop.rootPosition.x
             val dy = discBasePos.y - backdrop.rootPosition.y
-            if (
-                cacheInt[0] != version ||
-                cacheInt[1] != w ||
+            val geomChanged = cacheInt[1] != w ||
                 cacheInt[2] != h ||
                 abs(dx - cachePos[0]) > 0.5f ||
                 abs(dy - cachePos[1]) > 0.5f
-            ) {
+            val nowNs = System.nanoTime()
+            val intervalElapsed = lastRecordNanos[0] == 0L || (nowNs - lastRecordNanos[0]) >= 32_000_000L
+            if (geomChanged || (cacheInt[0] != version && intervalElapsed)) {
                 discBackdropLayer.record(size = IntSize(w, h)) {
                     translate(left = -dx, top = -dy) {
                         drawLayer(backdrop.layer)
@@ -634,6 +644,7 @@ private fun AgslVinylDiscSurface(
                 cacheInt[2] = h
                 cachePos[0] = dx
                 cachePos[1] = dy
+                lastRecordNanos[0] = nowNs
             }
             rfShader.setInputShader("uVinylAlbedo", vAlb)
             rfShader.setInputShader("uVinylNormal", vNorm)
@@ -647,7 +658,13 @@ private fun AgslVinylDiscSurface(
             rfShader.setFloatUniform("uLightTilt", tilt.x, tilt.y)
             rfShader.setFloatUniform("uRingMode", ringMode)
             rfShader.setFloatUniform("uIsDark", if (isDark) 1f else 0f)
-            discBackdropLayer.renderEffect = RenderEffect.createRuntimeShaderEffect(rfShader, "u_bg").asComposeRenderEffect()
+            val shaderEffect = RenderEffect.createRuntimeShaderEffect(rfShader, "u_bg")
+            val finalEffect = if (cachedBlurEffect != null) {
+                RenderEffect.createChainEffect(shaderEffect, cachedBlurEffect)
+            } else {
+                shaderEffect
+            }
+            discBackdropLayer.renderEffect = finalEffect.asComposeRenderEffect()
             drawLayer(discBackdropLayer)
         } else {
             shader.setInputShader("uVinylAlbedo", vAlb)
@@ -1118,8 +1135,9 @@ actual fun PlatformRztWebView(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val strings = LocalPlatterStrings.current
-    var loadError by remember(url) { mutableStateOf<String?>(null) }
+    var loadError by remember { mutableStateOf<String?>(null) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var lastLoadedUrl by remember { mutableStateOf<String?>(null) }
     val latestOnCookies by rememberUpdatedState(onCookiesUpdated)
     val latestOnUrl by rememberUpdatedState(onPageUrlChanged)
 
@@ -1138,13 +1156,22 @@ actual fun PlatformRztWebView(
                         cm.setAcceptCookie(true)
                         cm.setAcceptThirdPartyCookies(this, true)
                     }
+                    var sawCaptcha = url.contains("showcaptcha", ignoreCase = true)
+                    var notifiedCookieOnce = false
                     webViewClient = object : WebViewClient() {
                         override fun onPageFinished(view: WebView?, pageUrl: String?) {
                             val resolved = pageUrl.orEmpty()
-                            if (resolved.isNotBlank()) latestOnUrl(resolved)
-                            if (resolved.contains("risazatvorchestvo.com", ignoreCase = true) &&
-                                !resolved.contains("showcaptcha", ignoreCase = true)
+                            if (resolved.isNotBlank()) {
+                                lastLoadedUrl = resolved
+                                latestOnUrl(resolved)
+                            }
+                            if (resolved.contains("showcaptcha", ignoreCase = true)) {
+                                sawCaptcha = true
+                            } else if (sawCaptcha &&
+                                !notifiedCookieOnce &&
+                                resolved.contains("risazatvorchestvo.com", ignoreCase = true)
                             ) {
+                                notifiedCookieOnce = true
                                 runCatching { CookieManager.getInstance().flush() }
                                 readPlatformRztCookies()?.let(latestOnCookies)
                             }
@@ -1162,7 +1189,15 @@ actual fun PlatformRztWebView(
                         }
                     }
                     webViewRef = this
+                    lastLoadedUrl = url
                     loadUrl(url)
+                }
+            },
+            update = { view ->
+                if (url.isNotBlank() && lastLoadedUrl != url) {
+                    lastLoadedUrl = url
+                    loadError = null
+                    view.loadUrl(url)
                 }
             },
             onRelease = { view ->

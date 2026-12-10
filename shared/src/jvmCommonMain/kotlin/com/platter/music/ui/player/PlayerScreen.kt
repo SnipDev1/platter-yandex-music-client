@@ -1,17 +1,26 @@
 package com.platter.music.ui.player
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
@@ -95,7 +104,10 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -928,8 +940,8 @@ private fun PlayerTrackMetaAboveSeekbar(
                         }
 
                         val showRztFound = rztState is RztLookupState.Found
-                        val showRztCaptcha = rztState is RztLookupState.CaptchaRequired
-                        if (showRztFound || showRztCaptcha) {
+                        val showRztAction = rztState is RztLookupState.CaptchaRequired || rztState is RztLookupState.Unavailable
+                        if (showRztFound || showRztAction) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -1200,11 +1212,38 @@ private fun PlayerTransportRow(
     val reactionIconSize = if (compact) 21.dp else 24.dp
     val sideBtnSize = if (compact) 44.dp else 52.dp
     val skipIconSize = if (compact) 24.dp else 28.dp
-    val playSize = if (compact) 58.dp else 68.dp
-    val playIconSize = if (compact) 28.dp else 34.dp
+    val playSize = if (compact) 60.dp else 70.dp
+    val playIconSize = if (compact) 24.dp else 28.dp
     val canInteract = track != null && !track.id.startsWith("local_")
     val isDisliked = track?.isDisliked == true
     val glassTint = colorScheme.primary
+
+    val playInteraction = remember { MutableInteractionSource() }
+    val playPressed by playInteraction.collectIsPressedAsState()
+    val playScale by animateFloatAsState(
+        targetValue = if (playPressed && !playbackLocked) 0.91f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 500f),
+        label = "playPressScale",
+    )
+    val playCornerDp by animateDpAsState(
+        targetValue = if (playerState.isPlaying) playSize * 0.34f else playSize * 0.50f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+        label = "playCornerMorph",
+    )
+    val playShape = RoundedCornerShape(playCornerDp)
+    val playRimBrush = remember(deckColors.isDark) {
+        Brush.verticalGradient(
+            0f to Color.White.copy(alpha = if (deckColors.isDark) 0.38f else 0.68f),
+            1f to Color.White.copy(alpha = 0.06f),
+        )
+    }
+    val playSheenBrush = remember(colorScheme.primary, deckColors.isDark) {
+        Brush.radialGradient(
+            0.0f to colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.44f else 0.76f),
+            1.0f to colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.18f else 0.54f),
+        )
+    }
+    val playGlyphColor = if (deckColors.isDark) Color.White else colorScheme.onPrimary
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -1275,38 +1314,92 @@ private fun PlayerTransportRow(
             Box(
                 modifier = Modifier
                     .size(playSize)
-                    .graphicsLayer { alpha = if (playbackLocked) 0.42f else 1f }
+                    .graphicsLayer {
+                        scaleX = playScale
+                        scaleY = playScale
+                        alpha = if (playbackLocked) 0.42f else 1f
+                    }
                     .liquidGlass(
-                        cornerRadius = playSize / 2,
+                        cornerRadius = playCornerDp,
                         isDark = deckColors.isDark,
                         tint = colorScheme.primary,
                         strong = true,
                         useContentBackdrop = false,
                         blurRadius = 0.dp,
-                        refractionThickness = 20.dp,
-                        dispersion = 4.6f,
-                        shapeOverride = CircleShape,
+                        refractionThickness = 22.dp,
+                        dispersion = 4.8f,
+                        glareFactor = 0.36f,
+                        shapeOverride = playShape,
                     )
-                    .background(
-                        color = colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.56f else 0.72f),
-                        shape = CircleShape,
-                    )
-                    .clickable(enabled = !playbackLocked, role = Role.Button, onClick = onTogglePlayPause),
+                    .background(brush = playSheenBrush, shape = playShape)
+                    .border(border = BorderStroke(1.dp, playRimBrush), shape = playShape)
+                    .clickable(
+                        interactionSource = playInteraction,
+                        indication = null,
+                        enabled = !playbackLocked,
+                        role = Role.Button,
+                        onClick = onTogglePlayPause,
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 if (playerState.isBuffering && !playerState.isPlaying) {
                     CircularProgressIndicator(
-                        modifier = Modifier.size(playIconSize * 0.78f),
-                        color = colorScheme.onPrimary,
+                        modifier = Modifier.size(playIconSize * 0.85f),
+                        color = playGlyphColor,
                         strokeWidth = 2.6.dp,
                     )
                 } else {
-                    Icon(
-                        imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (playerState.isPlaying) strings.pauseDesc else strings.playDesc,
-                        tint = colorScheme.onPrimary,
-                        modifier = Modifier.size(playIconSize),
-                    )
+                    AnimatedContent(
+                        targetState = playerState.isPlaying,
+                        transitionSpec = {
+                            (fadeIn(tween(160)) + scaleIn(initialScale = 0.78f, animationSpec = tween(160)))
+                                .togetherWith(fadeOut(tween(120)) + scaleOut(targetScale = 0.78f, animationSpec = tween(120)))
+                        },
+                        label = "playGlyphMorph",
+                    ) { playing ->
+                        Canvas(modifier = Modifier.size(playIconSize)) {
+                            val w = size.width
+                            val h = size.height
+                            if (playing) {
+                                val barW = w * 0.24f
+                                val barH = h * 0.82f
+                                val topY = (h - barH) * 0.5f
+                                val gap = w * 0.22f
+                                val leftX = (w - barW * 2f - gap) * 0.5f
+                                val cr = CornerRadius(barW * 0.48f, barW * 0.48f)
+                                drawRoundRect(
+                                    color = playGlyphColor,
+                                    topLeft = Offset(leftX, topY),
+                                    size = Size(barW, barH),
+                                    cornerRadius = cr,
+                                )
+                                drawRoundRect(
+                                    color = playGlyphColor,
+                                    topLeft = Offset(leftX + barW + gap, topY),
+                                    size = Size(barW, barH),
+                                    cornerRadius = cr,
+                                )
+                            } else {
+                                // Optically centered rounded-vertex Play triangle
+                                val left = w * 0.22f
+                                val right = w * 0.86f
+                                val top = h * 0.14f
+                                val bottom = h * 0.86f
+                                val midY = h * 0.50f
+                                val path = Path().apply {
+                                    moveTo(left + w * 0.08f, top)
+                                    lineTo(right - w * 0.05f, midY - h * 0.04f)
+                                    quadraticTo(right + w * 0.02f, midY, right - w * 0.05f, midY + h * 0.04f)
+                                    lineTo(left + w * 0.08f, bottom)
+                                    quadraticTo(left, bottom + h * 0.02f, left, bottom - h * 0.08f)
+                                    lineTo(left, top + h * 0.08f)
+                                    quadraticTo(left, top - h * 0.02f, left + w * 0.08f, top)
+                                    close()
+                                }
+                                drawPath(path = path, color = playGlyphColor)
+                            }
+                        }
+                    }
                 }
             }
 

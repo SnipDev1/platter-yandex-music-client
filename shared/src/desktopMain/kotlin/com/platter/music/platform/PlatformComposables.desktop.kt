@@ -83,6 +83,7 @@ import com.platter.music.ui.components.smoothExp
 import com.platter.music.ui.theme.LIQUID_GLASS_AGSL_SHADER
 import com.platter.music.ui.theme.LiquidGlassBackdrop
 import com.platter.music.ui.theme.LocalGlassBgBackdrop
+import com.platter.music.ui.theme.LocalGlassDiscBackdrop
 import com.platter.music.ui.theme.LocalModerateGlass
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.resolveLiquidGlassCornerRadii
@@ -524,18 +525,26 @@ actual fun PlatformVinylDiscSurface(
     }
 
     val moderateGlass = LocalModerateGlass.current
+    val discBackdrop = LocalGlassDiscBackdrop.current
     val bgBackdrop = LocalGlassBgBackdrop.current
     val refractEffect = DesktopShaderCache.vinylDiscRefractEffect
+    val density = LocalDensity.current
+    val blurPx = with(density) { 14.dp.toPx() }
+    val cachedBlurFilter = remember(blurPx) {
+        if (blurPx > 0.5f) ImageFilter.makeBlur(blurPx, blurPx, FilterTileMode.CLAMP, null, null) else null
+    }
     val discBackdropLayer = rememberGraphicsLayer()
     val cacheInt = remember { intArrayOf(-1, -1, -1) }
     val cachePos = remember { floatArrayOf(Float.NaN, Float.NaN) }
+    val lastRecordNanos = remember { longArrayOf(0L) }
     var discBasePos by remember { mutableStateOf(Offset.Zero) }
     val latestTranslationX by rememberUpdatedState(translationXProvider)
     val builder = remember(effect) { RuntimeShaderBuilder(effect) }
     val skiaPaint = remember { SkiaPaint().apply { isAntiAlias = true } }
-    DisposableEffect(skiaPaint, builder, discBackdropLayer) {
+    DisposableEffect(skiaPaint, builder, discBackdropLayer, cachedBlurFilter) {
         onDispose {
             discBackdropLayer.renderEffect = null
+            runCatching { cachedBlurFilter?.close() }
             runCatching { skiaPaint.close() }
             runCatching { builder.close() }
         }
@@ -567,26 +576,28 @@ actual fun PlatformVinylDiscSurface(
         val angleRad = Math.toRadians(platterAngleProvider().toDouble()).toFloat()
         val tilt = lightTiltProvider()
 
+        val activeBackdrop = discBackdrop?.takeIf {
+            it.isReady && it.layer.size.width > 0 && it.layer.size.height > 0
+        } ?: bgBackdrop?.takeIf {
+            it.isReady && it.layer.size.width > 0 && it.layer.size.height > 0
+        }
         val canRefract = !moderateGlass &&
             refractEffect != null &&
-            bgBackdrop != null &&
-            bgBackdrop.isReady &&
-            bgBackdrop.layer.size.width > 0 &&
-            bgBackdrop.layer.size.height > 0
+            activeBackdrop != null
 
         if (canRefract) {
-            val backdrop = bgBackdrop!!
+            val backdrop = activeBackdrop!!
             val rfEffect = refractEffect!!
             val version = backdrop.frameVersion
             val dx = (discBasePos.x + latestTranslationX()) - backdrop.rootPosition.x
             val dy = discBasePos.y - backdrop.rootPosition.y
-            if (
-                cacheInt[0] != version ||
-                cacheInt[1] != w ||
+            val geomChanged = cacheInt[1] != w ||
                 cacheInt[2] != h ||
                 kotlin.math.abs(dx - cachePos[0]) > 0.5f ||
                 kotlin.math.abs(dy - cachePos[1]) > 0.5f
-            ) {
+            val nowNs = System.nanoTime()
+            val intervalElapsed = lastRecordNanos[0] == 0L || (nowNs - lastRecordNanos[0]) >= 32_000_000L
+            if (geomChanged || (cacheInt[0] != version && intervalElapsed)) {
                 discBackdropLayer.record(size = IntSize(w, h)) {
                     translate(left = -dx, top = -dy) {
                         drawLayer(backdrop.layer)
@@ -597,6 +608,7 @@ actual fun PlatformVinylDiscSurface(
                 cacheInt[2] = h
                 cachePos[0] = dx
                 cachePos[1] = dy
+                lastRecordNanos[0] = nowNs
             }
             val rfBuilder = RuntimeShaderBuilder(rfEffect)
             val composeEffect = try {
@@ -615,7 +627,7 @@ actual fun PlatformVinylDiscSurface(
                 ImageFilter.makeRuntimeShader(
                     runtimeShaderBuilder = rfBuilder,
                     shaderName = "u_bg",
-                    input = null,
+                    input = cachedBlurFilter,
                 ).asComposeRenderEffect()
             } finally {
                 rfBuilder.close()

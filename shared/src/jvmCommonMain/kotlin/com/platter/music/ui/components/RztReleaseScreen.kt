@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -43,6 +44,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.platter.music.data.api.RztClient
 import com.platter.music.data.api.RztLookupState
 import com.platter.music.data.api.RztMatchType
 import com.platter.music.data.api.RztReleaseInfo
@@ -90,11 +93,35 @@ fun RztReleaseScreen(
         is RztLookupState.CaptchaRequired -> lookupState.searchUrl
         is RztLookupState.NotFound -> lookupState.searchUrl
         is RztLookupState.Unavailable -> lookupState.searchUrl
-        else -> "https://risazatvorchestvo.com"
+        else -> RztClient.buildPreferredWebUrl(track)
     }
 
-    var showWebMode by remember(lookupState) {
-        mutableStateOf(lookupState is RztLookupState.CaptchaRequired)
+    var showWebMode by remember(track.id) {
+        mutableStateOf(
+            lookupState is RztLookupState.CaptchaRequired ||
+                lookupState is RztLookupState.Unavailable,
+        )
+    }
+    var webUrl by remember(track.id) { mutableStateOf(activeUrl) }
+    LaunchedEffect(lookupState) {
+        when (lookupState) {
+            is RztLookupState.Found -> {
+                webUrl = lookupState.release.url
+                showWebMode = false
+            }
+            is RztLookupState.CaptchaRequired -> {
+                webUrl = lookupState.searchUrl
+                showWebMode = true
+            }
+            is RztLookupState.Unavailable -> {
+                webUrl = lookupState.searchUrl
+                showWebMode = true
+            }
+            is RztLookupState.NotFound -> {
+                webUrl = lookupState.searchUrl
+            }
+            else -> Unit
+        }
     }
 
     Surface(
@@ -158,6 +185,21 @@ fun RztReleaseScreen(
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (showWebMode) {
+                            IconButton(
+                                onClick = {
+                                    webUrl = RztClient.buildSearchUrl(track.artists, track.title, track.albumTitle)
+                                },
+                                modifier = Modifier.size(34.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = strings.searchDesc,
+                                    tint = colorScheme.primary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
                         if (lookupState is RztLookupState.Found) {
                             Surface(
                                 shape = CircleShape,
@@ -187,7 +229,7 @@ fun RztReleaseScreen(
                         }
 
                         OutlinedButton(
-                            onClick = { uiActions.openExternalUrl(activeUrl) },
+                            onClick = { uiActions.openExternalUrl(if (showWebMode) webUrl else activeUrl) },
                             border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.5f)),
                             shape = CircleShape,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
@@ -205,15 +247,6 @@ fun RztReleaseScreen(
                 HorizontalDivider(color = colorScheme.outline.copy(alpha = 0.4f))
 
                 when {
-                    lookupState is RztLookupState.Loading || lookupState is RztLookupState.Idle -> {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                CircularProgressIndicator(color = colorScheme.primary)
-                                Text(strings.rztLoadingHint, fontSize = 13.5.sp, color = colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    }
-
                     showWebMode || lookupState is RztLookupState.CaptchaRequired -> {
                         Column(modifier = Modifier.fillMaxSize()) {
                             if (lookupState is RztLookupState.CaptchaRequired) {
@@ -239,10 +272,20 @@ fun RztReleaseScreen(
                                 }
                             }
                             PlatformRztWebView(
-                                url = activeUrl,
+                                url = webUrl,
                                 onCookiesUpdated = { onRetryLookup() },
+                                onPageUrlChanged = { newUrl -> webUrl = newUrl },
                                 modifier = Modifier.fillMaxWidth().weight(1f),
                             )
+                        }
+                    }
+
+                    lookupState is RztLookupState.Loading || lookupState is RztLookupState.Idle -> {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                CircularProgressIndicator(color = colorScheme.primary)
+                                Text(strings.rztLoadingHint, fontSize = 13.5.sp, color = colorScheme.onSurfaceVariant)
+                            }
                         }
                     }
 

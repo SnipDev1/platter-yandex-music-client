@@ -228,6 +228,7 @@ import com.platter.music.ui.settings.SettingsScreen
 import com.platter.music.ui.theme.GlassCircleButton
 import com.platter.music.ui.theme.LocalGlassBgBackdrop
 import com.platter.music.ui.theme.LocalGlassContentBackdrop
+import com.platter.music.ui.theme.LocalGlassDiscBackdrop
 import com.platter.music.ui.theme.LocalModerateGlass
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
@@ -1155,6 +1156,7 @@ fun PlatterRoot(
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val bgBackdrop = rememberLiquidGlassBackdrop()
+    val discBackdrop = rememberLiquidGlassBackdrop()
     val contentBackdrop = rememberLiquidGlassBackdrop()
     val ambientCoverUrl = playerState.currentTrack?.coverUrl(200)
     val platformContext = LocalPlatformContext.current
@@ -1206,6 +1208,7 @@ fun PlatterRoot(
             LocalContentColor provides colorScheme.onBackground,
             LocalPlatterDeckColors provides deckColors,
             LocalGlassBgBackdrop provides bgBackdrop,
+            LocalGlassDiscBackdrop provides discBackdrop,
             LocalGlassContentBackdrop provides contentBackdrop,
             LocalModerateGlass provides settings.moderateGlassEnabled,
             LocalLikedPulseAlpha provides sharedLikedPulseAlpha,
@@ -1669,21 +1672,45 @@ fun PlatterRoot(
                     Offset(baseCenter.x - pageOffset * pagerW, baseCenter.y)
                 }
             }
-            FireworkBurstOverlay(
-                burstEpoch = fireworkBurstEpoch,
-                burstColor = if (fireworkBurstIsLike) LikedPink else Color(0xFFFF5252),
-                originPxProvider = discOriginPxProvider,
-                modifier = Modifier.fillMaxSize(),
-            )
-            if (hasTrackBackdrop && !mainAreaOccluded && openedCrate == null && !showRecap && activeRztTrack == null) {
-                BeatWaterRipplesBackground(
-                    isPlaying = playerState.isPlaying,
-                    rhythmProvider = rhythmProvider,
+            val needsDiscBackdrop by remember(
+                settings.moderateGlassEnabled,
+                mainAreaOccluded,
+                openedCrate,
+                pagerState,
+            ) {
+                derivedStateOf {
+                    !settings.moderateGlassEnabled &&
+                        !mainAreaOccluded &&
+                        openedCrate == null &&
+                        pagerState.currentPage == PlatterTab.PLAYER.ordinal
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .liquidGlassBackdropSource(discBackdrop, enabled = needsDiscBackdrop)
+                    .drawBehind {
+                        if (needsDiscBackdrop && bgBackdrop.isReady) {
+                            drawLayer(bgBackdrop.layer)
+                        }
+                    },
+            ) {
+                FireworkBurstOverlay(
+                    burstEpoch = fireworkBurstEpoch,
+                    burstColor = if (fireworkBurstIsLike) LikedPink else Color(0xFFFF5252),
                     originPxProvider = discOriginPxProvider,
-                    rippleColor = colorScheme.primary,
-                    isDark = deckColors.isDark,
                     modifier = Modifier.fillMaxSize(),
                 )
+                if (hasTrackBackdrop && !mainAreaOccluded && openedCrate == null && !showRecap && activeRztTrack == null) {
+                    BeatWaterRipplesBackground(
+                        isPlaying = playerState.isPlaying,
+                        rhythmProvider = rhythmProvider,
+                        originPxProvider = discOriginPxProvider,
+                        rippleColor = colorScheme.primary,
+                        isDark = deckColors.isDark,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
 
             Box(
@@ -2738,6 +2765,33 @@ fun PlatterRoot(
                 modifier = Modifier.zIndex(38f),
             )
         }
+
+        activeRztTrack?.let { rztTarget ->
+            var rztOverlayState by remember(rztTarget.id) {
+                mutableStateOf(
+                    if (rztTarget.id == playerState.currentTrack?.id) {
+                        currentTrackRztState
+                    } else {
+                        RztLookupState.Loading
+                    },
+                )
+            }
+            LaunchedEffect(rztTarget.id, rztRefreshEpoch) {
+                rztOverlayState = app.rztClient.lookupTrack(rztTarget)
+            }
+            RztReleaseScreen(
+                track = rztTarget,
+                lookupState = rztOverlayState,
+                onRetryLookup = {
+                    app.rztClient.clearCache()
+                    rztRefreshEpoch++
+                },
+                onDismiss = { activeRztTrack = null },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(45f),
+            )
+        }
             }
 
     addToPlaylistTrack?.let { targetTrack ->
@@ -2846,26 +2900,6 @@ fun PlatterRoot(
             audioStreamBadge = if (t.id == playerState.currentTrack?.id) playerState.streamBadge else null,
             onOpenRecap = { openRecap() },
             onDismiss = { statsTrack = null },
-        )
-    }
-
-    activeRztTrack?.let { rztTarget ->
-        val rztOverlayState by produceState<RztLookupState>(
-            initialValue = if (rztTarget.id == playerState.currentTrack?.id) currentTrackRztState else RztLookupState.Loading,
-            key1 = rztTarget.id,
-            key2 = rztRefreshEpoch,
-        ) {
-            value = app.rztClient.lookupTrack(rztTarget)
-        }
-        RztReleaseScreen(
-            track = rztTarget,
-            lookupState = rztOverlayState,
-            onRetryLookup = {
-                app.rztClient.clearCache()
-                rztRefreshEpoch++
-            },
-            onDismiss = { activeRztTrack = null },
-            modifier = Modifier.zIndex(39f),
         )
     }
         }

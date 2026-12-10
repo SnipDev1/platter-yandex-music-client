@@ -294,16 +294,6 @@ fun RepeatHoldContainer(
         contentAlignment = Alignment.Center,
     ) {
         content()
-        if (enabled) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(3.dp)
-                    .size(4.dp)
-                    .clip(CircleShape)
-                    .background(colorScheme.primary.copy(alpha = 0.72f)),
-            )
-        }
 
         if (menuExpanded || menuVisibleState.currentState) {
             val gapPx = with(density) { 10.dp.roundToPx() }

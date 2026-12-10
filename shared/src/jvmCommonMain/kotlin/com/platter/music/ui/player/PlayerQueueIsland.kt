@@ -144,8 +144,7 @@ fun PlayerQueueIslandOverlay(
     val dismissThresholdPx = with(density) { 68.dp.toPx() }
     val flingVelThresholdPx = with(density) { 320.dp.toPx() }
 
-    val hExpandAnim = remember { Animatable(0f) }
-    val vExpandAnim = remember { Animatable(0f) }
+    val expandAnim = remember { Animatable(0f) }
     var dragShrinkPx by remember { mutableFloatStateOf(0f) }
     var fullDrawerHeightPx by remember { mutableFloatStateOf(320f) }
     var isDismissing by remember { mutableStateOf(false) }
@@ -160,31 +159,38 @@ fun PlayerQueueIslandOverlay(
     val latestOnDismiss by rememberUpdatedState(onDismiss)
     val latestOnOpenProgressChanged by rememberUpdatedState(onOpenProgressChanged)
 
-    val visibleVFracProvider: () -> Float = {
+    val playingSourceTitle = strings.crateTitle(crate).trim().takeIf { it.isNotBlank() }
+    val activeAlbumTitle = tracks.getOrNull(currentIndex)?.albumTitle?.trim()?.takeIf { it.isNotBlank() }
+    val sourceHeader = when {
+        playingSourceTitle != null &&
+            activeAlbumTitle != null &&
+            !playingSourceTitle.equals(activeAlbumTitle, ignoreCase = true) -> {
+            "$playingSourceTitle · $activeAlbumTitle"
+        }
+        playingSourceTitle != null -> playingSourceTitle
+        activeAlbumTitle != null -> activeAlbumTitle
+        else -> strings.crateTitle(crate)
+    }
+
+    val visibleFracProvider: () -> Float = {
         val height = fullDrawerHeightPx.coerceAtLeast(1f)
         val dragFrac = (dragShrinkPx / height).coerceIn(0f, 1f)
-        (vExpandAnim.value * (1f - dragFrac)).coerceIn(0f, 1f)
-    }
-    val overallProgressProvider: () -> Float = {
-        maxOf(hExpandAnim.value, visibleVFracProvider()).coerceIn(0f, 1f)
+        (expandAnim.value * (1f - dragFrac)).coerceIn(0f, 1f)
     }
 
     val triggerDismiss: () -> Unit = {
         if (!isDismissing) {
             isDismissing = true
             scope.launch {
-                val startV = visibleVFracProvider()
-                vExpandAnim.snapTo(startV)
+                val startFrac = visibleFracProvider()
+                expandAnim.snapTo(startFrac)
                 dragShrinkPx = 0f
-                if (startV > 0.002f) {
-                    vExpandAnim.animateTo(
-                        targetValue = 0f,
-                        animationSpec = tween(durationMillis = 175, easing = FastOutSlowInEasing),
-                    )
-                }
-                hExpandAnim.animateTo(
+                expandAnim.animateTo(
                     targetValue = 0f,
-                    animationSpec = tween(durationMillis = 165, easing = FastOutSlowInEasing),
+                    animationSpec = spring(
+                        dampingRatio = 0.92f,
+                        stiffness = 420f,
+                    ),
                 )
                 latestOnOpenProgressChanged(0f)
                 latestOnDismiss()
@@ -202,21 +208,17 @@ fun PlayerQueueIslandOverlay(
     }
 
     LaunchedEffect(Unit) {
-        hExpandAnim.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = 175, easing = FastOutSlowInEasing),
-        )
-        vExpandAnim.animateTo(
+        expandAnim.animateTo(
             targetValue = 1f,
             animationSpec = spring(
-                dampingRatio = 0.88f,
-                stiffness = 440f,
+                dampingRatio = 0.86f,
+                stiffness = 360f,
             ),
         )
     }
 
     LaunchedEffect(Unit) {
-        snapshotFlow { overallProgressProvider() }.collect { frac ->
+        snapshotFlow { visibleFracProvider() }.collect { frac ->
             latestOnOpenProgressChanged(frac)
         }
     }
@@ -319,11 +321,11 @@ fun PlayerQueueIslandOverlay(
             headerHeightDp = 44.dp
         }
 
-        val hFrac = hExpandAnim.value.coerceIn(0f, 1f)
-        val curLeft = startLeft + (targetLeft - startLeft) * hFrac
-        val curRight = startRight + (targetRight - startRight) * hFrac
+        val morphFrac = visibleFracProvider().coerceIn(0f, 1f)
+        val curLeft = startLeft + (targetLeft - startLeft) * morphFrac
+        val curRight = startRight + (targetRight - startRight) * morphFrac
         val curWidthDp = with(density) { (curRight - curLeft).coerceAtLeast(96f).toDp() }
-        val cornerDp = (headerHeightDp * 0.5f) + (26.dp - headerHeightDp * 0.5f) * hFrac
+        val cornerDp = (headerHeightDp * 0.5f) + (26.dp - headerHeightDp * 0.5f) * morphFrac
         val islandShape = RoundedCornerShape(cornerDp)
 
         // Lighter scrim keeps the spinning transparent disc visible beneath the floating island
@@ -331,7 +333,7 @@ fun PlayerQueueIslandOverlay(
             modifier = Modifier
                 .fillMaxSize()
                 .drawBehind {
-                    drawRect(baseScrim.copy(alpha = baseScrim.alpha * 0.65f * overallProgressProvider()))
+                    drawRect(baseScrim.copy(alpha = baseScrim.alpha * 0.65f * visibleFracProvider()))
                 }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -372,58 +374,177 @@ fun PlayerQueueIslandOverlay(
                 shadowElevation = 0.dp,
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    // Header matching the player top capsule — tapping closes cleanly back into it
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(headerHeightDp)
-                            .clickable(onClick = triggerDismiss)
-                            .padding(horizontal = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.Center,
-                            horizontalAlignment = Alignment.CenterHorizontally,
+                    // Header row: unfolds title+sub-album & larger Shuffle/Reverse/Search actions inline
+                    if (isSearchOpen) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(headerHeightDp.coerceAtLeast(54.dp))
+                                .padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(
-                                text = strings.crateTitle(crate),
-                                fontSize = 12.sp,
-                                lineHeight = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colorScheme.onSurface,
-                                textAlign = TextAlign.Center,
-                                maxLines = 1,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .basicMarquee(iterations = if (animationsActive) Int.MAX_VALUE else 0),
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = null,
+                                tint = colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
                             )
-                            val modeSuffix = when {
-                                isReverseOrderEnabled -> " · ${strings.reverseOrderBadge}"
-                                isShuffleEnabled -> " · ${strings.shuffleOrderBadge}"
-                                else -> ""
+                            Box(
+                                modifier = Modifier.weight(1f),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                if (searchQuery.isEmpty()) {
+                                    Text(
+                                        text = strings.searchTracksPlaceholder,
+                                        fontSize = 13.5.sp,
+                                        color = colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                        maxLines = 1,
+                                    )
+                                }
+                                BasicTextField(
+                                    value = searchQuery,
+                                    onValueChange = { searchQuery = it },
+                                    singleLine = true,
+                                    textStyle = TextStyle(
+                                        color = colorScheme.onSurface,
+                                        fontSize = 13.5.sp,
+                                    ),
+                                    cursorBrush = SolidColor(colorScheme.primary),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                    keyboardActions = KeyboardActions(onSearch = { keyboardController?.hide() }),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .focusRequester(searchFocusRequester)
+                                        .trackTextInputFocus(),
+                                )
                             }
-                            Text(
-                                text = strings.queuePositionSubline(currentIndex, tracks.size) + modeSuffix,
-                                fontSize = 10.sp,
-                                lineHeight = 11.5.sp,
-                                color = if (isReverseOrderEnabled || isShuffleEnabled) {
-                                    colorScheme.primary
-                                } else {
-                                    colorScheme.onSurfaceVariant
+                            QueueActionChipButton(
+                                onClick = {
+                                    searchQuery = ""
+                                    isSearchOpen = false
                                 },
-                                textAlign = TextAlign.Center,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
+                                active = false,
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = strings.close,
+                                    tint = colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                    } else {
+                        val expandedHeaderH = headerHeightDp + (54.dp - headerHeightDp) * morphFrac
+                        val showInlineControls = morphFrac > 0.12f
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(expandedHeaderH)
+                                .clickable(onClick = triggerDismiss)
+                                .padding(
+                                    start = if (showInlineControls) 16.dp else 14.dp,
+                                    end = if (showInlineControls) 10.dp else 14.dp,
+                                ),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = if (showInlineControls) Alignment.Start else Alignment.CenterHorizontally,
+                            ) {
+                                Text(
+                                    text = sourceHeader,
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 14.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colorScheme.onSurface,
+                                    textAlign = if (showInlineControls) TextAlign.Start else TextAlign.Center,
+                                    maxLines = 1,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .basicMarquee(iterations = if (animationsActive) Int.MAX_VALUE else 0),
+                                )
+                                val modeSuffix = when {
+                                    isReverseOrderEnabled -> " · ${strings.reverseOrderBadge}"
+                                    isShuffleEnabled -> " · ${strings.shuffleOrderBadge}"
+                                    else -> ""
+                                }
+                                Text(
+                                    text = strings.queuePositionSubline(currentIndex, tracks.size) + modeSuffix,
+                                    fontSize = 10.5.sp,
+                                    lineHeight = 12.sp,
+                                    color = if (isReverseOrderEnabled || isShuffleEnabled) {
+                                        colorScheme.primary
+                                    } else {
+                                        colorScheme.onSurfaceVariant
+                                    },
+                                    textAlign = if (showInlineControls) TextAlign.Start else TextAlign.Center,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+
+                            if (showInlineControls) {
+                                val controlsAlpha = ((morphFrac - 0.12f) / 0.65f).coerceIn(0f, 1f)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.graphicsLayer {
+                                        alpha = controlsAlpha
+                                        val s = 0.85f + 0.15f * controlsAlpha
+                                        scaleX = s
+                                        scaleY = s
+                                    },
+                                ) {
+                                    if (!queueEditLocked && tracks.size > 1) {
+                                        QueueActionChipButton(
+                                            onClick = onShuffleQueue,
+                                            active = isShuffleEnabled,
+                                            modifier = Modifier.size(38.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Shuffle,
+                                                contentDescription = strings.shuffleListLabel,
+                                                tint = if (isShuffleEnabled) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(21.dp),
+                                            )
+                                        }
+                                        QueueActionChipButton(
+                                            onClick = onReverseQueue,
+                                            active = isReverseOrderEnabled,
+                                            modifier = Modifier.size(38.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.SwapVert,
+                                                contentDescription = strings.reverseOrderLabel,
+                                                tint = if (isReverseOrderEnabled) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(22.dp),
+                                            )
+                                        }
+                                    }
+                                    QueueActionChipButton(
+                                        onClick = { isSearchOpen = true },
+                                        active = false,
+                                        modifier = Modifier.size(38.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Search,
+                                            contentDescription = strings.searchDesc,
+                                            tint = colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(21.dp),
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 
-                    // Collapsible body unfolds downward AFTER the capsule finishes expanding horizontally
-                    val visibleVFrac = visibleVFracProvider()
-                    if (vExpandAnim.value > 0.002f || dragShrinkPx > 0f) {
+                    // Collapsible body unfolds simultaneously with horizontal expansion
+                    if (!isDismissing || morphFrac > 0.002f) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -432,150 +553,20 @@ fun PlayerQueueIslandOverlay(
                                     val placeable = measurable.measure(constraints)
                                     val naturalH = placeable.height.coerceAtLeast(1)
                                     fullDrawerHeightPx = naturalH.toFloat()
-                                    val clippedH = (naturalH * visibleVFracProvider()).roundToInt().coerceIn(0, naturalH)
+                                    val clippedH = (naturalH * visibleFracProvider()).roundToInt().coerceIn(0, naturalH)
                                     layout(placeable.width, clippedH) {
                                         placeable.place(0, 0)
                                     }
                                 }
                                 .graphicsLayer {
-                                    alpha = (visibleVFracProvider() * 1.4f).coerceIn(0f, 1f)
+                                    alpha = (visibleFracProvider() * 1.4f).coerceIn(0f, 1f)
                                 },
                         ) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(1.dp)
-                                    .background(colorScheme.outline.copy(alpha = 0.20f)),
-                            )
-
-                            // Thin top action strip: Search, Shuffle, Reverse
-                            if (isSearchOpen) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(38.dp)
-                                        .padding(horizontal = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Search,
-                                        contentDescription = null,
-                                        tint = colorScheme.primary,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                    Box(
-                                        modifier = Modifier.weight(1f),
-                                        contentAlignment = Alignment.CenterStart,
-                                    ) {
-                                        if (searchQuery.isEmpty()) {
-                                            Text(
-                                                text = strings.searchTracksPlaceholder,
-                                                fontSize = 12.5.sp,
-                                                color = colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                                                maxLines = 1,
-                                            )
-                                        }
-                                        BasicTextField(
-                                            value = searchQuery,
-                                            onValueChange = { searchQuery = it },
-                                            singleLine = true,
-                                            textStyle = TextStyle(
-                                                color = colorScheme.onSurface,
-                                                fontSize = 12.5.sp,
-                                            ),
-                                            cursorBrush = SolidColor(colorScheme.primary),
-                                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                            keyboardActions = KeyboardActions(onSearch = { keyboardController?.hide() }),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .focusRequester(searchFocusRequester)
-                                                .trackTextInputFocus(),
-                                        )
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .size(28.dp)
-                                            .clip(CircleShape)
-                                            .clickable {
-                                                searchQuery = ""
-                                                isSearchOpen = false
-                                            },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Close,
-                                            contentDescription = strings.close,
-                                            tint = colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    }
-                                }
-                            } else {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(34.dp)
-                                        .padding(horizontal = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = "${strings.queueLabel} · ${strings.formatTrackCount(indexedTracks.size)}",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    if (!queueEditLocked && tracks.size > 1) {
-                                        QueueActionChipButton(
-                                            onClick = onShuffleQueue,
-                                            active = isShuffleEnabled,
-                                            modifier = Modifier.size(30.dp),
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Shuffle,
-                                                contentDescription = strings.shuffleListLabel,
-                                                tint = if (isShuffleEnabled) colorScheme.primary else colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(16.dp),
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.width(2.dp))
-                                        QueueActionChipButton(
-                                            onClick = onReverseQueue,
-                                            active = isReverseOrderEnabled,
-                                            modifier = Modifier.size(30.dp),
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.SwapVert,
-                                                contentDescription = strings.reverseOrderLabel,
-                                                tint = if (isReverseOrderEnabled) colorScheme.primary else colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(17.dp),
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.width(2.dp))
-                                    }
-                                    QueueActionChipButton(
-                                        onClick = { isSearchOpen = true },
-                                        active = false,
-                                        modifier = Modifier.size(30.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Search,
-                                            contentDescription = strings.searchDesc,
-                                            tint = colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    }
-                                }
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(1.dp)
-                                    .background(colorScheme.outline.copy(alpha = 0.14f)),
+                                    .background(colorScheme.outline.copy(alpha = 0.16f)),
                             )
 
                             VerticalQueueReorderContainer(
@@ -736,7 +727,13 @@ private fun QueueActionChipButton(
     Box(
         modifier = modifier
             .clip(CircleShape)
-            .background(if (active) colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent)
+            .background(
+                if (active) {
+                    colorScheme.primary.copy(alpha = 0.22f)
+                } else {
+                    colorScheme.onSurface.copy(alpha = 0.07f)
+                },
+            )
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {

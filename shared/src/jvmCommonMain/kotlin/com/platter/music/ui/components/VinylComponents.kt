@@ -579,9 +579,9 @@ fun VinylTrackCover(
                         } else {
                             drawCircle(
                                 color = if (deckColors.isDark) {
-                                    Color.White.copy(alpha = 0.36f)
+                                    Color.White.copy(alpha = 0.14f)
                                 } else {
-                                    Color(0xFF4B5D7A).copy(alpha = 0.42f)
+                                    Color(0xFF4B5D7A).copy(alpha = 0.30f)
                                 },
                                 radius = r,
                                 center = c,

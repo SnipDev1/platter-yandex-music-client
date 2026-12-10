@@ -652,8 +652,8 @@ fun TrackMenuSheet(
                                 },
                             )
                             val rztAvailable = rztState is RztLookupState.Found
-                            val rztNeedsVerify = rztState is RztLookupState.CaptchaRequired
-                            val rztEnabled = rztAvailable || rztNeedsVerify
+                            val rztNeedsVerify = rztState is RztLookupState.CaptchaRequired || rztState is RztLookupState.Unavailable
+                            val rztEnabled = !isLocalTrack && rztState !is RztLookupState.NotFound
                             val rztTitle = if (rztNeedsVerify) {
                                 "${strings.rztMenuAction} · ${strings.rztMenuVerifySub}"
                             } else {

@@ -249,8 +249,10 @@ class RztClient(
             for (directUrl in buildDirectReleaseUrls(artist, targetTitle)) {
                 val (directInfo, hitCaptcha) = fetchAndParseReleasePage(directUrl, artist, targetTitle, cookie)
                 if (hitCaptcha) {
-                    if (captchaUrl == null) captchaUrl = directUrl
-                    return RztLookupState.CaptchaRequired(captchaUrl)
+                    val fallbackWeb = buildPreferredWebUrl(
+                        Track(id = "", title = title, artists = artist, albumTitle = album),
+                    )
+                    return RztLookupState.CaptchaRequired(fallbackWeb)
                 }
                 if (directInfo != null) {
                     return RztLookupState.Found(directInfo, matchType)
