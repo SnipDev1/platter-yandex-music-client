@@ -475,18 +475,33 @@ fun VinylTrackCover(
                             end = Offset(c.x + r, c.y + r),
                         )
                     }
-                    val sheenBrush = Brush.sweepGradient(
-                        0.00f to Color.Transparent,
-                        0.06f to Color(0x4AAAE8FF),
-                        0.12f to Color(0x42FFD6EE),
-                        0.18f to Color.Transparent,
-                        0.50f to Color.Transparent,
-                        0.56f to Color(0x429CC8FF),
-                        0.62f to Color(0x3CFFEAAD),
-                        0.68f to Color.Transparent,
-                        1.00f to Color.Transparent,
-                        center = c,
-                    )
+                    val sheenBrush = if (deckColors.isDark) {
+                        Brush.sweepGradient(
+                            0.00f to Color.Transparent,
+                            0.06f to Color(0x22D8EEFF),
+                            0.12f to Color(0x18FFE0F0),
+                            0.18f to Color.Transparent,
+                            0.50f to Color.Transparent,
+                            0.56f to Color(0x1CC8DCFF),
+                            0.62f to Color(0x16FFEAB8),
+                            0.68f to Color.Transparent,
+                            1.00f to Color.Transparent,
+                            center = c,
+                        )
+                    } else {
+                        Brush.sweepGradient(
+                            0.00f to Color.Transparent,
+                            0.06f to Color(0x4AAAE8FF),
+                            0.12f to Color(0x42FFD6EE),
+                            0.18f to Color.Transparent,
+                            0.50f to Color.Transparent,
+                            0.56f to Color(0x429CC8FF),
+                            0.62f to Color(0x3CFFEAAD),
+                            0.68f to Color.Transparent,
+                            1.00f to Color.Transparent,
+                            center = c,
+                        )
+                    }
                     val textX = c.x + r * 0.72f
                     val textY = c.y
                     val countColor = if (deckColors.isDark) Color.White.copy(alpha = 0.94f) else Color(0xFF1A2233)

@@ -498,6 +498,7 @@ actual fun PlatformVinylDiscSurface(
             medalStyle = medalStyle,
             lightTiltProvider = lightTiltProvider,
             envColor = envColor,
+            isDark = isDark,
             modifier = modifier,
         )
     }
@@ -511,6 +512,7 @@ private fun FallbackAndroidVinylDiscSurface(
     medalStyle: DiscMedalStyle?,
     lightTiltProvider: () -> Offset,
     envColor: Color,
+    isDark: Boolean,
     modifier: Modifier,
 ) {
     val vinylBmp = remember { AndroidVinylTextureCache.imageBitmap("textures/vinyl_albedo.png") }
@@ -527,6 +529,7 @@ private fun FallbackAndroidVinylDiscSurface(
             medalStyle = medalStyle,
             lightTilt = lightTiltProvider(),
             envColor = envColor,
+            isDark = isDark,
         )
     }
 }
@@ -554,6 +557,7 @@ private fun AgslVinylDiscSurface(
             medalStyle = medalStyle,
             lightTiltProvider = lightTiltProvider,
             envColor = envColor,
+            isDark = isDark,
             modifier = modifier,
         )
         return

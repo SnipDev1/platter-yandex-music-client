@@ -18,14 +18,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -64,6 +66,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
@@ -73,6 +76,8 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
@@ -80,6 +85,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -119,6 +125,7 @@ fun PlayerQueueIslandOverlay(
     isReverseOrderEnabled: Boolean,
     audioEnergyProvider: () -> Float,
     coverTint: Color,
+    anchorCapsuleBounds: Rect? = null,
     onSelectQueueIndex: (Int) -> Unit,
     onMoveQueueTrack: (Int, Int) -> Unit,
     onRemoveQueueIndex: (Int) -> Unit,
@@ -137,7 +144,8 @@ fun PlayerQueueIslandOverlay(
     val dismissThresholdPx = with(density) { 68.dp.toPx() }
     val flingVelThresholdPx = with(density) { 320.dp.toPx() }
 
-    val expandAnim = remember { Animatable(0f) }
+    val hExpandAnim = remember { Animatable(0f) }
+    val vExpandAnim = remember { Animatable(0f) }
     var dragShrinkPx by remember { mutableFloatStateOf(0f) }
     var fullDrawerHeightPx by remember { mutableFloatStateOf(320f) }
     var isDismissing by remember { mutableStateOf(false) }
@@ -152,25 +160,31 @@ fun PlayerQueueIslandOverlay(
     val latestOnDismiss by rememberUpdatedState(onDismiss)
     val latestOnOpenProgressChanged by rememberUpdatedState(onOpenProgressChanged)
 
-    val visibleFracProvider: () -> Float = {
+    val visibleVFracProvider: () -> Float = {
         val height = fullDrawerHeightPx.coerceAtLeast(1f)
         val dragFrac = (dragShrinkPx / height).coerceIn(0f, 1f)
-        (expandAnim.value * (1f - dragFrac)).coerceIn(0f, 1f)
+        (vExpandAnim.value * (1f - dragFrac)).coerceIn(0f, 1f)
+    }
+    val overallProgressProvider: () -> Float = {
+        maxOf(hExpandAnim.value, visibleVFracProvider()).coerceIn(0f, 1f)
     }
 
     val triggerDismiss: () -> Unit = {
         if (!isDismissing) {
             isDismissing = true
             scope.launch {
-                val startFrac = visibleFracProvider()
-                expandAnim.snapTo(startFrac)
+                val startV = visibleVFracProvider()
+                vExpandAnim.snapTo(startV)
                 dragShrinkPx = 0f
-                expandAnim.animateTo(
+                if (startV > 0.002f) {
+                    vExpandAnim.animateTo(
+                        targetValue = 0f,
+                        animationSpec = tween(durationMillis = 175, easing = FastOutSlowInEasing),
+                    )
+                }
+                hExpandAnim.animateTo(
                     targetValue = 0f,
-                    animationSpec = spring(
-                        dampingRatio = 0.94f,
-                        stiffness = 460f,
-                    ),
+                    animationSpec = tween(durationMillis = 165, easing = FastOutSlowInEasing),
                 )
                 latestOnOpenProgressChanged(0f)
                 latestOnDismiss()
@@ -188,7 +202,11 @@ fun PlayerQueueIslandOverlay(
     }
 
     LaunchedEffect(Unit) {
-        expandAnim.animateTo(
+        hExpandAnim.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 175, easing = FastOutSlowInEasing),
+        )
+        vExpandAnim.animateTo(
             targetValue = 1f,
             animationSpec = spring(
                 dampingRatio = 0.88f,
@@ -198,7 +216,7 @@ fun PlayerQueueIslandOverlay(
     }
 
     LaunchedEffect(Unit) {
-        snapshotFlow { visibleFracProvider() }.collect { frac ->
+        snapshotFlow { overallProgressProvider() }.collect { frac ->
             latestOnOpenProgressChanged(frac)
         }
     }
@@ -265,17 +283,55 @@ fun PlayerQueueIslandOverlay(
     }
 
     val baseScrim = glassSheetScrimColor(deckColors.isDark)
-    val islandShape = RoundedCornerShape(26.dp)
+    val statusTopPx = with(density) { WindowInsets.statusBars.asPaddingValues().calculateTopPadding().toPx() }
+    var overlayRootOrigin by remember { mutableStateOf(Offset.Zero) }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { coords ->
+                val p = coords.positionInRoot()
+                if (p != overlayRootOrigin) overlayRootOrigin = p
+            },
+    ) {
         val maxListHeightDp = ((maxHeight * 0.55f) - 116.dp).coerceIn(180.dp, 420.dp)
+        val containerW = with(density) { maxWidth.toPx() }
+        val sidePadPx = with(density) { 14.dp.toPx() }
+        val maxIslandW = minOf((containerW - sidePadPx * 2f).coerceAtLeast(160f), with(density) { 560.dp.toPx() })
+        val targetLeft = (containerW - maxIslandW) * 0.5f
+        val targetRight = targetLeft + maxIslandW
+
+        val startLeft: Float
+        val startRight: Float
+        val topY: Float
+        val headerHeightDp: androidx.compose.ui.unit.Dp
+        if (anchorCapsuleBounds != null && anchorCapsuleBounds.width > 10f) {
+            val localRect = anchorCapsuleBounds.translate(-overlayRootOrigin)
+            startLeft = localRect.left
+            startRight = localRect.right
+            topY = localRect.top
+            headerHeightDp = with(density) { localRect.height.toDp() }.coerceIn(36.dp, 52.dp)
+        } else {
+            val fbInset = with(density) { 68.dp.toPx() }
+            startLeft = fbInset
+            startRight = (containerW - fbInset).coerceAtLeast(fbInset + 100f)
+            topY = statusTopPx + with(density) { 2.dp.toPx() }
+            headerHeightDp = 44.dp
+        }
+
+        val hFrac = hExpandAnim.value.coerceIn(0f, 1f)
+        val curLeft = startLeft + (targetLeft - startLeft) * hFrac
+        val curRight = startRight + (targetRight - startRight) * hFrac
+        val curWidthDp = with(density) { (curRight - curLeft).coerceAtLeast(96f).toDp() }
+        val cornerDp = (headerHeightDp * 0.5f) + (26.dp - headerHeightDp * 0.5f) * hFrac
+        val islandShape = RoundedCornerShape(cornerDp)
 
         // Lighter scrim keeps the spinning transparent disc visible beneath the floating island
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .drawBehind {
-                    drawRect(baseScrim.copy(alpha = baseScrim.alpha * 0.65f * visibleFracProvider()))
+                    drawRect(baseScrim.copy(alpha = baseScrim.alpha * 0.65f * overallProgressProvider()))
                 }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -286,19 +342,15 @@ fun PlayerQueueIslandOverlay(
 
         Box(
             modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .widthIn(max = 560.dp)
-                .statusBarsPadding()
-                .displayCutoutPadding()
-                .padding(start = 14.dp, top = 8.dp, end = 14.dp)
+                .offset { IntOffset(curLeft.roundToInt(), topY.roundToInt()) }
+                .width(curWidthDp)
                 .nestedScroll(queueNestedScroll),
         ) {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .liquidGlass(
-                        cornerRadius = 26.dp,
+                        cornerRadius = cornerDp,
                         isDark = deckColors.isDark,
                         tint = coverTint,
                         strong = true,
@@ -324,7 +376,7 @@ fun PlayerQueueIslandOverlay(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(44.dp)
+                            .height(headerHeightDp)
                             .clickable(onClick = triggerDismiss)
                             .padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -369,9 +421,9 @@ fun PlayerQueueIslandOverlay(
                         }
                     }
 
-                    // Collapsible body expanding out of the capsule
-                    val visibleFrac = visibleFracProvider()
-                    if (!isDismissing || visibleFrac > 0.002f) {
+                    // Collapsible body unfolds downward AFTER the capsule finishes expanding horizontally
+                    val visibleVFrac = visibleVFracProvider()
+                    if (vExpandAnim.value > 0.002f || dragShrinkPx > 0f) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -380,13 +432,13 @@ fun PlayerQueueIslandOverlay(
                                     val placeable = measurable.measure(constraints)
                                     val naturalH = placeable.height.coerceAtLeast(1)
                                     fullDrawerHeightPx = naturalH.toFloat()
-                                    val clippedH = (naturalH * visibleFracProvider()).roundToInt().coerceIn(0, naturalH)
+                                    val clippedH = (naturalH * visibleVFracProvider()).roundToInt().coerceIn(0, naturalH)
                                     layout(placeable.width, clippedH) {
                                         placeable.place(0, 0)
                                     }
                                 }
                                 .graphicsLayer {
-                                    alpha = (visibleFracProvider() * 1.4f).coerceIn(0f, 1f)
+                                    alpha = (visibleVFracProvider() * 1.4f).coerceIn(0f, 1f)
                                 },
                         ) {
                             Box(

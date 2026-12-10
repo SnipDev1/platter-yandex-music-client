@@ -328,6 +328,7 @@ fun PlatterRoot(
     var fireworkBurstEpoch by remember { mutableIntStateOf(0) }
     var fireworkBurstIsLike by remember { mutableStateOf(true) }
     val queueOpenFractionState = remember { mutableFloatStateOf(0f) }
+    val queueCapsuleBoundsRef = remember { mutableStateOf<Rect?>(null) }
     var draggedEnqueueTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
     var draggedEnqueueRootPos by remember { mutableStateOf(Offset.Zero) }
     val miniPlayerBoundsRef = remember { RootValueRef<Rect?>(null) }
@@ -1449,6 +1450,17 @@ fun PlatterRoot(
                                     onVolumeChange = app.playbackController::setVolume,
                                     onToggleMute = app.playbackController::toggleMute,
                                     onTakeOverRemotePlayback = app.playbackController::takeOverRemotePlayback,
+                                    hideTopQueueCapsule = showingQueueSheet,
+                                    queueOpenFractionProvider = { queueOpenFractionState.floatValue },
+                                    onQueueCapsuleBoundsChanged = { rect ->
+                                        if (!pagerState.isScrollInProgress &&
+                                            pagerState.currentPage == 0 &&
+                                            kotlin.math.abs(pagerState.currentPageOffsetFraction) < 0.001f &&
+                                            !showingQueueSheet
+                                        ) {
+                                            queueCapsuleBoundsRef.value = rect
+                                        }
+                                    },
                                     bottomNavClearance = navBarClearance,
                                     onDeckCenterChanged = { rawCenter ->
                                         if (!pagerState.isScrollInProgress &&
@@ -2114,6 +2126,7 @@ fun PlatterRoot(
                 isReverseOrderEnabled = playerState.isReverseOrderEnabled,
                 audioEnergyProvider = energyProvider,
                 coverTint = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary,
+                anchorCapsuleBounds = queueCapsuleBoundsRef.value,
                 onSelectQueueIndex = { index -> app.playbackController.selectQueueIndex(index) },
                 onMoveQueueTrack = { from, to -> app.playbackController.moveQueueTrack(from, to) },
                 onRemoveQueueIndex = { index -> app.playbackController.removeQueueIndex(index) },

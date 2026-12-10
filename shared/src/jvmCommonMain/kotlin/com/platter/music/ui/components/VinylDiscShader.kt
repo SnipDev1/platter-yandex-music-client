@@ -139,6 +139,7 @@ internal fun DrawScope.drawFallbackVinylDisc(
     medalStyle: DiscMedalStyle?,
     lightTilt: Offset,
     envColor: Color = Color(0xFF8AB4F8),
+    isDark: Boolean = true,
 ) {
     if (platterRadius <= 1f) return
     val left = (platterCenter.x - platterRadius).roundToInt()
@@ -177,17 +178,20 @@ internal fun DrawScope.drawFallbackVinylDisc(
         }
     }
 
-    // Screen-space anisotropic prismatic glass groove sheen shifted gently by tilt
+    // Screen-space anisotropic crystal glass groove sheen shifted gently by tilt
     val shift = ((lightTilt.x - lightTilt.y) * 0.08f).coerceIn(-0.08f, 0.08f)
+    val specCyan = if (isDark) Color(0x18A8E4FF) else Color(0x32A8E4FF)
+    val specPink = if (isDark) Color(0x16FFD2EE) else Color(0x2EFFD2EE)
+    val specWarm = if (isDark) Color(0x16FFE2A8) else Color(0x2CFFE2A8)
     drawCircle(
         brush = Brush.sweepGradient(
             (0.00f).coerceIn(0f, 1f) to Color.Transparent,
-            (0.08f + shift).coerceIn(0.01f, 0.99f) to Color(0x36A8E4FF),
-            (0.14f + shift).coerceIn(0.015f, 0.99f) to Color(0x32FFD2EE),
+            (0.08f + shift).coerceIn(0.01f, 0.99f) to specCyan,
+            (0.14f + shift).coerceIn(0.015f, 0.99f) to specPink,
             (0.22f + shift).coerceIn(0.02f, 0.99f) to Color.Transparent,
             0.50f to Color.Transparent,
-            (0.58f + shift).coerceIn(0.01f, 0.99f) to envColor.copy(alpha = 0.24f),
-            (0.64f + shift).coerceIn(0.015f, 0.99f) to Color(0x2EFFE2A8),
+            (0.58f + shift).coerceIn(0.01f, 0.99f) to envColor.copy(alpha = if (isDark) 0.14f else 0.24f),
+            (0.64f + shift).coerceIn(0.015f, 0.99f) to specWarm,
             (0.72f + shift).coerceIn(0.02f, 0.99f) to Color.Transparent,
             1.00f to Color.Transparent,
             center = platterCenter,
@@ -309,13 +313,18 @@ half4 main(float2 fragCoord) {
     float grooveZone = smoothstep(0.35, 0.43, r) * (1.0 - smoothstep(0.88, 0.92, r));
     float bowtie = pow(abs(radialCos), 5.0) * grooveZone;
 
-    // Subtle spectral diffraction only along anisotropic highlight wings
+    // Subtle desaturated spectral diffraction along anisotropic highlight wings
     float prismPhase = atan(p.y, p.x) * 2.0 + radialCos * 4.5 + r * 6.0;
-    float3 prismCol = float3(
-        0.55 + 0.45 * cos(prismPhase),
-        0.55 + 0.45 * cos(prismPhase - 2.094),
-        0.55 + 0.45 * cos(prismPhase - 4.188)
+    float3 prismCol = mix(
+        float3(0.86, 0.90, 0.96),
+        float3(
+            0.55 + 0.45 * cos(prismPhase),
+            0.55 + 0.45 * cos(prismPhase - 2.094),
+            0.55 + 0.45 * cos(prismPhase - 4.188)
+        ),
+        0.52
     );
+    float prismAmp = (uIsDark > 0.5) ? 0.060 : 0.140;
 
     // Optical crystal Fresnel + environment reflection + beveled depth band + bright rim hairline
     float outerBand = smoothstep(0.84, 0.992, r);
@@ -329,7 +338,7 @@ half4 main(float2 fragCoord) {
     float3 clearTint = mix(uEnvColor * (uIsDark > 0.5 ? 0.55 : 0.35), vRgb * diff, clamp(vAlpha * 1.4, 0.15, 0.72));
 
     float3 vinylCol = mix(clearTint, envRefl, clamp(rimFresnel * 0.62 + 0.16, 0.0, 0.78))
-        + prismCol * (bowtie * 0.24)
+        + prismCol * (bowtie * prismAmp)
         + float3(0.97, 0.99, 1.0) * (spec1 + spec2 + bowtie * 0.24 + rimHairline * 0.62 + labelEdge * 0.32);
     vinylCol *= (1.0 - darkEdge * (uIsDark > 0.5 ? 0.36 : 0.24));
 
@@ -460,9 +469,9 @@ half4 main(float2 fragCoord) {
     float2 disp = snellDisp + grooveBend + lensBend;
 
     float2 maxCoord = max(u_resolution - float2(1.0), float2(1.0));
-    float2 bgR = clamp(fragCoord + disp * 1.045, float2(1.0), maxCoord);
+    float2 bgR = clamp(fragCoord + disp * 1.030, float2(1.0), maxCoord);
     float2 bgG = clamp(fragCoord + disp, float2(1.0), maxCoord);
-    float2 bgB = clamp(fragCoord + disp * 0.955, float2(1.0), maxCoord);
+    float2 bgB = clamp(fragCoord + disp * 0.970, float2(1.0), maxCoord);
     float3 refracted = float3(
         float(u_bg.eval(bgR).r),
         float(u_bg.eval(bgG).g),
@@ -479,11 +488,16 @@ half4 main(float2 fragCoord) {
     float fresnel = clamp(0.10 + 0.34 * pow(outerBand, 2.2) + 0.18 * pow(innerBand, 2.0), 0.10, 0.44);
 
     float prismPhase = atan(p.y, p.x) * 2.0 + radialCos * 4.5 + r * 6.0;
-    float3 prismCol = float3(
-        0.55 + 0.45 * cos(prismPhase),
-        0.55 + 0.45 * cos(prismPhase - 2.094),
-        0.55 + 0.45 * cos(prismPhase - 4.188)
+    float3 prismCol = mix(
+        float3(0.86, 0.90, 0.96),
+        float3(
+            0.55 + 0.45 * cos(prismPhase),
+            0.55 + 0.45 * cos(prismPhase - 2.094),
+            0.55 + 0.45 * cos(prismPhase - 4.188)
+        ),
+        0.52
     );
+    float prismAmp = (uIsDark > 0.5) ? 0.060 : 0.140;
 
     float darkEdge = smoothstep(0.90, 0.972, r) * (1.0 - smoothstep(0.972, 0.986, r));
     float rimHairline = smoothstep(0.975, 0.992, r) * (1.0 - smoothstep(0.992, 1.000, r));
@@ -497,7 +511,7 @@ half4 main(float2 fragCoord) {
     glassSurface *= (1.0 - darkEdge * (uIsDark > 0.5 ? 0.34 : 0.22));
 
     float3 glassCol = glassSurface
-        + prismCol * (bowtie * 0.24)
+        + prismCol * (bowtie * prismAmp)
         + float3(0.97, 0.99, 1.0) * (spec1 + spec2 + bowtie * 0.22 + rimHairline * 0.56 + labelEdge * 0.28);
 
     float hasRing = step(0.5, uRingMode);

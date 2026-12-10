@@ -93,6 +93,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -107,6 +108,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -238,6 +240,9 @@ fun PlayerScreen(
     onVolumeChange: (Float) -> Unit = {},
     onToggleMute: () -> Unit = {},
     onTakeOverRemotePlayback: () -> Unit = {},
+    hideTopQueueCapsule: Boolean = false,
+    queueOpenFractionProvider: () -> Float = { 0f },
+    onQueueCapsuleBoundsChanged: ((Rect) -> Unit)? = null,
     onDeckCenterChanged: ((Offset) -> Unit)? = null,
     bottomNavClearance: Dp = 0.dp,
     modifier: Modifier = Modifier,
@@ -485,6 +490,9 @@ fun PlayerScreen(
                             compact = compactLandscape,
                             headerHorizontalPadding = 0.dp,
                             edgeToEdgeStrip = false,
+                            hideCapsule = hideTopQueueCapsule,
+                            queueOpenFractionProvider = queueOpenFractionProvider,
+                            onCapsuleBoundsChanged = onQueueCapsuleBoundsChanged,
                         )
 
                         // Grouped metadata, seekbar, transport & audio controls right underneath the timeline
@@ -611,6 +619,9 @@ fun PlayerScreen(
                     headerHorizontalPadding = 16.dp,
                     edgeToEdgeStrip = true,
                     reserveEmptyStripSpace = true,
+                    hideCapsule = hideTopQueueCapsule,
+                    queueOpenFractionProvider = queueOpenFractionProvider,
+                    onCapsuleBoundsChanged = onQueueCapsuleBoundsChanged,
                 )
 
                 AnimatedVisibility(
@@ -1183,129 +1194,181 @@ private fun PlayerTransportRow(
     onFireworkBurst: (isLike: Boolean) -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
-    val sideBtnSize = if (compact) 42.dp else 48.dp
-    val reactionBtnSize = if (compact) 48.dp else 56.dp
-    val reactionIconSize = if (compact) 25.dp else 29.dp
-    val playSize = if (compact) 56.dp else 66.dp
+    val reactionBtnSize = if (compact) 42.dp else 48.dp
+    val reactionIconSize = if (compact) 21.dp else 24.dp
+    val sideBtnSize = if (compact) 44.dp else 52.dp
+    val skipIconSize = if (compact) 24.dp else 28.dp
+    val playSize = if (compact) 58.dp else 68.dp
     val playIconSize = if (compact) 28.dp else 34.dp
-    val skipIconSize = if (compact) 26.dp else 32.dp
     val canInteract = track != null && !track.id.startsWith("local_")
     val isDisliked = track?.isDisliked == true
+    val glassTint = colorScheme.primary
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = if (compact) 2.dp else 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceEvenly,
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp),
     ) {
-        HoldReactionButton(
-            isActive = isDisliked,
-            enabled = canInteract,
-            hapticsEnabled = hapticsEnabled,
-            activeColor = colorScheme.error,
-            inactiveColor = colorScheme.onSurfaceVariant,
-            size = reactionBtnSize,
-            celebrateOnComplete = false,
-            onTriggered = onToggleDislike,
-            onBurst = {},
-        ) { tint ->
-            CrossedHeartIcon(
-                isDisliked = isDisliked,
-                tint = tint,
-                modifier = Modifier.size(reactionIconSize),
-            )
-        }
-
-        IconButton(
-            onClick = onPrev,
-            enabled = !skipLocked && track != null,
+        Row(
             modifier = Modifier
-                .size(sideBtnSize)
-                .alpha(if (skipLocked) 0.42f else 1f),
+                .fillMaxWidth()
+                .padding(top = if (compact) 2.dp else 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
-            Icon(
-                Icons.Rounded.SkipPrevious,
-                contentDescription = strings.prevTrackDesc,
-                tint = androidx.compose.ui.graphics.lerp(colorScheme.onBackground, colorScheme.primary, 0.34f),
-                modifier = Modifier.size(skipIconSize),
-            )
-        }
-
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            Surface(
-                onClick = onTogglePlayPause,
-                enabled = !playbackLocked,
-                shape = CircleShape,
-                color = colorScheme.primary,
-                shadowElevation = if (playbackLocked) 0.dp else 6.dp,
+            Box(
                 modifier = Modifier
-                    .size(playSize)
-                    .alpha(if (playbackLocked) 0.42f else 1f),
+                    .size(reactionBtnSize)
+                    .graphicsLayer { alpha = if (canInteract) 1f else 0.38f }
+                    .liquidGlass(
+                        cornerRadius = reactionBtnSize / 2,
+                        isDark = deckColors.isDark,
+                        tint = if (isDisliked) colorScheme.error else glassTint,
+                        useContentBackdrop = false,
+                        blurRadius = 0.dp,
+                        refractionThickness = 14.dp,
+                        dispersion = 4.2f,
+                        shapeOverride = CircleShape,
+                    ),
+                contentAlignment = Alignment.Center,
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    if (playerState.isBuffering && !playerState.isPlaying) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(playIconSize * 0.78f),
-                            color = colorScheme.onPrimary,
-                            strokeWidth = 2.6.dp,
-                        )
-                    } else {
-                        Icon(
-                            imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (playerState.isPlaying) strings.pauseDesc else strings.playDesc,
-                            tint = colorScheme.onPrimary,
-                            modifier = Modifier.size(playIconSize),
-                        )
-                    }
+                HoldReactionButton(
+                    isActive = isDisliked,
+                    enabled = canInteract,
+                    hapticsEnabled = hapticsEnabled,
+                    activeColor = colorScheme.error,
+                    inactiveColor = colorScheme.onSurfaceVariant,
+                    size = reactionBtnSize,
+                    celebrateOnComplete = false,
+                    onTriggered = onToggleDislike,
+                    onBurst = {},
+                ) { tint ->
+                    CrossedHeartIcon(
+                        isDisliked = isDisliked,
+                        tint = tint,
+                        modifier = Modifier.size(reactionIconSize),
+                    )
                 }
             }
-            PlayerCurrentTimeLabel(
-                positionMsFlow = positionMsFlow,
-            )
-        }
 
-        IconButton(
-            onClick = onNext,
-            enabled = !skipLocked && playerState.hasNextTrack,
-            modifier = Modifier
-                .size(sideBtnSize)
-                .alpha(if (skipLocked) 0.42f else 1f),
-        ) {
-            Icon(
-                Icons.Rounded.SkipNext,
-                contentDescription = strings.nextTrackDesc,
-                tint = if (!skipLocked && playerState.hasNextTrack) {
-                    androidx.compose.ui.graphics.lerp(colorScheme.onBackground, colorScheme.primary, 0.34f)
+            GlassCircleButton(
+                onClick = onPrev,
+                size = sideBtnSize,
+                enabled = !skipLocked && track != null,
+                tint = glassTint,
+                useContentBackdrop = false,
+            ) {
+                Icon(
+                    Icons.Rounded.SkipPrevious,
+                    contentDescription = strings.prevTrackDesc,
+                    tint = if (!skipLocked && track != null) {
+                        androidx.compose.ui.graphics.lerp(colorScheme.onSurface, colorScheme.primary, 0.24f)
+                    } else {
+                        colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                    },
+                    modifier = Modifier.size(skipIconSize),
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(playSize)
+                    .graphicsLayer { alpha = if (playbackLocked) 0.42f else 1f }
+                    .liquidGlass(
+                        cornerRadius = playSize / 2,
+                        isDark = deckColors.isDark,
+                        tint = colorScheme.primary,
+                        strong = true,
+                        useContentBackdrop = false,
+                        blurRadius = 0.dp,
+                        refractionThickness = 20.dp,
+                        dispersion = 4.6f,
+                        shapeOverride = CircleShape,
+                    )
+                    .background(
+                        color = colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.56f else 0.72f),
+                        shape = CircleShape,
+                    )
+                    .clickable(enabled = !playbackLocked, role = Role.Button, onClick = onTogglePlayPause),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (playerState.isBuffering && !playerState.isPlaying) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(playIconSize * 0.78f),
+                        color = colorScheme.onPrimary,
+                        strokeWidth = 2.6.dp,
+                    )
                 } else {
-                    colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                },
-                modifier = Modifier.size(skipIconSize),
-            )
+                    Icon(
+                        imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (playerState.isPlaying) strings.pauseDesc else strings.playDesc,
+                        tint = colorScheme.onPrimary,
+                        modifier = Modifier.size(playIconSize),
+                    )
+                }
+            }
+
+            GlassCircleButton(
+                onClick = onNext,
+                size = sideBtnSize,
+                enabled = !skipLocked && playerState.hasNextTrack,
+                tint = glassTint,
+                useContentBackdrop = false,
+            ) {
+                Icon(
+                    Icons.Rounded.SkipNext,
+                    contentDescription = strings.nextTrackDesc,
+                    tint = if (!skipLocked && playerState.hasNextTrack) {
+                        androidx.compose.ui.graphics.lerp(colorScheme.onSurface, colorScheme.primary, 0.24f)
+                    } else {
+                        colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                    },
+                    modifier = Modifier.size(skipIconSize),
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(reactionBtnSize)
+                    .graphicsLayer { alpha = if (canInteract) 1f else 0.38f }
+                    .liquidGlass(
+                        cornerRadius = reactionBtnSize / 2,
+                        isDark = deckColors.isDark,
+                        tint = if (isTrackLiked) LikedPink else glassTint,
+                        useContentBackdrop = false,
+                        blurRadius = 0.dp,
+                        refractionThickness = 14.dp,
+                        dispersion = 4.2f,
+                        shapeOverride = CircleShape,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                HoldReactionButton(
+                    isActive = isTrackLiked,
+                    enabled = canInteract,
+                    hapticsEnabled = hapticsEnabled,
+                    activeColor = LikedPink,
+                    inactiveColor = colorScheme.onSurface,
+                    size = reactionBtnSize,
+                    celebrateOnComplete = !isTrackLiked,
+                    onTriggered = onToggleLike,
+                    onBurst = { onFireworkBurst(true) },
+                ) { tint ->
+                    Icon(
+                        imageVector = if (isTrackLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        contentDescription = strings.likeDesc,
+                        tint = tint,
+                        modifier = Modifier.size(reactionIconSize),
+                    )
+                }
+            }
         }
 
-        HoldReactionButton(
-            isActive = isTrackLiked,
-            enabled = canInteract,
-            hapticsEnabled = hapticsEnabled,
-            activeColor = LikedPink,
-            inactiveColor = colorScheme.onBackground,
-            size = reactionBtnSize,
-            celebrateOnComplete = !isTrackLiked,
-            onTriggered = onToggleLike,
-            onBurst = { onFireworkBurst(true) },
-        ) { tint ->
-            Icon(
-                imageVector = if (isTrackLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                contentDescription = strings.likeDesc,
-                tint = tint,
-                modifier = Modifier.size(reactionIconSize),
-            )
-        }
+        PlayerCurrentTimeLabel(
+            positionMsFlow = positionMsFlow,
+        )
     }
 }
 
@@ -1434,6 +1497,9 @@ private fun TopQueueBar(
     headerHorizontalPadding: Dp = 0.dp,
     edgeToEdgeStrip: Boolean = true,
     reserveEmptyStripSpace: Boolean = false,
+    hideCapsule: Boolean = false,
+    queueOpenFractionProvider: () -> Float = { 0f },
+    onCapsuleBoundsChanged: ((Rect) -> Unit)? = null,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
@@ -1468,6 +1534,9 @@ private fun TopQueueBar(
                 size = barHeight,
                 tint = if (roomState.isActive) colorScheme.primary else coverTint,
                 useContentBackdrop = false,
+                modifier = Modifier.graphicsLayer {
+                    alpha = (1f - queueOpenFractionProvider() * 2.6f).coerceIn(0f, 1f)
+                },
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
@@ -1497,6 +1566,12 @@ private fun TopQueueBar(
                 modifier = Modifier
                     .weight(1f)
                     .height(barHeight)
+                    .onGloballyPositioned { coords ->
+                        onCapsuleBoundsChanged?.invoke(coords.boundsInRoot())
+                    }
+                    .graphicsLayer {
+                        alpha = if (hideCapsule) 0f else 1f
+                    }
                     .liquidGlass(
                         cornerRadius = barHeight / 2,
                         isDark = deckColors.isDark,
@@ -1568,6 +1643,9 @@ private fun TopQueueBar(
                 size = barHeight,
                 tint = coverTint,
                 useContentBackdrop = false,
+                modifier = Modifier.graphicsLayer {
+                    alpha = (1f - queueOpenFractionProvider() * 2.6f).coerceIn(0f, 1f)
+                },
             ) {
                 Icon(
                     Icons.Rounded.Search,

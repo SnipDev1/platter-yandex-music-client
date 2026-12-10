@@ -517,6 +517,7 @@ actual fun PlatformVinylDiscSurface(
                 medalStyle = medalStyle,
                 lightTilt = lightTiltProvider(),
                 envColor = envColor,
+                isDark = isDark,
             )
         }
         return
