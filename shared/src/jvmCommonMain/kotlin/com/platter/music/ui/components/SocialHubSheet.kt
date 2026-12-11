@@ -1781,6 +1781,7 @@ private fun InPlaceChatScreen(
         }
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(modifier = Modifier.fillMaxSize()) {
         // Compact Top Bar
         Row(
@@ -2585,6 +2586,7 @@ private fun InPlaceChatScreen(
             )
         }
     }
+    }
 }
 
 @Composable
@@ -2786,7 +2788,11 @@ private fun InPlaceChatMessageBubble(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(colorScheme.primary.copy(alpha = 0.12f))
-                                    .clickable { onTapReplyQuote(rep.id) }
+                                    .combinedClickable(
+                                        onClick = { onTapReplyQuote(rep.id) },
+                                        onDoubleClick = onDoubleTapHeart,
+                                        onLongClick = onLongPress,
+                                    )
                                     .padding(horizontal = 8.dp, vertical = 5.dp),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -2828,7 +2834,11 @@ private fun InPlaceChatMessageBubble(
                                         .heightIn(min = 120.dp, max = 240.dp)
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(colorScheme.surfaceVariant)
-                                        .clickable { onOpenImage(att.imageUrl) },
+                                        .combinedClickable(
+                                            onClick = { onOpenImage(att.imageUrl) },
+                                            onDoubleClick = onDoubleTapHeart,
+                                            onLongClick = onLongPress,
+                                        ),
                                 )
                             } else {
                                 val cov = formatYandexCoverUrl(att.coverUri, 150)
@@ -2839,13 +2849,17 @@ private fun InPlaceChatMessageBubble(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            when (att.type) {
-                                                "track" -> onPlayTrack(att.toTrack())
-                                                "room_invite" -> att.roomCode?.let(onJoinRoom)
-                                                else -> onOpenCrate(att.toCrate())
-                                            }
-                                        },
+                                        .combinedClickable(
+                                            onClick = {
+                                                when (att.type) {
+                                                    "track" -> onPlayTrack(att.toTrack())
+                                                    "room_invite" -> att.roomCode?.let(onJoinRoom)
+                                                    else -> onOpenCrate(att.toCrate())
+                                                }
+                                            },
+                                            onDoubleClick = onDoubleTapHeart,
+                                            onLongClick = onLongPress,
+                                        ),
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(8.dp),

@@ -207,13 +207,13 @@ import com.platter.music.ui.collection.AllAlbumsSheetRequest
 import com.platter.music.ui.collection.CollectionScreen
 import com.platter.music.ui.collection.LocalOpenAllAlbumsSheet
 import com.platter.music.ui.components.AddToPlaylistDialog
-import com.platter.music.ui.components.BeatWaterRipplesBackground
 import com.platter.music.ui.components.CrossedHeartIcon
 import com.platter.music.ui.components.FireworkBurstOverlay
 import com.platter.music.ui.components.HoldReactionButton
 import com.platter.music.ui.components.IncomingReactionBackgroundOverlay
 import com.platter.music.ui.components.IncomingReactionToastOverlay
 import com.platter.music.ui.components.LikedPink
+import com.platter.music.ui.components.LivingLightAuroraBackground
 import com.platter.music.ui.components.rememberIncomingReactionState
 import com.platter.music.ui.components.ListeningRecapOverlay
 import com.platter.music.ui.components.LocalLikedPulseAlpha
@@ -2038,13 +2038,18 @@ fun PlatterRoot(
                     state = incomingReactionState,
                     modifier = Modifier.fillMaxSize(),
                 )
-                if (hasTrackBackdrop && !mainAreaOccluded && openedCrate == null && !showRecap && activeRztTrack == null && isPlayerVisibleInPager && !showLyrics) {
-                    BeatWaterRipplesBackground(
+                if (hasTrackBackdrop && !mainAreaOccluded && openedCrate == null && !showRecap && activeRztTrack == null && isPlayerVisibleInPager) {
+                    val auroraPrimary = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary
+                    val auroraSecondary = playerState.coverSecondaryArgb?.let(::Color) ?: colorScheme.secondary
+                    LivingLightAuroraBackground(
                         isPlaying = playerState.isPlaying,
                         rhythmProvider = rhythmProvider,
                         originPxProvider = discOriginPxProvider,
-                        rippleColor = colorScheme.primary,
+                        primaryColor = auroraPrimary,
+                        secondaryColor = auroraSecondary,
                         isDark = deckColors.isDark,
+                        coverWhiteness = playerState.coverWhiteness,
+                        intensityMultiplier = if (showLyrics) 0.45f else 1f,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }

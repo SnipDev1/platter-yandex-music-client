@@ -69,15 +69,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.request.ImageRequest
 import com.platter.music.ui.auth.extractTokenFromOAuthRedirect
-import com.platter.music.ui.components.BEAT_RIPPLES_AGSL_SHADER
 import com.platter.music.ui.components.DiscMedalStyle
-import com.platter.music.ui.components.FallbackBeatWaterRipplesCanvas
-import com.platter.music.ui.components.MAX_WATER_RIPPLES
+import com.platter.music.ui.components.FallbackLivingLightAuroraCanvas
+import com.platter.music.ui.components.LIVING_LIGHT_AURORA_AGSL_SHADER
 import com.platter.music.ui.components.VINYL_DISC_AGSL_SHADER
 import com.platter.music.ui.components.VINYL_DISC_REFRACT_AGSL_SHADER
 import com.platter.music.ui.components.VINYL_SPINDLE_AGSL_SHADER
-import com.platter.music.ui.components.WATER_SURFACE_REFRACT_AGSL_SHADER
-import com.platter.music.ui.components.computeWaterRippleParams
 import com.platter.music.ui.components.drawFallbackVinylDisc
 import com.platter.music.ui.components.drawFallbackVinylSpindle
 import com.platter.music.ui.components.smoothExp
@@ -203,8 +200,7 @@ internal object DesktopShaderCache {
     val vinylDiscEffect: RuntimeEffect? by lazy { compileShader("vinyl_disc", VINYL_DISC_AGSL_SHADER) }
     val vinylDiscRefractEffect: RuntimeEffect? by lazy { compileShader("vinyl_disc_refract", VINYL_DISC_REFRACT_AGSL_SHADER) }
     val vinylSpindleEffect: RuntimeEffect? by lazy { compileShader("vinyl_spindle", VINYL_SPINDLE_AGSL_SHADER) }
-    val beatRipplesEffect: RuntimeEffect? by lazy { compileShader("beat_ripples", BEAT_RIPPLES_AGSL_SHADER) }
-    val waterRefractEffect: RuntimeEffect? by lazy { compileShader("water_refract", WATER_SURFACE_REFRACT_AGSL_SHADER) }
+    val livingLightAuroraEffect: RuntimeEffect? by lazy { compileShader("living_light_aurora", LIVING_LIGHT_AURORA_AGSL_SHADER) }
 
     private fun compileShader(name: String, sksl: String): RuntimeEffect? = runCatching {
         RuntimeEffect.makeForShader(sksl)
@@ -770,143 +766,87 @@ actual fun PlatformVinylSpindleOverlay(
     }
 }
 
-private val DESKTOP_RIPPLE_UNIFORM_NAMES = arrayOf(
-    "u_ring0", "u_ring1", "u_ring2", "u_ring3", "u_ring4", "u_ring5", "u_ring6", "u_ring7",
-)
-
 @Composable
-actual fun PlatformBeatWaterRipplesCanvas(
-    ringDataProvider: () -> FloatArray,
-    ringCountProvider: () -> Int,
+actual fun PlatformLivingLightAuroraCanvas(
     frameTickProvider: () -> Int,
     timeSecProvider: () -> Float,
+    bassProvider: () -> Float,
+    midProvider: () -> Float,
+    highProvider: () -> Float,
+    bassPulseProvider: () -> Float,
     energyProvider: () -> Float,
-    highEnergyProvider: () -> Float,
+    intensityProvider: () -> Float,
     originPxProvider: () -> Offset,
-    rippleColor: Color,
+    primaryColor: Color,
+    secondaryColor: Color,
+    highlightColor: Color,
     isDark: Boolean,
+    coverWhiteness: Float,
     modifier: Modifier,
 ) {
-    val overlayEffect = DesktopShaderCache.beatRipplesEffect
-    val refractEffect = DesktopShaderCache.waterRefractEffect
-    if (overlayEffect == null || desktopSoftwareRenderDetected) {
-        FallbackBeatWaterRipplesCanvas(
-            ringDataProvider = ringDataProvider,
-            ringCountProvider = ringCountProvider,
+    val auroraEffect = DesktopShaderCache.livingLightAuroraEffect
+    if (auroraEffect == null || desktopSoftwareRenderDetected) {
+        FallbackLivingLightAuroraCanvas(
             frameTickProvider = frameTickProvider,
+            timeSecProvider = timeSecProvider,
+            bassProvider = bassProvider,
+            midProvider = midProvider,
+            highProvider = highProvider,
+            bassPulseProvider = bassPulseProvider,
+            energyProvider = energyProvider,
+            intensityProvider = intensityProvider,
             originPxProvider = originPxProvider,
-            rippleColor = rippleColor,
+            primaryColor = primaryColor,
+            secondaryColor = secondaryColor,
+            highlightColor = highlightColor,
             isDark = isDark,
+            coverWhiteness = coverWhiteness,
             modifier = modifier,
         )
         return
     }
 
-    val moderateGlass = LocalModerateGlass.current
-    val bgBackdrop = LocalGlassBgBackdrop.current
-    val waterLayer = rememberGraphicsLayer()
-    val layerCacheState = remember { intArrayOf(-1, -1, -1) }
-    val overlayBuilder = remember(overlayEffect) { RuntimeShaderBuilder(overlayEffect) }
+    val auroraBuilder = remember(auroraEffect) { RuntimeShaderBuilder(auroraEffect) }
     val skiaPaint = remember { SkiaPaint().apply { isAntiAlias = true } }
-    val ringParams = remember { FloatArray(MAX_WATER_RIPPLES * 4) }
 
-    DisposableEffect(skiaPaint, overlayBuilder) {
+    DisposableEffect(skiaPaint, auroraBuilder) {
         onDispose {
             runCatching { skiaPaint.close() }
-            runCatching { overlayBuilder.close() }
+            runCatching { auroraBuilder.close() }
         }
     }
 
     Canvas(modifier = modifier) {
         @Suppress("UNUSED_VARIABLE")
         val tick = frameTickProvider()
-        val w = size.width.toInt()
-        val h = size.height.toInt()
-        val count = ringCountProvider().coerceIn(0, MAX_WATER_RIPPLES)
-        val energy = energyProvider()
-        if ((count <= 0 && energy < 0.015f) || w <= 1 || h <= 1) return@Canvas
+        val intensity = intensityProvider()
+        if (intensity <= 0.008f || size.width <= 1f || size.height <= 1f) return@Canvas
 
         val center = originPxProvider()
-        val timeSec = timeSecProvider()
-        val highEnergy = highEnergyProvider()
-        computeWaterRippleParams(ringDataProvider(), count, size.width, size.height, ringParams)
+        auroraBuilder.uniform("u_resolution", size.width, size.height)
+        auroraBuilder.uniform("u_center", center.x, center.y)
+        auroraBuilder.uniform("u_primary", primaryColor.red, primaryColor.green, primaryColor.blue)
+        auroraBuilder.uniform("u_secondary", secondaryColor.red, secondaryColor.green, secondaryColor.blue)
+        auroraBuilder.uniform("u_highlight", highlightColor.red, highlightColor.green, highlightColor.blue)
+        auroraBuilder.uniform("u_time", timeSecProvider())
+        auroraBuilder.uniform("u_bass", bassProvider())
+        auroraBuilder.uniform("u_mid", midProvider())
+        auroraBuilder.uniform("u_high", highProvider())
+        auroraBuilder.uniform("u_bassPulse", bassPulseProvider())
+        auroraBuilder.uniform("u_energy", energyProvider())
+        auroraBuilder.uniform("u_isDark", if (isDark) 1f else 0f)
+        auroraBuilder.uniform("u_coverWhiteness", coverWhiteness)
+        auroraBuilder.uniform("u_intensity", intensity)
 
-        val canRefract = !moderateGlass &&
-            refractEffect != null &&
-            bgBackdrop != null &&
-            bgBackdrop.isReady &&
-            bgBackdrop.layer.size.width > 0 &&
-            bgBackdrop.layer.size.height > 0
-
-        if (canRefract) {
-            val backdrop = bgBackdrop!!
-            val effect = refractEffect!!
-            @Suppress("UNUSED_VARIABLE")
-            val version = backdrop.frameVersion
-            if (layerCacheState[0] != version || layerCacheState[1] != w || layerCacheState[2] != h) {
-                waterLayer.record(size = IntSize(w, h)) {
-                    drawLayer(backdrop.layer)
-                }
-                layerCacheState[0] = version
-                layerCacheState[1] = w
-                layerCacheState[2] = h
+        val shader = auroraBuilder.makeShader()
+        try {
+            skiaPaint.shader = shader
+            drawIntoCanvas { canvas ->
+                canvas.nativeCanvas.drawRect(org.jetbrains.skia.Rect.makeWH(size.width, size.height), skiaPaint)
             }
-            val builder = RuntimeShaderBuilder(effect)
-            val composeEffect = try {
-                builder.uniform("u_resolution", size.width, size.height)
-                builder.uniform("u_center", center.x, center.y)
-                builder.uniform("u_rippleColor", rippleColor.red, rippleColor.green, rippleColor.blue)
-                builder.uniform("u_isDark", if (isDark) 1f else 0f)
-                builder.uniform("u_time", timeSec)
-                builder.uniform("u_energy", energy)
-                builder.uniform("u_highEnergy", highEnergy)
-                for (i in 0 until MAX_WATER_RIPPLES) {
-                    val p = i * 4
-                    builder.uniform(
-                        DESKTOP_RIPPLE_UNIFORM_NAMES[i],
-                        ringParams[p],
-                        ringParams[p + 1],
-                        ringParams[p + 2],
-                        ringParams[p + 3],
-                    )
-                }
-                ImageFilter.makeRuntimeShader(
-                    runtimeShaderBuilder = builder,
-                    shaderName = "u_bg",
-                    input = null,
-                ).asComposeRenderEffect()
-            } finally {
-                builder.close()
-            }
-            waterLayer.renderEffect = composeEffect
-            drawLayer(waterLayer)
-        } else {
-            overlayBuilder.uniform("u_center", center.x, center.y)
-            overlayBuilder.uniform("u_rippleColor", rippleColor.red, rippleColor.green, rippleColor.blue)
-            overlayBuilder.uniform("u_isDark", if (isDark) 1f else 0f)
-            overlayBuilder.uniform("u_time", timeSec)
-            overlayBuilder.uniform("u_energy", energy)
-            overlayBuilder.uniform("u_highEnergy", highEnergy)
-            for (i in 0 until MAX_WATER_RIPPLES) {
-                val p = i * 4
-                overlayBuilder.uniform(
-                    DESKTOP_RIPPLE_UNIFORM_NAMES[i],
-                    ringParams[p],
-                    ringParams[p + 1],
-                    ringParams[p + 2],
-                    ringParams[p + 3],
-                )
-            }
-            val shader = overlayBuilder.makeShader()
-            try {
-                skiaPaint.shader = shader
-                drawIntoCanvas { canvas ->
-                    canvas.nativeCanvas.drawRect(org.jetbrains.skia.Rect.makeWH(size.width, size.height), skiaPaint)
-                }
-            } finally {
-                skiaPaint.shader = null
-                shader.close()
-            }
+        } finally {
+            skiaPaint.shader = null
+            shader.close()
         }
     }
 }

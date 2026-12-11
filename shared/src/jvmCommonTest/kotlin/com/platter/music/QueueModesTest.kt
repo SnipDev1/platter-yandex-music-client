@@ -9,6 +9,7 @@ import com.platter.music.domain.model.WaveTuning
 import com.platter.music.domain.model.formatYandexCoverUrl
 import com.platter.music.domain.model.normalizeYandexCoverSize
 import com.platter.music.playback.AudioRhythmAnalyzer
+import com.platter.music.playback.AudioRhythmSnapshot
 import com.platter.music.playback.PlayerState
 import com.platter.music.playback.QueueOrderAction
 import com.platter.music.playback.buildWavePlayedIds
@@ -25,6 +26,7 @@ import com.platter.music.ui.components.DiscMedalStyle
 import com.platter.music.ui.components.buildEngravingRingText
 import com.platter.music.ui.components.buildEngravingRingUnit
 import com.platter.music.ui.components.resolveDiscMedalStyle
+import com.platter.music.ui.components.sampleOrbitalRibbonDisplacement
 import com.platter.music.ui.player.TonearmGeometry
 import com.platter.music.ui.player.VisibleDragSlot
 import com.platter.music.ui.player.buildQueueDragEntries
@@ -533,5 +535,63 @@ class QueueModesTest {
             "Expected highEnergy (${lastSnap.highEnergy}) > bassEnergy (${lastSnap.bassEnergy})",
             lastSnap.highEnergy > lastSnap.bassEnergy,
         )
+    }
+
+    @Test
+    fun `AudioRhythmAnalyzer 24-band FFT spectrum isolates bass, mid, and high frequencies`() {
+        val sr = 44_100
+        val hop = 882
+        val analyzer = AudioRhythmAnalyzer()
+        val silence = FloatArray(hop)
+        val silent = analyzer.analyzeMono(silence, silence.size, sr)
+        assertEquals(AudioRhythmSnapshot.SPECTRUM_BAND_COUNT, silent.spectrum.size)
+        assertTrue("Expected silence spectrum to be all zeros", silent.spectrum.all { it == 0f })
+
+        fun measureBandsForFreq(freqHz: Double): Array<Float> {
+            analyzer.reset(sr)
+            val chunk = FloatArray(hop)
+            var snap = AudioRhythmSnapshot.ZERO
+            for (h in 0 until 15) {
+                for (i in 0 until hop) {
+                    val t = (h * hop + i) / sr.toDouble()
+                    chunk[i] = (kotlin.math.sin(2.0 * kotlin.math.PI * freqHz * t) * 0.55).toFloat()
+                }
+                snap = analyzer.analyzeMono(chunk, hop, sr)
+            }
+            val lowSlice = snap.spectrum.slice(0..5)
+            val midSlice = snap.spectrum.slice(8..15)
+            val highSlice = snap.spectrum.slice(18..23)
+            return arrayOf(
+                lowSlice.average().toFloat(),
+                midSlice.average().toFloat(),
+                highSlice.average().toFloat(),
+                lowSlice.maxOrNull() ?: 0f,
+                midSlice.maxOrNull() ?: 0f,
+                highSlice.maxOrNull() ?: 0f,
+            )
+        }
+
+        val b = measureBandsForFreq(85.0)
+        assertTrue("85 Hz bass bands (avg=${b[0]}, max=${b[3]}) should dominate mid (${b[1]}) and high (${b[2]})", b[0] > b[1] && b[0] > b[2] && b[3] > 0.4f)
+
+        val m = measureBandsForFreq(1000.0)
+        assertTrue("1000 Hz mid bands (avg=${m[1]}, max=${m[4]}) should dominate low (${m[0]}) and high (${m[2]})", m[1] > m[0] && m[1] > m[2] && m[4] > 0.4f)
+
+        val h = measureBandsForFreq(6500.0)
+        assertTrue("6500 Hz high bands (avg=${h[2]}, max=${h[5]}) should dominate low (${h[0]}) and mid (${h[1]})", h[2] > h[0] && h[2] > h[1] && h[5] > 0.4f)
+    }
+
+    @Test
+    fun `sampleOrbitalRibbonDisplacement returns zero on silence and stays seam-free across 2pi`() {
+        val silent = FloatArray(AudioRhythmSnapshot.SPECTRUM_BAND_COUNT)
+        assertEquals(0f, sampleOrbitalRibbonDisplacement(silent, 0f, 0f, 0, 8, 0.8f), 1e-6f)
+
+        val active = FloatArray(AudioRhythmSnapshot.SPECTRUM_BAND_COUNT) { i ->
+            (i + 1) / AudioRhythmSnapshot.SPECTRUM_BAND_COUNT.toFloat()
+        }
+        val d0 = sampleOrbitalRibbonDisplacement(active, 0f, 0.73f, 2, 14, 0.45f)
+        val d2Pi = sampleOrbitalRibbonDisplacement(active, (2.0 * kotlin.math.PI).toFloat(), 0.73f, 2, 14, 0.45f)
+        assertTrue("Expected positive displacement on active spectrum ($d0)", d0 > 0.05f)
+        assertEquals("Expected seam-free circular continuity between 0 and 2pi", d0, d2Pi, 1e-4f)
     }
 }

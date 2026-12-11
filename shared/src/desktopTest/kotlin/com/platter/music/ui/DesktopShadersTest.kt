@@ -36,8 +36,7 @@ class DesktopShadersTest {
         assertNotNull("VINYL_DISC_AGSL_SHADER failed SkSL compilation", DesktopShaderCache.vinylDiscEffect)
         assertNotNull("VINYL_DISC_REFRACT_AGSL_SHADER failed SkSL compilation", DesktopShaderCache.vinylDiscRefractEffect)
         assertNotNull("VINYL_SPINDLE_AGSL_SHADER failed SkSL compilation", DesktopShaderCache.vinylSpindleEffect)
-        assertNotNull("BEAT_RIPPLES_AGSL_SHADER failed SkSL compilation", DesktopShaderCache.beatRipplesEffect)
-        assertNotNull("WATER_SURFACE_REFRACT_AGSL_SHADER failed SkSL compilation", DesktopShaderCache.waterRefractEffect)
+        assertNotNull("LIVING_LIGHT_AURORA_AGSL_SHADER failed SkSL compilation", DesktopShaderCache.livingLightAuroraEffect)
         assertFalse("Unexpected SkSL shader compile failure", DesktopShaderCache.hasShaderCompileFailure)
         assertTrue("Expected bundled vinyl & ring textures to load", DesktopVinylTextureCache.hasFullShaders)
         assertTrue("Expected bundled spindle textures to load", DesktopVinylTextureCache.hasSpindleShaders)
@@ -50,8 +49,7 @@ class DesktopShadersTest {
         val vinylRefractEffect = DesktopShaderCache.vinylDiscRefractEffect!!
         val spindleEffect = DesktopShaderCache.vinylSpindleEffect!!
         val glassEffect = DesktopShaderCache.liquidGlassEffect!!
-        val ripplesEffect = DesktopShaderCache.beatRipplesEffect!!
-        val waterRefractEffect = DesktopShaderCache.waterRefractEffect!!
+        val auroraEffect = DesktopShaderCache.livingLightAuroraEffect!!
 
         val vAlb = DesktopVinylTextureCache.shader("textures/vinyl_albedo.png")!!
         val vNorm = DesktopVinylTextureCache.shader("textures/vinyl_normal.png")!!
@@ -216,46 +214,44 @@ class DesktopShadersTest {
             glassFilter.close()
             blurFilter.close()
 
-            val rippleBuilder = RuntimeShaderBuilder(ripplesEffect).apply {
-                uniform("u_center", 48f, 48f)
-                uniform("u_rippleColor", 0.9f, 0.35f, 0.6f)
-                uniform("u_isDark", 1f)
-                uniform("u_time", 1.25f)
-                uniform("u_energy", 0.55f)
-                uniform("u_highEnergy", 0.35f)
-                uniform("u_ring0", 28f, 10f, 0.7f, 0f)
-                uniform("u_ring1", 44f, 12f, 0.45f, 1f)
-                for (i in 2..7) {
-                    uniform("u_ring$i", 0f, 0f, 0f, 0f)
-                }
-            }
-            val rippleShader = rippleBuilder.makeShader()
-            val ripplePaint = Paint().apply { shader = rippleShader }
-            surface.canvas.drawRect(Rect.makeWH(96f, 96f), ripplePaint)
-            ripplePaint.close()
-            rippleShader.close()
-            rippleBuilder.close()
+            val auroraBitmap = Bitmap().apply { allocN32Pixels(96, 96) }
+            try {
+                for ((isDarkFlag, whiteFlag) in listOf(1f to 0f, 0f to 1f)) {
+                    surface.canvas.clear(0)
+                    val auroraBuilder = RuntimeShaderBuilder(auroraEffect).apply {
+                        uniform("u_resolution", 96f, 96f)
+                        uniform("u_center", 48f, 48f)
+                        uniform("u_primary", 0.90f, 0.35f, 0.60f)
+                        uniform("u_secondary", 0.25f, 0.60f, 0.95f)
+                        uniform("u_highlight", 0.96f, 0.78f, 0.92f)
+                        uniform("u_time", 1.25f)
+                        uniform("u_bass", 0.72f)
+                        uniform("u_mid", 0.55f)
+                        uniform("u_high", 0.42f)
+                        uniform("u_bassPulse", 0.68f)
+                        uniform("u_energy", 0.62f)
+                        uniform("u_isDark", isDarkFlag)
+                        uniform("u_coverWhiteness", whiteFlag)
+                        uniform("u_intensity", 1.0f)
+                    }
+                    val auroraShader = auroraBuilder.makeShader()
+                    val auroraPaint = Paint().apply { shader = auroraShader }
+                    surface.canvas.drawRect(Rect.makeWH(96f, 96f), auroraPaint)
+                    auroraPaint.close()
+                    auroraShader.close()
+                    auroraBuilder.close()
 
-            val refractBuilder = RuntimeShaderBuilder(waterRefractEffect).apply {
-                uniform("u_resolution", 96f, 96f)
-                uniform("u_center", 48f, 48f)
-                uniform("u_rippleColor", 0.9f, 0.35f, 0.6f)
-                uniform("u_isDark", 1f)
-                uniform("u_time", 1.25f)
-                uniform("u_energy", 0.55f)
-                uniform("u_highEnergy", 0.35f)
-                uniform("u_ring0", 28f, 10f, 0.7f, 0f)
-                uniform("u_ring1", 44f, 12f, 0.45f, 1f)
-                for (i in 2..7) {
-                    uniform("u_ring$i", 0f, 0f, 0f, 0f)
+                    assertTrue(surface.readPixels(auroraBitmap, 0, 0))
+                    val px = auroraBitmap.getColor(56, 48)
+                    val alpha = (px ushr 24) and 0xFF
+                    assertTrue(
+                        "Living light aurora pixel alpha ($alpha) should be visible for dark=$isDarkFlag, white=$whiteFlag",
+                        alpha > 10,
+                    )
                 }
+            } finally {
+                auroraBitmap.close()
             }
-            val refractFilter = ImageFilter.makeRuntimeShader(refractBuilder, "u_bg", null)
-            val refractPaint = Paint().apply { imageFilter = refractFilter }
-            surface.canvas.drawRect(Rect.makeWH(96f, 96f), refractPaint)
-            refractPaint.close()
-            refractFilter.close()
-            refractBuilder.close()
         }
     }
 

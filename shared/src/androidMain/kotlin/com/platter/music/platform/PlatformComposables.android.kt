@@ -98,14 +98,11 @@ import androidx.compose.ui.viewinterop.AndroidView
 import coil3.request.ImageRequest
 import coil3.request.allowRgb565
 import com.platter.music.ui.auth.extractTokenFromOAuthRedirect
-import com.platter.music.ui.components.BEAT_RIPPLES_AGSL_SHADER
 import com.platter.music.ui.components.DiscMedalStyle
-import com.platter.music.ui.components.FallbackBeatWaterRipplesCanvas
-import com.platter.music.ui.components.MAX_WATER_RIPPLES
+import com.platter.music.ui.components.FallbackLivingLightAuroraCanvas
+import com.platter.music.ui.components.LIVING_LIGHT_AURORA_AGSL_SHADER
 import com.platter.music.ui.components.VINYL_DISC_AGSL_SHADER
 import com.platter.music.ui.components.VINYL_SPINDLE_AGSL_SHADER
-import com.platter.music.ui.components.WATER_SURFACE_REFRACT_AGSL_SHADER
-import com.platter.music.ui.components.computeWaterRippleParams
 import com.platter.music.ui.components.drawFallbackVinylDisc
 import com.platter.music.ui.components.drawFallbackVinylSpindle
 import com.platter.music.ui.components.smoothExp
@@ -894,44 +891,58 @@ private fun AgslVinylSpindleOverlay(
     }
 }
 
-private val RIPPLE_UNIFORM_NAMES = arrayOf(
-    "u_ring0", "u_ring1", "u_ring2", "u_ring3", "u_ring4", "u_ring5", "u_ring6", "u_ring7",
-)
-
 @Composable
-actual fun PlatformBeatWaterRipplesCanvas(
-    ringDataProvider: () -> FloatArray,
-    ringCountProvider: () -> Int,
+actual fun PlatformLivingLightAuroraCanvas(
     frameTickProvider: () -> Int,
     timeSecProvider: () -> Float,
+    bassProvider: () -> Float,
+    midProvider: () -> Float,
+    highProvider: () -> Float,
+    bassPulseProvider: () -> Float,
     energyProvider: () -> Float,
-    highEnergyProvider: () -> Float,
+    intensityProvider: () -> Float,
     originPxProvider: () -> Offset,
-    rippleColor: Color,
+    primaryColor: Color,
+    secondaryColor: Color,
+    highlightColor: Color,
     isDark: Boolean,
+    coverWhiteness: Float,
     modifier: Modifier,
 ) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        AgslBeatWaterRipplesCanvas(
-            ringDataProvider = ringDataProvider,
-            ringCountProvider = ringCountProvider,
+        AgslLivingLightAuroraCanvas(
             frameTickProvider = frameTickProvider,
             timeSecProvider = timeSecProvider,
+            bassProvider = bassProvider,
+            midProvider = midProvider,
+            highProvider = highProvider,
+            bassPulseProvider = bassPulseProvider,
             energyProvider = energyProvider,
-            highEnergyProvider = highEnergyProvider,
+            intensityProvider = intensityProvider,
             originPxProvider = originPxProvider,
-            rippleColor = rippleColor,
+            primaryColor = primaryColor,
+            secondaryColor = secondaryColor,
+            highlightColor = highlightColor,
             isDark = isDark,
+            coverWhiteness = coverWhiteness,
             modifier = modifier,
         )
     } else {
-        FallbackBeatWaterRipplesCanvas(
-            ringDataProvider = ringDataProvider,
-            ringCountProvider = ringCountProvider,
+        FallbackLivingLightAuroraCanvas(
             frameTickProvider = frameTickProvider,
+            timeSecProvider = timeSecProvider,
+            bassProvider = bassProvider,
+            midProvider = midProvider,
+            highProvider = highProvider,
+            bassPulseProvider = bassPulseProvider,
+            energyProvider = energyProvider,
+            intensityProvider = intensityProvider,
             originPxProvider = originPxProvider,
-            rippleColor = rippleColor,
+            primaryColor = primaryColor,
+            secondaryColor = secondaryColor,
+            highlightColor = highlightColor,
             isDark = isDark,
+            coverWhiteness = coverWhiteness,
             modifier = modifier,
         )
     }
@@ -939,116 +950,52 @@ actual fun PlatformBeatWaterRipplesCanvas(
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 @Composable
-private fun AgslBeatWaterRipplesCanvas(
-    ringDataProvider: () -> FloatArray,
-    ringCountProvider: () -> Int,
+private fun AgslLivingLightAuroraCanvas(
     frameTickProvider: () -> Int,
     timeSecProvider: () -> Float,
+    bassProvider: () -> Float,
+    midProvider: () -> Float,
+    highProvider: () -> Float,
+    bassPulseProvider: () -> Float,
     energyProvider: () -> Float,
-    highEnergyProvider: () -> Float,
+    intensityProvider: () -> Float,
     originPxProvider: () -> Offset,
-    rippleColor: Color,
+    primaryColor: Color,
+    secondaryColor: Color,
+    highlightColor: Color,
     isDark: Boolean,
+    coverWhiteness: Float,
     modifier: Modifier,
 ) {
-    val moderateGlass = LocalModerateGlass.current
-    val bgBackdrop = LocalGlassBgBackdrop.current
-    val refractShader = remember { runCatching { RuntimeShader(WATER_SURFACE_REFRACT_AGSL_SHADER) }.getOrNull() }
-    val overlayShader = remember { RuntimeShader(BEAT_RIPPLES_AGSL_SHADER) }
-    val waterLayer = rememberGraphicsLayer()
-    val layerCacheState = remember { intArrayOf(-1, -1, -1) }
+    val auroraShader = remember { RuntimeShader(LIVING_LIGHT_AURORA_AGSL_SHADER) }
     val nativePaint = remember { Paint() }
-    val ringParams = remember { FloatArray(MAX_WATER_RIPPLES * 4) }
-    DisposableEffect(waterLayer) {
-        onDispose { waterLayer.renderEffect = null }
-    }
 
     Canvas(modifier = modifier) {
         @Suppress("UNUSED_VARIABLE")
         val tick = frameTickProvider()
-        val w = size.width.toInt()
-        val h = size.height.toInt()
-        val count = ringCountProvider().coerceIn(0, MAX_WATER_RIPPLES)
-        val energy = energyProvider()
-        if ((count <= 0 && energy < 0.015f) || w <= 1 || h <= 1) return@Canvas
+        val intensity = intensityProvider()
+        if (intensity <= 0.008f || size.width <= 1f || size.height <= 1f) return@Canvas
 
         val center = originPxProvider()
-        val timeSec = timeSecProvider()
-        val highEnergy = highEnergyProvider()
+        auroraShader.setFloatUniform("u_resolution", size.width, size.height)
+        auroraShader.setFloatUniform("u_center", center.x, center.y)
+        auroraShader.setFloatUniform("u_primary", primaryColor.red, primaryColor.green, primaryColor.blue)
+        auroraShader.setFloatUniform("u_secondary", secondaryColor.red, secondaryColor.green, secondaryColor.blue)
+        auroraShader.setFloatUniform("u_highlight", highlightColor.red, highlightColor.green, highlightColor.blue)
+        auroraShader.setFloatUniform("u_time", timeSecProvider())
+        auroraShader.setFloatUniform("u_bass", bassProvider())
+        auroraShader.setFloatUniform("u_mid", midProvider())
+        auroraShader.setFloatUniform("u_high", highProvider())
+        auroraShader.setFloatUniform("u_bassPulse", bassPulseProvider())
+        auroraShader.setFloatUniform("u_energy", energyProvider())
+        auroraShader.setFloatUniform("u_isDark", if (isDark) 1f else 0f)
+        auroraShader.setFloatUniform("u_coverWhiteness", coverWhiteness)
+        auroraShader.setFloatUniform("u_intensity", intensity)
 
-        val canRefract = !moderateGlass &&
-            refractShader != null &&
-            bgBackdrop != null &&
-            bgBackdrop.isReady &&
-            bgBackdrop.layer.size.width > 0 &&
-            bgBackdrop.layer.size.height > 0
-
-        if (canRefract) {
-            val backdrop = bgBackdrop!!
-            val shader = refractShader!!
-            // Run fullscreen refracting water shader at 0.34x scale matching blurScale (lowers GPU thermal load significantly).
-            val waterScale = 0.34f
-            val sw = (w * waterScale).roundToInt().coerceAtLeast(2)
-            val sh = (h * waterScale).roundToInt().coerceAtLeast(2)
-            val sx = sw.toFloat() / w.toFloat()
-            val sy = sh.toFloat() / h.toFloat()
-            @Suppress("UNUSED_VARIABLE")
-            val version = backdrop.frameVersion
-            if (layerCacheState[0] != version || layerCacheState[1] != sw || layerCacheState[2] != sh) {
-                waterLayer.record(size = IntSize(sw, sh)) {
-                    scale(scaleX = sx, scaleY = sy, pivot = Offset.Zero) {
-                        drawLayer(backdrop.layer)
-                    }
-                }
-                layerCacheState[0] = version
-                layerCacheState[1] = sw
-                layerCacheState[2] = sh
-            }
-            computeWaterRippleParams(ringDataProvider(), count, sw.toFloat(), sh.toFloat(), ringParams)
-            shader.setFloatUniform("u_resolution", sw.toFloat(), sh.toFloat())
-            shader.setFloatUniform("u_center", center.x * sx, center.y * sy)
-            shader.setFloatUniform("u_rippleColor", rippleColor.red, rippleColor.green, rippleColor.blue)
-            shader.setFloatUniform("u_isDark", if (isDark) 1f else 0f)
-            shader.setFloatUniform("u_time", timeSec)
-            shader.setFloatUniform("u_energy", energy)
-            shader.setFloatUniform("u_highEnergy", highEnergy)
-            for (i in 0 until MAX_WATER_RIPPLES) {
-                val p = i * 4
-                shader.setFloatUniform(
-                    RIPPLE_UNIFORM_NAMES[i],
-                    ringParams[p],
-                    ringParams[p + 1],
-                    ringParams[p + 2],
-                    ringParams[p + 3],
-                )
-            }
-            waterLayer.renderEffect = RenderEffect.createRuntimeShaderEffect(shader, "u_bg").asComposeRenderEffect()
-            scale(scaleX = 1f / sx, scaleY = 1f / sy, pivot = Offset.Zero) {
-                drawLayer(waterLayer)
-            }
-        } else {
-            computeWaterRippleParams(ringDataProvider(), count, size.width, size.height, ringParams)
-            overlayShader.setFloatUniform("u_center", center.x, center.y)
-            overlayShader.setFloatUniform("u_rippleColor", rippleColor.red, rippleColor.green, rippleColor.blue)
-            overlayShader.setFloatUniform("u_isDark", if (isDark) 1f else 0f)
-            overlayShader.setFloatUniform("u_time", timeSec)
-            overlayShader.setFloatUniform("u_energy", energy)
-            overlayShader.setFloatUniform("u_highEnergy", highEnergy)
-            for (i in 0 until MAX_WATER_RIPPLES) {
-                val p = i * 4
-                overlayShader.setFloatUniform(
-                    RIPPLE_UNIFORM_NAMES[i],
-                    ringParams[p],
-                    ringParams[p + 1],
-                    ringParams[p + 2],
-                    ringParams[p + 3],
-                )
-            }
-            nativePaint.shader = null
-            nativePaint.shader = overlayShader
-            drawIntoCanvas { canvas ->
-                canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, nativePaint)
-            }
+        nativePaint.shader = null
+        nativePaint.shader = auroraShader
+        drawIntoCanvas { canvas ->
+            canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, nativePaint)
         }
     }
 }

@@ -155,6 +155,7 @@ import com.platter.music.ui.components.FloatingHeartsOverlay
 import com.platter.music.ui.components.HoldReactionButton
 import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.LocalPopularTrackIds
+import com.platter.music.ui.components.OrbitalSpectrumHalo
 import com.platter.music.ui.components.VinylTrackCover
 import com.platter.music.ui.components.medalMetallicBrush
 import com.platter.music.ui.components.resolveDiscMedalStyle
@@ -898,6 +899,7 @@ private fun PlayerDeckStage(
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
     val blurDp by animateDpAsState(targetValue = if (showLyrics) 8.dp else 0.dp, label = "deckBlur")
     BoxWithConstraints(
         modifier = modifier,
@@ -915,6 +917,17 @@ private fun PlayerDeckStage(
                 },
             contentAlignment = Alignment.Center,
         ) {
+            OrbitalSpectrumHalo(
+                isPlaying = playerState.isVisuallyPlaying,
+                visible = !showLyrics,
+                rhythmProvider = rhythmProvider,
+                primaryColor = primaryColor,
+                secondaryColor = secondaryColor,
+                isDark = deckColors.isDark,
+                coverWhiteness = playerState.coverWhiteness,
+                menuFlipProgressProvider = menuFlipProgressProvider,
+                modifier = Modifier.fillMaxSize(),
+            )
             // Extruded 3D cylindrical rim wall + floor shadow rendered behind the vertical tilting platter
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val p = menuFlipProgressProvider().coerceIn(0f, 1f)

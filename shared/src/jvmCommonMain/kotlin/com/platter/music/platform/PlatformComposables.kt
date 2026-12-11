@@ -88,16 +88,21 @@ expect fun PlatformVinylSpindleOverlay(
 expect fun loadPlatformMiniVinylBitmap(): ImageBitmap?
 
 @Composable
-expect fun PlatformBeatWaterRipplesCanvas(
-    ringDataProvider: () -> FloatArray,
-    ringCountProvider: () -> Int,
+expect fun PlatformLivingLightAuroraCanvas(
     frameTickProvider: () -> Int,
     timeSecProvider: () -> Float,
+    bassProvider: () -> Float,
+    midProvider: () -> Float,
+    highProvider: () -> Float,
+    bassPulseProvider: () -> Float,
     energyProvider: () -> Float,
-    highEnergyProvider: () -> Float,
+    intensityProvider: () -> Float,
     originPxProvider: () -> Offset,
-    rippleColor: Color,
+    primaryColor: Color,
+    secondaryColor: Color,
+    highlightColor: Color,
     isDark: Boolean,
+    coverWhiteness: Float,
     modifier: Modifier,
 )
 

@@ -28,7 +28,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -49,11 +51,13 @@ import com.platter.music.playback.AudioRhythmSnapshot
 import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.PlatterHaptic
-import com.platter.music.platform.PlatformBeatWaterRipplesCanvas
+import com.platter.music.platform.PlatformLivingLightAuroraCanvas
 import com.platter.music.platform.platformAmbientBlur
 import com.platter.music.platform.supportsAmbientImageBlur
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.pow
 import kotlin.math.sin
@@ -419,322 +423,162 @@ fun FireworkBurstOverlay(
     }
 }
 
-internal const val MAX_WATER_RIPPLES = 8
-internal const val WATER_RIPPLE_STRIDE = 4
-
-internal fun computeWaterRippleParams(
-    ringData: FloatArray,
-    ringCount: Int,
-    width: Float,
-    height: Float,
-    outParams: FloatArray,
-) {
-    val maxR = hypot(width * 1.35f, height * 1.35f)
-    val startR = minOf(width, height) * 0.15f
-    val active = ringCount.coerceIn(0, MAX_WATER_RIPPLES)
-    for (i in 0 until MAX_WATER_RIPPLES) {
-        val dst = i * 4
-        if (i < active) {
-            val src = i * WATER_RIPPLE_STRIDE
-            val ease = ringData[src]
-            val kind = ringData[src + 3]
-            val bandScale = if (kind > 0.5f) 0.72f else 1.0f
-            outParams[dst] = startR + (maxR - startR) * ease
-            outParams[dst + 1] = maxR * (0.055f + 0.048f * ease) * bandScale
-            outParams[dst + 2] = ringData[src + 1]
-            outParams[dst + 3] = kind
-        } else {
-            outParams[dst] = 0f
-            outParams[dst + 1] = 0f
-            outParams[dst + 2] = 0f
-            outParams[dst + 3] = 0f
-        }
-    }
-}
-
 /**
- * Full-surface refracting 2D wave-packet water shader sampling cached [u_bg] with subtle
- * chromatic dispersion, constructive interference, and continuous high-frequency capillary shimmer.
+ * Pure-analytic, texture-free flowing light aurora & caustic field for full 60–120 FPS playback
+ * without per-frame RenderEffect or backdrop blur thrashing. Valid AGSL (API 33+) and SkSL.
  */
-internal const val WATER_SURFACE_REFRACT_AGSL_SHADER = """
-uniform shader u_bg;
+internal const val LIVING_LIGHT_AURORA_AGSL_SHADER = """
 uniform float2 u_resolution;
 uniform float2 u_center;
-uniform float3 u_rippleColor;
-uniform float u_isDark;
+uniform float3 u_primary;
+uniform float3 u_secondary;
+uniform float3 u_highlight;
 uniform float u_time;
+uniform float u_bass;
+uniform float u_mid;
+uniform float u_high;
+uniform float u_bassPulse;
 uniform float u_energy;
-uniform float u_highEnergy;
-uniform float4 u_ring0;
-uniform float4 u_ring1;
-uniform float4 u_ring2;
-uniform float4 u_ring3;
-uniform float4 u_ring4;
-uniform float4 u_ring5;
-uniform float4 u_ring6;
-uniform float4 u_ring7;
-
-float evalWaveSlope(float dist, float4 ring) {
-    if (ring.y <= 0.5 || ring.z <= 0.005) return 0.0;
-    float u = (dist - ring.x) / ring.y;
-    if (abs(u) >= 1.55) return 0.0;
-    float env = exp(-u * u * 2.0);
-    float k = ring.w > 0.5 ? 8.2 : 5.0;
-    float carrier = sin(u * k) + 0.32 * sin(u * k * 1.85 + 0.55);
-    float amp = ring.z * (ring.w > 0.5 ? 0.65 : 1.0);
-    return amp * env * carrier;
-}
+uniform float u_isDark;
+uniform float u_coverWhiteness;
+uniform float u_intensity;
 
 half4 main(float2 fragCoord) {
-    float2 delta = fragCoord - u_center;
-    float dist = length(delta);
-    float2 dir = dist > 0.5 ? (delta / dist) : float2(0.0, 0.0);
+    float minDim = max(min(u_resolution.x, u_resolution.y), 1.0);
+    float2 p = (fragCoord - u_center) / minDim;
+    float dist = length(p);
+    float t = u_time;
 
-    float slope = 0.0;
-    slope += evalWaveSlope(dist, u_ring0);
-    slope += evalWaveSlope(dist, u_ring1);
-    slope += evalWaveSlope(dist, u_ring2);
-    slope += evalWaveSlope(dist, u_ring3);
-    slope += evalWaveSlope(dist, u_ring4);
-    slope += evalWaveSlope(dist, u_ring5);
-    slope += evalWaveSlope(dist, u_ring6);
-    slope += evalWaveSlope(dist, u_ring7);
+    float2 c1 = float2(
+        0.26 * cos(t * 0.42) + 0.08 * sin(t * 0.71),
+        0.22 * sin(t * 0.35) - 0.06 * cos(t * 0.58)
+    );
+    float2 c2 = float2(
+        -0.28 * sin(t * 0.33 + 1.4),
+        0.27 * cos(t * 0.40 + 0.6)
+    );
+    float2 c3 = float2(
+        0.22 * cos(t * 0.62 + 2.7),
+        -0.24 * sin(t * 0.54 + 1.1)
+    );
 
-    float microAmp = clamp(u_highEnergy * 0.20 + u_energy * 0.14, 0.0, 0.28);
-    float angHarmonic = sin(dir.x * 2.6 + dir.y * 1.9 + u_time * 0.75);
-    float microSlope = microAmp * sin(dist * 0.036 - u_time * 3.0 + angHarmonic * 0.65);
-    float totalSlope = clamp(slope + microSlope, -1.6, 1.6);
+    float s1 = 0.24 + 0.14 * u_bass + 0.11 * u_bassPulse;
+    float s2 = 0.25 + 0.13 * u_mid;
+    float s3 = 0.20 + 0.12 * u_high + 0.08 * u_energy;
 
-    float dispPx = clamp(totalSlope * 18.0, -24.0, 24.0);
-    float2 maxCoord = max(u_resolution - float2(1.0), float2(1.0));
-    float3 refracted;
-    if (abs(dispPx) < 0.25) {
-        refracted = float3(u_bg.eval(clamp(fragCoord, float2(1.0), maxCoord)).rgb);
-    } else {
-        float2 uvR = clamp(fragCoord + dir * dispPx * 1.14, float2(1.0), maxCoord);
-        float2 uvG = clamp(fragCoord + dir * dispPx, float2(1.0), maxCoord);
-        float2 uvB = clamp(fragCoord + dir * dispPx * 0.86, float2(1.0), maxCoord);
-        refracted = float3(float(u_bg.eval(uvR).r), float(u_bg.eval(uvG).g), float(u_bg.eval(uvB).b));
-    }
+    float d1 = length(p - c1);
+    float d2 = length(p - c2);
+    float d3 = length(p - c3);
 
-    float3 N = normalize(float3(-dir.x * totalSlope * 0.68, -dir.y * totalSlope * 0.68, 1.0));
-    float3 L = normalize(float3(-0.42, -0.58, 1.0));
-    float3 H = normalize(L + float3(0.0, 0.0, 1.0));
-    float slopeMag = min(abs(totalSlope), 1.3);
-    float nh = max(dot(N, H), 0.0);
-    float nh2 = nh * nh;
-    float nh4 = nh2 * nh2;
-    float nh8 = nh4 * nh4;
-    float nh16 = nh8 * nh8;
-    float nh32 = nh16 * nh16;
-    float spec = (nh32 * nh8) * slopeMag * (u_isDark > 0.5 ? 0.34 : 0.28);
-    float caustic = max(totalSlope, 0.0) * (u_isDark > 0.5 ? 0.13 : 0.10);
-    float trough = max(-totalSlope, 0.0) * (u_isDark > 0.5 ? 0.10 : 0.05);
+    float g1 = exp(-(d1 * d1) / max(s1 * s1, 0.02)) * (0.28 + 0.38 * u_bass + 0.34 * u_bassPulse);
+    float g2 = exp(-(d2 * d2) / max(s2 * s2, 0.02)) * (0.24 + 0.36 * u_mid);
+    float g3 = exp(-(d3 * d3) / max(s3 * s3, 0.02)) * (0.20 + 0.34 * u_high + 0.18 * u_energy);
 
-    float3 col = refracted * (1.0 - trough) + u_rippleColor * caustic + float3(spec);
-    return half4(clamp(col, 0.0, 1.0), 1.0);
+    float wave1 = sin(p.x * 3.4 - p.y * 2.3 + t * 0.88 + sin(p.y * 2.6 + t * 0.52) * 0.75);
+    float wave2 = cos(p.y * 3.1 + p.x * 2.1 - t * 0.74);
+    float silk = smoothstep(-0.2, 0.95, 0.5 + 0.30 * wave1 + 0.20 * wave2);
+    float caustic = silk * exp(-dist * 1.25) * (0.12 + 0.24 * u_high + 0.16 * u_energy);
+
+    float ringDelta = dist - (0.37 + 0.02 * u_bassPulse);
+    float corona = exp(-(ringDelta * ringDelta) * 18.0) * (0.10 + 0.24 * u_bass + 0.22 * u_bassPulse);
+
+    float lightModeBoost = (u_isDark < 0.5 || u_coverWhiteness > 0.5) ? 1.0 : 0.0;
+    float3 pri = mix(u_primary, u_primary * 0.76, lightModeBoost * 0.55);
+    float3 sec = mix(u_secondary, u_secondary * 0.76, lightModeBoost * 0.55);
+    float3 hi = mix(u_highlight, mix(u_highlight, u_secondary, 0.45), lightModeBoost * 0.65);
+
+    float3 rgb = pri * (g1 + corona * 0.75) + sec * (g2 + corona * 0.35) + hi * (g3 + caustic);
+    float rawAlpha = (g1 * 0.52 + g2 * 0.46 + g3 * 0.42 + caustic * 0.48 + corona * 0.44);
+    float baseScale = u_isDark > 0.5 ? 0.82 : 0.64;
+    float outAlpha = clamp(rawAlpha * baseScale * u_intensity, 0.0, 0.72);
+    float weightSum = max(g1 + g2 + g3 + caustic + corona, 0.001);
+    float3 normRgb = clamp(rgb / weightSum, 0.0, 1.0);
+    return half4(clamp(normRgb * outAlpha, 0.0, 1.0), outAlpha);
 }
 """
-
-internal const val BEAT_RIPPLES_AGSL_SHADER = """
-uniform float2 u_center;
-uniform float3 u_rippleColor;
-uniform float u_isDark;
-uniform float u_time;
-uniform float u_energy;
-uniform float u_highEnergy;
-uniform float4 u_ring0;
-uniform float4 u_ring1;
-uniform float4 u_ring2;
-uniform float4 u_ring3;
-uniform float4 u_ring4;
-uniform float4 u_ring5;
-uniform float4 u_ring6;
-uniform float4 u_ring7;
-
-float evalOverlaySlope(float dist, float4 ring) {
-    if (ring.y <= 0.5 || ring.z <= 0.005) return 0.0;
-    float u = (dist - ring.x) / ring.y;
-    if (abs(u) >= 1.55) return 0.0;
-    float env = exp(-u * u * 2.0);
-    float k = ring.w > 0.5 ? 8.2 : 5.0;
-    float amp = ring.z * (ring.w > 0.5 ? 0.65 : 1.0);
-    return amp * env * (sin(u * k) + 0.30 * sin(u * k * 1.85 + 0.5));
-}
-
-half4 main(float2 fragCoord) {
-    float2 delta = fragCoord - u_center;
-    float dist = length(delta);
-    float slope = 0.0;
-    slope += evalOverlaySlope(dist, u_ring0);
-    slope += evalOverlaySlope(dist, u_ring1);
-    slope += evalOverlaySlope(dist, u_ring2);
-    slope += evalOverlaySlope(dist, u_ring3);
-    slope += evalOverlaySlope(dist, u_ring4);
-    slope += evalOverlaySlope(dist, u_ring5);
-    slope += evalOverlaySlope(dist, u_ring6);
-    slope += evalOverlaySlope(dist, u_ring7);
-
-    float microAmp = clamp(u_highEnergy * 0.14 + u_energy * 0.10, 0.0, 0.22);
-    slope += microAmp * sin(dist * 0.036 - u_time * 3.0);
-
-    float crestA = clamp(max(slope, 0.0) * (u_isDark > 0.5 ? 0.22 : 0.16), 0.0, 0.34);
-    float specA = clamp(pow(max(slope, 0.0), 2.2) * (u_isDark > 0.5 ? 0.16 : 0.22), 0.0, 0.26);
-    float troughA = clamp(max(-slope, 0.0) * (u_isDark > 0.5 ? 0.14 : 0.06), 0.0, 0.22);
-
-    float3 lightCol = u_rippleColor * crestA + float3(specA);
-    float outA = clamp(crestA + specA + troughA, 0.0, 0.45);
-    return half4(clamp(lightCol, 0.0, 1.0), outA);
-}
-"""
-
-private class WaterRippleRing(
-    var ageSec: Float = 0f,
-    val durationSec: Float,
-    val strength: Float,
-    val colorMix: Float,
-    val kind: Float,
-)
 
 /**
- * Responsive fluid water-surface ripples reacting to 3-band energy, bass/mid onsets, and detected BPM.
+ * Full-refresh-rate (60–120 FPS) flowing Living Light Aurora reacting smoothly to audio bands and beats.
  */
 @Composable
-fun BeatWaterRipplesBackground(
+fun LivingLightAuroraBackground(
     isPlaying: Boolean,
     rhythmProvider: () -> AudioRhythmSnapshot,
     originPxProvider: () -> Offset,
-    rippleColor: Color,
+    primaryColor: Color,
+    secondaryColor: Color,
     isDark: Boolean,
+    coverWhiteness: Float,
+    intensityMultiplier: Float = 1f,
     modifier: Modifier = Modifier,
 ) {
     val animationsActive = LocalPlatterAnimationsActive.current
     val latestIsPlaying by rememberUpdatedState(isPlaying)
     val latestRhythmProvider by rememberUpdatedState(rhythmProvider)
     val latestOriginPxProvider by rememberUpdatedState(originPxProvider)
+    val latestIntensityMultiplier by rememberUpdatedState(intensityMultiplier.coerceIn(0f, 1f))
 
-    val rings = remember { mutableListOf<WaterRippleRing>() }
-    val ringData = remember { FloatArray(MAX_WATER_RIPPLES * WATER_RIPPLE_STRIDE) }
-    val ringCountRef = remember { intArrayOf(0) }
     val timeSecRef = remember { floatArrayOf(0f) }
-    val smoothedEnergyRef = remember { floatArrayOf(0f) }
-    val smoothedHighRef = remember { floatArrayOf(0f) }
+    val bassRef = remember { floatArrayOf(0f) }
+    val midRef = remember { floatArrayOf(0f) }
+    val highRef = remember { floatArrayOf(0f) }
+    val bassPulseRef = remember { floatArrayOf(0f) }
+    val energyRef = remember { floatArrayOf(0f) }
+    val intensityRef = remember { floatArrayOf(0f) }
     var hasActiveSurface by remember { mutableStateOf(false) }
     var frameTick by remember { mutableIntStateOf(0) }
 
+    val highlightColor = remember(primaryColor, secondaryColor, isDark, coverWhiteness) {
+        val mixed = lerp(primaryColor, secondaryColor, 0.48f)
+        if (!isDark || coverWhiteness > 0.55f) {
+            lerp(mixed, primaryColor, 0.35f)
+        } else {
+            lerp(mixed, Color.White, 0.34f)
+        }
+    }
+
     LaunchedEffect(animationsActive, latestIsPlaying) {
         if (!animationsActive) {
-            rings.clear()
-            ringCountRef[0] = 0
-            smoothedEnergyRef[0] = 0f
-            smoothedHighRef[0] = 0f
+            bassRef[0] = 0f
+            midRef[0] = 0f
+            highRef[0] = 0f
+            bassPulseRef[0] = 0f
+            energyRef[0] = 0f
+            intensityRef[0] = 0f
             hasActiveSurface = false
             return@LaunchedEffect
         }
         var lastNanos = 0L
-        var lastCommitNanos = 0L
-        var accumDtSec = 0f
-        var prevBass = 0f
-        var prevMid = 0f
-        var sinceBassSpawnSec = 10f
-        var sinceMidSpawnSec = 10f
-        val minFrameIntervalNs = 33_333_333L // Cap water shader updates to ~30fps to prevent thermal throttling on 120Hz phones.
         while (true) {
-            if (!latestIsPlaying && rings.isEmpty() && smoothedEnergyRef[0] < 0.01f) {
-                ringCountRef[0] = 0
-                smoothedEnergyRef[0] = 0f
-                smoothedHighRef[0] = 0f
+            if (!latestIsPlaying && intensityRef[0] < 0.008f && energyRef[0] < 0.008f) {
+                bassRef[0] = 0f
+                midRef[0] = 0f
+                highRef[0] = 0f
+                bassPulseRef[0] = 0f
+                energyRef[0] = 0f
+                intensityRef[0] = 0f
                 hasActiveSurface = false
                 break
             }
             withFrameNanos { now ->
-                val rawDt = if (lastNanos == 0L) 0f else ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                val dt = if (lastNanos == 0L) 0.016f else ((now - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
                 lastNanos = now
-                accumDtSec += rawDt
-                if (lastCommitNanos != 0L && (now - lastCommitNanos) < minFrameIntervalNs) {
-                    return@withFrameNanos
-                }
-                lastCommitNanos = now
-                val dt = accumDtSec.coerceAtMost(0.08f)
-                accumDtSec = 0f
-                timeSecRef[0] += dt
-                sinceBassSpawnSec += dt
-                sinceMidSpawnSec += dt
 
                 val rhythm = if (latestIsPlaying) latestRhythmProvider() else AudioRhythmSnapshot.ZERO
-                smoothedEnergyRef[0] = smoothExp(smoothedEnergyRef[0], rhythm.energy, ratePerSec = 5.5f, dtSec = dt)
-                smoothedHighRef[0] = smoothExp(smoothedHighRef[0], rhythm.highEnergy, ratePerSec = 6.5f, dtSec = dt)
+                bassRef[0] = smoothExp(bassRef[0], rhythm.bassEnergy, ratePerSec = 9.5f, dtSec = dt)
+                midRef[0] = smoothExp(midRef[0], rhythm.midEnergy, ratePerSec = 10.5f, dtSec = dt)
+                highRef[0] = smoothExp(highRef[0], rhythm.highEnergy, ratePerSec = 11.5f, dtSec = dt)
+                bassPulseRef[0] = smoothExp(bassPulseRef[0], rhythm.bassPulse, ratePerSec = 13.0f, dtSec = dt)
+                energyRef[0] = smoothExp(energyRef[0], rhythm.energy, ratePerSec = 7.5f, dtSec = dt)
 
-                val bpmScale = if (rhythm.bpmConfidence >= 0.25f && rhythm.estimatedBpm > 0f) {
-                    (rhythm.estimatedBpm / 118f).coerceIn(0.82f, 1.30f)
-                } else {
-                    1f
-                }
+                val targetIntensity = if (latestIsPlaying) latestIntensityMultiplier else 0f
+                val intRate = if (targetIntensity > intensityRef[0]) 6.5f else 3.8f
+                intensityRef[0] = smoothExp(intensityRef[0], targetIntensity, ratePerSec = intRate, dtSec = dt)
 
-                if (latestIsPlaying) {
-                    val bassPeak = rhythm.bassPulse > 0.26f &&
-                        (rhythm.bassPulse - prevBass) > 0.055f &&
-                        sinceBassSpawnSec >= 0.28f
-                    val gentleFallback = sinceBassSpawnSec >= 1.65f &&
-                        (rhythm.energy > 0.05f || rhythm.bassEnergy > 0.04f)
-                    if (bassPeak || gentleFallback) {
-                        val strength = (0.45f + 0.55f * maxOf(rhythm.bassPulse, rhythm.energy)).coerceIn(0.38f, 1f)
-                        rings.add(
-                            WaterRippleRing(
-                                ageSec = 0f,
-                                durationSec = (3.3f + (1f - strength) * 0.7f) / bpmScale,
-                                strength = strength,
-                                colorMix = (rings.size % 3) * 0.14f,
-                                kind = 0f,
-                            ),
-                        )
-                        if (rings.size > MAX_WATER_RIPPLES) rings.removeAt(0)
-                        sinceBassSpawnSec = 0f
-                    }
+                val flowSpeed = 0.72f + 0.65f * energyRef[0] + 0.35f * bassPulseRef[0]
+                timeSecRef[0] += dt * flowSpeed
 
-                    val midPeak = rhythm.midPulse > 0.30f &&
-                        (rhythm.midPulse - prevMid) > 0.07f &&
-                        sinceMidSpawnSec >= 0.24f &&
-                        sinceBassSpawnSec >= 0.10f
-                    if (midPeak) {
-                        val strength = (0.32f + 0.48f * maxOf(rhythm.midPulse, rhythm.midEnergy)).coerceIn(0.30f, 0.85f)
-                        rings.add(
-                            WaterRippleRing(
-                                ageSec = 0f,
-                                durationSec = (2.6f + (1f - strength) * 0.5f) / bpmScale,
-                                strength = strength,
-                                colorMix = 0.22f,
-                                kind = 1f,
-                            ),
-                        )
-                        if (rings.size > MAX_WATER_RIPPLES) rings.removeAt(0)
-                        sinceMidSpawnSec = 0f
-                    }
-                    prevBass = rhythm.bassPulse
-                    prevMid = rhythm.midPulse
-                }
-
-                for (i in rings.lastIndex downTo 0) {
-                    val r = rings[i]
-                    r.ageSec += dt
-                    if (r.ageSec >= r.durationSec) {
-                        rings.removeAt(i)
-                    }
-                }
-                val count = rings.size.coerceAtMost(MAX_WATER_RIPPLES)
-                ringCountRef[0] = count
-                for (i in 0 until count) {
-                    val ring = rings[i]
-                    val t = (ring.ageSec / ring.durationSec).coerceIn(0f, 1f)
-                    val ease = 1f - (1f - t).pow(2.05f)
-                    val fade = sin(t * PI.toFloat()).coerceIn(0f, 1f) * (1f - t * 0.28f) * ring.strength
-                    val dst = i * WATER_RIPPLE_STRIDE
-                    ringData[dst] = ease
-                    ringData[dst + 1] = fade
-                    ringData[dst + 2] = ring.colorMix
-                    ringData[dst + 3] = ring.kind
-                }
-                val active = count > 0 || smoothedEnergyRef[0] > 0.015f
+                val active = intensityRef[0] > 0.008f || energyRef[0] > 0.008f
                 if (hasActiveSurface != active) {
                     hasActiveSurface = active
                 }
@@ -747,78 +591,415 @@ fun BeatWaterRipplesBackground(
 
     if (!hasActiveSurface) return
 
-    PlatformBeatWaterRipplesCanvas(
-        ringDataProvider = { ringData },
-        ringCountProvider = { ringCountRef[0] },
+    PlatformLivingLightAuroraCanvas(
         frameTickProvider = { frameTick },
         timeSecProvider = { timeSecRef[0] },
-        energyProvider = { smoothedEnergyRef[0] },
-        highEnergyProvider = { smoothedHighRef[0] },
+        bassProvider = { bassRef[0] },
+        midProvider = { midRef[0] },
+        highProvider = { highRef[0] },
+        bassPulseProvider = { bassPulseRef[0] },
+        energyProvider = { energyRef[0] },
+        intensityProvider = { intensityRef[0] },
         originPxProvider = { latestOriginPxProvider() },
-        rippleColor = rippleColor,
+        primaryColor = primaryColor,
+        secondaryColor = secondaryColor,
+        highlightColor = highlightColor,
         isDark = isDark,
+        coverWhiteness = coverWhiteness,
         modifier = modifier.fillMaxSize(),
     )
 }
 
 @Composable
-internal fun FallbackBeatWaterRipplesCanvas(
-    ringDataProvider: () -> FloatArray,
-    ringCountProvider: () -> Int,
+internal fun FallbackLivingLightAuroraCanvas(
     frameTickProvider: () -> Int,
+    timeSecProvider: () -> Float,
+    bassProvider: () -> Float,
+    midProvider: () -> Float,
+    highProvider: () -> Float,
+    bassPulseProvider: () -> Float,
+    energyProvider: () -> Float,
+    intensityProvider: () -> Float,
     originPxProvider: () -> Offset,
-    rippleColor: Color,
+    primaryColor: Color,
+    secondaryColor: Color,
+    highlightColor: Color,
     isDark: Boolean,
+    coverWhiteness: Float,
     modifier: Modifier = Modifier,
 ) {
-    val ringParams = remember { FloatArray(MAX_WATER_RIPPLES * 4) }
     Canvas(modifier = modifier) {
         @Suppress("UNUSED_VARIABLE")
         val tick = frameTickProvider()
-        val count = ringCountProvider().coerceIn(0, MAX_WATER_RIPPLES)
-        if (count <= 0 || size.width <= 1f || size.height <= 1f) return@Canvas
+        val intensity = intensityProvider()
+        if (intensity <= 0.008f || size.width <= 1f || size.height <= 1f) return@Canvas
+        val minDim = minOf(size.width, size.height)
         val center = originPxProvider()
-        computeWaterRippleParams(ringDataProvider(), count, size.width, size.height, ringParams)
+        val t = timeSecProvider()
+        val bass = bassProvider()
+        val mid = midProvider()
+        val high = highProvider()
+        val bassPulse = bassPulseProvider()
+        val energy = energyProvider()
+        val alphaBase = (if (isDark) 0.44f else if (coverWhiteness > 0.55f) 0.34f else 0.30f) * intensity
 
-        for (i in 0 until count) {
-            val p = i * 4
-            val radius = ringParams[p]
-            val band = ringParams[p + 1]
-            val fade = ringParams[p + 2]
-            val kind = ringParams[p + 3]
-            if (fade <= 0.01f || band <= 0.5f) continue
-
-            val innerR = (radius - band).coerceAtLeast(0f)
-            val outerR = (radius + band).coerceAtLeast(1f)
-            val mixAmt = if (kind > 0.5f) 0.24f else 0.08f
-            val baseCol = lerp(rippleColor, Color.White, if (isDark) mixAmt else mixAmt * 0.45f)
-
-            val sInner = (innerR / outerR).coerceIn(0f, 0.90f)
-            val sTrough = ((radius - band * 0.36f) / outerR).coerceIn(sInner + 0.01f, 0.94f)
-            val sCrest = (radius / outerR).coerceIn(sTrough + 0.01f, 0.97f)
-            val sGlint = ((radius + band * 0.24f) / outerR).coerceIn(sCrest + 0.01f, 0.99f)
-
-            val crestAlpha = fade * (if (isDark) 0.22f else 0.16f)
-            val glintAlpha = fade * (if (isDark) 0.14f else 0.20f)
-            val troughAlpha = fade * (if (isDark) 0.10f else 0.05f)
-
-            val ringWidth = (outerR - innerR).coerceAtLeast(1f)
-            val ringMidR = ((innerR + outerR) * 0.5f).coerceAtLeast(ringWidth * 0.5f)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    0.00f to Color.Transparent,
-                    sInner to Color.Transparent,
-                    sTrough to Color.Black.copy(alpha = troughAlpha),
-                    sCrest to baseCol.copy(alpha = crestAlpha),
-                    sGlint to Color.White.copy(alpha = glintAlpha),
-                    1.00f to Color.Transparent,
-                    center = center,
-                    radius = outerR,
+        val c1 = Offset(
+            center.x + minDim * (0.24f * cos(t * 0.42f)),
+            center.y + minDim * (0.20f * sin(t * 0.35f)),
+        )
+        val r1 = (minDim * (0.34f + 0.14f * bass + 0.10f * bassPulse)).coerceAtLeast(1f)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    primaryColor.copy(alpha = (alphaBase * (0.55f + 0.45f * bassPulse)).coerceIn(0f, 0.72f)),
+                    Color.Transparent,
                 ),
-                radius = ringMidR,
-                center = center,
-                style = Stroke(width = ringWidth),
+                center = c1,
+                radius = r1,
+            ),
+            radius = r1,
+            center = c1,
+        )
+
+        val c2 = Offset(
+            center.x - minDim * (0.25f * sin(t * 0.33f + 1.4f)),
+            center.y + minDim * (0.24f * cos(t * 0.40f + 0.6f)),
+        )
+        val r2 = (minDim * (0.34f + 0.13f * mid)).coerceAtLeast(1f)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    secondaryColor.copy(alpha = (alphaBase * (0.50f + 0.45f * mid)).coerceIn(0f, 0.68f)),
+                    Color.Transparent,
+                ),
+                center = c2,
+                radius = r2,
+            ),
+            radius = r2,
+            center = c2,
+        )
+
+        val c3 = Offset(
+            center.x + minDim * (0.20f * cos(t * 0.62f + 2.7f)),
+            center.y - minDim * (0.22f * sin(t * 0.54f + 1.1f)),
+        )
+        val r3 = (minDim * (0.28f + 0.12f * high + 0.08f * energy)).coerceAtLeast(1f)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    highlightColor.copy(alpha = (alphaBase * (0.45f + 0.45f * high)).coerceIn(0f, 0.62f)),
+                    Color.Transparent,
+                ),
+                center = c3,
+                radius = r3,
+            ),
+            radius = r3,
+            center = c3,
+        )
+    }
+}
+
+private const val ORBITAL_SAMPLES = 72
+private const val TWO_PI_F = (2.0 * PI).toFloat()
+
+/**
+ * Evaluates seamless circularly mirrored spectral displacement in 0..1 for an orbital ribbon
+ * across bandStart..bandEnd. Guaranteed continuous at angleRad = 0 and angleRad = 2pi.
+ */
+internal fun sampleOrbitalRibbonDisplacement(
+    spectrum: FloatArray,
+    angleRad: Float,
+    phaseRad: Float,
+    bandStart: Int,
+    bandEnd: Int,
+    pulseBoost: Float,
+): Float {
+    if (spectrum.isEmpty()) return 0f
+    val start = bandStart.coerceIn(0, spectrum.lastIndex)
+    val end = bandEnd.coerceIn(start, spectrum.lastIndex)
+    var wrapped = (angleRad + phaseRad) % TWO_PI_F
+    if (wrapped < 0f) wrapped += TWO_PI_F
+    if (abs(wrapped - TWO_PI_F) < 1e-4f) wrapped = 0f
+    // Mirrored triangle wave in [0, 1] keeps angle 0 and 2π identical
+    val u = abs(wrapped / PI.toFloat() - 1f).coerceIn(0f, 1f)
+    val span = end - start
+    val fIdx = start + u * span.toFloat()
+    val lo = fIdx.toInt().coerceIn(start, end)
+    val hi = (lo + 1).coerceIn(start, end)
+    val t = fIdx - lo.toFloat()
+    val blend = 0.5f - 0.5f * cos(t * PI.toFloat())
+    val sample = spectrum[lo] + (spectrum[hi] - spectrum[lo]) * blend
+    val prev = spectrum[(lo - 1).coerceAtLeast(start)]
+    val next = spectrum[(hi + 1).coerceAtMost(end)]
+    val smoothed = sample * 0.64f + (prev + next) * 0.18f
+    if (smoothed <= 0.001f) return 0f
+    val harmonic = 0.84f + 0.16f * cos(wrapped * 3f)
+    return (smoothed * (0.82f + 0.38f * pulseBoost.coerceIn(0f, 1f)) * harmonic).coerceIn(0f, 1f)
+}
+
+/**
+ * 3-ribbon Liquid Glass spectral halo orbiting outside the transparent vinyl disc edge at full 60–120 FPS.
+ * Displaces strictly outward from `discR * 1.008f` so gold/silver/bronze medal rings remain crisp.
+ */
+@Composable
+fun OrbitalSpectrumHalo(
+    isPlaying: Boolean,
+    visible: Boolean,
+    rhythmProvider: () -> AudioRhythmSnapshot,
+    primaryColor: Color,
+    secondaryColor: Color,
+    isDark: Boolean,
+    coverWhiteness: Float,
+    menuFlipProgressProvider: () -> Float = { 0f },
+    modifier: Modifier = Modifier,
+) {
+    val animationsActive = LocalPlatterAnimationsActive.current
+    val latestIsPlaying by rememberUpdatedState(isPlaying)
+    val latestVisible by rememberUpdatedState(visible)
+    val latestRhythmProvider by rememberUpdatedState(rhythmProvider)
+
+    val smoothedBands = remember { FloatArray(AudioRhythmSnapshot.SPECTRUM_BAND_COUNT) }
+    val paths = remember { Array(3) { Path() } }
+    val xs = remember { FloatArray(ORBITAL_SAMPLES) }
+    val ys = remember { FloatArray(ORBITAL_SAMPLES) }
+    val cosTable = remember { FloatArray(ORBITAL_SAMPLES) { i -> cos((i.toFloat() / ORBITAL_SAMPLES) * TWO_PI_F) } }
+    val sinTable = remember { FloatArray(ORBITAL_SAMPLES) { i -> sin((i.toFloat() / ORBITAL_SAMPLES) * TWO_PI_F) } }
+    val angles = remember { FloatArray(ORBITAL_SAMPLES) { i -> (i.toFloat() / ORBITAL_SAMPLES) * TWO_PI_F } }
+
+    val timeSecRef = remember { floatArrayOf(0f) }
+    val bassPulseRef = remember { floatArrayOf(0f) }
+    val midPulseRef = remember { floatArrayOf(0f) }
+    val highPulseRef = remember { floatArrayOf(0f) }
+    val energyRef = remember { floatArrayOf(0f) }
+    val haloAlphaRef = remember { floatArrayOf(0f) }
+    var hasActiveHalo by remember { mutableStateOf(false) }
+    var frameTick by remember { mutableIntStateOf(0) }
+
+    val adaptedColors = remember(primaryColor, secondaryColor, isDark, coverWhiteness) {
+        val contrastTint = if (!isDark || coverWhiteness > 0.55f) 0.45f else 0f
+        val c1 = lerp(primaryColor, Color(0xFF1F2433), contrastTint * 0.45f)
+        val c2 = lerp(secondaryColor, Color(0xFF1E2B44), contrastTint * 0.40f)
+        val c3 = if (!isDark || coverWhiteness > 0.55f) {
+            lerp(lerp(c1, c2, 0.5f), Color.White, 0.25f)
+        } else {
+            lerp(lerp(c1, c2, 0.5f), Color.White, 0.56f)
+        }
+        Triple(c1, c2, c3)
+    }
+
+    LaunchedEffect(animationsActive, latestIsPlaying, latestVisible) {
+        if (!animationsActive) {
+            smoothedBands.fill(0f)
+            haloAlphaRef[0] = 0f
+            energyRef[0] = 0f
+            hasActiveHalo = false
+            return@LaunchedEffect
+        }
+        var lastNanos = 0L
+        while (true) {
+            val targetAlpha = if (latestIsPlaying && latestVisible) 1f else 0f
+            val maxBand = smoothedBands.maxOrNull() ?: 0f
+            if (targetAlpha == 0f && haloAlphaRef[0] < 0.006f && maxBand < 0.005f) {
+                smoothedBands.fill(0f)
+                haloAlphaRef[0] = 0f
+                energyRef[0] = 0f
+                hasActiveHalo = false
+                break
+            }
+            withFrameNanos { now ->
+                val dt = if (lastNanos == 0L) 0.016f else ((now - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                lastNanos = now
+
+                val rhythm = if (latestIsPlaying) latestRhythmProvider() else AudioRhythmSnapshot.ZERO
+                val spec = rhythm.spectrum
+                val bandCount = minOf(smoothedBands.size, spec.size)
+                for (b in 0 until bandCount) {
+                    val target = spec[b].coerceIn(0f, 1f)
+                    val rate = if (target > smoothedBands[b]) 22f else 9.5f
+                    smoothedBands[b] = smoothExp(smoothedBands[b], target, ratePerSec = rate, dtSec = dt)
+                }
+                if (spec.isEmpty()) {
+                    for (b in smoothedBands.indices) {
+                        smoothedBands[b] = smoothExp(smoothedBands[b], 0f, ratePerSec = 9.5f, dtSec = dt)
+                    }
+                }
+                bassPulseRef[0] = smoothExp(bassPulseRef[0], rhythm.bassPulse, ratePerSec = 14f, dtSec = dt)
+                midPulseRef[0] = smoothExp(midPulseRef[0], rhythm.midPulse, ratePerSec = 14f, dtSec = dt)
+                highPulseRef[0] = smoothExp(highPulseRef[0], rhythm.highPulse, ratePerSec = 16f, dtSec = dt)
+                energyRef[0] = smoothExp(energyRef[0], rhythm.energy, ratePerSec = 9f, dtSec = dt)
+
+                val nextAlphaTarget = if (latestIsPlaying && latestVisible) 1f else 0f
+                val alphaRate = if (nextAlphaTarget > haloAlphaRef[0]) 8.5f else 5.2f
+                haloAlphaRef[0] = smoothExp(haloAlphaRef[0], nextAlphaTarget, ratePerSec = alphaRate, dtSec = dt)
+
+                timeSecRef[0] += dt * (0.95f + 0.55f * energyRef[0])
+                val active = haloAlphaRef[0] > 0.006f
+                if (hasActiveHalo != active) hasActiveHalo = active
+                if (active) frameTick++
+            }
+        }
+    }
+
+    if (!hasActiveHalo) return
+
+    Canvas(modifier = modifier) {
+        @Suppress("UNUSED_VARIABLE")
+        val tick = frameTick
+        val flipFade = (1f - (menuFlipProgressProvider().coerceIn(0f, 1f) / 0.35f).coerceIn(0f, 1f))
+        val alpha = (haloAlphaRef[0] * flipFade).coerceIn(0f, 1f)
+        if (alpha <= 0.006f || size.width <= 1f || size.height <= 1f) return@Canvas
+
+        val cx = size.width * 0.5f
+        val cy = size.height * 0.5f
+        val discR = minOf(size.width, size.height) * 0.455f
+        val baseR = discR * 1.008f
+        val t = timeSecRef[0]
+        val energy = energyRef[0]
+        val bassP = bassPulseRef[0]
+        val midP = midPulseRef[0]
+        val highP = highPulseRef[0]
+        val (colPrimary, colSecondary, colHighlight) = adaptedColors
+        val lightBoost = if (!isDark || coverWhiteness > 0.55f) 1.15f else 1.0f
+
+        // Subtle radial aura hugging the outside of the crystal disc
+        val coronaRadius = (discR * 1.15f).coerceAtLeast(1f)
+        val innerStop = (discR * 0.96f / coronaRadius).coerceIn(0f, 0.92f)
+        val peakStop = (discR * 1.025f / coronaRadius).coerceIn(innerStop + 0.01f, 0.97f)
+        drawCircle(
+            brush = Brush.radialGradient(
+                0.00f to Color.Transparent,
+                innerStop to Color.Transparent,
+                peakStop to colPrimary.copy(alpha = (alpha * (0.14f + 0.22f * energy + 0.16f * bassP) * lightBoost).coerceIn(0f, 0.44f)),
+                1.00f to Color.Transparent,
+                center = Offset(cx, cy),
+                radius = coronaRadius,
+            ),
+            center = Offset(cx, cy),
+            radius = coronaRadius,
+        )
+
+        fun buildAndDrawRibbon(
+            path: Path,
+            bandStart: Int,
+            bandEnd: Int,
+            phaseRad: Float,
+            pulseBoost: Float,
+            maxDispFrac: Float,
+            baseOffsetFrac: Float,
+            glowStrokeDp: Float,
+            coreStrokeDp: Float,
+            glowAlpha: Float,
+            coreAlpha: Float,
+            cStart: Color,
+            cMid: Color,
+        ) {
+            for (i in 0 until ORBITAL_SAMPLES) {
+                val disp = sampleOrbitalRibbonDisplacement(
+                    spectrum = smoothedBands,
+                    angleRad = angles[i],
+                    phaseRad = phaseRad,
+                    bandStart = bandStart,
+                    bandEnd = bandEnd,
+                    pulseBoost = pulseBoost,
+                )
+                val r = baseR + discR * (baseOffsetFrac + maxDispFrac * disp)
+                xs[i] = cx + cosTable[i] * r
+                ys[i] = cy + sinTable[i] * r
+            }
+            path.rewind()
+            val lastIdx = ORBITAL_SAMPLES - 1
+            path.moveTo((xs[lastIdx] + xs[0]) * 0.5f, (ys[lastIdx] + ys[0]) * 0.5f)
+            for (i in 0 until ORBITAL_SAMPLES) {
+                val nextIdx = if (i == lastIdx) 0 else i + 1
+                path.quadraticTo(xs[i], ys[i], (xs[i] + xs[nextIdx]) * 0.5f, (ys[i] + ys[nextIdx]) * 0.5f)
+            }
+            path.close()
+
+            val glowCol1 = cStart.copy(alpha = (glowAlpha * alpha * lightBoost).coerceIn(0f, 0.7f))
+            val glowCol2 = cMid.copy(alpha = (glowAlpha * alpha * lightBoost).coerceIn(0f, 0.7f))
+            drawPath(
+                path = path,
+                brush = Brush.sweepGradient(
+                    0.00f to glowCol1,
+                    0.35f to glowCol2,
+                    0.70f to glowCol1,
+                    1.00f to glowCol1,
+                    center = Offset(cx, cy),
+                ),
+                style = Stroke(
+                    width = glowStrokeDp.dp.toPx(),
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round,
+                ),
+            )
+            val coreCol1 = cStart.copy(alpha = (coreAlpha * alpha * lightBoost).coerceIn(0f, 0.92f))
+            val coreCol2 = cMid.copy(alpha = (coreAlpha * alpha * lightBoost).coerceIn(0f, 0.92f))
+            drawPath(
+                path = path,
+                brush = Brush.sweepGradient(
+                    0.00f to coreCol1,
+                    0.42f to coreCol2,
+                    0.78f to coreCol1,
+                    1.00f to coreCol1,
+                    center = Offset(cx, cy),
+                ),
+                style = Stroke(
+                    width = coreStrokeDp.dp.toPx(),
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round,
+                ),
             )
         }
+
+        // 1. Outer bass silk ribbon (slow clockwise drift)
+        buildAndDrawRibbon(
+            path = paths[0],
+            bandStart = 0,
+            bandEnd = 8,
+            phaseRad = t * 0.42f,
+            pulseBoost = bassP,
+            maxDispFrac = 0.086f,
+            baseOffsetFrac = 0.006f,
+            glowStrokeDp = 8.5f,
+            coreStrokeDp = 2.1f,
+            glowAlpha = 0.24f + 0.16f * bassP,
+            coreAlpha = 0.58f + 0.26f * bassP,
+            cStart = colPrimary,
+            cMid = colSecondary,
+        )
+
+        // 2. Mid vocal / melody silk ribbon (counter-clockwise drift)
+        buildAndDrawRibbon(
+            path = paths[1],
+            bandStart = 6,
+            bandEnd = 16,
+            phaseRad = -t * 0.55f + 1.8f,
+            pulseBoost = midP,
+            maxDispFrac = 0.064f,
+            baseOffsetFrac = 0.004f,
+            glowStrokeDp = 6.2f,
+            coreStrokeDp = 1.7f,
+            glowAlpha = 0.20f + 0.16f * midP,
+            coreAlpha = 0.54f + 0.28f * midP,
+            cStart = colSecondary,
+            cMid = colHighlight,
+        )
+
+        // 3. Inner treble filament hugging the crystal rim
+        buildAndDrawRibbon(
+            path = paths[2],
+            bandStart = 13,
+            bandEnd = 23,
+            phaseRad = t * 0.78f + 3.4f,
+            pulseBoost = highP,
+            maxDispFrac = 0.042f,
+            baseOffsetFrac = 0.002f,
+            glowStrokeDp = 3.6f,
+            coreStrokeDp = 1.15f,
+            glowAlpha = 0.16f + 0.14f * highP,
+            coreAlpha = 0.48f + 0.34f * highP,
+            cStart = colHighlight,
+            cMid = colPrimary,
+        )
     }
 }

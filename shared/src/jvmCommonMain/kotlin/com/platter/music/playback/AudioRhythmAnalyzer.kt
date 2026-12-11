@@ -2,9 +2,14 @@ package com.platter.music.playback
 
 import androidx.compose.runtime.Immutable
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 @Immutable
@@ -19,8 +24,42 @@ data class AudioRhythmSnapshot(
     val estimatedBpm: Float = 0f,
     val bpmConfidence: Float = 0f,
     val dynamism: Float = 0f,
+    val spectrum: FloatArray = EMPTY_SPECTRUM,
 ) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is AudioRhythmSnapshot) return false
+        return energy == other.energy &&
+            bassEnergy == other.bassEnergy &&
+            midEnergy == other.midEnergy &&
+            highEnergy == other.highEnergy &&
+            bassPulse == other.bassPulse &&
+            midPulse == other.midPulse &&
+            highPulse == other.highPulse &&
+            estimatedBpm == other.estimatedBpm &&
+            bpmConfidence == other.bpmConfidence &&
+            dynamism == other.dynamism &&
+            spectrum.contentEquals(other.spectrum)
+    }
+
+    override fun hashCode(): Int {
+        var result = energy.hashCode()
+        result = 31 * result + bassEnergy.hashCode()
+        result = 31 * result + midEnergy.hashCode()
+        result = 31 * result + highEnergy.hashCode()
+        result = 31 * result + bassPulse.hashCode()
+        result = 31 * result + midPulse.hashCode()
+        result = 31 * result + highPulse.hashCode()
+        result = 31 * result + estimatedBpm.hashCode()
+        result = 31 * result + bpmConfidence.hashCode()
+        result = 31 * result + dynamism.hashCode()
+        result = 31 * result + spectrum.contentHashCode()
+        return result
+    }
+
     companion object {
+        const val SPECTRUM_BAND_COUNT = 24
+        val EMPTY_SPECTRUM = FloatArray(SPECTRUM_BAND_COUNT)
         val ZERO = AudioRhythmSnapshot()
     }
 }
@@ -69,6 +108,18 @@ class AudioRhythmAnalyzer {
     private var bpmConfidence: Float = 0f
     private var onsetDensity: Float = 0f
 
+    private val fftRing = FloatArray(FFT_SIZE)
+    private var fftWriteIdx: Int = 0
+    private val fftRe = FloatArray(FFT_SIZE)
+    private val fftIm = FloatArray(FFT_SIZE)
+    private val bandLevels = FloatArray(SPECTRUM_BAND_COUNT)
+    private val bandStartBins = IntArray(SPECTRUM_BAND_COUNT)
+    private val bandEndBins = IntArray(SPECTRUM_BAND_COUNT)
+
+    init {
+        rebuildSpectrumBins(sampleRate)
+    }
+
     fun reset(sampleRate: Int = this.sampleRate) {
         configureSampleRate(sampleRate)
         lowLp = 0f
@@ -98,6 +149,9 @@ class AudioRhythmAnalyzer {
         estimatedBpm = 0f
         bpmConfidence = 0f
         onsetDensity = 0f
+        fftRing.fill(0f)
+        fftWriteIdx = 0
+        bandLevels.fill(0f)
     }
 
     fun analyzePcm16(mono: ShortArray, count: Int, sampleRate: Int): AudioRhythmSnapshot {
@@ -110,6 +164,8 @@ class AudioRhythmAnalyzer {
         var lmp = lowMidLp
         for (i in 0 until n) {
             val x = mono[i].toFloat() * INV_32768
+            fftRing[fftWriteIdx] = x
+            fftWriteIdx = (fftWriteIdx + 1) and FFT_MASK
             lp += aLow * (x - lp)
             lmp += aLowMid * (x - lmp)
             val mid = lmp - lp
@@ -137,6 +193,8 @@ class AudioRhythmAnalyzer {
         var lmp = lowMidLp
         for (i in 0 until n) {
             val x = mono[i].coerceIn(-1f, 1f)
+            fftRing[fftWriteIdx] = x
+            fftWriteIdx = (fftWriteIdx + 1) and FFT_MASK
             lp += aLow * (x - lp)
             lmp += aLowMid * (x - lmp)
             val mid = lmp - lp
@@ -168,6 +226,7 @@ class AudioRhythmAnalyzer {
             estimatedBpm = estimatedBpm,
             bpmConfidence = bpmConfidence,
             dynamism = dyn,
+            spectrum = bandLevels.copyOf(),
         )
     }
 
@@ -178,6 +237,22 @@ class AudioRhythmAnalyzer {
             alphaLow = computeAlpha(165.0, sr)
             alphaLowMid = computeAlpha(2400.0, sr)
             hopSamples = (sr / ONSET_HZ).coerceAtLeast(1)
+            rebuildSpectrumBins(sr)
+        }
+    }
+
+    private fun rebuildSpectrumBins(sr: Int) {
+        val minHz = 45.0
+        val maxHz = min(14_000.0, sr * 0.48).coerceAtLeast(minHz * 2.0)
+        val ratio = maxHz / minHz
+        val hzPerBin = sr.toDouble() / FFT_SIZE.toDouble()
+        for (b in 0 until SPECTRUM_BAND_COUNT) {
+            val fLo = minHz * ratio.pow(b.toDouble() / SPECTRUM_BAND_COUNT.toDouble())
+            val fHi = minHz * ratio.pow((b + 1).toDouble() / SPECTRUM_BAND_COUNT.toDouble())
+            val startBin = (fLo / hzPerBin).roundToInt().coerceIn(1, HALF_FFT - 1)
+            val endBin = max(startBin, (fHi / hzPerBin).roundToInt().coerceIn(1, HALF_FFT - 1))
+            bandStartBins[b] = startBin
+            bandEndBins[b] = endBin
         }
     }
 
@@ -247,6 +322,65 @@ class AudioRhythmAnalyzer {
         if (totalOnsetFrames >= MIN_TEMPO_FRAMES && framesSinceTempoEval >= TEMPO_EVAL_HOP) {
             framesSinceTempoEval = 0
             evaluateTempo()
+        }
+        computeSpectrumBands()
+    }
+
+    private fun computeSpectrumBands() {
+        for (i in 0 until FFT_SIZE) {
+            val sample = fftRing[(fftWriteIdx + i) and FFT_MASK] * HANN_WINDOW[i]
+            fftRe[BIT_REV[i]] = sample
+            fftIm[i] = 0f
+        }
+        var size = 2
+        while (size <= FFT_SIZE) {
+            val half = size ushr 1
+            val step = FFT_SIZE / size
+            var i = 0
+            while (i < FFT_SIZE) {
+                for (j in 0 until half) {
+                    val twIdx = j * step
+                    val cosT = TWIDDLE_COS[twIdx]
+                    val sinT = TWIDDLE_SIN[twIdx]
+                    val evenIdx = i + j
+                    val oddIdx = evenIdx + half
+                    val oRe = fftRe[oddIdx]
+                    val oIm = fftIm[oddIdx]
+                    val tRe = oRe * cosT - oIm * sinT
+                    val tIm = oRe * sinT + oIm * cosT
+                    val eRe = fftRe[evenIdx]
+                    val eIm = fftIm[evenIdx]
+                    fftRe[evenIdx] = eRe + tRe
+                    fftIm[evenIdx] = eIm + tIm
+                    fftRe[oddIdx] = eRe - tRe
+                    fftIm[oddIdx] = eIm - tIm
+                }
+                i += size
+            }
+            size = size shl 1
+        }
+
+        val scale = 4f / FFT_SIZE.toFloat()
+        for (b in 0 until SPECTRUM_BAND_COUNT) {
+            val bStart = bandStartBins[b]
+            val bEnd = bandEndBins[b]
+            var sumSq = 0f
+            var cnt = 0
+            for (bin in bStart..bEnd) {
+                val re = fftRe[bin] * scale
+                val im = fftIm[bin] * scale
+                sumSq += re * re + im * im
+                cnt++
+            }
+            val rmsMag = if (cnt > 0) sqrt(sumSq / cnt.toFloat()) else 0f
+            val tilt = 1f + b * 0.085f
+            val target = (ln(1f + rmsMag * tilt * 14f) / 2.65f).coerceIn(0f, 1f)
+            bandLevels[b] = smoothBand(
+                cur = bandLevels[b],
+                target = target,
+                attackRate = 0.54f,
+                releaseRate = 0.17f,
+            )
         }
     }
 
@@ -342,6 +476,10 @@ class AudioRhythmAnalyzer {
 
     private companion object {
         const val INV_32768 = 1f / 32768f
+        const val SPECTRUM_BAND_COUNT = AudioRhythmSnapshot.SPECTRUM_BAND_COUNT
+        const val FFT_SIZE = 512
+        const val HALF_FFT = FFT_SIZE / 2
+        const val FFT_MASK = FFT_SIZE - 1
         const val ONSET_HZ = 50
         const val ONSET_BUF_SIZE = 300 // 6 seconds at 50 Hz
         const val MIN_TEMPO_FRAMES = 75 // ~1.5 seconds before first BPM lock
@@ -351,6 +489,28 @@ class AudioRhythmAnalyzer {
         val BASS_DECAY = exp(-0.02 / 0.11).toFloat()
         val MID_DECAY = exp(-0.02 / 0.095).toFloat()
         val HIGH_DECAY = exp(-0.02 / 0.08).toFloat()
+
+        val HANN_WINDOW = FloatArray(FFT_SIZE) { i ->
+            (0.5 * (1.0 - cos((2.0 * PI * i) / (FFT_SIZE - 1)))).toFloat()
+        }
+
+        val BIT_REV = IntArray(FFT_SIZE) { idx ->
+            var rev = 0
+            var x = idx
+            repeat(9) {
+                rev = (rev shl 1) or (x and 1)
+                x = x ushr 1
+            }
+            rev
+        }
+
+        val TWIDDLE_COS = FloatArray(HALF_FFT) { k ->
+            cos(-2.0 * PI * k / FFT_SIZE.toDouble()).toFloat()
+        }
+
+        val TWIDDLE_SIN = FloatArray(HALF_FFT) { k ->
+            sin(-2.0 * PI * k / FFT_SIZE.toDouble()).toFloat()
+        }
 
         fun computeAlpha(cutoffHz: Double, sr: Int): Float {
             val w = 2.0 * PI * cutoffHz
