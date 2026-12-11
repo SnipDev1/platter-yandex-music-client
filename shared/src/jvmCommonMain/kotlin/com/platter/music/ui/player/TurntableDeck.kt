@@ -119,6 +119,7 @@ fun TurntableDeck(
     recordSwapDirection: Int,
     accentColor: Color,
     secondaryAccentColor: Color = accentColor,
+    coverWhiteness: Float = 0f,
     isPlaying: Boolean,
     isTonearmOnRecord: Boolean,
     medalStyle: DiscMedalStyle? = null,
@@ -888,6 +889,7 @@ fun TurntableDeck(
                         deckColors = deckColors,
                         accentColor = accentColor,
                         secondaryAccentColor = secondaryAccentColor,
+                        coverWhiteness = coverWhiteness,
                         translationXProvider = {
                             val swapFraction = swapProgress.value
                             val progOffset = if (swapFraction < 0.999f && recordSwapEpoch > 0) {
@@ -930,6 +932,7 @@ private fun VinylDiscVisual(
     deckColors: PlatterDeckColors,
     accentColor: Color,
     secondaryAccentColor: Color = accentColor,
+    coverWhiteness: Float = 0f,
     medalStyle: DiscMedalStyle? = null,
     engravingArtist: String = "",
     engravingTitle: String = "",
@@ -970,6 +973,7 @@ private fun VinylDiscVisual(
             isDark = deckColors.isDark,
             envColor = accentColor,
             envSecondaryColor = secondaryAccentColor,
+            coverWhiteness = coverWhiteness,
             translationXProvider = translationXProvider,
             freezeBackdropProvider = freezeBackdropProvider,
             modifier = Modifier.fillMaxSize(),

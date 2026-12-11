@@ -10,6 +10,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -133,55 +134,7 @@ fun ListeningRoomSheet(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
-    val strings = LocalPlatterStrings.current
-    val uiActions = LocalPlatformUiActions.current
     val scope = rememberCoroutineScope()
-
-    var nicknameInput by remember(roomState.myNickname) { mutableStateOf(roomState.myNickname) }
-    var joinInput by remember(prefilledJoinCode) { mutableStateOf(normalizeRoomCodeDraft(prefilledJoinCode.orEmpty())) }
-    var createGuestPermissions by remember { mutableStateOf(RoomPermissions()) }
-    var createAdvancedExpanded by remember { mutableStateOf(false) }
-    var isBusy by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-    var copiedBanner by remember { mutableStateOf(false) }
-    var showQrScanner by remember { mutableStateOf(false) }
-    var showQrDialog by remember { mutableStateOf(false) }
-    var confirmTransferTarget by remember { mutableStateOf<RoomParticipantUi?>(null) }
-    var editingParticipantDeviceId by remember { mutableStateOf<String?>(null) }
-
-    fun submitJoin(raw: String) {
-        if (isBusy) return
-        val parsed = RoomSyncRules.parseRoomCodeInput(raw)
-        if (parsed == null) {
-            errorMessage = strings.roomInvalidCodeMsg
-            return
-        }
-        val trimmedName = nicknameInput.trim()
-        if (trimmedName.isNotEmpty() && trimmedName != roomState.myNickname) {
-            onUpdateNickname(trimmedName)
-        }
-        errorMessage = null
-        isBusy = true
-        scope.launch {
-            val res = onJoinRoom(parsed)
-            isBusy = false
-            if (res.isFailure) {
-                val msg = res.exceptionOrNull()?.message.orEmpty()
-                errorMessage = if (msg.contains("not_found", ignoreCase = true)) {
-                    strings.roomNotFoundMsg
-                } else {
-                    res.exceptionOrNull()?.localizedMessage ?: strings.roomNotFoundMsg
-                }
-            }
-        }
-    }
-
-    LaunchedEffect(copiedBanner) {
-        if (copiedBanner) {
-            delay(1_800L)
-            copiedBanner = false
-        }
-    }
 
     val cardBg = if (deckColors.isDark) {
         Color.White.copy(alpha = 0.07f)
@@ -287,9 +240,6 @@ fun ListeningRoomSheet(
                             Offset(0f, (1f - f) * slideHeightPx + swipeState.dragOffsetY.value.coerceAtLeast(0f))
                         },
                         backdropMinIntervalMs = 50L,
-                        freezeBackdropProvider = {
-                            sheetProgress.isRunning || isExiting || swipeState.dragOffsetY.value > 0.5f
-                        },
                     )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -314,13 +264,104 @@ fun ListeningRoomSheet(
                         )
                     }
 
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .verticalScroll(scrollState)
-                            .padding(horizontal = 18.dp, vertical = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
+                    ListeningRoomSheetBody(
+                        roomState = roomState,
+                        prefilledJoinCode = prefilledJoinCode,
+                        scrollState = scrollState,
+                        cardBg = cardBg,
+                        cardBorder = cardBorder,
+                        onCreateRoom = onCreateRoom,
+                        onJoinRoom = onJoinRoom,
+                        onLeaveOrCloseRoom = onLeaveOrCloseRoom,
+                        onTransferHost = onTransferHost,
+                        onUpdateGuestPermissions = onUpdateGuestPermissions,
+                        onUpdateParticipantPermissions = onUpdateParticipantPermissions,
+                        onUpdateNickname = onUpdateNickname,
+                        onDismiss = triggerDismiss,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ListeningRoomSheetBody(
+    roomState: ListeningRoomState,
+    prefilledJoinCode: String? = null,
+    scrollState: ScrollState = rememberScrollState(),
+    cardBg: Color,
+    cardBorder: Color,
+    onCreateRoom: suspend (guestPermissions: RoomPermissions) -> Result<ListeningRoomState>,
+    onJoinRoom: suspend (codeOrLink: String) -> Result<ListeningRoomState>,
+    onLeaveOrCloseRoom: () -> Unit,
+    onTransferHost: (targetDeviceId: String) -> Unit,
+    onUpdateGuestPermissions: (permissions: RoomPermissions) -> Unit,
+    onUpdateParticipantPermissions: (targetDeviceId: String, overrides: ParticipantPermissionOverrides) -> Unit,
+    onUpdateNickname: (nickname: String) -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
+    val strings = LocalPlatterStrings.current
+    val uiActions = LocalPlatformUiActions.current
+    val scope = rememberCoroutineScope()
+
+    var nicknameInput by remember(roomState.myNickname) { mutableStateOf(roomState.myNickname) }
+    var joinInput by remember(prefilledJoinCode) { mutableStateOf(normalizeRoomCodeDraft(prefilledJoinCode.orEmpty())) }
+    var createGuestPermissions by remember { mutableStateOf(RoomPermissions()) }
+    var createAdvancedExpanded by remember { mutableStateOf(false) }
+    var isBusy by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var copiedBanner by remember { mutableStateOf(false) }
+    var showQrScanner by remember { mutableStateOf(false) }
+    var showQrDialog by remember { mutableStateOf(false) }
+    var confirmTransferTarget by remember { mutableStateOf<RoomParticipantUi?>(null) }
+    var editingParticipantDeviceId by remember { mutableStateOf<String?>(null) }
+
+    fun submitJoin(raw: String) {
+        if (isBusy) return
+        val parsed = RoomSyncRules.parseRoomCodeInput(raw)
+        if (parsed == null) {
+            errorMessage = strings.roomInvalidCodeMsg
+            return
+        }
+        val trimmedName = nicknameInput.trim()
+        if (trimmedName.isNotEmpty() && trimmedName != roomState.myNickname) {
+            onUpdateNickname(trimmedName)
+        }
+        errorMessage = null
+        isBusy = true
+        scope.launch {
+            val res = onJoinRoom(parsed)
+            isBusy = false
+            if (res.isFailure) {
+                val msg = res.exceptionOrNull()?.message.orEmpty()
+                errorMessage = if (msg.contains("not_found", ignoreCase = true)) {
+                    strings.roomNotFoundMsg
+                } else {
+                    res.exceptionOrNull()?.localizedMessage ?: strings.roomNotFoundMsg
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(copiedBanner) {
+        if (copiedBanner) {
+            delay(1_800L)
+            copiedBanner = false
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .verticalScroll(scrollState)
+            .padding(horizontal = 18.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
             // Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -881,10 +922,6 @@ fun ListeningRoomSheet(
             }
 
             Spacer(Modifier.height(10.dp))
-                }
-            }
-            }
-        }
     }
 
     if (showQrDialog && roomState.isActive) {

@@ -44,6 +44,7 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="platter" />
                 <data android:host="room" />
+                <data android:host="friend" />
                 <data android:host="open" />
             </intent-filter>
             <intent-filter>
@@ -54,6 +55,10 @@
                     android:scheme="https"
                     android:host="platter.dmitry.dprits.ru"
                     android:pathPrefix="/r/" />
+                <data
+                    android:scheme="https"
+                    android:host="platter.dmitry.dprits.ru"
+                    android:pathPrefix="/f/" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

@@ -10,6 +10,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -52,11 +53,24 @@ import kotlin.math.tan
 @Stable
 class LiquidGlassBackdrop(
     val layer: GraphicsLayer,
+    val blurredLayer: GraphicsLayer,
 ) {
     var rootPosition by mutableStateOf(Offset.Zero)
     var isReady by mutableStateOf(false)
     var frameVersion by mutableIntStateOf(0)
         internal set
+
+    // Shared downscaled pre-blur cache (re-recorded ONLY when frameVersion / size / radius changes)
+    var blurredVersion: Int = -1
+    var blurredWidth: Int = -1
+    var blurredHeight: Int = -1
+    var blurredSourceWidth: Int = -1
+    var blurredSourceHeight: Int = -1
+    var blurredRadiusPx: Float = -1f
+    var blurredScale: Float = 0.36f
+    var lastBlurRecordNanos: Long = 0L
+    var cachedBlurRadiusPx: Float = -1f
+    var cachedBlurComposeEffect: androidx.compose.ui.graphics.RenderEffect? = null
 
     // Plain counter avoids reading snapshot state inside drawWithContent, which would self-invalidate at 60/120fps.
     private var recordedVersion = 0
@@ -95,7 +109,16 @@ val LocalModerateGlass = compositionLocalOf { false }
 @Composable
 fun rememberLiquidGlassBackdrop(): LiquidGlassBackdrop {
     val layer = rememberGraphicsLayer()
-    return remember(layer) { LiquidGlassBackdrop(layer) }
+    val blurredLayer = rememberGraphicsLayer()
+    val backdrop = remember(layer, blurredLayer) { LiquidGlassBackdrop(layer, blurredLayer) }
+    DisposableEffect(backdrop) {
+        onDispose {
+            layer.renderEffect = null
+            blurredLayer.renderEffect = null
+            backdrop.cachedBlurComposeEffect = null
+        }
+    }
+    return backdrop
 }
 
 /**
@@ -163,6 +186,7 @@ fun Modifier.liquidGlass(
     translationOffsetProvider: (() -> Offset)? = null,
     backdropMinIntervalMs: Long = if (useContentBackdrop || explicitBackdrop != null) 48L else 0L,
     freezeBackdropProvider: (() -> Boolean)? = null,
+    restingRootPositionProvider: (() -> Offset)? = null,
 ): Modifier = composed {
     val shape = shapeOverride ?: RoundedCornerShape(cornerRadius)
     val backdrop = explicitBackdrop ?: if (useContentBackdrop) {
@@ -211,6 +235,7 @@ fun Modifier.liquidGlass(
 
     val platformModifier = rememberPlatformLiquidGlassModifier(
         backdrop = backdrop,
+        fallbackBackdrop = bgBackdropRef,
         cornerRadius = cornerRadius,
         isDark = isDark,
         effectiveTint = effectiveTint,
@@ -226,6 +251,7 @@ fun Modifier.liquidGlass(
         translationOffsetProvider = translationOffsetProvider,
         backdropMinIntervalMs = backdropMinIntervalMs,
         freezeBackdropProvider = freezeBackdropProvider,
+        restingRootPositionProvider = restingRootPositionProvider,
     )
 
     if (platformModifier != null) {

@@ -117,6 +117,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -127,6 +128,7 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.platter.music.data.api.FriendSummaryDto
 import com.platter.music.data.api.RztLookupState
 import com.platter.music.domain.model.ArtistRef
 import com.platter.music.domain.model.Crate
@@ -238,6 +240,7 @@ fun TrackMenuSheet(
     onSetSleepTimerMinutes: ((Int) -> Unit)? = null,
     onSetSleepTimerEndOfTrack: (() -> Unit)? = null,
     onCancelSleepTimer: (() -> Unit)? = null,
+    onShareTrackToFriend: ((Track) -> Unit)? = null,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -511,6 +514,7 @@ fun TrackMenuSheet(
         )
 
         val sheetContainerContent: @Composable () -> Unit = {
+            var restingSheetPos by remember { mutableStateOf(Offset.Unspecified) }
             // Attach nestedScroll & pointer drag OUTSIDE graphicsLayer so pointer coordinates do not oscillate.
             Box(
                 modifier = Modifier
@@ -521,6 +525,12 @@ fun TrackMenuSheet(
                     .displayCutoutPadding()
                     .padding(horizontal = 12.dp, vertical = 10.dp)
                     .nestedScroll(if (flipFromDisc) flipNestedScroll else swipeState.nestedScrollConnection)
+                    .onGloballyPositioned { coords ->
+                        val pos = coords.positionInRoot()
+                        if (restingSheetPos != pos) {
+                            restingSheetPos = pos
+                        }
+                    }
                     .onSizeChanged { swipeState.sheetHeightPx = it.height.toFloat() },
             ) {
                     val sheetShape = RoundedCornerShape(24.dp)
@@ -580,10 +590,10 @@ fun TrackMenuSheet(
                                         }
                                     },
                                     backdropMinIntervalMs = 56L,
-                                    freezeBackdropProvider = if (flipFromDisc) {
-                                        { flipScrubbing || flipAnim.value in 0.001f..0.998f }
+                                    restingRootPositionProvider = if (flipFromDisc) {
+                                        { restingSheetPos }
                                     } else {
-                                        { sheetOpenAnim.isRunning || isExiting || swipeState.dragOffsetY.value > 0.5f }
+                                        null
                                     },
                                 )
                                 .drawWithContent {
@@ -936,6 +946,18 @@ fun TrackMenuSheet(
                                     onAddToPlaylist()
                                 },
                             )
+                            if (onShareTrackToFriend != null && !isLocalTrack) {
+                                HorizontalDivider(color = hairlineColor)
+                                MenuSheetRow(
+                                    icon = Icons.Rounded.Share,
+                                    title = strings.shareWithFriendAction,
+                                    accent = true,
+                                    onClick = {
+                                        onDismiss()
+                                        onShareTrackToFriend(track)
+                                    },
+                                )
+                            }
                             HorizontalDivider(color = hairlineColor)
                             MenuSheetRow(
                                 icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
@@ -1525,9 +1547,6 @@ private fun TrackLyricsModal(
                             Offset(0f, (1f - openF) * slideDist + swipeState.dragOffsetY.value.coerceAtLeast(0f))
                         },
                         backdropMinIntervalMs = 50L,
-                        freezeBackdropProvider = {
-                            sheetOpenAnim.isRunning || isExiting || swipeState.dragOffsetY.value > 0.5f
-                        },
                     )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -1928,6 +1947,106 @@ fun AddToPlaylistDialog(
         confirmButton = {
             TextButton(onClick = onDismiss) {
                 Text(strings.close, color = colorScheme.primary)
+            }
+        },
+    )
+}
+
+@Composable
+fun ShareTrackToFriendDialog(
+    track: Track,
+    friends: List<FriendSummaryDto>,
+    onPickFriend: (friend: FriendSummaryDto, message: String) -> Unit,
+    onOpenFriendsHub: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
+    var noteDraft by remember(track.id) { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(strings.shareWithFriendAction, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "${track.artists.ifBlank { strings.unknownArtist }} — ${track.title}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (friends.isEmpty()) {
+                    Text(
+                        text = strings.friendsEmptyHint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = noteDraft,
+                        onValueChange = { noteDraft = it.take(160) },
+                        placeholder = { Text(strings.shareTrackMessageHint) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().trackTextInputFocus(),
+                    )
+                    LazyColumn(
+                        modifier = Modifier.heightIn(max = 300.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(friends, key = { it.uid }) { friend ->
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onPickFriend(friend, noteDraft) },
+                                shape = RoundedCornerShape(12.dp),
+                                color = colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.45f)),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    FriendInitialsAvatar(
+                                        displayName = friend.displayName,
+                                        avatarUrl = friend.avatarUrl,
+                                        isOnline = friend.isOnline,
+                                        sizeDp = 34,
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = friend.displayName,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        friend.handle?.let {
+                                            Text("@$it", style = MaterialTheme.typography.labelSmall, color = colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (friends.isEmpty()) {
+                TextButton(
+                    onClick = {
+                        onDismiss()
+                        onOpenFriendsHub()
+                    },
+                ) {
+                    Text(strings.socialHubFriendsTab, color = colorScheme.primary)
+                }
+            } else {
+                TextButton(onClick = onDismiss) {
+                    Text(strings.close, color = colorScheme.primary)
+                }
             }
         },
     )

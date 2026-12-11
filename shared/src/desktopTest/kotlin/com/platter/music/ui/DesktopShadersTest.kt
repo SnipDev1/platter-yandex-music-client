@@ -86,6 +86,7 @@ class DesktopShadersTest {
                         vinylBuilder.uniform("uIsDark", 1f)
                         vinylBuilder.uniform("uEnvColor", 0.35f, 0.55f, 0.95f)
                         vinylBuilder.uniform("uEnvSecondary", 0.85f, 0.35f, 0.65f)
+                        vinylBuilder.uniform("uWhiteRainbow", 0f)
 
                         val vinylShader = vinylBuilder.makeShader()
                         val vinylPaint = Paint().apply { shader = vinylShader }
@@ -114,7 +115,11 @@ class DesktopShadersTest {
                 assertNotEquals(ringPixels[2f], ringPixels[3f])
 
                 // Verify blurred Liquid Glass vinyl shader over colored backdrop with environment lighting
-                fun renderRefractDiscSample(primaryRgb: Triple<Float, Float, Float>, secondaryRgb: Triple<Float, Float, Float>): Int {
+                fun renderRefractDiscSample(
+                    primaryRgb: Triple<Float, Float, Float>,
+                    secondaryRgb: Triple<Float, Float, Float>,
+                    whiteRainbow: Float = 0f,
+                ): Int {
                     val refractVinylBuilder = RuntimeShaderBuilder(vinylRefractEffect).apply {
                         child("uVinylAlbedo", vAlb)
                         child("uVinylNormal", vNorm)
@@ -130,6 +135,7 @@ class DesktopShadersTest {
                         uniform("uIsDark", 1f)
                         uniform("uEnvPrimary", primaryRgb.first, primaryRgb.second, primaryRgb.third)
                         uniform("uEnvSecondary", secondaryRgb.first, secondaryRgb.second, secondaryRgb.third)
+                        uniform("uWhiteRainbow", whiteRainbow)
                     }
                     val rfFilter = ImageFilter.makeRuntimeShader(refractVinylBuilder, "u_bg", null)
                     val rfPaint = Paint().apply { imageFilter = rfFilter }
@@ -147,6 +153,21 @@ class DesktopShadersTest {
                 val rfGrooveA = (rfWarmPx ushr 24) and 0xFF
                 assertTrue("Blurred multi-light glass disc pixel should have full optical coverage ($rfGrooveA)", rfGrooveA > 200)
                 assertNotEquals("Different environment palettes should alter disc lighting", rfWarmPx, rfCoolPx)
+                val rfWhiteOffPx = renderRefractDiscSample(
+                    Triple(0.96f, 0.96f, 0.96f),
+                    Triple(0.92f, 0.92f, 0.92f),
+                    whiteRainbow = 0f,
+                )
+                val rfWhiteRainbowPx = renderRefractDiscSample(
+                    Triple(0.96f, 0.96f, 0.96f),
+                    Triple(0.92f, 0.92f, 0.92f),
+                    whiteRainbow = 1f,
+                )
+                assertNotEquals(
+                    "White-cover iridescence factor should enhance rainbow sheen on pure white covers",
+                    rfWhiteOffPx,
+                    rfWhiteRainbowPx,
+                )
 
                 // Verify spindle normal-mapped pin renders opaque center pixels
                 val spindleBuilder = RuntimeShaderBuilder(spindleEffect)

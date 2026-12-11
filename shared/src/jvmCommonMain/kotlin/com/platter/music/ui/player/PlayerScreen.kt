@@ -256,6 +256,7 @@ fun PlayerScreen(
     onReverseQueue: () -> Unit = {},
     onFireworkBurst: (isLike: Boolean) -> Unit = {},
     roomState: ListeningRoomState = ListeningRoomState(),
+    friendBadgeCount: Int = 0,
     onOpenRoom: () -> Unit = {},
     onOpenSearch: () -> Unit = {},
     audioEnergyProvider: () -> Float = { 0f },
@@ -582,6 +583,7 @@ fun PlayerScreen(
                             onOpenTrackStats = onOpenTrackStats,
                             onOpenRoom = onOpenRoom,
                             roomState = roomState,
+                            friendBadgeCount = friendBadgeCount,
                             upcomingLocked = skipLocked,
                             queueEditLocked = queueEditLocked,
                             onOpenSearch = onOpenSearch,
@@ -708,6 +710,7 @@ fun PlayerScreen(
                     onOpenTrackStats = onOpenTrackStats,
                     onOpenRoom = onOpenRoom,
                     roomState = roomState,
+                    friendBadgeCount = friendBadgeCount,
                     upcomingLocked = skipLocked,
                     queueEditLocked = queueEditLocked,
                     onOpenSearch = onOpenSearch,
@@ -1031,6 +1034,7 @@ private fun PlayerDeckStage(
                         recordSwapDirection = playerState.recordSwapDirection,
                         accentColor = primaryColor,
                         secondaryAccentColor = secondaryColor,
+                        coverWhiteness = playerState.coverWhiteness,
                         isPlaying = playerState.isVisuallyPlaying && !showLyrics,
                         isTonearmOnRecord = playerState.isVisuallyTonearmOnRecord,
                         medalStyle = currentMedalStyle,
@@ -1761,6 +1765,7 @@ private fun TopQueueBar(
     onOpenTrackStats: (Track) -> Unit,
     onOpenRoom: () -> Unit,
     roomState: ListeningRoomState,
+    friendBadgeCount: Int = 0,
     upcomingLocked: Boolean,
     queueEditLocked: Boolean,
     onOpenSearch: () -> Unit,
@@ -1824,12 +1829,12 @@ private fun TopQueueBar(
                         },
                         modifier = Modifier.size(if (compact) 19.dp else 21.dp),
                     )
-                    if (roomState.isActive && roomState.onlineCount > 1) {
+                    if ((roomState.isActive && roomState.onlineCount > 1) || friendBadgeCount > 0) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .padding(1.dp)
-                                .size(7.dp)
+                                .size(8.dp)
                                 .clip(CircleShape)
                                 .background(colorScheme.primary),
                         )

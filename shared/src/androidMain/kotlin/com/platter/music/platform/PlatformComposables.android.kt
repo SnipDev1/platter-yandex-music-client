@@ -68,6 +68,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
@@ -148,12 +149,13 @@ actual fun ImageRequest.Builder.platformDisableRgb565(): ImageRequest.Builder = 
 private class CachedAndroidGlassEffect(
     var w: Int = -1,
     var h: Int = -1,
-    var lastBackdropVersion: Int = -1,
+    var lastBackdropRef: LiquidGlassBackdrop? = null,
+    var lastSourceVersion: Int = -1,
+    var lastUsedSharedBlur: Boolean = false,
     var lastDx: Float = Float.NaN,
     var lastDy: Float = Float.NaN,
     var lastRecordedW: Int = -1,
     var lastRecordedH: Int = -1,
-    var lastUsedDownscaledBlur: Boolean = false,
     val cornerRadii: FloatArray = FloatArray(4) { -1f },
     val liveCornerRadii: FloatArray = FloatArray(4),
     var densityValue: Float = -1f,
@@ -167,17 +169,75 @@ private class CachedAndroidGlassEffect(
     var fresnelFactor: Float = -1f,
     var glareAngleRad: Float = 0f,
     var darkEdgeFactor: Float = -1f,
-    var cachedBlurPx: Float = -1f,
-    var cachedBlurWasScaled: Boolean = false,
-    var cachedBlurEffect: RenderEffect? = null,
-    var cachedScaledBlurComposeEffect: androidx.compose.ui.graphics.RenderEffect? = null,
     var effect: androidx.compose.ui.graphics.RenderEffect? = null,
     var lastRecordNanos: Long = 0L,
 )
 
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.ensureAndroidSharedBlurredBackdrop(
+    backdrop: LiquidGlassBackdrop,
+    blurPx: Float,
+    minIntervalMs: Long,
+): Boolean {
+    val srcW = backdrop.layer.size.width
+    val srcH = backdrop.layer.size.height
+    if (srcW <= 1 || srcH <= 1 || blurPx <= 0.5f) return false
+
+    val blurScale = 0.36f
+    val bw = (srcW * blurScale).roundToInt().coerceAtLeast(2)
+    val bh = (srcH * blurScale).roundToInt().coerceAtLeast(2)
+    val sx = bw.toFloat() / srcW.toFloat()
+    val sy = bh.toFloat() / srcH.toFloat()
+    val scaledBlurPx = (blurPx * blurScale).coerceAtLeast(1f)
+
+    if (backdrop.cachedBlurComposeEffect == null ||
+        abs(backdrop.cachedBlurRadiusPx - blurPx) > blurPx * 0.4f
+    ) {
+        backdrop.cachedBlurComposeEffect =
+            RenderEffect.createBlurEffect(scaledBlurPx, scaledBlurPx, Shader.TileMode.CLAMP)
+                .asComposeRenderEffect()
+        backdrop.cachedBlurRadiusPx = blurPx
+    }
+    if (backdrop.blurredLayer.renderEffect !== backdrop.cachedBlurComposeEffect) {
+        backdrop.blurredLayer.renderEffect = backdrop.cachedBlurComposeEffect
+    }
+
+    val version = backdrop.frameVersion
+    val nowNs = if (minIntervalMs > 0L) System.nanoTime() else 0L
+    val neverRecorded = backdrop.blurredVersion < 0
+    val sizeChanged = backdrop.blurredWidth != bw ||
+        backdrop.blurredHeight != bh ||
+        backdrop.blurredSourceWidth != srcW ||
+        backdrop.blurredSourceHeight != srcH
+    val radiusChanged = abs(backdrop.blurredRadiusPx - blurPx) > blurPx * 0.4f
+    val versionChanged = backdrop.blurredVersion != version
+    val intervalElapsed = neverRecorded ||
+        minIntervalMs <= 0L ||
+        backdrop.lastBlurRecordNanos == 0L ||
+        (nowNs - backdrop.lastBlurRecordNanos) >= minIntervalMs * 1_000_000L
+
+    if (neverRecorded || sizeChanged || radiusChanged || (versionChanged && intervalElapsed)) {
+        backdrop.blurredLayer.record(size = IntSize(bw, bh)) {
+            scale(scaleX = sx, scaleY = sy, pivot = Offset.Zero) {
+                drawLayer(backdrop.layer)
+            }
+        }
+        backdrop.blurredVersion = version
+        backdrop.blurredWidth = bw
+        backdrop.blurredHeight = bh
+        backdrop.blurredSourceWidth = srcW
+        backdrop.blurredSourceHeight = srcH
+        backdrop.blurredScale = sx
+        backdrop.blurredRadiusPx = blurPx
+        backdrop.lastBlurRecordNanos = nowNs
+    }
+    return backdrop.blurredWidth > 1 && backdrop.blurredHeight > 1
+}
+
 @Composable
 actual fun rememberPlatformLiquidGlassModifier(
     backdrop: LiquidGlassBackdrop?,
+    fallbackBackdrop: LiquidGlassBackdrop?,
     cornerRadius: Dp,
     isDark: Boolean,
     effectiveTint: Color,
@@ -193,6 +253,7 @@ actual fun rememberPlatformLiquidGlassModifier(
     translationOffsetProvider: (() -> Offset)?,
     backdropMinIntervalMs: Long,
     freezeBackdropProvider: (() -> Boolean)?,
+    restingRootPositionProvider: (() -> Offset)?,
 ): Modifier? {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || backdrop == null) {
         return null
@@ -200,12 +261,11 @@ actual fun rememberPlatformLiquidGlassModifier(
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
     val panelLayer = rememberGraphicsLayer()
-    val blurLayer = rememberGraphicsLayer()
     val runtimeShader = remember { RuntimeShader(LIQUID_GLASS_AGSL_SHADER) }
     val cachedEffect = remember { CachedAndroidGlassEffect() }
     var panelBasePos by remember { mutableStateOf(Offset.Zero) }
     val latestTranslationOffsetProvider by rememberUpdatedState(translationOffsetProvider)
-    val latestFreezeBackdropProvider by rememberUpdatedState(freezeBackdropProvider)
+    val latestRestingRootPositionProvider by rememberUpdatedState(restingRootPositionProvider)
 
     val cornerPx = with(density) { cornerRadius.toPx() }
     val blurPx = with(density) { blurRadius.toPx() }
@@ -213,116 +273,100 @@ actual fun rememberPlatformLiquidGlassModifier(
     val densityValue = density.density
     val tintArgb = effectiveTint.toArgb()
 
-    DisposableEffect(panelLayer, blurLayer) {
+    DisposableEffect(panelLayer) {
         onDispose {
             panelLayer.renderEffect = null
-            blurLayer.renderEffect = null
             cachedEffect.effect = null
-            cachedEffect.cachedBlurEffect = null
-            cachedEffect.cachedScaledBlurComposeEffect = null
         }
     }
 
     return Modifier
         .onGloballyPositioned { coords ->
-            if (latestFreezeBackdropProvider?.invoke() == true && panelBasePos != Offset.Zero) {
-                return@onGloballyPositioned
-            }
             val currentOffset = latestTranslationOffsetProvider?.invoke() ?: Offset.Zero
             val basePos = coords.positionInRoot() - currentOffset
-            if (kotlin.math.abs(basePos.x - panelBasePos.x) > 0.5f || kotlin.math.abs(basePos.y - panelBasePos.y) > 0.5f) {
+            if (abs(basePos.x - panelBasePos.x) > 0.5f || abs(basePos.y - panelBasePos.y) > 0.5f) {
                 panelBasePos = basePos
             }
         }
         .clip(shape)
         .drawWithContent {
-            @Suppress("UNUSED_VARIABLE")
-            val backdropVersion = backdrop.frameVersion
             val w = size.width.toInt()
             val h = size.height.toInt()
-            val sourceReady = backdrop.isReady &&
+            val primaryReady = backdrop.isReady &&
                 backdrop.layer.size.width > 0 &&
-                backdrop.layer.size.height > 0 &&
-                w > 1 && h > 1
+                backdrop.layer.size.height > 0
+            val fallbackReady = !primaryReady &&
+                fallbackBackdrop != null &&
+                fallbackBackdrop !== backdrop &&
+                fallbackBackdrop.isReady &&
+                fallbackBackdrop.layer.size.width > 0 &&
+                fallbackBackdrop.layer.size.height > 0
+            val activeBackdrop = when {
+                primaryReady -> backdrop
+                fallbackReady -> fallbackBackdrop
+                else -> null
+            }
 
-            if (sourceReady) {
-                val livePos = panelBasePos + (latestTranslationOffsetProvider?.invoke() ?: Offset.Zero)
-                val dx = livePos.x - backdrop.rootPosition.x
-                val dy = livePos.y - backdrop.rootPosition.y
-                val useDownscaledPreBlur = blurPx > 0.5f && w >= 120 && h >= 100
+            if (activeBackdrop != null && w > 1 && h > 1) {
+                val usingFallback = activeBackdrop !== backdrop
+                val effectiveBlurPx = if (usingFallback) 0f else blurPx
+                val usedSharedBlur = if (effectiveBlurPx > 0.5f) {
+                    ensureAndroidSharedBlurredBackdrop(
+                        backdrop = activeBackdrop,
+                        blurPx = effectiveBlurPx,
+                        minIntervalMs = backdropMinIntervalMs,
+                    )
+                } else {
+                    false
+                }
 
-                val nowNs = if (backdropMinIntervalMs > 0L) System.nanoTime() else 0L
-                val geometryOrSizeChanged = cachedEffect.lastRecordedW != w ||
+                val resting = latestRestingRootPositionProvider?.invoke()
+                val basePos = if (resting != null && resting.isSpecified) resting else panelBasePos
+                val livePos = basePos + (latestTranslationOffsetProvider?.invoke() ?: Offset.Zero)
+                val dx = livePos.x - activeBackdrop.rootPosition.x
+                val dy = livePos.y - activeBackdrop.rootPosition.y
+
+                @Suppress("UNUSED_VARIABLE")
+                val sourceVersion = if (usedSharedBlur) activeBackdrop.blurredVersion else activeBackdrop.frameVersion
+                val nowNs = if (!usedSharedBlur && backdropMinIntervalMs > 0L) System.nanoTime() else 0L
+                val geometryOrSourceChanged = cachedEffect.lastBackdropRef !== activeBackdrop ||
+                    cachedEffect.lastUsedSharedBlur != usedSharedBlur ||
+                    cachedEffect.lastRecordedW != w ||
                     cachedEffect.lastRecordedH != h ||
-                    cachedEffect.lastUsedDownscaledBlur != useDownscaledPreBlur ||
-                    kotlin.math.abs(dx - cachedEffect.lastDx) > 0.25f ||
-                    kotlin.math.abs(dy - cachedEffect.lastDy) > 0.25f
-                val versionChanged = cachedEffect.lastBackdropVersion != backdropVersion
-                val intervalElapsed = backdropMinIntervalMs <= 0L ||
+                    abs(dx - cachedEffect.lastDx) > 0.25f ||
+                    abs(dy - cachedEffect.lastDy) > 0.25f
+                val versionChanged = cachedEffect.lastSourceVersion != sourceVersion
+                val intervalElapsed = usedSharedBlur ||
+                    backdropMinIntervalMs <= 0L ||
                     cachedEffect.lastRecordNanos == 0L ||
                     (nowNs - cachedEffect.lastRecordNanos) >= backdropMinIntervalMs * 1_000_000L
-                val isBackdropFrozen = latestFreezeBackdropProvider?.invoke() == true &&
-                    cachedEffect.effect != null &&
-                    cachedEffect.lastRecordedW == w &&
-                    cachedEffect.lastRecordedH == h
 
-                if (useDownscaledPreBlur) {
-                    val blurScale = 0.38f
-                    val bw = (w * blurScale).roundToInt().coerceAtLeast(2)
-                    val bh = (h * blurScale).roundToInt().coerceAtLeast(2)
-                    val sx = bw.toFloat() / w.toFloat()
-                    val sy = bh.toFloat() / h.toFloat()
-                    val scaledBlurPx = (blurPx * blurScale).coerceAtLeast(1f)
-                    if (!cachedEffect.cachedBlurWasScaled ||
-                        kotlin.math.abs(cachedEffect.cachedBlurPx - blurPx) > 0.25f ||
-                        cachedEffect.cachedScaledBlurComposeEffect == null
-                    ) {
-                        val ce = RenderEffect.createBlurEffect(scaledBlurPx, scaledBlurPx, Shader.TileMode.CLAMP)
-                            .asComposeRenderEffect()
-                        cachedEffect.cachedBlurEffect = null
-                        cachedEffect.cachedBlurWasScaled = true
-                        cachedEffect.cachedBlurPx = blurPx
-                        cachedEffect.cachedScaledBlurComposeEffect = ce
-                    }
-                    if (blurLayer.renderEffect !== cachedEffect.cachedScaledBlurComposeEffect) {
-                        blurLayer.renderEffect = cachedEffect.cachedScaledBlurComposeEffect
-                    }
-                    if (!isBackdropFrozen && (geometryOrSizeChanged || (versionChanged && intervalElapsed))) {
-                        blurLayer.record(size = IntSize(bw, bh)) {
-                            scale(scaleX = sx, scaleY = sy, pivot = Offset.Zero) {
-                                translate(left = -dx, top = -dy) {
-                                    drawLayer(backdrop.layer)
+                if (geometryOrSourceChanged || (versionChanged && intervalElapsed)) {
+                    if (usedSharedBlur && activeBackdrop.blurredSourceWidth > 0 && activeBackdrop.blurredSourceHeight > 0) {
+                        val sx = activeBackdrop.blurredWidth.toFloat() / activeBackdrop.blurredSourceWidth.toFloat()
+                        val sy = activeBackdrop.blurredHeight.toFloat() / activeBackdrop.blurredSourceHeight.toFloat()
+                        panelLayer.record(size = IntSize(w, h)) {
+                            translate(left = -dx, top = -dy) {
+                                scale(scaleX = 1f / sx, scaleY = 1f / sy, pivot = Offset.Zero) {
+                                    drawLayer(activeBackdrop.blurredLayer)
                                 }
                             }
                         }
-                        panelLayer.record(size = IntSize(w, h)) {
-                            scale(scaleX = 1f / sx, scaleY = 1f / sy, pivot = Offset.Zero) {
-                                drawLayer(blurLayer)
-                            }
-                        }
-                        cachedEffect.lastBackdropVersion = backdropVersion
-                        cachedEffect.lastRecordedW = w
-                        cachedEffect.lastRecordedH = h
-                        cachedEffect.lastUsedDownscaledBlur = true
-                        cachedEffect.lastDx = dx
-                        cachedEffect.lastDy = dy
-                        cachedEffect.lastRecordNanos = nowNs
-                    }
-                } else {
-                    if (!isBackdropFrozen && (geometryOrSizeChanged || (versionChanged && intervalElapsed))) {
+                    } else {
                         panelLayer.record(size = IntSize(w, h)) {
                             translate(left = -dx, top = -dy) {
-                                drawLayer(backdrop.layer)
+                                drawLayer(activeBackdrop.layer)
                             }
                         }
-                        cachedEffect.lastBackdropVersion = backdropVersion
-                        cachedEffect.lastRecordedW = w
-                        cachedEffect.lastRecordedH = h
-                        cachedEffect.lastUsedDownscaledBlur = false
-                        cachedEffect.lastDx = dx
-                        cachedEffect.lastDy = dy
-                        cachedEffect.lastRecordNanos = nowNs
                     }
+                    cachedEffect.lastBackdropRef = activeBackdrop
+                    cachedEffect.lastSourceVersion = sourceVersion
+                    cachedEffect.lastUsedSharedBlur = usedSharedBlur
+                    cachedEffect.lastRecordedW = w
+                    cachedEffect.lastRecordedH = h
+                    cachedEffect.lastDx = dx
+                    cachedEffect.lastDy = dy
+                    cachedEffect.lastRecordNanos = nowNs
                 }
 
                 resolveLiquidGlassCornerRadii(
@@ -342,7 +386,6 @@ actual fun rememberPlatformLiquidGlassModifier(
                     cachedEffect.w != w ||
                     cachedEffect.h != h ||
                     radiiChanged ||
-                    cachedEffect.lastUsedDownscaledBlur != useDownscaledPreBlur ||
                     cachedEffect.densityValue != densityValue ||
                     cachedEffect.tintArgb != tintArgb ||
                     cachedEffect.thicknessPx != thicknessPx ||
@@ -375,32 +418,8 @@ actual fun rememberPlatformLiquidGlassModifier(
                     runtimeShader.setFloatUniform("u_darkEdgeFactor", darkEdgeFactor)
                     runtimeShader.setFloatUniform("u_isDark", if (isDark) 1f else 0f)
 
-                    val shaderEffect = RenderEffect.createRuntimeShaderEffect(runtimeShader, "u_bg")
-                    val composedEffect = if (!useDownscaledPreBlur && blurPx > 0.5f) {
-                        val blurEffect = if (!cachedEffect.cachedBlurWasScaled &&
-                            cachedEffect.cachedBlurEffect != null &&
-                            cachedEffect.cachedBlurPx == blurPx
-                        ) {
-                            cachedEffect.cachedBlurEffect!!
-                        } else {
-                            RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP).also {
-                                cachedEffect.cachedBlurEffect = it
-                                cachedEffect.cachedBlurWasScaled = false
-                                cachedEffect.cachedBlurPx = blurPx
-                                cachedEffect.cachedScaledBlurComposeEffect = null
-                            }
-                        }
-                        RenderEffect.createChainEffect(shaderEffect, blurEffect)
-                    } else {
-                        if (!useDownscaledPreBlur) {
-                            cachedEffect.cachedBlurEffect = null
-                            cachedEffect.cachedBlurWasScaled = false
-                            cachedEffect.cachedBlurPx = -1f
-                            cachedEffect.cachedScaledBlurComposeEffect = null
-                        }
-                        shaderEffect
-                    }
-                    val nextComposeEffect = composedEffect.asComposeRenderEffect()
+                    val nextComposeEffect = RenderEffect.createRuntimeShaderEffect(runtimeShader, "u_bg")
+                        .asComposeRenderEffect()
                     cachedEffect.w = w
                     cachedEffect.h = h
                     cachedEffect.cornerRadii[0] = radii[0]
@@ -552,6 +571,7 @@ actual fun PlatformVinylDiscSurface(
     isDark: Boolean,
     envColor: Color,
     envSecondaryColor: Color,
+    coverWhiteness: Float,
     translationXProvider: () -> Float,
     freezeBackdropProvider: () -> Boolean,
     modifier: Modifier,
@@ -568,6 +588,7 @@ actual fun PlatformVinylDiscSurface(
             isDark = isDark,
             envColor = envColor,
             envSecondaryColor = envSecondaryColor,
+            coverWhiteness = coverWhiteness,
             translationXProvider = translationXProvider,
             freezeBackdropProvider = freezeBackdropProvider,
             modifier = modifier,
@@ -582,6 +603,7 @@ actual fun PlatformVinylDiscSurface(
             envColor = envColor,
             envSecondaryColor = envSecondaryColor,
             isDark = isDark,
+            coverWhiteness = coverWhiteness,
             modifier = modifier,
         )
     }
@@ -597,6 +619,7 @@ private fun FallbackAndroidVinylDiscSurface(
     envColor: Color,
     envSecondaryColor: Color,
     isDark: Boolean,
+    coverWhiteness: Float,
     modifier: Modifier,
 ) {
     val vinylBmp = remember { AndroidVinylTextureCache.imageBitmap("textures/vinyl_albedo.png") }
@@ -615,6 +638,7 @@ private fun FallbackAndroidVinylDiscSurface(
             envColor = envColor,
             envSecondaryColor = envSecondaryColor,
             isDark = isDark,
+            whiteRainbow = coverWhiteness,
         )
     }
 }
@@ -630,6 +654,7 @@ private fun AgslVinylDiscSurface(
     isDark: Boolean,
     envColor: Color,
     envSecondaryColor: Color,
+    coverWhiteness: Float,
     translationXProvider: () -> Float,
     freezeBackdropProvider: () -> Boolean,
     modifier: Modifier,
@@ -645,6 +670,7 @@ private fun AgslVinylDiscSurface(
             envColor = envColor,
             envSecondaryColor = envSecondaryColor,
             isDark = isDark,
+            coverWhiteness = coverWhiteness,
             modifier = modifier,
         )
         return
@@ -653,24 +679,11 @@ private fun AgslVinylDiscSurface(
     val discBackdrop = LocalGlassDiscBackdrop.current
     val bgBackdrop = LocalGlassBgBackdrop.current
     val density = LocalDensity.current
-    val blurScale = 0.38f
-    val blurPx = with(density) { 14.dp.toPx() }
-    val scaledBlurComposeEffect = remember(blurPx) {
-        val spx = (blurPx * blurScale).coerceAtLeast(1f)
-        RenderEffect.createBlurEffect(spx, spx, Shader.TileMode.CLAMP).asComposeRenderEffect()
-    }
-    val blurredRingLayer = rememberGraphicsLayer()
-    val cacheInt = remember { intArrayOf(-1, -1, -1) }
-    val cachePos = remember { floatArrayOf(Float.NaN, Float.NaN) }
-    val lastRecordNanos = remember { longArrayOf(0L) }
+    val discBlurPx = with(density) { 14.dp.toPx() }
     var discBasePos by remember { mutableStateOf(Offset.Zero) }
     val ringClipPath = remember { Path().apply { fillType = PathFillType.EvenOdd } }
     val clipCache = remember { floatArrayOf(Float.NaN, Float.NaN, Float.NaN) }
     val latestTranslationX by rememberUpdatedState(translationXProvider)
-    val latestFreezeBackdrop by rememberUpdatedState(freezeBackdropProvider)
-    DisposableEffect(blurredRingLayer) {
-        onDispose { blurredRingLayer.renderEffect = null }
-    }
     val nativePaint = remember {
         Paint().apply {
             isAntiAlias = true
@@ -686,7 +699,6 @@ private fun AgslVinylDiscSurface(
 
     Canvas(
         modifier = modifier.onGloballyPositioned { coords ->
-            if (latestFreezeBackdrop() && discBasePos != Offset.Zero) return@onGloballyPositioned
             val base = coords.positionInRoot() - Offset(latestTranslationX(), 0f)
             if (abs(base.x - discBasePos.x) > 0.5f || abs(base.y - discBasePos.y) > 0.5f) {
                 discBasePos = base
@@ -715,38 +727,8 @@ private fun AgslVinylDiscSurface(
         }
 
         if (activeBackdrop != null) {
-            val bw = (w * blurScale).roundToInt().coerceAtLeast(2)
-            val bh = (h * blurScale).roundToInt().coerceAtLeast(2)
-            val sx = bw.toFloat() / w.toFloat()
-            val sy = bh.toFloat() / h.toFloat()
-            if (blurredRingLayer.renderEffect !== scaledBlurComposeEffect) {
-                blurredRingLayer.renderEffect = scaledBlurComposeEffect
-            }
-            val version = activeBackdrop.frameVersion
             val dx = (discBasePos.x + latestTranslationX()) - activeBackdrop.rootPosition.x
             val dy = discBasePos.y - activeBackdrop.rootPosition.y
-            val geomChanged = cacheInt[1] != bw ||
-                cacheInt[2] != bh ||
-                abs(dx - cachePos[0]) > 0.5f ||
-                abs(dy - cachePos[1]) > 0.5f
-            val nowNs = System.nanoTime()
-            val intervalElapsed = lastRecordNanos[0] == 0L || (nowNs - lastRecordNanos[0]) >= 64_000_000L
-            val frozenDuringFlip = latestFreezeBackdrop() && cacheInt[1] == bw && cacheInt[2] == bh
-            if (!frozenDuringFlip && (geomChanged || (cacheInt[0] != version && intervalElapsed))) {
-                blurredRingLayer.record(size = IntSize(bw, bh)) {
-                    scale(scaleX = sx, scaleY = sy, pivot = Offset.Zero) {
-                        translate(left = -dx, top = -dy) {
-                            drawLayer(activeBackdrop.layer)
-                        }
-                    }
-                }
-                cacheInt[0] = version
-                cacheInt[1] = bw
-                cacheInt[2] = bh
-                cachePos[0] = dx
-                cachePos[1] = dy
-                lastRecordNanos[0] = nowNs
-            }
 
             if (clipCache[0] != platterCenter.x || clipCache[1] != platterCenter.y || clipCache[2] != platterRadius) {
                 ringClipPath.reset()
@@ -773,9 +755,25 @@ private fun AgslVinylDiscSurface(
                 clipCache[2] = platterRadius
             }
 
-            clipPath(ringClipPath) {
-                scale(scaleX = 1f / sx, scaleY = 1f / sy, pivot = Offset.Zero) {
-                    drawLayer(blurredRingLayer)
+            if (activeBackdrop === discBackdrop &&
+                ensureAndroidSharedBlurredBackdrop(discBackdrop, discBlurPx, 48L) &&
+                discBackdrop.blurredSourceWidth > 0 &&
+                discBackdrop.blurredSourceHeight > 0
+            ) {
+                val sx = discBackdrop.blurredWidth.toFloat() / discBackdrop.blurredSourceWidth.toFloat()
+                val sy = discBackdrop.blurredHeight.toFloat() / discBackdrop.blurredSourceHeight.toFloat()
+                clipPath(ringClipPath) {
+                    translate(left = -dx, top = -dy) {
+                        scale(scaleX = 1f / sx, scaleY = 1f / sy, pivot = Offset.Zero) {
+                            drawLayer(discBackdrop.blurredLayer)
+                        }
+                    }
+                }
+            } else {
+                clipPath(ringClipPath) {
+                    translate(left = -dx, top = -dy) {
+                        drawLayer(activeBackdrop.layer)
+                    }
                 }
             }
         }
@@ -794,6 +792,7 @@ private fun AgslVinylDiscSurface(
         shader.setFloatUniform("uIsDark", if (isDark) 1f else 0f)
         shader.setFloatUniform("uEnvColor", envColor.red, envColor.green, envColor.blue)
         shader.setFloatUniform("uEnvSecondary", envSecondaryColor.red, envSecondaryColor.green, envSecondaryColor.blue)
+        shader.setFloatUniform("uWhiteRainbow", coverWhiteness.coerceIn(0f, 1f))
 
         nativePaint.shader = null
         nativePaint.shader = shader

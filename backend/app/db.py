@@ -88,6 +88,47 @@ CREATE TABLE IF NOT EXISTS users (
     last_seen_at_ms BIGINT NOT NULL
 );
 
+ALTER TABLE users ADD COLUMN IF NOT EXISTS display_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS handle TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS friend_code TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS privacy_json JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS playlists_json JSONB NOT NULL DEFAULT '[]'::jsonb;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_handle_lower
+    ON users (LOWER(handle))
+    WHERE handle IS NOT NULL AND handle <> '';
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_friend_code
+    ON users (friend_code)
+    WHERE friend_code IS NOT NULL AND friend_code <> '';
+
+CREATE TABLE IF NOT EXISTS friendships (
+    uid_a BIGINT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+    uid_b BIGINT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+    status TEXT NOT NULL,
+    requester_uid BIGINT NOT NULL,
+    created_at_ms BIGINT NOT NULL,
+    updated_at_ms BIGINT NOT NULL,
+    PRIMARY KEY (uid_a, uid_b),
+    CHECK (uid_a < uid_b)
+);
+
+CREATE INDEX IF NOT EXISTS idx_friendships_a_status ON friendships (uid_a, status);
+CREATE INDEX IF NOT EXISTS idx_friendships_b_status ON friendships (uid_b, status);
+
+CREATE TABLE IF NOT EXISTS friend_inbox_items (
+    id BIGSERIAL PRIMARY KEY,
+    from_uid BIGINT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+    to_uid BIGINT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    payload_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at_ms BIGINT NOT NULL,
+    read_at_ms BIGINT
+);
+
+CREATE INDEX IF NOT EXISTS idx_friend_inbox_to_created ON friend_inbox_items (to_uid, created_at_ms DESC);
+
 CREATE TABLE IF NOT EXISTS play_events (
     id BIGSERIAL PRIMARY KEY,
     uid BIGINT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,

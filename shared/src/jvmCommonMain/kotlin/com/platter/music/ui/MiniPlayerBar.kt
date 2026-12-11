@@ -487,7 +487,6 @@ internal fun CollectionMiniPlayerBar(
                         )
                     },
                     backdropMinIntervalMs = 50L,
-                    freezeBackdropProvider = { drawerExpandAnim.isRunning },
                 ),
             shape = islandShape,
             border = when {

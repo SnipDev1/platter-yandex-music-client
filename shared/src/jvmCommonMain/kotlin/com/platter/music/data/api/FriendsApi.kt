@@ -1,0 +1,415 @@
+package com.platter.music.data.api
+
+import com.platter.music.domain.model.Track
+import com.platter.music.platform.AppConfig
+import java.io.IOException
+import java.util.TimeZone
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+
+object FriendsLinkRules {
+    private val LINK_REGEX = Regex("(?:platter://friend/|https?://[^/]+/f/)([A-Za-z0-9]{6,12})", RegexOption.IGNORE_CASE)
+    private val BARE_CODE_REGEX = Regex("^[A-Za-z0-9]{8}$")
+
+    fun parseFriendCodeInput(raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        LINK_REGEX.find(trimmed)?.let { m ->
+            return m.groupValues[1].uppercase()
+        }
+        val clean = trimmed.filter { it.isLetterOrDigit() }
+        if (BARE_CODE_REGEX.matches(trimmed) && clean.length == 8) {
+            return clean.uppercase()
+        }
+        return null
+    }
+}
+
+@Serializable
+data class FriendPrivacySettings(
+    @SerialName("show_now_playing") val showNowPlaying: Boolean = true,
+    @SerialName("show_stats") val showStats: Boolean = true,
+    @SerialName("show_playlists") val showPlaylists: Boolean = true,
+    @SerialName("allow_wave") val allowWave: Boolean = true,
+    @SerialName("allow_room_invites") val allowRoomInvites: Boolean = true,
+    @SerialName("searchable_by_handle") val searchableByHandle: Boolean = true,
+    @SerialName("hidden_playlist_kinds") val hiddenPlaylistKinds: List<Int> = emptyList(),
+)
+
+@Serializable
+data class SyncedPlaylistDto(
+    val kind: Int,
+    @SerialName("owner_uid") val ownerUid: Long,
+    val title: String,
+    @SerialName("cover_uri") val coverUri: String? = null,
+    @SerialName("track_count") val trackCount: Int = 0,
+    @SerialName("is_likes") val isLikes: Boolean = false,
+)
+
+@Serializable
+data class FriendNowPlayingDto(
+    @SerialName("track_id") val trackId: String,
+    @SerialName("album_id") val albumId: String? = null,
+    val title: String,
+    val artists: String = "",
+    @SerialName("cover_uri") val coverUri: String? = null,
+    val paused: Boolean = false,
+    @SerialName("updated_at_ms") val updatedAtMs: Long = 0L,
+)
+
+@Serializable
+data class FriendSelfProfileDto(
+    val uid: Long,
+    @SerialName("display_name") val displayName: String = "",
+    val handle: String? = null,
+    @SerialName("friend_code") val friendCode: String = "",
+    @SerialName("share_url") val shareUrl: String = "",
+    @SerialName("deep_link") val deepLink: String = "",
+    @SerialName("avatar_url") val avatarUrl: String? = null,
+    val privacy: FriendPrivacySettings = FriendPrivacySettings(),
+    @SerialName("playlists_count") val playlistsCount: Int = 0,
+    @SerialName("hidden_playlist_kinds") val hiddenPlaylistKinds: List<Int> = emptyList(),
+)
+
+@Serializable
+data class FriendSummaryDto(
+    val uid: Long,
+    @SerialName("display_name") val displayName: String = "",
+    val handle: String? = null,
+    @SerialName("avatar_url") val avatarUrl: String? = null,
+    @SerialName("is_online") val isOnline: Boolean = false,
+    @SerialName("last_seen_at_ms") val lastSeenAtMs: Long = 0L,
+    @SerialName("now_playing") val nowPlaying: FriendNowPlayingDto? = null,
+    @SerialName("active_room_code") val activeRoomCode: String? = null,
+    @SerialName("allow_room_invites") val allowRoomInvites: Boolean = true,
+    @SerialName("allow_wave") val allowWave: Boolean = true,
+    @SerialName("show_stats") val showStats: Boolean = true,
+    @SerialName("show_playlists") val showPlaylists: Boolean = true,
+)
+
+@Serializable
+data class FriendRequestItemDto(
+    val uid: Long,
+    @SerialName("display_name") val displayName: String = "",
+    val handle: String? = null,
+    @SerialName("avatar_url") val avatarUrl: String? = null,
+    val direction: String = "incoming",
+    @SerialName("created_at_ms") val createdAtMs: Long = 0L,
+)
+
+@Serializable
+data class FriendsOverviewDto(
+    val me: FriendSelfProfileDto,
+    val friends: List<FriendSummaryDto> = emptyList(),
+    val incoming: List<FriendRequestItemDto> = emptyList(),
+    val outgoing: List<FriendRequestItemDto> = emptyList(),
+    @SerialName("unread_inbox_count") val unreadInboxCount: Int = 0,
+)
+
+@Serializable
+data class FriendSearchResultDto(
+    val uid: Long,
+    @SerialName("display_name") val displayName: String = "",
+    val handle: String? = null,
+    @SerialName("avatar_url") val avatarUrl: String? = null,
+    val relation: String = "none",
+)
+
+@Serializable
+data class FriendTopTrackDto(
+    @SerialName("track_id") val trackId: String,
+    @SerialName("album_id") val albumId: String? = null,
+    val title: String = "",
+    val artists: String = "",
+    @SerialName("cover_uri") val coverUri: String? = null,
+    val plays: Int = 0,
+)
+
+@Serializable
+data class FriendDetailProfileDto(
+    val uid: Long,
+    @SerialName("display_name") val displayName: String = "",
+    val handle: String? = null,
+    @SerialName("avatar_url") val avatarUrl: String? = null,
+    @SerialName("is_online") val isOnline: Boolean = false,
+    @SerialName("last_seen_at_ms") val lastSeenAtMs: Long = 0L,
+    @SerialName("now_playing") val nowPlaying: FriendNowPlayingDto? = null,
+    @SerialName("active_room_code") val activeRoomCode: String? = null,
+    @SerialName("can_see_stats") val canSeeStats: Boolean = true,
+    @SerialName("can_see_playlists") val canSeePlaylists: Boolean = true,
+    @SerialName("can_play_wave") val canPlayWave: Boolean = true,
+    @SerialName("can_invite_room") val canInviteRoom: Boolean = true,
+    @SerialName("taste_match_percent") val tasteMatchPercent: Int? = null,
+    @SerialName("common_artists") val commonArtists: List<CloudArtistStatsDto> = emptyList(),
+    @SerialName("common_tracks_count") val commonTracksCount: Int = 0,
+    @SerialName("total_plays") val totalPlays: Int = 0,
+    @SerialName("current_streak_days") val currentStreakDays: Int = 0,
+    @SerialName("top_artists") val topArtists: List<CloudArtistStatsDto> = emptyList(),
+    @SerialName("top_tracks") val topTracks: List<FriendTopTrackDto> = emptyList(),
+    val playlists: List<SyncedPlaylistDto> = emptyList(),
+    @SerialName("wave_seeds") val waveSeeds: List<String> = emptyList(),
+)
+
+@Serializable
+data class FriendInboxItemDto(
+    val id: Long,
+    val kind: String,
+    @SerialName("from_uid") val fromUid: Long,
+    @SerialName("from_display_name") val fromDisplayName: String = "",
+    @SerialName("from_handle") val fromHandle: String? = null,
+    @SerialName("from_avatar_url") val fromAvatarUrl: String? = null,
+    @SerialName("created_at_ms") val createdAtMs: Long = 0L,
+    @SerialName("is_read") val isRead: Boolean = false,
+    val track: CloudPlaybackTrackDto? = null,
+    val message: String = "",
+    val emoji: String? = null,
+    @SerialName("track_title") val trackTitle: String = "",
+    @SerialName("room_code") val roomCode: String? = null,
+)
+
+@Serializable
+data class FriendInboxResponseDto(
+    val items: List<FriendInboxItemDto> = emptyList(),
+    @SerialName("unread_count") val unreadCount: Int = 0,
+)
+
+@Serializable
+data class FriendProfileUpdateBody(
+    @SerialName("display_name") val displayName: String? = null,
+    val handle: String? = null,
+    @SerialName("avatar_url") val avatarUrl: String? = null,
+    val privacy: FriendPrivacySettings? = null,
+    val playlists: List<SyncedPlaylistDto>? = null,
+)
+
+@Serializable
+private data class FriendRequestCreateBody(
+    @SerialName("target_uid") val targetUid: Long? = null,
+    val query: String? = null,
+)
+
+@Serializable
+data class FriendRequestAckDto(
+    val status: String = "",
+    @SerialName("target_uid") val targetUid: Long = 0L,
+)
+
+@Serializable
+private data class FriendShareTrackBody(
+    val track: CloudPlaybackTrackDto,
+    val message: String = "",
+)
+
+@Serializable
+private data class FriendReactBody(
+    val emoji: String,
+    @SerialName("track_id") val trackId: String? = null,
+    @SerialName("track_title") val trackTitle: String = "",
+)
+
+@Serializable
+private data class FriendInviteRoomBody(
+    @SerialName("room_code") val roomCode: String,
+)
+
+class FriendsApiException(
+    val code: Int,
+    override val message: String,
+    val detail: String = "",
+) : IOException(message)
+
+class FriendsApi(
+    httpClient: OkHttpClient,
+    private val jwtProvider: suspend (forceRefresh: Boolean) -> String?,
+    baseUrl: String = AppConfig.STATS_SERVER_URL,
+) {
+    private val normalizedBaseUrl = baseUrl.trimEnd('/')
+    private val client = httpClient.newBuilder()
+        .callTimeout(25, TimeUnit.SECONDS)
+        .build()
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        coerceInputValues = true
+        encodeDefaults = true
+        explicitNulls = false
+    }
+
+    suspend fun getOverview(): FriendsOverviewDto = requestJson("GET", "$normalizedBaseUrl/v1/friends")
+
+    suspend fun getMe(): FriendSelfProfileDto = requestJson("GET", "$normalizedBaseUrl/v1/friends/me")
+
+    suspend fun updateProfile(body: FriendProfileUpdateBody): FriendSelfProfileDto =
+        requestJson("PATCH", "$normalizedBaseUrl/v1/friends/me", json.encodeToString(body))
+
+    suspend fun searchUsers(query: String): List<FriendSearchResultDto> {
+        val url = "$normalizedBaseUrl/v1/friends/search".toHttpUrl().newBuilder()
+            .addQueryParameter("q", query.trim())
+            .build()
+        return requestJson("GET", url.toString())
+    }
+
+    suspend fun sendRequest(targetUid: Long?, query: String?): FriendRequestAckDto =
+        requestJson(
+            "POST",
+            "$normalizedBaseUrl/v1/friends/requests",
+            json.encodeToString(FriendRequestCreateBody(targetUid = targetUid, query = query?.trim()?.takeIf { it.isNotEmpty() })),
+        )
+
+    suspend fun acceptRequest(requesterUid: Long) {
+        requestUnit("POST", "$normalizedBaseUrl/v1/friends/requests/$requesterUid/accept", "{}")
+    }
+
+    suspend fun declineOrCancel(otherUid: Long) {
+        requestUnit("POST", "$normalizedBaseUrl/v1/friends/requests/$otherUid/decline", "{}")
+    }
+
+    suspend fun removeFriend(friendUid: Long) {
+        requestUnit("DELETE", "$normalizedBaseUrl/v1/friends/$friendUid")
+    }
+
+    suspend fun getFriendProfile(friendUid: Long): FriendDetailProfileDto {
+        val tzId = runCatching { TimeZone.getDefault().id }.getOrDefault("UTC").ifBlank { "UTC" }
+        val url = "$normalizedBaseUrl/v1/friends/$friendUid/profile".toHttpUrl().newBuilder()
+            .addQueryParameter("tz", tzId)
+            .build()
+        return requestJson("GET", url.toString())
+    }
+
+    suspend fun getInbox(): FriendInboxResponseDto = requestJson("GET", "$normalizedBaseUrl/v1/friends/inbox")
+
+    suspend fun markInboxRead() {
+        requestUnit("POST", "$normalizedBaseUrl/v1/friends/inbox/read", "{}")
+    }
+
+    suspend fun shareTrack(friendUid: Long, track: Track, message: String) {
+        val body = json.encodeToString(
+            FriendShareTrackBody(
+                track = track.toCloudPlaybackDto(),
+                message = message.trim().take(160),
+            ),
+        )
+        requestUnit("POST", "$normalizedBaseUrl/v1/friends/$friendUid/share-track", body)
+    }
+
+    suspend fun sendReaction(friendUid: Long, emoji: String, trackId: String?, trackTitle: String) {
+        val body = json.encodeToString(
+            FriendReactBody(
+                emoji = emoji,
+                trackId = trackId,
+                trackTitle = trackTitle.take(200),
+            ),
+        )
+        requestUnit("POST", "$normalizedBaseUrl/v1/friends/$friendUid/react", body)
+    }
+
+    suspend fun inviteToRoom(friendUid: Long, roomCode: String) {
+        val body = json.encodeToString(FriendInviteRoomBody(roomCode = roomCode.trim().uppercase()))
+        requestUnit("POST", "$normalizedBaseUrl/v1/friends/$friendUid/invite-room", body)
+    }
+
+    private suspend inline fun <reified T> requestJson(
+        method: String,
+        url: String,
+        jsonBody: String? = null,
+    ): T = withContext(Dispatchers.IO) {
+        val raw = executeWithAuthRetry(method, url, jsonBody)
+        json.decodeFromString<T>(raw)
+    }
+
+    private suspend fun requestUnit(
+        method: String,
+        url: String,
+        jsonBody: String? = null,
+    ): Unit = withContext(Dispatchers.IO) {
+        executeWithAuthRetry(method, url, jsonBody)
+    }
+
+    private suspend fun executeWithAuthRetry(
+        method: String,
+        url: String,
+        jsonBody: String?,
+    ): String {
+        val firstJwt = jwtProvider(false)
+            ?: throw FriendsApiException(401, "No auth session")
+        try {
+            return executeRaw(method, url, jsonBody, firstJwt)
+        } catch (err: FriendsApiException) {
+            if (err.code != 401) throw err
+            val freshJwt = jwtProvider(true) ?: throw err
+            return executeRaw(method, url, jsonBody, freshJwt)
+        }
+    }
+
+    private suspend fun executeRaw(
+        method: String,
+        url: String,
+        jsonBody: String?,
+        jwt: String,
+    ): String {
+        val reqBuilder = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $jwt")
+        val body = jsonBody?.toRequestBody(JSON_MEDIA_TYPE)
+        when (method) {
+            "GET" -> reqBuilder.get()
+            "POST" -> reqBuilder.post(body ?: EMPTY_BODY)
+            "PATCH" -> reqBuilder.patch(body ?: EMPTY_BODY)
+            "PUT" -> reqBuilder.put(body ?: EMPTY_BODY)
+            "DELETE" -> if (body != null) reqBuilder.delete(body) else reqBuilder.delete()
+            else -> reqBuilder.method(method, body)
+        }
+        client.newCall(reqBuilder.build()).await().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                val detail = runCatching {
+                    json.parseToJsonElement(raw).jsonObject["detail"]?.jsonPrimitive?.content.orEmpty()
+                }.getOrDefault("")
+                throw FriendsApiException(resp.code, "Friends API HTTP ${resp.code}", detail)
+            }
+            return raw
+        }
+    }
+
+    private suspend fun Call.await(): Response = suspendCancellableCoroutine { cont ->
+        cont.invokeOnCancellation { cancel() }
+        enqueue(
+            object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) cont.resumeWithException(e)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    if (cont.isActive) {
+                        cont.resume(response) { _, _, _ -> response.close() }
+                    } else {
+                        response.close()
+                    }
+                }
+            },
+        )
+    }
+
+    private companion object {
+        val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        val EMPTY_BODY = ByteArray(0).toRequestBody(null)
+    }
+}

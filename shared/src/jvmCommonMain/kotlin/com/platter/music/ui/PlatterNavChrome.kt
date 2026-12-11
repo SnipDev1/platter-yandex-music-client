@@ -540,7 +540,6 @@ internal fun PortraitBottomNavIsland(
                         dispersion = 4.4f,
                         shapeOverride = CircleShape,
                         backdropMinIntervalMs = 56L,
-                        freezeBackdropProvider = { revealProvider() < 0.99f || pagerState.isScrollInProgress },
                     ),
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -576,7 +575,6 @@ internal fun PortraitBottomNavIsland(
                         dispersion = 4.4f,
                         shapeOverride = CircleShape,
                         backdropMinIntervalMs = 56L,
-                        freezeBackdropProvider = { revealProvider() < 0.99f || pagerState.isScrollInProgress },
                     ),
             ) {
                 BoxWithConstraints(modifier = Modifier.padding(3.dp)) {
@@ -676,7 +674,6 @@ internal fun PortraitBottomNavIsland(
                             dispersion = 4.4f,
                             shapeOverride = CircleShape,
                             backdropMinIntervalMs = 56L,
-                            freezeBackdropProvider = { revealProvider() < 0.99f || pagerState.isScrollInProgress },
                         ),
                 ) {
                     Box(contentAlignment = Alignment.Center) {

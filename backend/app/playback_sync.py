@@ -4,6 +4,7 @@ import asyncio
 import json
 import time
 from dataclasses import dataclass
+from typing import Awaitable, Callable
 
 from fastapi import WebSocket
 
@@ -48,6 +49,61 @@ class UserPlaybackSyncHub:
         self._lock = asyncio.Lock()
         self._connections: dict[int, dict[str, _ConnectedDevice]] = {}
         self._latest: dict[int, _LatestUserPlayback] = {}
+        self._friend_uids_resolver: Callable[[int], Awaitable[list[int]]] | None = None
+        self._friend_cache: dict[int, tuple[float, list[int]]] = {}
+        self._last_friend_notify: dict[int, tuple[float, str, bool]] = {}
+
+    def set_friend_uids_resolver(
+        self,
+        resolver: Callable[[int], Awaitable[list[int]]] | None,
+    ) -> None:
+        self._friend_uids_resolver = resolver
+
+    def invalidate_friend_cache(self, *uids: int) -> None:
+        if not uids:
+            self._friend_cache.clear()
+            return
+        for u in uids:
+            self._friend_cache.pop(u, None)
+
+    def is_uid_online(self, uid: int) -> bool:
+        return bool(self._connections.get(uid))
+
+    def get_latest_playback(self, uid: int) -> _LatestUserPlayback | None:
+        entry = self._latest.get(uid)
+        if entry is None:
+            return None
+        if (_now_ms() - entry.published_server_ms) > self.STALE_MS:
+            return None
+        return entry
+
+    async def notify_uids(self, uids: list[int], payload: dict) -> None:
+        if not uids:
+            return
+        raw = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
+        async with self._lock:
+            targets = [
+                conn.websocket
+                for target_uid in set(uids)
+                for conn in self._connections.get(target_uid, {}).values()
+            ]
+        if targets:
+            await asyncio.gather(*(self._safe_send(ws, raw) for ws in targets), return_exceptions=True)
+
+    async def _get_friend_uids(self, uid: int) -> list[int]:
+        resolver = self._friend_uids_resolver
+        if resolver is None:
+            return []
+        now_m = time.monotonic()
+        cached = self._friend_cache.get(uid)
+        if cached is not None and (now_m - cached[0]) < 15.0:
+            return cached[1]
+        try:
+            res = await resolver(uid)
+        except Exception:
+            return []
+        self._friend_cache[uid] = (now_m, res)
+        return res
 
     def _prune_stale_locked(self, now_ms: int) -> None:
         cutoff = now_ms - self.STALE_MS
@@ -270,6 +326,25 @@ class UserPlaybackSyncHub:
             ]
         if targets:
             await asyncio.gather(*(self._safe_send(ws, frame) for ws in targets), return_exceptions=True)
+
+        # Notify connected friends about meaningful track/pause changes at most every 6s
+        cur_track_id = str(trimmed_queue[entry.current_index].get("id") or "")
+        mono_now = time.monotonic()
+        prev_notify = self._last_friend_notify.get(uid)
+        should_notify = (
+            prev_notify is None
+            or prev_notify[1] != cur_track_id
+            or prev_notify[2] != entry.paused
+            or (mono_now - prev_notify[0]) >= 6.0
+        )
+        if should_notify and self._friend_uids_resolver is not None:
+            self._last_friend_notify[uid] = (mono_now, cur_track_id, entry.paused)
+            friend_uids = await self._get_friend_uids(uid)
+            if friend_uids:
+                await self.notify_uids(
+                    friend_uids,
+                    {"type": "friend_event", "event": "presence", "uid": uid},
+                )
 
     @classmethod
     async def _safe_send(cls, ws: WebSocket, text: str) -> None:

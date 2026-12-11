@@ -1034,8 +1034,13 @@ class MusicRepository(
                     val (updatedCrate, tracks) = refreshed
                     val mergedCrate = applyCustomPlaylistCover(updatedCrate.copy(id = crate.id, type = crate.type))
                     val decorated = decorate(enrichPopularFlags(tracks, cachedPopularIds))
-                    upsertCratePreservingOrder(mergedCrate, defaultSortOrder = 20)
-                    dao.replaceCrateTracks(crate.id, decorated.map { it.toEntity() })
+                    val myUid = prefs.settings.value.accountInfo?.uid
+                    val isExternalFriendPlaylist = crate.id.startsWith("friend_") ||
+                        (myUid != null && ownerUid != null && ownerUid != myUid && dao.getCrateSortOrder(crate.id) == null)
+                    if (!isExternalFriendPlaylist) {
+                        upsertCratePreservingOrder(mergedCrate, defaultSortOrder = 20)
+                        dao.replaceCrateTracks(crate.id, decorated.map { it.toEntity() })
+                    }
                     mergedCrate to decorated
                 } else {
                     crate to decorate(enrichPopularFlags(cached, cachedPopularIds))

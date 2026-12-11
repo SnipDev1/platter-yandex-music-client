@@ -1,6 +1,7 @@
 package com.platter.music
 
 import com.platter.music.data.api.CloudPlaybackSyncClient
+import com.platter.music.data.api.FriendsApi
 import com.platter.music.data.api.PlatterStatsApi
 import com.platter.music.data.api.RoomSyncClient
 import com.platter.music.data.api.RztClient
@@ -10,6 +11,7 @@ import com.platter.music.data.local.AppPreferences
 import com.platter.music.data.local.OfflineDownloadManager
 import com.platter.music.data.local.PlatterDatabase
 import com.platter.music.data.repository.MusicRepository
+import com.platter.music.playback.FriendsController
 import com.platter.music.playback.PlaybackController
 import com.platter.music.playback.ScrubAudioBuffer
 import com.platter.music.playback.VinylSoundEngine
@@ -85,6 +87,15 @@ class PlatterContainer(
         deviceIdProvider = { preferences.getOrCreateDeviceId() },
         deviceNameProvider = { uiActions.deviceDisplayName },
         deviceTypeProvider = { if (uiActions.isDesktop) "DESKTOP" else "ANDROID" },
+    )
+    val friendsApi = FriendsApi(
+        httpClient = api.httpClient,
+        jwtProvider = { force -> repository.getOrRefreshStatsJwt(force) },
+    )
+    val friendsController = FriendsController(
+        friendsApi = friendsApi,
+        yandexApi = api,
+        cloudSyncClient = cloudSyncClient,
     )
     private var logicalVolumeProvider: () -> Float = { 1f }
     val vinylSound = VinylSoundEngine(

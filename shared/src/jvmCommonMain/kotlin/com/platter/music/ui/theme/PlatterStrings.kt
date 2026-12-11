@@ -1566,6 +1566,352 @@ interface PlatterStrings {
             AppLanguage.UKRAINIAN -> "Натисніть по центру, щоб згорнути"
             else -> "Tap center avatar to close"
         }
+
+    // Friends & Social Hub
+    val socialHubFriendsTab: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Друзья"
+            AppLanguage.UKRAINIAN -> "Друзі"
+            else -> "Friends"
+        }
+
+    val socialHubRoomTab: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Комната"
+            AppLanguage.UKRAINIAN -> "Кімната"
+            else -> "Room"
+        }
+
+    val friendsOnlineTitle: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Друзья рядом"
+            AppLanguage.UKRAINIAN -> "Друзі поруч"
+            else -> "Friends"
+        }
+
+    val friendsEmptyHint: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Добавляй друзей по @нику, коду или QR — увидишь, что они слушают, и сможешь включать их волну."
+            AppLanguage.UKRAINIAN -> "Додавай друзів за @ніком, кодом або QR — побачиш, що вони слухають, і зможеш вмикати їхню хвилю."
+            else -> "Add friends via @handle, code, or QR to see what they're playing and tune into their vibe."
+        }
+
+    val friendsAddPlaceholder: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "@ник или код дружбы"
+            AppLanguage.UKRAINIAN -> "@нік або код дружби"
+            else -> "@handle or friend code"
+        }
+
+    val friendsAddAction: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Добавить"
+            AppLanguage.UKRAINIAN -> "Додати"
+            else -> "Add"
+        }
+
+    val friendsRequestedStatus: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Заявка отправлена"
+            AppLanguage.UKRAINIAN -> "Запит надіслано"
+            else -> "Requested"
+        }
+
+    val friendsAcceptedStatus: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "В друзьях"
+            AppLanguage.UKRAINIAN -> "У друзях"
+            else -> "Friends"
+        }
+
+    val friendsRequestsIncomingTitle: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Входящие заявки"
+            AppLanguage.UKRAINIAN -> "Вхідні запити"
+            else -> "Incoming requests"
+        }
+
+    val friendsRequestsOutgoingTitle: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Исходящие"
+            AppLanguage.UKRAINIAN -> "Вихідні"
+            else -> "Outgoing"
+        }
+
+    val friendsAcceptAction: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Принять"
+            AppLanguage.UKRAINIAN -> "Прийняти"
+            else -> "Accept"
+        }
+
+    val friendsInboxTitle: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Входящие от друзей"
+            AppLanguage.UKRAINIAN -> "Повідомлення від друзів"
+            else -> "Friend inbox"
+        }
+
+    val friendsEditProfileTitle: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Профиль и @ник"
+            AppLanguage.UKRAINIAN -> "Профіль і @нік"
+            else -> "Profile & @handle"
+        }
+
+    val friendsHandleLabel: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Никнейм (@handle)"
+            AppLanguage.UKRAINIAN -> "Нікнейм (@handle)"
+            else -> "Handle (@username)"
+        }
+
+    val friendsHandleHint: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "3–24 латинских символа, цифры или _"
+            AppLanguage.UKRAINIAN -> "3–24 латинські символи, цифри або _"
+            else -> "3–24 letters, digits, or _"
+        }
+
+    val friendsHandleTakenMsg: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Этот @никнейм уже занят"
+            AppLanguage.UKRAINIAN -> "Цей @нікнейм вже зайнятий"
+            else -> "That @handle is already taken"
+        }
+
+    val friendsDisplayNameLabel: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Имя в профиле"
+            AppLanguage.UKRAINIAN -> "Ім'я в профілі"
+            else -> "Display name"
+        }
+
+    val friendsInviteLinkCopiedMsg: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Ссылка приглашения скопирована"
+            AppLanguage.UKRAINIAN -> "Посилання запрошення скопійовано"
+            else -> "Invite link copied"
+        }
+
+    val friendsLiveNowPrefix: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Слушает: "
+            AppLanguage.UKRAINIAN -> "Слухає: "
+            else -> "Listening: "
+        }
+
+    val friendsLastTrackPrefix: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Недавно: "
+            AppLanguage.UKRAINIAN -> "Нещодавно: "
+            else -> "Recent: "
+        }
+
+    val friendsOnlineLabel: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Онлайн"
+            AppLanguage.UKRAINIAN -> "Онлайн"
+            else -> "Online"
+        }
+
+    val friendsOfflineLabel: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Не в сети"
+            AppLanguage.UKRAINIAN -> "Офлайн"
+            else -> "Offline"
+        }
+
+    val friendsWaveCta: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Волна друга"
+            AppLanguage.UKRAINIAN -> "Хвиля друга"
+            else -> "Friend's Vibe"
+        }
+
+    val friendWavePrefix: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Волна · "
+            AppLanguage.UKRAINIAN -> "Хвиля · "
+            else -> "Vibe · "
+        }
+
+    val friendsJoinRoomCta: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "В комнату"
+            AppLanguage.UKRAINIAN -> "До кімнати"
+            else -> "Join Room"
+        }
+
+    val friendsInviteRoomCta: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Позвать в комнату"
+            AppLanguage.UKRAINIAN -> "Запросити до кімнати"
+            else -> "Invite to Room"
+        }
+
+    val friendsInviteSentMsg: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Приглашение отправлено"
+            AppLanguage.UKRAINIAN -> "Запрошення надіслано"
+            else -> "Invite sent"
+        }
+
+    fun friendsTasteMatchLabel(percent: Int): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Совпадение вкусов: $percent%"
+        AppLanguage.UKRAINIAN -> "Збіг смаків: $percent%"
+        else -> "Taste match: $percent%"
+    }
+
+    val friendsTopArtistsSection: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Любимые артисты"
+            AppLanguage.UKRAINIAN -> "Улюблені артисти"
+            else -> "Top Artists"
+        }
+
+    val friendsTopTracksSection: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Часто слушает"
+            AppLanguage.UKRAINIAN -> "Часто слухає"
+            else -> "Most Played"
+        }
+
+    val friendsPlaylistsSection: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Плейлисты друга"
+            AppLanguage.UKRAINIAN -> "Плейлисти друга"
+            else -> "Playlists"
+        }
+
+    val friendsRemoveCta: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Удалить из друзей"
+            AppLanguage.UKRAINIAN -> "Видалити з друзів"
+            else -> "Remove friend"
+        }
+
+    fun friendsRemoveConfirmTitle(name: String): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Удалить $name из друзей?"
+        AppLanguage.UKRAINIAN -> "Видалити $name з друзів?"
+        else -> "Remove $name from friends?"
+    }
+
+    val friendsPrivacyTitle: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Приватность друзей"
+            AppLanguage.UKRAINIAN -> "Приватність друзів"
+            else -> "Friends Privacy"
+        }
+
+    val friendsPrivacyShowNowPlaying: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Показывать, что я слушаю сейчас"
+            AppLanguage.UKRAINIAN -> "Показувати, що я зараз слухаю"
+            else -> "Show what I'm playing live"
+        }
+
+    val friendsPrivacyShowStats: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Показывать мои топы и статистику"
+            AppLanguage.UKRAINIAN -> "Показувати мої топи та статистику"
+            else -> "Share my top artists and stats"
+        }
+
+    val friendsPrivacyShowPlaylists: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Показывать мои плейлисты"
+            AppLanguage.UKRAINIAN -> "Показувати мої плейлисти"
+            else -> "Share my playlists"
+        }
+
+    val friendsPrivacyAllowWave: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Разрешить запуск моей волны"
+            AppLanguage.UKRAINIAN -> "Дозволити запуск моєї хвилі"
+            else -> "Allow friends to play my vibe"
+        }
+
+    val friendsPrivacyAllowRoomInvites: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Показывать мою комнату и приглашения"
+            AppLanguage.UKRAINIAN -> "Показувати мою кімнату та запрошення"
+            else -> "Show active room & allow invites"
+        }
+
+    val friendsPrivacySearchable: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Разрешить поиск по @никнейму"
+            AppLanguage.UKRAINIAN -> "Дозволити пошук за @нікнеймом"
+            else -> "Allow search by @handle"
+        }
+
+    val friendsHiddenPlaylistsTitle: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Скрыть отдельные плейлисты"
+            AppLanguage.UKRAINIAN -> "Приховати окремі плейлисти"
+            else -> "Hide specific playlists"
+        }
+
+    val friendsHiddenStatsNotice: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Друг скрыл статистику прослушиваний"
+            AppLanguage.UKRAINIAN -> "Друг приховав статистику прослуховувань"
+            else -> "Friend hid listening stats"
+        }
+
+    val shareWithFriendAction: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Отправить другу"
+            AppLanguage.UKRAINIAN -> "Надіслати другу"
+            else -> "Send to friend"
+        }
+
+    val shareTrackMessageHint: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Короткая заметка (необязательно)"
+            AppLanguage.UKRAINIAN -> "Коротка примітка (необов'язково)"
+            else -> "Short note (optional)"
+        }
+
+    fun trackSentToFriendMsg(name: String): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Трек отправлен: $name"
+        AppLanguage.UKRAINIAN -> "Трек надіслано: $name"
+        else -> "Sent track to $name"
+    }
+
+    fun reactionSentMsg(emoji: String): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Реакция $emoji отправлена"
+        AppLanguage.UKRAINIAN -> "Реакцію $emoji надіслано"
+        else -> "Reaction $emoji sent"
+    }
+
+    val friendInboxTrackShareLabel: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Поделился треком"
+            AppLanguage.UKRAINIAN -> "Поділився треком"
+            else -> "Shared a track"
+        }
+
+    fun friendInboxReactionLabel(emoji: String): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Отреагировал $emoji"
+        AppLanguage.UKRAINIAN -> "Відреагував $emoji"
+        else -> "Reacted $emoji"
+    }
+
+    val friendInboxRoomInviteLabel: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Зовёт в комнату"
+            AppLanguage.UKRAINIAN -> "Кличе до кімнати"
+            else -> "Invited you to a room"
+        }
+
+    val friendUserNotFoundMsg: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Пользователь с таким @ником или кодом не найден"
+            AppLanguage.UKRAINIAN -> "Користувача з таким @ніком або кодом не знайдено"
+            else -> "User not found"
+        }
 }
 
 object EnglishStrings : PlatterStrings {

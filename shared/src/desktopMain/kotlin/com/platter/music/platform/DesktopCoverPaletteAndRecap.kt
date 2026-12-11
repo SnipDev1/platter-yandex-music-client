@@ -10,6 +10,7 @@ import com.platter.music.domain.ListeningRecap
 import com.platter.music.playback.boostCoverColorRgb
 import com.platter.music.ui.components.recapEllipsize
 import com.platter.music.ui.theme.PlatterStrings
+import com.platter.music.ui.theme.computeCoverWhiteness
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -167,6 +168,8 @@ class DesktopCoverAccentExtractor(
             val step = max(1, pixelCount / 4096)
             var i = 0
             var lumaSum = 0.0
+            var chromaSum = 0.0
+            var whiteCount = 0
             var opaqueCount = 0
             while (i < pixelCount) {
                 val off = i * 4
@@ -175,7 +178,11 @@ class DesktopCoverAccentExtractor(
                     val r = rgba[off].toInt() and 0xFF
                     val g = rgba[off + 1].toInt() and 0xFF
                     val b = rgba[off + 2].toInt() and 0xFF
-                    lumaSum += (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+                    val luma = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+                    val chroma = (max(r, max(g, b)) - min(r, min(g, b))) / 255.0
+                    lumaSum += luma
+                    chromaSum += chroma
+                    if (luma >= 0.80 && chroma <= 0.18) whiteCount++
                     opaqueCount++
                     val key = ((r shr 3) shl 10) or ((g shr 3) shl 5) or (b shr 3)
                     val bucket = buckets.getOrPut(key) { Bucket() }
@@ -250,8 +257,12 @@ class DesktopCoverAccentExtractor(
                     lightnessMax = 0.54f,
                 )
             }
-            val isLight = if (opaqueCount > 0) (lumaSum / opaqueCount) >= 0.56 else null
-            return CoverThemePalette(primary, secondary, isLight)
+            val meanLuma = if (opaqueCount > 0) (lumaSum / opaqueCount).toFloat() else 0f
+            val meanChroma = if (opaqueCount > 0) (chromaSum / opaqueCount).toFloat() else 0f
+            val whiteFrac = if (opaqueCount > 0) whiteCount.toFloat() / opaqueCount.toFloat() else 0f
+            val isLight = if (opaqueCount > 0) meanLuma >= 0.56f else null
+            val whiteness = if (opaqueCount > 0) computeCoverWhiteness(meanLuma, meanChroma, whiteFrac) else 0f
+            return CoverThemePalette(primary, secondary, isLight, whiteness)
         }
 
         private fun rgbSaturationLightness(r: Int, g: Int, b: Int): Pair<Float, Float> {

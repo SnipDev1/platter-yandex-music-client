@@ -16,6 +16,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.SerialName
@@ -27,6 +30,11 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+
+data class FriendRealtimeEvent(
+    val event: String,
+    val uid: Long = 0L,
+)
 
 data class CloudRemotePlaybackState(
     val deviceId: String,
@@ -72,6 +80,8 @@ private data class CloudSyncIncomingFrameWire(
     val crate: CloudPlaybackCrateDto? = null,
     val queue: List<CloudPlaybackTrackDto> = emptyList(),
     @SerialName("server_ms") val serverMs: Long = 0L,
+    val event: String = "",
+    val uid: Long = 0L,
 )
 
 /**
@@ -117,6 +127,9 @@ class CloudPlaybackSyncClient(
 
     @Volatile
     private var onRemoteStateCallback: ((CloudRemotePlaybackState) -> Unit)? = null
+
+    private val _friendEvents = MutableSharedFlow<FriendRealtimeEvent>(extraBufferCapacity = 32)
+    val friendEvents: SharedFlow<FriendRealtimeEvent> = _friendEvents.asSharedFlow()
 
     val isConnected: Boolean
         get() = activeSocket != null
@@ -236,6 +249,10 @@ class CloudPlaybackSyncClient(
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     if (activeSocket !== webSocket || intentionalStop) return
+                    parseIncomingFriendEvent(text)?.let { ev ->
+                        _friendEvents.tryEmit(ev)
+                        return
+                    }
                     parseIncomingFrame(text)?.let { state ->
                         if (state.deviceId != deviceIdProvider()) {
                             onRemoteStateCallback?.invoke(state)
@@ -277,6 +294,12 @@ class CloudPlaybackSyncClient(
             ws.cancel()
         }
     }
+
+    internal fun parseIncomingFriendEvent(text: String): FriendRealtimeEvent? = runCatching {
+        val frame = json.decodeFromString<CloudSyncIncomingFrameWire>(text)
+        if (frame.type != "friend_event") return null
+        FriendRealtimeEvent(event = frame.event, uid = frame.uid)
+    }.getOrNull()
 
     internal fun parseIncomingFrame(text: String): CloudRemotePlaybackState? = runCatching {
         val frame = json.decodeFromString<CloudSyncIncomingFrameWire>(text)

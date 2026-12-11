@@ -51,11 +51,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.platter.music.data.api.FriendPrivacySettings
 import com.platter.music.data.local.AppSettings
 import com.platter.music.domain.model.AppLanguage
 import com.platter.music.domain.model.AudioQuality
+import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.ThemeMode
 import com.platter.music.platform.LocalPlatformUiActions
+import com.platter.music.ui.components.FriendPrivacySettingsContent
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.liquidGlass
@@ -84,6 +87,10 @@ fun SettingsScreen(
     onClearOffline: () -> Unit,
     onClearCloudStats: () -> Unit = {},
     onRescanLocalMusic: () -> Unit = {},
+    friendPrivacy: FriendPrivacySettings? = null,
+    userCrates: List<Crate> = emptyList(),
+    onUpdateFriendPrivacy: (FriendPrivacySettings) -> Unit = {},
+    onToggleHiddenPlaylist: (Int) -> Unit = {},
     onLogout: () -> Unit,
     topContentPadding: Dp = 12.dp,
     bottomContentPadding: Dp = 16.dp,
@@ -479,6 +486,37 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
+        }
+
+        if (friendPrivacy != null) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = strings.friendsPrivacyTitle.uppercase(),
+                style = MaterialTheme.typography.labelSmall,
+                color = colorScheme.primary,
+            )
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = Color.Transparent,
+                shadowElevation = 0.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlass(
+                        cornerRadius = 22.dp,
+                        isDark = deckColors.isDark,
+                        useContentBackdrop = false,
+                        refractionThickness = 14.dp,
+                    ),
+            ) {
+                FriendPrivacySettingsContent(
+                    privacy = friendPrivacy,
+                    userCrates = userCrates,
+                    accountUid = settings.accountInfo?.uid,
+                    onUpdatePrivacy = onUpdateFriendPrivacy,
+                    onToggleHiddenPlaylist = onToggleHiddenPlaylist,
+                    modifier = Modifier.padding(14.dp),
+                )
             }
         }
 

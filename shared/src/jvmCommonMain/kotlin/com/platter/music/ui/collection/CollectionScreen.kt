@@ -143,6 +143,7 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.platter.music.data.api.FriendSummaryDto
 import com.platter.music.domain.ListeningStatsSnapshot
 import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.domain.model.Crate
@@ -153,6 +154,7 @@ import com.platter.music.platform.PlatformBackHandler
 import com.platter.music.ui.components.AllTopArtistsSheet
 import com.platter.music.ui.components.DiscMedalStyle
 import com.platter.music.ui.components.DownloadedTrayIconVector
+import com.platter.music.ui.components.FriendInitialsAvatar
 import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.TopArtistsSection
 import com.platter.music.ui.components.VinylTrackCover
@@ -255,6 +257,9 @@ fun CollectionScreen(
     onStartWaveFromCrate: (Crate) -> Unit = {},
     onDeletePlaylist: (Crate) -> Unit = {},
     accountUid: Long? = null,
+    friends: List<FriendSummaryDto> = emptyList(),
+    onOpenFriendProfile: (FriendSummaryDto) -> Unit = {},
+    onOpenSocialHub: () -> Unit = {},
     isRefreshing: Boolean = false,
     onRefresh: () -> Unit = {},
     bottomContentPadding: Dp = 0.dp,
@@ -538,6 +543,89 @@ fun CollectionScreen(
         // Quick Shelf (Hero Wave card moved into expandable top capsule)
         item(contentType = "quickShelf") {
             quickShelfBlock(Modifier.fillMaxWidth())
+        }
+
+        if (friends.isNotEmpty()) {
+            item(contentType = "liveFriendsStrip") {
+                val deckColors = LocalPlatterDeckColors.current
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        SectionTitle(strings.friendsOnlineTitle)
+                        Text(
+                            text = strings.socialHubFriendsTab,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable(onClick = onOpenSocialHub)
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(vertical = 2.dp),
+                    ) {
+                        items(friends, key = { it.uid }) { friend ->
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = Color.Transparent,
+                                shadowElevation = 0.dp,
+                                modifier = Modifier
+                                    .widthIn(min = 132.dp, max = 188.dp)
+                                    .liquidGlass(
+                                        cornerRadius = 18.dp,
+                                        isDark = deckColors.isDark,
+                                        tint = if (friend.isOnline) colorScheme.primary else Color.Transparent,
+                                        useContentBackdrop = false,
+                                        refractionThickness = 10.dp,
+                                    )
+                                    .clickable { onOpenFriendProfile(friend) },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    FriendInitialsAvatar(
+                                        displayName = friend.displayName,
+                                        avatarUrl = friend.avatarUrl,
+                                        isOnline = friend.isOnline,
+                                        sizeDp = 34,
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = friend.displayName,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        val sub = friend.nowPlaying?.title
+                                            ?: friend.handle?.let { "@$it" }
+                                            ?: if (friend.isOnline) strings.friendsOnlineLabel else strings.friendsOfflineLabel
+                                        Text(
+                                            text = sub,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (friend.nowPlaying != null && !friend.nowPlaying.paused) {
+                                                colorScheme.primary
+                                            } else {
+                                                colorScheme.onSurfaceVariant
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // Smart Playlists (2-column lazy grid on portrait phones so horizontal swipe returns cleanly to Player)
@@ -1539,7 +1627,6 @@ internal fun AllAlbumsSheet(
                         shapeOverride = sheetShape,
                         translationOffsetProvider = { Offset(translationXProvider(), 0f) },
                         backdropMinIntervalMs = 50L,
-                        freezeBackdropProvider = { openAnim.isRunning || isExiting || dragOffsetX.value < -0.5f },
                     )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },

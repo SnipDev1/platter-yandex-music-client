@@ -39,6 +39,7 @@ expect fun ImageRequest.Builder.platformDisableRgb565(): ImageRequest.Builder
 @Composable
 expect fun rememberPlatformLiquidGlassModifier(
     backdrop: LiquidGlassBackdrop?,
+    fallbackBackdrop: LiquidGlassBackdrop? = null,
     cornerRadius: Dp,
     isDark: Boolean,
     effectiveTint: Color,
@@ -54,6 +55,7 @@ expect fun rememberPlatformLiquidGlassModifier(
     translationOffsetProvider: (() -> Offset)? = null,
     backdropMinIntervalMs: Long = 0L,
     freezeBackdropProvider: (() -> Boolean)? = null,
+    restingRootPositionProvider: (() -> Offset)? = null,
 ): Modifier?
 
 @Composable
@@ -69,6 +71,7 @@ expect fun PlatformVinylDiscSurface(
     isDark: Boolean,
     envColor: Color = Color(0xFF8AB4F8),
     envSecondaryColor: Color = envColor,
+    coverWhiteness: Float = 0f,
     translationXProvider: () -> Float = { 0f },
     freezeBackdropProvider: () -> Boolean = { false },
     modifier: Modifier = Modifier,

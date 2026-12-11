@@ -91,6 +91,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.platter.music.domain.ListeningStatsSnapshot
 import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.domain.model.Crate
@@ -294,12 +295,13 @@ fun PlayerQueueIslandOverlay(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
+            .zIndex(15f)
             .onGloballyPositioned { coords ->
                 val p = coords.positionInRoot()
                 if (p != overlayRootOrigin) overlayRootOrigin = p
             },
     ) {
-        val maxListHeightDp = ((maxHeight * 0.55f) - 116.dp).coerceIn(180.dp, 420.dp)
+        val maxListHeightDp = ((maxHeight - 230.dp) * 0.65f).coerceIn(160.dp, 400.dp)
         val containerW = with(density) { maxWidth.toPx() }
         val sidePadPx = with(density) { 14.dp.toPx() }
         val maxIslandW = minOf((containerW - sidePadPx * 2f).coerceAtLeast(160f), with(density) { 560.dp.toPx() })

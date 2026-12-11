@@ -48,6 +48,7 @@ data class CoverThemePalette(
     val primaryArgb: Int?,
     val secondaryArgb: Int?,
     val isLightCover: Boolean? = null,
+    val coverWhiteness: Float = 0f,
 )
 
 interface CoverAccentExtractor {

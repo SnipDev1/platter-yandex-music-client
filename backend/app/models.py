@@ -554,3 +554,263 @@ class WavePresetOut(BaseModel):
 
 class WavePresetsResponse(BaseModel):
     presets: list[WavePresetOut] = Field(default_factory=list)
+
+
+HANDLE_RE = re.compile(r"^[A-Za-z0-9_]{3,24}$")
+FRIEND_CODE_RE = re.compile(r"^[A-Za-z0-9]{6,12}$")
+ALLOWED_FRIEND_REACTIONS = ("🔥", "❤️", "🎧", "✨", "👏", "😭", "🤘", "💎")
+
+
+class FriendPrivacyModel(BaseModel):
+    show_now_playing: bool = True
+    show_stats: bool = True
+    show_playlists: bool = True
+    allow_wave: bool = True
+    allow_room_invites: bool = True
+    searchable_by_handle: bool = True
+    hidden_playlist_kinds: list[int] = Field(default_factory=list, max_length=200)
+
+    @field_validator("hidden_playlist_kinds", mode="before")
+    @classmethod
+    def clean_hidden_kinds(cls, v: object) -> list[int]:
+        if not isinstance(v, list):
+            return []
+        seen: set[int] = set()
+        out: list[int] = []
+        for item in v[:200]:
+            try:
+                k = int(item)
+            except (TypeError, ValueError):
+                continue
+            if k > 0 and k not in seen:
+                seen.add(k)
+                out.append(k)
+        return out
+
+
+class SyncedPlaylistIn(BaseModel):
+    kind: int = Field(ge=1)
+    owner_uid: int = Field(ge=1)
+    title: str = Field(min_length=1, max_length=240)
+    cover_uri: str | None = Field(default=None, max_length=512)
+    track_count: int = Field(default=0, ge=0, le=1_000_000)
+    is_likes: bool = False
+
+    @field_validator("title", mode="before")
+    @classmethod
+    def clip_title(cls, v: object) -> str:
+        return _clip_nonempty(v, 240, "Playlist")
+
+    @field_validator("cover_uri", mode="before")
+    @classmethod
+    def clip_cover(cls, v: object) -> str | None:
+        return _clip_opt(v, 512)
+
+
+class FriendPlaylistOut(BaseModel):
+    kind: int
+    owner_uid: int
+    title: str
+    cover_uri: str | None = None
+    track_count: int = 0
+    is_likes: bool = False
+
+
+class FriendProfileUpdateRequest(BaseModel):
+    display_name: str | None = Field(default=None, max_length=60)
+    handle: str | None = Field(default=None, max_length=32)
+    avatar_url: str | None = Field(default=None, max_length=512)
+    privacy: FriendPrivacyModel | None = None
+    playlists: list[SyncedPlaylistIn] | None = Field(default=None, max_length=200)
+
+    @field_validator("display_name", mode="before")
+    @classmethod
+    def clip_display_name(cls, v: object) -> str | None:
+        if v is None:
+            return None
+        s = "".join(ch for ch in str(v) if ch >= " " and ch != "\x7f").strip()
+        return s[:60]
+
+    @field_validator("handle", mode="before")
+    @classmethod
+    def validate_handle(cls, v: object) -> str | None:
+        if v is None:
+            return None
+        s = str(v).strip()
+        if s.startswith("@"):
+            s = s[1:].strip()
+        if not s:
+            return ""
+        if not HANDLE_RE.match(s):
+            raise ValueError("handle must be 3-24 letters, digits, or underscore")
+        return s.lower()
+
+    @field_validator("avatar_url", mode="before")
+    @classmethod
+    def clip_avatar(cls, v: object) -> str | None:
+        return _clip_opt(v, 512)
+
+
+class FriendNowPlayingOut(BaseModel):
+    track_id: str
+    album_id: str | None = None
+    title: str
+    artists: str = ""
+    cover_uri: str | None = None
+    paused: bool = False
+    updated_at_ms: int = 0
+
+
+class FriendSelfProfileResponse(BaseModel):
+    uid: int
+    display_name: str
+    handle: str | None = None
+    friend_code: str
+    share_url: str
+    deep_link: str
+    avatar_url: str | None = None
+    privacy: FriendPrivacyModel = Field(default_factory=FriendPrivacyModel)
+    playlists_count: int = 0
+    hidden_playlist_kinds: list[int] = Field(default_factory=list)
+
+
+class FriendSummaryOut(BaseModel):
+    uid: int
+    display_name: str
+    handle: str | None = None
+    avatar_url: str | None = None
+    is_online: bool = False
+    last_seen_at_ms: int = 0
+    now_playing: FriendNowPlayingOut | None = None
+    active_room_code: str | None = None
+    allow_room_invites: bool = True
+    allow_wave: bool = True
+    show_stats: bool = True
+    show_playlists: bool = True
+
+
+class FriendRequestOut(BaseModel):
+    uid: int
+    display_name: str
+    handle: str | None = None
+    avatar_url: str | None = None
+    direction: Literal["incoming", "outgoing"]
+    created_at_ms: int = 0
+
+
+class FriendsOverviewResponse(BaseModel):
+    me: FriendSelfProfileResponse
+    friends: list[FriendSummaryOut] = Field(default_factory=list)
+    incoming: list[FriendRequestOut] = Field(default_factory=list)
+    outgoing: list[FriendRequestOut] = Field(default_factory=list)
+    unread_inbox_count: int = 0
+
+
+class FriendSearchResultOut(BaseModel):
+    uid: int
+    display_name: str
+    handle: str | None = None
+    avatar_url: str | None = None
+    relation: Literal["none", "friend", "incoming", "outgoing"] = "none"
+
+
+class FriendRequestCreateRequest(BaseModel):
+    target_uid: int | None = Field(default=None, ge=1)
+    query: str | None = Field(default=None, max_length=120)
+
+
+class FriendTopTrackOut(BaseModel):
+    track_id: str
+    album_id: str | None = None
+    title: str = ""
+    artists: str = ""
+    cover_uri: str | None = None
+    plays: int = 0
+
+
+class FriendDetailProfileResponse(BaseModel):
+    uid: int
+    display_name: str
+    handle: str | None = None
+    avatar_url: str | None = None
+    is_online: bool = False
+    last_seen_at_ms: int = 0
+    now_playing: FriendNowPlayingOut | None = None
+    active_room_code: str | None = None
+    can_see_stats: bool = True
+    can_see_playlists: bool = True
+    can_play_wave: bool = True
+    can_invite_room: bool = True
+    taste_match_percent: int | None = None
+    common_artists: list[ArtistStatsOut] = Field(default_factory=list)
+    common_tracks_count: int = 0
+    total_plays: int = 0
+    current_streak_days: int = 0
+    top_artists: list[ArtistStatsOut] = Field(default_factory=list)
+    top_tracks: list[FriendTopTrackOut] = Field(default_factory=list)
+    playlists: list[FriendPlaylistOut] = Field(default_factory=list)
+    wave_seeds: list[str] = Field(default_factory=list)
+
+
+class FriendShareTrackRequest(BaseModel):
+    track: PlaybackTrackIn
+    message: str = Field(default="", max_length=160)
+
+    @field_validator("message", mode="before")
+    @classmethod
+    def clean_message(cls, v: object) -> str:
+        if v is None:
+            return ""
+        return "".join(ch for ch in str(v) if ch >= " " and ch != "\x7f").strip()[:160]
+
+
+class FriendReactRequest(BaseModel):
+    emoji: str = Field(min_length=1, max_length=12)
+    track_id: str | None = Field(default=None, max_length=64)
+    track_title: str = Field(default="", max_length=200)
+
+    @field_validator("emoji")
+    @classmethod
+    def validate_emoji(cls, v: str) -> str:
+        s = v.strip()
+        if s not in ALLOWED_FRIEND_REACTIONS:
+            raise ValueError("unsupported reaction emoji")
+        return s
+
+    @field_validator("track_title", mode="before")
+    @classmethod
+    def clip_track_title(cls, v: object) -> str:
+        return (str(v).strip() if v is not None else "")[:200]
+
+
+class FriendRoomInviteRequest(BaseModel):
+    room_code: str = Field(min_length=6, max_length=12)
+
+    @field_validator("room_code")
+    @classmethod
+    def validate_room_code(cls, v: str) -> str:
+        norm = normalize_room_code(v)
+        if not ROOM_CODE_RE.match(norm):
+            raise ValueError("invalid room_code")
+        return norm
+
+
+class FriendInboxItemOut(BaseModel):
+    id: int
+    kind: Literal["track_share", "reaction", "room_invite"]
+    from_uid: int
+    from_display_name: str
+    from_handle: str | None = None
+    from_avatar_url: str | None = None
+    created_at_ms: int
+    is_read: bool = False
+    track: PlaybackTrackIn | None = None
+    message: str = ""
+    emoji: str | None = None
+    track_title: str = ""
+    room_code: str | None = None
+
+
+class FriendInboxResponse(BaseModel):
+    items: list[FriendInboxItemOut] = Field(default_factory=list)
+    unread_count: int = 0

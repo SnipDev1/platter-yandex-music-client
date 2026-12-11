@@ -2,6 +2,7 @@ package com.platter.music.playback
 
 import com.platter.music.data.api.CloudPlaybackSyncClient
 import com.platter.music.data.api.CloudRemotePlaybackState
+import com.platter.music.data.api.FriendsLinkRules
 import com.platter.music.data.api.HostStateWireRequest
 import com.platter.music.data.api.RoomActionWireRequest
 import com.platter.music.data.api.RoomClientEvent
@@ -74,6 +75,7 @@ data class PlayerState(
     val coverPrimaryArgb: Int? = null,
     val coverSecondaryArgb: Int? = null,
     val coverIsLight: Boolean? = null,
+    val coverWhiteness: Float = 0f,
     val errorMessage: String? = null,
     val recordSwapEpoch: Int = 0,
     val previousCoverUrl: String? = null,
@@ -216,6 +218,9 @@ class PlaybackController(
 
     private val _pendingRoomJoinCode = MutableStateFlow<String?>(null)
     val pendingRoomJoinCode: StateFlow<String?> = _pendingRoomJoinCode.asStateFlow()
+
+    private val _pendingFriendInviteCode = MutableStateFlow<String?>(null)
+    val pendingFriendInviteCode: StateFlow<String?> = _pendingFriendInviteCode.asStateFlow()
 
     private val _pendingYandexLink = MutableStateFlow<String?>(null)
     val pendingYandexLink: StateFlow<String?> = _pendingYandexLink.asStateFlow()
@@ -3087,7 +3092,7 @@ class PlaybackController(
     private fun extractCoverAccent(coverUrl: String?) {
         paletteJob?.cancel()
         if (coverUrl == null) {
-            _state.update { it.copy(coverPrimaryArgb = null, coverSecondaryArgb = null, coverIsLight = null) }
+            _state.update { it.copy(coverPrimaryArgb = null, coverSecondaryArgb = null, coverIsLight = null, coverWhiteness = 0f) }
             return
         }
         paletteJob = scope.launch {
@@ -3100,6 +3105,7 @@ class PlaybackController(
                         coverPrimaryArgb = palette?.primaryArgb,
                         coverSecondaryArgb = palette?.secondaryArgb,
                         coverIsLight = palette?.isLightCover,
+                        coverWhiteness = palette?.coverWhiteness ?: 0f,
                     )
                 }
             }
@@ -3111,8 +3117,15 @@ class PlaybackController(
             _pendingYandexLink.value = rawInput
             return
         }
+        FriendsLinkRules.parseFriendCodeInput(rawInput)?.let { friendCode ->
+            _pendingFriendInviteCode.value = friendCode
+            return
+        }
         queuePendingRoomJoinCode(rawInput)
     }
+
+    fun consumePendingFriendInviteCode(): String? =
+        _pendingFriendInviteCode.value.also { _pendingFriendInviteCode.value = null }
 
     fun consumePendingYandexLink(): String? =
         _pendingYandexLink.value.also { _pendingYandexLink.value = null }

@@ -272,6 +272,17 @@ class RoomManager:
     def get_room(self, code: str) -> Room | None:
         return self._rooms.get(normalize_room_code(code))
 
+    def find_room_for_uid(self, uid: int) -> str | None:
+        for room in self._rooms.values():
+            if room.host_offline:
+                continue
+            if room.owner_uid == uid:
+                return room.code
+            for p in room.participants.values():
+                if p.uid == uid and p.is_online:
+                    return room.code
+        return None
+
     def get_room_info(self, code: str) -> RoomInfoResponse:
         norm = normalize_room_code(code)
         room = self._rooms.get(norm)

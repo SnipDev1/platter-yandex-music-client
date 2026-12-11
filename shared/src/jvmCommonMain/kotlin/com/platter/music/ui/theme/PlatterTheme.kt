@@ -241,6 +241,17 @@ private fun hslToComposeColor(h: Float, s: Float, l: Float): Color {
     )
 }
 
+fun computeCoverWhiteness(
+    meanLuma: Float,
+    meanChroma: Float,
+    whitePixelFraction: Float,
+): Float {
+    val lumaRamp = ((meanLuma - 0.72f) / 0.20f).coerceIn(0f, 1f)
+    val whiteFracRamp = ((whitePixelFraction - 0.42f) / 0.40f).coerceIn(0f, 1f)
+    val lowChromaFactor = 1f - ((meanChroma - 0.08f) / 0.16f).coerceIn(0f, 1f)
+    return (lumaRamp * whiteFracRamp * lowChromaFactor).coerceIn(0f, 1f)
+}
+
 fun resolveEffectiveDarkTheme(
     themeMode: ThemeMode,
     systemDark: Boolean,

@@ -6,7 +6,6 @@ import com.platter.music.platform.PlatformBackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -14,11 +13,13 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,8 +36,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredWidthIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -62,6 +63,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -76,10 +78,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -90,7 +96,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -112,11 +117,12 @@ import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.glassSheetScrimColor
 import com.platter.music.ui.theme.liquidGlass
 import com.platter.music.ui.theme.liquidGlassBackdropSource
+import com.platter.music.ui.theme.liquidGlassSurface
 import com.platter.music.ui.theme.rememberLiquidGlassBackdrop
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
-import kotlin.math.roundToInt
+import kotlin.math.hypot
 import kotlin.math.sin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -171,8 +177,11 @@ fun ArtistScreen(
     var showAllAlbumsSheet by remember { mutableStateOf(false) }
     var showSimilarRoulette by remember(pageData?.artistId) { mutableStateOf(false) }
     var heroAvatarBounds by remember { mutableStateOf<Rect?>(null) }
+    var artistHostOrigin by remember { mutableStateOf(Offset.Zero) }
     val displayTitle = pageData?.name ?: artistName
     val similar = pageData?.similarArtists.orEmpty()
+    val orbitPhaseDegState = remember(similar) { mutableFloatStateOf(0f) }
+    var capturedOrbitPhaseDeg by remember { mutableFloatStateOf(0f) }
     val avatarUrl = remember(pageData?.coverUri) {
         com.platter.music.domain.model.formatYandexCoverUrl(pageData?.coverUri, 300)
     }
@@ -201,7 +210,12 @@ fun ArtistScreen(
     }
 
     Box(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { coords ->
+                val pos = coords.positionInRoot()
+                if (artistHostOrigin != pos) artistHostOrigin = pos
+            },
         contentAlignment = Alignment.TopCenter,
     ) {
         // Scrollable artist page content recorded into artistScrollBackdrop so header islands refract & blur live UI
@@ -268,11 +282,13 @@ fun ArtistScreen(
                         avatarUrl = avatarUrl,
                         displayTitle = displayTitle,
                         similarArtists = similar,
+                        orbitPhaseDegState = orbitPhaseDegState,
                         animationsActive = animationsActive && !showSimilarRoulette,
                         hideHeroAvatar = showSimilarRoulette,
                         onAvatarBoundsChanged = { heroAvatarBounds = it },
                         onOpenRoulette = {
                             if (similar.isNotEmpty()) {
+                                capturedOrbitPhaseDeg = orbitPhaseDegState.floatValue
                                 showSimilarRoulette = true
                             }
                         },
@@ -542,6 +558,8 @@ fun ArtistScreen(
             centerArtistTitle = displayTitle,
             centerAvatarUrl = avatarUrl,
             similarArtists = similar,
+            hostOriginInRoot = artistHostOrigin,
+            startOrbitPhaseDeg = capturedOrbitPhaseDeg,
             startAvatarBounds = heroAvatarBounds,
             onSelectArtist = { aid, name ->
                 showSimilarRoulette = false
@@ -572,6 +590,7 @@ private fun ArtistOrbitalHeroAvatar(
     avatarUrl: String?,
     displayTitle: String,
     similarArtists: List<Crate>,
+    orbitPhaseDegState: MutableFloatState,
     animationsActive: Boolean,
     hideHeroAvatar: Boolean = false,
     onAvatarBoundsChanged: (Rect) -> Unit = {},
@@ -581,12 +600,6 @@ private fun ArtistOrbitalHeroAvatar(
     val deckColors = LocalPlatterDeckColors.current
     val density = LocalDensity.current
     val orbiting = remember(similarArtists) { similarArtists.take(6) }
-    var orbitPhaseDeg by remember(orbiting) { mutableFloatStateOf(0f) }
-    val orbitalVisibility by animateFloatAsState(
-        targetValue = if (hideHeroAvatar) 0f else 1f,
-        animationSpec = tween(durationMillis = 180),
-        label = "orbitalVisibility",
-    )
 
     LaunchedEffect(orbiting, animationsActive) {
         if (orbiting.isEmpty() || !animationsActive) return@LaunchedEffect
@@ -595,7 +608,7 @@ private fun ArtistOrbitalHeroAvatar(
             withFrameNanos { frameNs ->
                 if (lastNs != 0L) {
                     val dtSec = ((frameNs - lastNs).coerceIn(0L, 64_000_000L)) / 1_000_000_000f
-                    orbitPhaseDeg = (orbitPhaseDeg + 18f * dtSec) % 360f
+                    orbitPhaseDegState.floatValue = (orbitPhaseDegState.floatValue + 18f * dtSec) % 360f
                 }
                 lastNs = frameNs
             }
@@ -617,7 +630,7 @@ private fun ArtistOrbitalHeroAvatar(
             val count = orbiting.size
             if (count == 0) return
             orbiting.forEachIndexed { idx, art ->
-                val rad = (orbitPhaseDeg + idx * (360f / count)) * PI.toFloat() / 180f
+                val rad = (orbitPhaseDegState.floatValue + idx * (360f / count)) * PI.toFloat() / 180f
                 val sinA = sin(rad)
                 val isFront = sinA > 0f
                 if (isFront != frontPass) return@forEachIndexed
@@ -636,7 +649,7 @@ private fun ArtistOrbitalHeroAvatar(
                             translationY = yPx
                             scaleX = scale
                             scaleY = scale
-                            alpha = planetAlpha * orbitalVisibility
+                            alpha = if (hideHeroAvatar) 0f else planetAlpha
                         }
                         .clip(CircleShape)
                         .background(colorScheme.surfaceVariant)
@@ -645,7 +658,7 @@ private fun ArtistOrbitalHeroAvatar(
                             Color.White.copy(alpha = if (deckColors.isDark) 0.28f else 0.74f),
                             CircleShape,
                         )
-                        .clickable { onOpenRoulette() },
+                        .clickable(enabled = !hideHeroAvatar) { onOpenRoulette() },
                     contentAlignment = Alignment.Center,
                 ) {
                     if (planetUrl != null) {
@@ -671,7 +684,7 @@ private fun ArtistOrbitalHeroAvatar(
         drawPlanetNodes(frontPass = false)
 
         Surface(
-            onClick = onOpenRoulette,
+            onClick = { if (!hideHeroAvatar) onOpenRoulette() },
             shape = CircleShape,
             color = colorScheme.surfaceVariant,
             border = BorderStroke(1.3.dp, colorScheme.primary.copy(alpha = if (orbiting.isNotEmpty()) 0.62f else 0.45f)),
@@ -711,11 +724,35 @@ private fun ArtistOrbitalHeroAvatar(
     }
 }
 
+private fun computeRouletteSlotIndices(totalCount: Int, orbitingCount: Int): IntArray {
+    if (totalCount <= 0) return IntArray(0)
+    val clampedOrbit = orbitingCount.coerceIn(0, totalCount)
+    val slots = IntArray(totalCount)
+    val used = BooleanArray(totalCount)
+    for (i in 0 until clampedOrbit) {
+        var slot = (i * totalCount) / clampedOrbit
+        while (used[slot]) {
+            slot = (slot + 1) % totalCount
+        }
+        slots[i] = slot
+        used[slot] = true
+    }
+    var nextSlot = 0
+    for (i in clampedOrbit until totalCount) {
+        while (used[nextSlot]) nextSlot++
+        slots[i] = nextSlot
+        used[nextSlot] = true
+    }
+    return slots
+}
+
 @Composable
 private fun ArtistSimilarRouletteOverlay(
     centerArtistTitle: String,
     centerAvatarUrl: String?,
     similarArtists: List<Crate>,
+    hostOriginInRoot: Offset,
+    startOrbitPhaseDeg: Float,
     startAvatarBounds: Rect? = null,
     onSelectArtist: (Long, String) -> Unit,
     onDismiss: () -> Unit,
@@ -727,16 +764,19 @@ private fun ArtistSimilarRouletteOverlay(
     val scope = rememberCoroutineScope()
 
     val wheelNodes = remember(similarArtists) { similarArtists.take(12) }
+    val orbitingCount = remember(wheelNodes.size) { minOf(6, wheelNodes.size) }
+    val slotIndices = remember(wheelNodes.size, orbitingCount) {
+        computeRouletteSlotIndices(wheelNodes.size, orbitingCount)
+    }
     val expandAnim = remember { Animatable(0f) }
     val wheelRotationAnim = remember { Animatable(0f) }
     var isExiting by remember { mutableStateOf(false) }
-    var overlayOriginInRoot by remember { mutableStateOf(Offset.Zero) }
 
     val triggerDismiss: () -> Unit = {
         if (!isExiting) {
             isExiting = true
             scope.launch {
-                expandAnim.animateTo(0f, tween(250, easing = FastOutSlowInEasing))
+                expandAnim.animateTo(0f, tween(240, easing = FastOutSlowInEasing))
                 onDismiss()
             }
         }
@@ -746,29 +786,20 @@ private fun ArtistSimilarRouletteOverlay(
     LaunchedEffect(Unit) {
         expandAnim.animateTo(
             targetValue = 1f,
-            animationSpec = spring(dampingRatio = 0.84f, stiffness = 220f),
+            animationSpec = spring(dampingRatio = 0.88f, stiffness = 240f),
         )
     }
 
     BoxWithConstraints(
-        modifier = modifier
-            .fillMaxSize()
-            .navigationBarsPadding()
-            .displayCutoutPadding()
-            .onGloballyPositioned { coords ->
-                val p = coords.positionInRoot()
-                if (overlayOriginInRoot != p) {
-                    overlayOriginInRoot = p
-                }
-            },
+        modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.Center,
     ) {
         val baseScrim = glassSheetScrimColor(deckColors.isDark)
         val centerOffset = remember(maxWidth, maxHeight, density) {
             with(density) { Offset(maxWidth.toPx() * 0.5f, maxHeight.toPx() * 0.5f) }
         }
-        val startDelta = remember(startAvatarBounds, overlayOriginInRoot, centerOffset) {
-            val overlayCenterInRoot = overlayOriginInRoot + centerOffset
+        val startDelta = remember(startAvatarBounds, hostOriginInRoot, centerOffset) {
+            val overlayCenterInRoot = hostOriginInRoot + centerOffset
             startAvatarBounds?.let { it.center - overlayCenterInRoot } ?: Offset.Zero
         }
         val startAvatarScale = remember(startAvatarBounds, density) {
@@ -776,136 +807,234 @@ private fun ArtistSimilarRouletteOverlay(
             startAvatarBounds?.width?.takeIf { it > 1f }?.let { (it / targetPx).coerceIn(0.65f, 1.35f) }
                 ?: (112f / 106f)
         }
+        val rxPx = with(density) { 80.dp.toPx() }
+        val ryPx = with(density) { 18.dp.toPx() }
+        val orbitOffsetYPx = with(density) { 30.dp.toPx() }
+        val planetSizePx = with(density) { 26.dp.toPx() }
+        val heroCenterRadiusPx = with(density) { 54.dp.toPx() }
+        val nodeSizeDp = if (wheelNodes.size > 8) 48.dp else 56.dp
+        val nodeSizePx = with(density) { nodeSizeDp.toPx() }
+        val nodeHitRadiusPx = nodeSizePx * 0.5f + with(density) { 14.dp.toPx() }
         val ringRadiusPx = remember(maxWidth, maxHeight, density) {
-            with(density) { (minOf(maxWidth, maxHeight) * 0.34f).coerceIn(106.dp, 158.dp).toPx() }
+            with(density) { (minOf(maxWidth, maxHeight) * 0.34f).coerceIn(108.dp, 160.dp).toPx() }
         }
-        val nodeSizeDp = if (wheelNodes.size > 8) 46.dp else 54.dp
+        val labelOffsetYPx = with(density) { (nodeSizeDp * 0.5f + 13.dp).toPx() }
+        val count = wheelNodes.size.coerceAtLeast(1)
 
+        fun computeNodePose(idx: Int, p: Float, wheelRotDeg: Float): Triple<Float, Float, Float> {
+            val slotDeg = startOrbitPhaseDeg + slotIndices[idx] * (360f / count) + wheelRotDeg
+            val targetRad = slotDeg * PI.toFloat() / 180f
+            val targetX = cos(targetRad) * ringRadiusPx
+            val targetY = sin(targetRad) * ringRadiusPx
+            return if (idx < orbitingCount) {
+                val rad0 = (startOrbitPhaseDeg + idx * (360f / orbitingCount)) * PI.toFloat() / 180f
+                val sin0 = sin(rad0)
+                val cos0 = cos(rad0)
+                val depth = ((sin0 + 1f) * 0.5f).coerceIn(0f, 1f)
+                val startX = startDelta.x + cos0 * rxPx
+                val startY = startDelta.y + orbitOffsetYPx + sin0 * ryPx
+                val startScale = (planetSizePx / nodeSizePx) * (0.78f + 0.28f * depth)
+                Triple(
+                    startX + (targetX - startX) * p,
+                    startY + (targetY - startY) * p,
+                    startScale + (1f - startScale) * p,
+                )
+            } else {
+                val startX = startDelta.x
+                val startY = startDelta.y
+                Triple(
+                    startX + (targetX - startX) * p,
+                    startY + (targetY - startY) * p,
+                    0.32f + 0.68f * p,
+                )
+            }
+        }
+
+        // Frosted scrim + orbital halo rings drawn on GPU Canvas (zero per-frame relayout)
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = expandAnim.value.coerceIn(0f, 1f) }
-                .background(baseScrim.copy(alpha = (baseScrim.alpha * 1.15f).coerceAtMost(0.88f)))
-                .pointerInput(centerOffset) {
-                    var lastAngleDeg = 0f
-                    detectDragGestures(
-                        onDragStart = { pos ->
-                            lastAngleDeg = (atan2(
-                                (pos.y - centerOffset.y).toDouble(),
-                                (pos.x - centerOffset.x).toDouble(),
-                            ) * 180.0 / PI).toFloat()
-                        },
-                        onDrag = { change, _ ->
-                            val curDeg = (atan2(
-                                (change.position.y - centerOffset.y).toDouble(),
-                                (change.position.x - centerOffset.x).toDouble(),
-                            ) * 180.0 / PI).toFloat()
-                            var delta = curDeg - lastAngleDeg
-                            if (delta > 180f) delta -= 360f
-                            if (delta < -180f) delta += 360f
-                            lastAngleDeg = curDeg
-                            change.consume()
-                            scope.launch {
-                                wheelRotationAnim.snapTo(wheelRotationAnim.value + delta)
-                            }
-                        },
+                .drawBehind {
+                    val p = expandAnim.value.coerceIn(0f, 1f)
+                    if (p <= 0.002f) return@drawBehind
+                    drawRect(baseScrim.copy(alpha = (baseScrim.alpha * 1.18f).coerceAtMost(0.84f) * p))
+                    val c = Offset(size.width * 0.5f, size.height * 0.5f)
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            0.0f to colorScheme.primary.copy(alpha = 0.22f * p),
+                            0.55f to colorScheme.primary.copy(alpha = 0.07f * p),
+                            1.0f to Color.Transparent,
+                            center = c,
+                            radius = ringRadiusPx * 1.38f,
+                        ),
+                        radius = ringRadiusPx * 1.38f,
+                        center = c,
+                    )
+                    drawCircle(
+                        color = Color.White.copy(alpha = (if (deckColors.isDark) 0.14f else 0.42f) * p),
+                        radius = ringRadiusPx * (0.45f + 0.55f * p),
+                        center = c,
+                        style = Stroke(width = 1.2.dp.toPx()),
+                    )
+                    drawCircle(
+                        color = colorScheme.primary.copy(alpha = 0.18f * p),
+                        radius = ringRadiusPx * 0.64f * p.coerceAtLeast(0.01f),
+                        center = c,
+                        style = Stroke(width = 0.9.dp.toPx()),
                     )
                 }
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = triggerDismiss,
-                ),
+                .pointerInput(centerOffset, wheelNodes) {
+                    val touchSlopPx = viewConfiguration.touchSlop
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val downPos = down.position
+                        var dragged = false
+                        var lastAngleDeg = (atan2(
+                            (downPos.y - centerOffset.y).toDouble(),
+                            (downPos.x - centerOffset.x).toDouble(),
+                        ) * 180.0 / PI).toFloat()
+
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                if (!dragged && !isExiting) {
+                                    val tapOffsetFromCenter = downPos - centerOffset
+                                    if (hypot(tapOffsetFromCenter.x, tapOffsetFromCenter.y) <= heroCenterRadiusPx) {
+                                        triggerDismiss()
+                                    } else {
+                                        val p = expandAnim.value.coerceIn(0f, 1f)
+                                        val rot = wheelRotationAnim.value
+                                        var hitArtist: Crate? = null
+                                        for (i in wheelNodes.indices) {
+                                            val (nx, ny, _) = computeNodePose(i, p, rot)
+                                            if (hypot(tapOffsetFromCenter.x - nx, tapOffsetFromCenter.y - ny) <= nodeHitRadiusPx) {
+                                                hitArtist = wheelNodes[i]
+                                                break
+                                            }
+                                        }
+                                        val id = hitArtist?.ownerUid
+                                        if (id != null) {
+                                            onSelectArtist(id, hitArtist.title)
+                                        } else {
+                                            triggerDismiss()
+                                        }
+                                    }
+                                }
+                                break
+                            }
+                            val movedDist = hypot(change.position.x - downPos.x, change.position.y - downPos.y)
+                            if (!dragged && movedDist > touchSlopPx) {
+                                dragged = true
+                            }
+                            if (dragged) {
+                                val deltaPos = change.positionChange()
+                                if (deltaPos != Offset.Zero) {
+                                    val curDeg = (atan2(
+                                        (change.position.y - centerOffset.y).toDouble(),
+                                        (change.position.x - centerOffset.x).toDouble(),
+                                    ) * 180.0 / PI).toFloat()
+                                    var delta = curDeg - lastAngleDeg
+                                    if (delta > 180f) delta -= 360f
+                                    if (delta < -180f) delta += 360f
+                                    lastAngleDeg = curDeg
+                                    change.consume()
+                                    scope.launch {
+                                        wheelRotationAnim.snapTo(wheelRotationAnim.value + delta)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
         )
 
-        val count = wheelNodes.size.coerceAtLeast(1)
+        val borderRimBrush = remember(deckColors.isDark, colorScheme.primary) {
+            Brush.linearGradient(
+                0f to Color.White.copy(alpha = if (deckColors.isDark) 0.45f else 0.90f),
+                0.5f to colorScheme.primary.copy(alpha = 0.45f),
+                1f to Color.White.copy(alpha = if (deckColors.isDark) 0.18f else 0.56f),
+            )
+        }
+
         wheelNodes.forEachIndexed { idx, art ->
             val nodeUrl = art.coverUrl(200)
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
+            val isOrbital = idx < orbitingCount
+            Box(
                 modifier = Modifier
-                    .width(74.dp)
-                    .offset {
-                        val p = expandAnim.value.coerceIn(0f, 1f)
-                        val curDx = startDelta.x * (1f - p)
-                        val curDy = startDelta.y * (1f - p)
-                        val angleDeg = -90f + idx * (360f / count) + wheelRotationAnim.value
-                        val angleRad = angleDeg * PI.toFloat() / 180f
-                        IntOffset(
-                            x = (curDx + cos(angleRad) * ringRadiusPx * p).roundToInt(),
-                            y = (curDy + sin(angleRad) * ringRadiusPx * p).roundToInt(),
-                        )
-                    }
+                    .size(nodeSizeDp)
                     .graphicsLayer {
                         val p = expandAnim.value.coerceIn(0f, 1f)
-                        val s = 0.28f + 0.72f * p
-                        scaleX = s
-                        scaleY = s
-                        alpha = (p * 1.18f).coerceIn(0f, 1f)
-                    }
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable(enabled = !isExiting) {
-                        val id = art.ownerUid
-                        if (id != null) {
-                            onSelectArtist(id, art.title)
-                        }
-                    }
-                    .padding(vertical = 2.dp),
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = colorScheme.surfaceVariant,
-                    border = BorderStroke(
-                        1.dp,
-                        Color.White.copy(alpha = if (deckColors.isDark) 0.28f else 0.74f),
-                    ),
-                    shadowElevation = 6.dp,
-                    modifier = Modifier.size(nodeSizeDp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        if (nodeUrl != null) {
-                            AsyncImage(
-                                model = nodeUrl,
-                                contentDescription = art.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
+                        val (nx, ny, ns) = computeNodePose(idx, p, wheelRotationAnim.value)
+                        translationX = nx
+                        translationY = ny
+                        scaleX = ns
+                        scaleY = ns
+                        alpha = if (isOrbital) {
+                            1f
                         } else {
-                            Icon(
-                                imageVector = Icons.Rounded.Person,
-                                contentDescription = null,
-                                tint = colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(22.dp),
-                            )
+                            ((p - 0.14f) / 0.56f).coerceIn(0f, 1f)
                         }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                        .background(colorScheme.surfaceVariant)
+                        .border(1.1.dp, borderRimBrush, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (nodeUrl != null) {
+                        AsyncImage(
+                            model = nodeUrl,
+                            contentDescription = art.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Person,
+                            contentDescription = null,
+                            tint = colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp),
+                        )
                     }
                 }
-                Spacer(modifier = Modifier.height(4.dp))
-                Surface(
-                    shape = CircleShape,
-                    color = Color.Black.copy(alpha = if (deckColors.isDark) 0.55f else 0.62f),
+
+                Box(
+                    modifier = Modifier
+                        .requiredWidthIn(min = 52.dp, max = 92.dp)
+                        .graphicsLayer {
+                            val p = expandAnim.value.coerceIn(0f, 1f)
+                            translationY = labelOffsetYPx
+                            alpha = ((p - 0.42f) / 0.42f).coerceIn(0f, 1f)
+                        }
+                        .liquidGlassSurface(
+                            shape = CircleShape,
+                            isDark = deckColors.isDark,
+                            tint = colorScheme.primary,
+                            strong = false,
+                        ),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = art.title,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Medium,
-                        color = Color.White,
+                        color = colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                     )
                 }
             }
         }
 
         // Hero avatar flowing directly from its header position into center (and back on tap)
-        Surface(
-            onClick = triggerDismiss,
-            shape = CircleShape,
-            color = colorScheme.surfaceVariant,
-            border = BorderStroke(1.8.dp, colorScheme.primary.copy(alpha = 0.82f)),
-            shadowElevation = 10.dp,
+        Box(
             modifier = Modifier
                 .size(106.dp)
                 .graphicsLayer {
@@ -916,8 +1045,24 @@ private fun ArtistSimilarRouletteOverlay(
                     scaleX = s
                     scaleY = s
                 },
+            contentAlignment = Alignment.Center,
         ) {
-            Box(contentAlignment = Alignment.Center) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(CircleShape)
+                    .background(colorScheme.surfaceVariant)
+                    .border(
+                        1.8.dp,
+                        Brush.linearGradient(
+                            0f to colorScheme.primary.copy(alpha = 0.92f),
+                            0.5f to Color.White.copy(alpha = if (deckColors.isDark) 0.48f else 0.88f),
+                            1f to colorScheme.primary.copy(alpha = 0.64f),
+                        ),
+                        CircleShape,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
                 if (centerAvatarUrl != null) {
                     AsyncImage(
                         model = centerAvatarUrl,
@@ -933,6 +1078,33 @@ private fun ArtistSimilarRouletteOverlay(
                         modifier = Modifier.size(40.dp),
                     )
                 }
+            }
+
+            Box(
+                modifier = Modifier
+                    .requiredWidthIn(max = 180.dp)
+                    .graphicsLayer {
+                        val p = expandAnim.value.coerceIn(0f, 1f)
+                        translationY = with(density) { 68.dp.toPx() }
+                        alpha = ((p - 0.48f) / 0.38f).coerceIn(0f, 1f)
+                    }
+                    .liquidGlassSurface(
+                        shape = CircleShape,
+                        isDark = deckColors.isDark,
+                        tint = colorScheme.primary,
+                        strong = true,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = centerArtistTitle,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                )
             }
         }
     }

@@ -45,6 +45,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
@@ -216,7 +217,9 @@ internal object DesktopShaderCache {
 private class CachedDesktopGlassEffect(
     var w: Int = -1,
     var h: Int = -1,
+    var lastBackdropRef: LiquidGlassBackdrop? = null,
     var lastBackdropVersion: Int = -1,
+    var lastUsingFallback: Boolean = false,
     var lastDx: Float = Float.NaN,
     var lastDy: Float = Float.NaN,
     var lastRecordedW: Int = -1,
@@ -241,6 +244,7 @@ private class CachedDesktopGlassEffect(
 @Composable
 actual fun rememberPlatformLiquidGlassModifier(
     backdrop: LiquidGlassBackdrop?,
+    fallbackBackdrop: LiquidGlassBackdrop?,
     cornerRadius: Dp,
     isDark: Boolean,
     effectiveTint: Color,
@@ -256,6 +260,7 @@ actual fun rememberPlatformLiquidGlassModifier(
     translationOffsetProvider: (() -> Offset)?,
     backdropMinIntervalMs: Long,
     freezeBackdropProvider: (() -> Boolean)?,
+    restingRootPositionProvider: (() -> Offset)?,
 ): Modifier? {
     if (desktopSoftwareRenderDetected) return null
     val effect = DesktopShaderCache.liquidGlassEffect
@@ -267,7 +272,7 @@ actual fun rememberPlatformLiquidGlassModifier(
     val cachedEffect = remember { CachedDesktopGlassEffect() }
     var panelBasePos by remember { mutableStateOf(Offset.Zero) }
     val latestTranslationOffsetProvider by rememberUpdatedState(translationOffsetProvider)
-    val latestFreezeBackdropProvider by rememberUpdatedState(freezeBackdropProvider)
+    val latestRestingRootPositionProvider by rememberUpdatedState(restingRootPositionProvider)
 
     val cornerPx = with(density) { cornerRadius.toPx() }
     val blurPx = with(density) { blurRadius.toPx() }
@@ -284,9 +289,6 @@ actual fun rememberPlatformLiquidGlassModifier(
 
     return Modifier
         .onGloballyPositioned { coords ->
-            if (latestFreezeBackdropProvider?.invoke() == true && panelBasePos != Offset.Zero) {
-                return@onGloballyPositioned
-            }
             val currentOffset = latestTranslationOffsetProvider?.invoke() ?: Offset.Zero
             val basePos = coords.positionInRoot() - currentOffset
             if (kotlin.math.abs(basePos.x - panelBasePos.x) > 0.5f || kotlin.math.abs(basePos.y - panelBasePos.y) > 0.5f) {
@@ -295,22 +297,36 @@ actual fun rememberPlatformLiquidGlassModifier(
         }
         .clip(shape)
         .drawWithContent {
-            @Suppress("UNUSED_VARIABLE")
-            val backdropVersion = backdrop.frameVersion
             val w = size.width.toInt()
             val h = size.height.toInt()
-            val sourceReady = backdrop.isReady &&
+            val primaryReady = backdrop.isReady &&
                 backdrop.layer.size.width > 0 &&
-                backdrop.layer.size.height > 0 &&
-                w > 1 && h > 1
+                backdrop.layer.size.height > 0
+            val fallbackReady = !primaryReady &&
+                fallbackBackdrop != null &&
+                fallbackBackdrop !== backdrop &&
+                fallbackBackdrop.isReady &&
+                fallbackBackdrop.layer.size.width > 0 &&
+                fallbackBackdrop.layer.size.height > 0
+            val activeBackdrop = when {
+                primaryReady -> backdrop
+                fallbackReady -> fallbackBackdrop
+                else -> null
+            }
 
-            if (sourceReady) {
-                val livePos = panelBasePos + (latestTranslationOffsetProvider?.invoke() ?: Offset.Zero)
-                val dx = livePos.x - backdrop.rootPosition.x
-                val dy = livePos.y - backdrop.rootPosition.y
+            if (activeBackdrop != null && w > 1 && h > 1) {
+                val usingFallback = activeBackdrop !== backdrop
+                val effectiveBlurPx = if (usingFallback) 0f else blurPx
+                val backdropVersion = activeBackdrop.frameVersion
+                val resting = latestRestingRootPositionProvider?.invoke()
+                val basePos = if (resting != null && resting.isSpecified) resting else panelBasePos
+                val livePos = basePos + (latestTranslationOffsetProvider?.invoke() ?: Offset.Zero)
+                val dx = livePos.x - activeBackdrop.rootPosition.x
+                val dy = livePos.y - activeBackdrop.rootPosition.y
 
                 val nowNs = if (backdropMinIntervalMs > 0L) System.nanoTime() else 0L
-                val geometryOrSizeChanged = cachedEffect.lastRecordedW != w ||
+                val geometryOrSizeChanged = cachedEffect.lastBackdropRef !== activeBackdrop ||
+                    cachedEffect.lastRecordedW != w ||
                     cachedEffect.lastRecordedH != h ||
                     kotlin.math.abs(dx - cachedEffect.lastDx) > 0.25f ||
                     kotlin.math.abs(dy - cachedEffect.lastDy) > 0.25f
@@ -318,17 +334,14 @@ actual fun rememberPlatformLiquidGlassModifier(
                 val intervalElapsed = backdropMinIntervalMs <= 0L ||
                     cachedEffect.lastRecordNanos == 0L ||
                     (nowNs - cachedEffect.lastRecordNanos) >= backdropMinIntervalMs * 1_000_000L
-                val isBackdropFrozen = latestFreezeBackdropProvider?.invoke() == true &&
-                    cachedEffect.effect != null &&
-                    cachedEffect.lastRecordedW == w &&
-                    cachedEffect.lastRecordedH == h
 
-                if (!isBackdropFrozen && (geometryOrSizeChanged || (versionChanged && intervalElapsed))) {
+                if (geometryOrSizeChanged || (versionChanged && intervalElapsed)) {
                     panelLayer.record(size = IntSize(w, h)) {
                         translate(left = -dx, top = -dy) {
-                            drawLayer(backdrop.layer)
+                            drawLayer(activeBackdrop.layer)
                         }
                     }
+                    cachedEffect.lastBackdropRef = activeBackdrop
                     cachedEffect.lastBackdropVersion = backdropVersion
                     cachedEffect.lastRecordedW = w
                     cachedEffect.lastRecordedH = h
@@ -351,13 +364,14 @@ actual fun rememberPlatformLiquidGlassModifier(
                     cachedEffect.cornerRadii[3] != cachedEffect.liveCornerRadii[3]
 
                 val paramsChanged = cachedEffect.effect == null ||
+                    cachedEffect.lastUsingFallback != usingFallback ||
                     cachedEffect.w != w ||
                     cachedEffect.h != h ||
                     radiiChanged ||
                     cachedEffect.densityValue != densityValue ||
                     cachedEffect.tintArgb != tintArgb ||
                     cachedEffect.thicknessPx != thicknessPx ||
-                    cachedEffect.blurPx != blurPx ||
+                    cachedEffect.blurPx != effectiveBlurPx ||
                     cachedEffect.isDark != isDark ||
                     cachedEffect.refractionFactor != refractionFactor ||
                     cachedEffect.dispersion != dispersion ||
@@ -390,8 +404,8 @@ actual fun rememberPlatformLiquidGlassModifier(
                             builder.uniform("u_glareAngle", glareAngleRad)
                             builder.uniform("u_darkEdgeFactor", darkEdgeFactor)
                             builder.uniform("u_isDark", if (isDark) 1f else 0f)
-                            blurFilter = if (blurPx > 0.5f) {
-                                ImageFilter.makeBlur(blurPx, blurPx, FilterTileMode.CLAMP, null, null)
+                            blurFilter = if (effectiveBlurPx > 0.5f) {
+                                ImageFilter.makeBlur(effectiveBlurPx, effectiveBlurPx, FilterTileMode.CLAMP, null, null)
                             } else {
                                 null
                             }
@@ -406,6 +420,7 @@ actual fun rememberPlatformLiquidGlassModifier(
                         }
                     }.getOrNull()
 
+                    cachedEffect.lastUsingFallback = usingFallback
                     cachedEffect.w = w
                     cachedEffect.h = h
                     cachedEffect.cornerRadii[0] = radii[0]
@@ -415,7 +430,7 @@ actual fun rememberPlatformLiquidGlassModifier(
                     cachedEffect.densityValue = densityValue
                     cachedEffect.tintArgb = tintArgb
                     cachedEffect.thicknessPx = thicknessPx
-                    cachedEffect.blurPx = blurPx
+                    cachedEffect.blurPx = effectiveBlurPx
                     cachedEffect.isDark = isDark
                     cachedEffect.refractionFactor = refractionFactor
                     cachedEffect.dispersion = dispersion
@@ -509,6 +524,7 @@ actual fun PlatformVinylDiscSurface(
     isDark: Boolean,
     envColor: Color,
     envSecondaryColor: Color,
+    coverWhiteness: Float,
     translationXProvider: () -> Float,
     freezeBackdropProvider: () -> Boolean,
     modifier: Modifier,
@@ -531,6 +547,7 @@ actual fun PlatformVinylDiscSurface(
                 envColor = envColor,
                 envSecondaryColor = envSecondaryColor,
                 isDark = isDark,
+                whiteRainbow = coverWhiteness,
             )
         }
         return
@@ -638,6 +655,7 @@ actual fun PlatformVinylDiscSurface(
                 rfBuilder.uniform("uIsDark", if (isDark) 1f else 0f)
                 rfBuilder.uniform("uEnvPrimary", envColor.red, envColor.green, envColor.blue)
                 rfBuilder.uniform("uEnvSecondary", envSecondaryColor.red, envSecondaryColor.green, envSecondaryColor.blue)
+                rfBuilder.uniform("uWhiteRainbow", coverWhiteness.coerceIn(0f, 1f))
                 ImageFilter.makeRuntimeShader(
                     runtimeShaderBuilder = rfBuilder,
                     shaderName = "u_bg",
@@ -662,6 +680,7 @@ actual fun PlatformVinylDiscSurface(
             builder.uniform("uIsDark", if (isDark) 1f else 0f)
             builder.uniform("uEnvColor", envColor.red, envColor.green, envColor.blue)
             builder.uniform("uEnvSecondary", envSecondaryColor.red, envSecondaryColor.green, envSecondaryColor.blue)
+            builder.uniform("uWhiteRainbow", coverWhiteness.coerceIn(0f, 1f))
 
             val shader = builder.makeShader()
             val boundR = platterRadius * 1.015f

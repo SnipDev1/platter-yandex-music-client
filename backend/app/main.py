@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import deque
 from contextlib import asynccontextmanager
 import time
+from typing import Any
 
 import asyncpg
 import httpx
@@ -33,8 +34,35 @@ from app.db import (
     upsert_playback_state,
     upsert_wave_preset,
 )
+from app.friends import (
+    accept_friend_request,
+    build_friend_detail_profile,
+    create_friend_inbox_item,
+    decline_or_cancel_request,
+    get_accepted_friend_uids,
+    get_self_profile,
+    list_friend_inbox,
+    list_friends_overview,
+    lookup_friend_invite_by_code,
+    mark_inbox_read,
+    remove_friend,
+    render_friend_landing_html,
+    search_users,
+    send_friend_request,
+    update_self_profile,
+)
 from app.models import (
     AuthResponse,
+    FriendDetailProfileResponse,
+    FriendInboxResponse,
+    FriendProfileUpdateRequest,
+    FriendReactRequest,
+    FriendRequestCreateRequest,
+    FriendRoomInviteRequest,
+    FriendSearchResultOut,
+    FriendSelfProfileResponse,
+    FriendShareTrackRequest,
+    FriendsOverviewResponse,
     IngestAckResponse,
     IngestEventsRequest,
     PlaybackStateAckResponse,
@@ -75,6 +103,9 @@ def _get_sync_hub(app_obj: FastAPI) -> UserPlaybackSyncHub:
     if hub is None:
         hub = UserPlaybackSyncHub()
         app_obj.state.sync_hub = hub
+    pool: asyncpg.Pool | None = getattr(app_obj.state, "pool", None)
+    if pool is not None and hub._friend_uids_resolver is None:
+        hub.set_friend_uids_resolver(lambda uid: get_accepted_friend_uids(pool, uid))
     return hub
 
 
@@ -102,6 +133,7 @@ async def lifespan(app: FastAPI):
     app.state.pool = pool
     app.state.http = http_client
     app.state.rooms = rooms
+    _get_sync_hub(app)
     try:
         yield
     finally:
@@ -312,6 +344,254 @@ async def room_landing_page(
     info = _get_rooms(request.app).get_room_info(code)
     status = 200 if info.exists else 404
     return HTMLResponse(content=render_room_landing_html(code, info), status_code=status)
+
+
+@app.get("/v1/friends/me", response_model=FriendSelfProfileResponse)
+async def get_friends_me(
+    request: Request,
+    uid: int = Depends(require_uid),
+) -> FriendSelfProfileResponse:
+    read_uid_limiter.check(str(uid))
+    return await get_self_profile(request.app.state.pool, uid)
+
+
+@app.patch("/v1/friends/me", response_model=FriendSelfProfileResponse)
+async def patch_friends_me(
+    request: Request,
+    body: FriendProfileUpdateRequest,
+    uid: int = Depends(require_uid),
+) -> FriendSelfProfileResponse:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    res = await update_self_profile(request.app.state.pool, uid, body)
+    friend_uids = await get_accepted_friend_uids(request.app.state.pool, uid)
+    if friend_uids:
+        await _get_sync_hub(request.app).notify_uids(
+            friend_uids,
+            {"type": "friend_event", "event": "presence", "uid": uid},
+        )
+    return res
+
+
+@app.get("/v1/friends", response_model=FriendsOverviewResponse)
+async def get_friends_list(
+    request: Request,
+    uid: int = Depends(require_uid),
+) -> FriendsOverviewResponse:
+    read_uid_limiter.check(str(uid))
+    return await list_friends_overview(
+        request.app.state.pool,
+        uid,
+        _get_sync_hub(request.app),
+        _get_rooms(request.app),
+    )
+
+
+@app.get("/v1/friends/search", response_model=list[FriendSearchResultOut])
+async def search_friends(
+    request: Request,
+    q: str = Query(min_length=1, max_length=64),
+    uid: int = Depends(require_uid),
+) -> list[FriendSearchResultOut]:
+    read_uid_limiter.check(str(uid))
+    return await search_users(request.app.state.pool, uid, q)
+
+
+@app.post("/v1/friends/requests")
+async def post_friend_request(
+    request: Request,
+    body: FriendRequestCreateRequest,
+    uid: int = Depends(require_uid),
+) -> dict[str, Any]:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    target_uid, status = await send_friend_request(
+        request.app.state.pool,
+        uid,
+        body.target_uid,
+        body.query,
+    )
+    hub = _get_sync_hub(request.app)
+    if status == "accepted":
+        hub.invalidate_friend_cache(uid, target_uid)
+    await hub.notify_uids(
+        [target_uid],
+        {"type": "friend_event", "event": status, "uid": uid},
+    )
+    return {"status": status, "target_uid": target_uid}
+
+
+@app.post("/v1/friends/requests/{requester_uid}/accept")
+async def post_accept_friend(
+    request: Request,
+    requester_uid: int = Path(ge=1),
+    uid: int = Depends(require_uid),
+) -> dict[str, str]:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    await accept_friend_request(request.app.state.pool, uid, requester_uid)
+    hub = _get_sync_hub(request.app)
+    hub.invalidate_friend_cache(uid, requester_uid)
+    await hub.notify_uids(
+        [requester_uid],
+        {"type": "friend_event", "event": "accepted", "uid": uid},
+    )
+    return {"status": "accepted"}
+
+
+@app.post("/v1/friends/requests/{other_uid}/decline")
+async def post_decline_friend(
+    request: Request,
+    other_uid: int = Path(ge=1),
+    uid: int = Depends(require_uid),
+) -> dict[str, str]:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    await decline_or_cancel_request(request.app.state.pool, uid, other_uid)
+    await _get_sync_hub(request.app).notify_uids(
+        [other_uid],
+        {"type": "friend_event", "event": "request", "uid": uid},
+    )
+    return {"status": "declined"}
+
+
+@app.delete("/v1/friends/{friend_uid}")
+async def delete_friend(
+    request: Request,
+    friend_uid: int = Path(ge=1),
+    uid: int = Depends(require_uid),
+) -> dict[str, str]:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    await remove_friend(request.app.state.pool, uid, friend_uid)
+    hub = _get_sync_hub(request.app)
+    hub.invalidate_friend_cache(uid, friend_uid)
+    await hub.notify_uids(
+        [friend_uid],
+        {"type": "friend_event", "event": "removed", "uid": uid},
+    )
+    return {"status": "removed"}
+
+
+@app.get("/v1/friends/inbox", response_model=FriendInboxResponse)
+async def get_friends_inbox(
+    request: Request,
+    uid: int = Depends(require_uid),
+) -> FriendInboxResponse:
+    read_uid_limiter.check(str(uid))
+    return await list_friend_inbox(request.app.state.pool, uid)
+
+
+@app.post("/v1/friends/inbox/read")
+async def post_friends_inbox_read(
+    request: Request,
+    uid: int = Depends(require_uid),
+) -> dict[str, str]:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    await mark_inbox_read(request.app.state.pool, uid)
+    return {"status": "ok"}
+
+
+@app.get("/v1/friends/{friend_uid}/profile", response_model=FriendDetailProfileResponse)
+async def get_friend_detail_profile(
+    request: Request,
+    friend_uid: int = Path(ge=1),
+    tz: str = Query(default="UTC", max_length=64),
+    uid: int = Depends(require_uid),
+) -> FriendDetailProfileResponse:
+    read_uid_limiter.check(str(uid))
+    return await build_friend_detail_profile(
+        request.app.state.pool,
+        uid,
+        friend_uid,
+        tz,
+        _get_sync_hub(request.app),
+        _get_rooms(request.app),
+    )
+
+
+@app.post("/v1/friends/{friend_uid}/share-track")
+async def post_share_track_to_friend(
+    request: Request,
+    body: FriendShareTrackRequest,
+    friend_uid: int = Path(ge=1),
+    uid: int = Depends(require_uid),
+) -> dict[str, int]:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    item_id = await create_friend_inbox_item(
+        request.app.state.pool,
+        uid,
+        friend_uid,
+        "track_share",
+        {"track": body.track.model_dump(mode="json"), "message": body.message},
+    )
+    await _get_sync_hub(request.app).notify_uids(
+        [friend_uid],
+        {"type": "friend_event", "event": "inbox", "uid": uid},
+    )
+    return {"id": item_id}
+
+
+@app.post("/v1/friends/{friend_uid}/react")
+async def post_react_to_friend(
+    request: Request,
+    body: FriendReactRequest,
+    friend_uid: int = Path(ge=1),
+    uid: int = Depends(require_uid),
+) -> dict[str, int]:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    item_id = await create_friend_inbox_item(
+        request.app.state.pool,
+        uid,
+        friend_uid,
+        "reaction",
+        {"emoji": body.emoji, "track_id": body.track_id, "track_title": body.track_title},
+    )
+    await _get_sync_hub(request.app).notify_uids(
+        [friend_uid],
+        {"type": "friend_event", "event": "inbox", "uid": uid},
+    )
+    return {"id": item_id}
+
+
+@app.post("/v1/friends/{friend_uid}/invite-room")
+async def post_invite_friend_to_room(
+    request: Request,
+    body: FriendRoomInviteRequest,
+    friend_uid: int = Path(ge=1),
+    uid: int = Depends(require_uid),
+) -> dict[str, int]:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    item_id = await create_friend_inbox_item(
+        request.app.state.pool,
+        uid,
+        friend_uid,
+        "room_invite",
+        {"room_code": body.room_code},
+        require_room_invite_allowed=True,
+    )
+    await _get_sync_hub(request.app).notify_uids(
+        [friend_uid],
+        {"type": "friend_event", "event": "inbox", "uid": uid},
+    )
+    return {"id": item_id}
+
+
+@app.get("/f/{code}", response_class=HTMLResponse)
+async def friend_landing_page(
+    request: Request,
+    code: str = Path(pattern=r"^[A-Za-z0-9]{1,12}$"),
+) -> HTMLResponse:
+    public_ip_limiter.check(client_ip(request))
+    exists, display_name, handle = await lookup_friend_invite_by_code(request.app.state.pool, code)
+    return HTMLResponse(
+        content=render_friend_landing_html(code, exists, display_name, handle),
+        status_code=200 if exists else 404,
+    )
 
 
 def _check_ws_rate_limit(websocket: WebSocket) -> bool:
