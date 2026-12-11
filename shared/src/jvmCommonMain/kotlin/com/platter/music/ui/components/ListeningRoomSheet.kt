@@ -820,7 +820,7 @@ fun ListeningRoomSheetBody(
                                             .size(9.dp)
                                             .clip(CircleShape)
                                             .background(
-                                                if (participant.isOnline) Color(0xFF4CD964) else Color.Gray.copy(alpha = 0.5f),
+                                                if (participant.isOnline) colorScheme.primary else Color.Gray.copy(alpha = 0.5f),
                                             ),
                                     )
                                     Column(modifier = Modifier.weight(1f)) {

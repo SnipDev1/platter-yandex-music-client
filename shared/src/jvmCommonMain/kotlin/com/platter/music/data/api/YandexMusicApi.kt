@@ -143,10 +143,34 @@ class YandexMusicApi(
             .build()
     }
 
+    suspend fun fetchYandexPassportAvatarUrl(): String? = withContext(Dispatchers.IO) {
+        val tok = tokenProvider()?.trim()?.takeIf { it.isNotEmpty() } ?: return@withContext null
+        val req = Request.Builder()
+            .url("https://login.yandex.ru/info?format=json")
+            .header("Authorization", "OAuth $tok")
+            .get()
+            .build()
+        httpClient.newCall(req).await().use { resp ->
+            if (!resp.isSuccessful) return@withContext null
+            val bodyStr = resp.body?.string().orEmpty()
+            if (bodyStr.isBlank()) return@withContext null
+            val obj = runCatching { json.parseToJsonElement(bodyStr) as? JsonObject }.getOrNull()
+                ?: return@withContext null
+            val isEmpty = obj["is_avatar_empty"]?.jsonPrimitive?.content == "true"
+            val avatarId = obj["default_avatar_id"]?.jsonPrimitive?.content?.trim().orEmpty()
+            if (!isEmpty && avatarId.isNotEmpty() && !avatarId.startsWith("0/")) {
+                "https://avatars.yandex.net/get-yapic/$avatarId/islands-200"
+            } else {
+                null
+            }
+        }
+    }
+
     suspend fun getAccountStatus(): AccountInfo = withContext(Dispatchers.IO) {
         val dto = getJson<AccountStatusDto>("/account/status")
         val acc = dto.account ?: throw YandexApiException(401, "Не удалось получить профиль аккаунта")
         val uid = acc.uid ?: throw YandexApiException(401, "Отсутствует UID пользователя")
+        val passportAvatar = runCatching { fetchYandexPassportAvatarUrl() }.getOrNull()
         AccountInfo(
             uid = uid,
             login = acc.login.orEmpty(),
@@ -154,6 +178,7 @@ class YandexMusicApi(
                 ?: acc.fullName?.takeIf { it.isNotBlank() }
                 ?: acc.login.orEmpty(),
             hasPlus = dto.plus?.hasPlus == true,
+            avatarUrl = passportAvatar,
         )
     }
 

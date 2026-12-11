@@ -28,6 +28,10 @@ import okhttp3.Response
 object FriendsLinkRules {
     private val LINK_REGEX = Regex("(?:platter://friend/|https?://[^/]+/f/)([A-Za-z0-9]{6,12})", RegexOption.IGNORE_CASE)
     private val BARE_CODE_REGEX = Regex("^[A-Za-z0-9]{8}$")
+    private val CHAT_LINK_REGEX = Regex("""platter://chat/(\d+)""", RegexOption.IGNORE_CASE)
+
+    fun parseChatIdInput(raw: String): Long? =
+        CHAT_LINK_REGEX.find(raw.trim())?.groupValues?.getOrNull(1)?.toLongOrNull()?.takeIf { it > 0L }
 
     fun parseFriendCodeInput(raw: String): String? {
         val trimmed = raw.trim()
@@ -230,6 +234,94 @@ private data class FriendInviteRoomBody(
     @SerialName("room_code") val roomCode: String,
 )
 
+@Serializable
+data class ChatAttachmentDto(
+    val type: String, // "track" | "playlist" | "album" | "room_invite"
+    val id: String,
+    val title: String,
+    val subtitle: String = "",
+    @SerialName("cover_uri") val coverUri: String? = null,
+    @SerialName("owner_uid") val ownerUid: Long? = null,
+    val kind: Int? = null,
+    @SerialName("album_id") val albumId: String? = null,
+    @SerialName("track_count") val trackCount: Int = 0,
+    @SerialName("duration_ms") val durationMs: Long = 0L,
+    @SerialName("room_code") val roomCode: String? = null,
+)
+
+@Serializable
+data class ChatMemberDto(
+    val uid: Long,
+    @SerialName("display_name") val displayName: String = "",
+    val handle: String? = null,
+    @SerialName("avatar_url") val avatarUrl: String? = null,
+    @SerialName("is_online") val isOnline: Boolean = false,
+    val role: String = "member",
+)
+
+@Serializable
+data class ChatMessageDto(
+    val id: Long,
+    @SerialName("chat_id") val chatId: Long,
+    @SerialName("sender_uid") val senderUid: Long,
+    @SerialName("sender_name") val senderName: String = "",
+    @SerialName("sender_avatar_url") val senderAvatarUrl: String? = null,
+    val kind: String = "text",
+    val text: String = "",
+    val attachment: ChatAttachmentDto? = null,
+    @SerialName("created_at_ms") val createdAtMs: Long = 0L,
+)
+
+@Serializable
+data class ChatSummaryDto(
+    val id: Long,
+    val kind: String = "dm",
+    val title: String = "",
+    @SerialName("avatar_url") val avatarUrl: String? = null,
+    @SerialName("other_uid") val otherUid: Long? = null,
+    @SerialName("is_online") val isOnline: Boolean = false,
+    @SerialName("members_count") val membersCount: Int = 2,
+    @SerialName("unread_count") val unreadCount: Int = 0,
+    @SerialName("last_message") val lastMessage: ChatMessageDto? = null,
+    @SerialName("updated_at_ms") val updatedAtMs: Long = 0L,
+)
+
+@Serializable
+data class ChatMessagesPageDto(
+    val chat: ChatSummaryDto,
+    val members: List<ChatMemberDto> = emptyList(),
+    val messages: List<ChatMessageDto> = emptyList(),
+)
+
+@Serializable
+private data class ChatCreateDmBody(
+    @SerialName("friend_uid") val friendUid: Long,
+)
+
+@Serializable
+private data class ChatCreateGroupBody(
+    val title: String,
+    @SerialName("member_uids") val memberUids: List<Long>,
+)
+
+@Serializable
+private data class ChatSendMessageBody(
+    val text: String = "",
+    val attachment: ChatAttachmentDto? = null,
+)
+
+@Serializable
+private data class ChatReadBody(
+    @SerialName("last_read_message_id") val lastReadMessageId: Long,
+)
+
+@Serializable
+private data class PushTokenRegisterBody(
+    @SerialName("device_id") val deviceId: String,
+    @SerialName("fcm_token") val fcmToken: String,
+    val platform: String = "android",
+)
+
 class FriendsApiException(
     val code: Int,
     override val message: String,
@@ -326,6 +418,77 @@ class FriendsApi(
         requestUnit("POST", "$normalizedBaseUrl/v1/friends/$friendUid/invite-room", body)
     }
 
+    suspend fun uploadAvatar(jpegBytes: ByteArray): FriendSelfProfileDto = withContext(Dispatchers.IO) {
+        val raw = executeBinaryWithAuthRetry("POST", "$normalizedBaseUrl/v1/friends/me/avatar", jpegBytes, JPEG_MEDIA_TYPE)
+        json.decodeFromString<FriendSelfProfileDto>(raw)
+    }
+
+    suspend fun deleteAvatar(fallbackUrl: String? = null): FriendSelfProfileDto {
+        val builder = "$normalizedBaseUrl/v1/friends/me/avatar".toHttpUrl().newBuilder()
+        if (!fallbackUrl.isNullOrBlank()) {
+            builder.addQueryParameter("fallback_url", fallbackUrl.trim())
+        }
+        return requestJson("DELETE", builder.build().toString())
+    }
+
+    suspend fun registerPushToken(deviceId: String, fcmToken: String, platform: String = "android") {
+        val body = json.encodeToString(PushTokenRegisterBody(deviceId, fcmToken, platform))
+        requestUnit("POST", "$normalizedBaseUrl/v1/push/register", body)
+    }
+
+    suspend fun unregisterPushToken(deviceId: String? = null) {
+        val builder = "$normalizedBaseUrl/v1/push/register".toHttpUrl().newBuilder()
+        if (!deviceId.isNullOrBlank()) {
+            builder.addQueryParameter("device_id", deviceId)
+        }
+        requestUnit("DELETE", builder.build().toString())
+    }
+
+    suspend fun getChats(): List<ChatSummaryDto> = requestJson("GET", "$normalizedBaseUrl/v1/chats")
+
+    suspend fun openDmChat(friendUid: Long): ChatSummaryDto = requestJson(
+        "POST",
+        "$normalizedBaseUrl/v1/chats/dm",
+        json.encodeToString(ChatCreateDmBody(friendUid)),
+    )
+
+    suspend fun createGroupChat(title: String, memberUids: List<Long>): ChatSummaryDto = requestJson(
+        "POST",
+        "$normalizedBaseUrl/v1/chats/group",
+        json.encodeToString(ChatCreateGroupBody(title.trim(), memberUids)),
+    )
+
+    suspend fun getChatMessages(chatId: Long, beforeId: Long? = null, limit: Int = 50): ChatMessagesPageDto {
+        val builder = "$normalizedBaseUrl/v1/chats/$chatId/messages".toHttpUrl().newBuilder()
+            .addQueryParameter("limit", limit.toString())
+        if (beforeId != null && beforeId > 0L) {
+            builder.addQueryParameter("before_id", beforeId.toString())
+        }
+        return requestJson("GET", builder.build().toString())
+    }
+
+    suspend fun sendChatMessage(
+        chatId: Long,
+        text: String,
+        attachment: ChatAttachmentDto? = null,
+    ): ChatMessageDto = requestJson(
+        "POST",
+        "$normalizedBaseUrl/v1/chats/$chatId/messages",
+        json.encodeToString(ChatSendMessageBody(text = text.trim(), attachment = attachment)),
+    )
+
+    suspend fun markChatRead(chatId: Long, lastReadMessageId: Long) {
+        requestUnit(
+            "POST",
+            "$normalizedBaseUrl/v1/chats/$chatId/read",
+            json.encodeToString(ChatReadBody(lastReadMessageId)),
+        )
+    }
+
+    suspend fun leaveChat(chatId: Long) {
+        requestUnit("POST", "$normalizedBaseUrl/v1/chats/$chatId/leave", "{}")
+    }
+
     private suspend inline fun <reified T> requestJson(
         method: String,
         url: String,
@@ -359,16 +522,39 @@ class FriendsApi(
         }
     }
 
+    private suspend fun executeBinaryWithAuthRetry(
+        method: String,
+        url: String,
+        bytes: ByteArray,
+        mediaType: okhttp3.MediaType,
+    ): String {
+        val firstJwt = jwtProvider(false)
+            ?: throw FriendsApiException(401, "No auth session")
+        try {
+            return executeRawBody(method, url, bytes.toRequestBody(mediaType), firstJwt)
+        } catch (err: FriendsApiException) {
+            if (err.code != 401) throw err
+            val freshJwt = jwtProvider(true) ?: throw err
+            return executeRawBody(method, url, bytes.toRequestBody(mediaType), freshJwt)
+        }
+    }
+
     private suspend fun executeRaw(
         method: String,
         url: String,
         jsonBody: String?,
         jwt: String,
+    ): String = executeRawBody(method, url, jsonBody?.toRequestBody(JSON_MEDIA_TYPE), jwt)
+
+    private suspend fun executeRawBody(
+        method: String,
+        url: String,
+        body: okhttp3.RequestBody?,
+        jwt: String,
     ): String {
         val reqBuilder = Request.Builder()
             .url(url)
             .header("Authorization", "Bearer $jwt")
-        val body = jsonBody?.toRequestBody(JSON_MEDIA_TYPE)
         when (method) {
             "GET" -> reqBuilder.get()
             "POST" -> reqBuilder.post(body ?: EMPTY_BODY)
@@ -410,6 +596,7 @@ class FriendsApi(
 
     private companion object {
         val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        val JPEG_MEDIA_TYPE = "image/jpeg".toMediaType()
         val EMPTY_BODY = ByteArray(0).toRequestBody(null)
     }
 }

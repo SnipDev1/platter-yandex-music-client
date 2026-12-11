@@ -59,6 +59,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -150,6 +151,7 @@ import com.platter.music.ui.components.LocalPopularTrackIds
 import com.platter.music.ui.components.VerticalTrackIndexLabel
 import com.platter.music.ui.components.VinylTrackCover
 import com.platter.music.ui.components.rememberVerticalSheetSwipeState
+import com.platter.music.ui.components.toChatAttachment
 import com.platter.music.ui.components.trackCoverDragToQueue
 import com.platter.music.ui.components.trackTextInputFocus
 import com.platter.music.ui.theme.GlassCircleButton
@@ -208,6 +210,7 @@ fun RecordCrateSheet(
     onEnqueueTracks: ((List<Track>) -> Unit)? = null,
     onLongPressTrack: (Int, Track) -> Unit,
     onStartWaveFromCrate: (Crate) -> Unit,
+    onShareCrateToChat: ((Crate) -> Unit)? = null,
     onRemoveTrack: ((Int, Track) -> Unit)? = null,
     onMoveTrack: ((Int, Int) -> Unit)? = null,
     onShuffleQueue: (() -> Unit)? = null,
@@ -674,6 +677,19 @@ fun RecordCrateSheet(
                                                     contentDescription = strings.waveFromPlaylistDesc,
                                                     tint = colorScheme.primary,
                                                     modifier = Modifier.size(21.dp),
+                                                )
+                                            }
+                                        }
+                                        if (onShareCrateToChat != null && crate.toChatAttachment() != null) {
+                                            IconButton(
+                                                onClick = { onShareCrateToChat(crate) },
+                                                modifier = Modifier.size(38.dp),
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.ChatBubbleOutline,
+                                                    contentDescription = strings.sendToChatAction,
+                                                    tint = if (deckColors.isDark) Color.White else colorScheme.onBackground,
+                                                    modifier = Modifier.size(19.dp),
                                                 )
                                             }
                                         }

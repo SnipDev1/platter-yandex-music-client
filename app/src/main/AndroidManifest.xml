@@ -45,6 +45,7 @@
                 <data android:scheme="platter" />
                 <data android:host="room" />
                 <data android:host="friend" />
+                <data android:host="chat" />
                 <data android:host="open" />
             </intent-filter>
             <intent-filter>
@@ -88,6 +89,14 @@
             android:foregroundServiceType="mediaPlayback">
             <intent-filter>
                 <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".notifications.PlatterFirebaseMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
             </intent-filter>
         </service>
 

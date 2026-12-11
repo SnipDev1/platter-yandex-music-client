@@ -482,3 +482,15 @@ val Icons.Rounded.Tune: ImageVector
         )
     }.also { _tune = it }
 
+private var _chatBubbleOutline: ImageVector? = null
+val Icons.Rounded.ChatBubbleOutline: ImageVector
+    get() = _chatBubbleOutline ?: materialIcon(name = "Rounded.ChatBubbleOutline") {
+        addPath(
+            pathData = addPathNodes("M20.0,2.0 H4.0 c-1.1,0.0,-2.0,0.9,-2.0,2.0 v18.0 l4.0,-4.0 h14.0 c1.1,0.0,2.0,-0.9,2.0,-2.0 V4.0 c0.0,-1.1,-0.9,-2.0,-2.0,-2.0 Z M19.0,16.0 H6.0 l-2.0,2.0 V4.0 h16.0 v12.0 Z"),
+            fill = SolidColor(Color.Black),
+            strokeLineCap = StrokeCap.Butt,
+            strokeLineJoin = StrokeJoin.Bevel,
+            strokeLineMiter = 1.0f,
+        )
+    }.also { _chatBubbleOutline = it }
+

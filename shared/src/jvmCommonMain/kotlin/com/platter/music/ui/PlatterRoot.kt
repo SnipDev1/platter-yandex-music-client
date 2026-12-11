@@ -73,6 +73,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Favorite
@@ -132,6 +133,8 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -153,6 +156,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -164,6 +168,7 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.platter.music.PlatterContainer
 import com.platter.music.data.api.ArtistPageData
+import com.platter.music.data.api.ChatAttachmentDto
 import com.platter.music.data.api.FriendPrivacySettings
 import com.platter.music.data.api.FriendSummaryDto
 import com.platter.music.data.api.GlobalSearchResults
@@ -191,6 +196,7 @@ import com.platter.music.playback.RoomSyncRules
 import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.platform.PlatformBackHandler
+import com.platter.music.platform.PlatterHaptic
 import com.platter.music.platform.platformAmbientBlur
 import com.platter.music.platform.platformDisableRgb565
 import com.platter.music.platform.supportsAmbientImageBlur
@@ -202,24 +208,27 @@ import com.platter.music.ui.collection.CollectionScreen
 import com.platter.music.ui.collection.LocalOpenAllAlbumsSheet
 import com.platter.music.ui.components.AddToPlaylistDialog
 import com.platter.music.ui.components.BeatWaterRipplesBackground
+import com.platter.music.ui.components.ChatConversationSheet
 import com.platter.music.ui.components.CrossedHeartIcon
 import com.platter.music.ui.components.FireworkBurstOverlay
 import com.platter.music.ui.components.FriendPrivacySheet
 import com.platter.music.ui.components.FriendProfileSheet
 import com.platter.music.ui.components.HoldReactionButton
+import com.platter.music.ui.components.IncomingReactionOverlay
 import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.ListeningRecapOverlay
 import com.platter.music.ui.components.LocalLikedPulseAlpha
 import com.platter.music.ui.components.LocalPopularTrackIds
 import com.platter.music.ui.components.LocalVinylTextMeasurer
 import com.platter.music.ui.components.RztReleaseScreen
-import com.platter.music.ui.components.ShareTrackToFriendDialog
+import com.platter.music.ui.components.ShareToChatDialog
 import com.platter.music.ui.components.SocialHubSheet
 import com.platter.music.ui.components.TrackMenuSheet
 import com.platter.music.ui.components.TrackStatsSheet
 import com.platter.music.ui.components.VinylTrackCover
 import com.platter.music.ui.components.rememberSharedLikedPulseAlphaState
 import com.platter.music.ui.components.rememberVerticalSheetSwipeState
+import com.platter.music.ui.components.toChatAttachment
 import com.platter.music.ui.player.LocalOpenRepeatHoldMenu
 import com.platter.music.ui.player.PlayerQueueIslandOverlay
 import com.platter.music.ui.player.PlayerScreen
@@ -335,7 +344,7 @@ fun PlatterRoot(
     var friendPrefillCode by remember { mutableStateOf<String?>(null) }
     var openedFriendProfile by remember { mutableStateOf<FriendSummaryDto?>(null) }
     var showFriendPrivacy by rememberSaveable { mutableStateOf(false) }
-    var shareTrackTarget by remember { mutableStateOf<Track?>(null) }
+    var shareChatAttachment by remember { mutableStateOf<ChatAttachmentDto?>(null) }
     var showLyrics by rememberSaveable { mutableStateOf(false) }
     var isMiniQueueExpanded by remember { mutableStateOf(false) }
     var fireworkBurstEpoch by remember { mutableIntStateOf(0) }
@@ -442,6 +451,7 @@ fun PlatterRoot(
     val pendingRoomJoinCode by app.playbackController.pendingRoomJoinCode.collectAsStateWithLifecycle()
     val friendsState by app.friendsController.state.collectAsStateWithLifecycle()
     val pendingFriendInviteCode by app.playbackController.pendingFriendInviteCode.collectAsStateWithLifecycle()
+    val pendingOpenChatId by app.playbackController.pendingOpenChatId.collectAsStateWithLifecycle()
     val pendingYandexLink by app.playbackController.pendingYandexLink.collectAsStateWithLifecycle()
     val playbackLocked = !roomState.canControlPlayback
     val skipLocked = !roomState.canSkipTracks
@@ -451,7 +461,7 @@ fun PlatterRoot(
     LaunchedEffect(isAuthenticated, pendingRoomJoinCode) {
         if (isAuthenticated && pendingRoomJoinCode != null) {
             roomPrefillCode = app.playbackController.consumePendingRoomJoinCode()
-            socialHubInitialTab = 1
+            socialHubInitialTab = 2
             showListeningRoom = true
         }
     }
@@ -459,14 +469,26 @@ fun PlatterRoot(
     LaunchedEffect(isAuthenticated, pendingFriendInviteCode) {
         if (isAuthenticated && pendingFriendInviteCode != null) {
             friendPrefillCode = app.playbackController.consumePendingFriendInviteCode()
-            socialHubInitialTab = 0
+            socialHubInitialTab = 1
             showListeningRoom = true
+        }
+    }
+
+    LaunchedEffect(isAuthenticated, pendingOpenChatId) {
+        if (isAuthenticated && pendingOpenChatId != null) {
+            val chatId = app.playbackController.consumePendingOpenChatId()
+            if (chatId != null) {
+                socialHubInitialTab = 0
+                showListeningRoom = true
+                app.friendsController.loadChat(chatId)
+            }
         }
     }
 
     val animationsActiveState = rememberUpdatedState(LocalPlatterAnimationsActive.current)
     LaunchedEffect(isAuthenticated) {
         if (isAuthenticated) {
+            app.friendsController.registerCurrentPushToken()
             app.friendsController.refreshAll(silent = true)
             while (isAuthenticated) {
                 delay(60_000L)
@@ -517,6 +539,7 @@ fun PlatterRoot(
                 displayName = account?.displayName?.ifBlank { null } ?: account?.login,
                 accountUid = account?.uid,
                 crates = crates,
+                defaultAvatarUrl = account?.avatarUrl,
             )
         }
     }
@@ -665,8 +688,9 @@ fun PlatterRoot(
         showListeningRoom = false
         openedFriendProfile = null
         showFriendPrivacy = false
-        shareTrackTarget = null
+        shareChatAttachment = null
         friendPrefillCode = null
+        app.friendsController.closeChat()
         showQueueSheet = false
         openedCrate = null
         artistStack = emptyList()
@@ -1398,7 +1422,8 @@ fun PlatterRoot(
                     showListeningRoom,
                     openedFriendProfile,
                     showFriendPrivacy,
-                    shareTrackTarget,
+                    friendsState.activeChatId,
+                    shareChatAttachment,
                     activeMenuTrack,
                     activeAllAlbumsRequest,
                     activeRepeatMenuRequest,
@@ -1418,7 +1443,8 @@ fun PlatterRoot(
                                 showListeningRoom ||
                                 openedFriendProfile != null ||
                                 showFriendPrivacy ||
-                                shareTrackTarget != null ||
+                                friendsState.activeChatId != null ||
+                                shareChatAttachment != null ||
                                 (activeMenuTrack != null && !activeMenuFromDisc) ||
                                 activeAllAlbumsRequest != null ||
                                 activeRepeatMenuRequest != null ||
@@ -1457,7 +1483,8 @@ fun PlatterRoot(
                         !showListeningRoom &&
                         openedFriendProfile == null &&
                         !showFriendPrivacy &&
-                        shareTrackTarget == null &&
+                        friendsState.activeChatId == null &&
+                        shareChatAttachment == null &&
                         activeMenuTrack == null &&
                         statsTrack == null &&
                         addToPlaylistTrack == null,
@@ -1528,7 +1555,7 @@ fun PlatterRoot(
                                     roomState = roomState,
                                     friendBadgeCount = friendsState.badgeCount,
                                     onOpenRoom = {
-                                        socialHubInitialTab = if (roomState.isActive) 1 else 0
+                                        socialHubInitialTab = if (roomState.isActive) 2 else 0
                                         showListeningRoom = true
                                     },
                                     onOpenSearch = { showSearch = true },
@@ -1685,13 +1712,150 @@ fun PlatterRoot(
                         pageContent = pagerContent,
                     )
                 } else {
-                    HorizontalPager(
-                        state = pagerState,
-                        beyondViewportPageCount = 1,
-                        userScrollEnabled = !showSearch,
-                        modifier = Modifier.fillMaxSize(),
-                        pageContent = pagerContent,
+                    val pullDensity = LocalDensity.current
+                    val friendsPullThresholdPx = remember(pullDensity) { with(pullDensity) { 56.dp.toPx() } }
+                    val friendsPullMaxPx = remember(pullDensity) { with(pullDensity) { 104.dp.toPx() } }
+                    val friendsPullMinFlingPx = remember(pullDensity) { with(pullDensity) { 18.dp.toPx() } }
+                    var friendsPullPx by remember { mutableFloatStateOf(0f) }
+                    var friendsPullTriggeredHaptic by remember { mutableStateOf(false) }
+                    val friendsPullAnimPx by animateFloatAsState(
+                        targetValue = friendsPullPx,
+                        animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f),
+                        label = "friendsPullOffset",
                     )
+                    val pullEnabled = pagerState.currentPage == PlatterTab.PLAYER.ordinal &&
+                        !showSearch &&
+                        !showSettings &&
+                        !showRecap &&
+                        !showQueueSheet &&
+                        !showListeningRoom &&
+                        friendsState.activeChatId == null &&
+                        openedCrate == null &&
+                        openedArtistId == null &&
+                        activeMenuTrack == null &&
+                        !showLyrics &&
+                        !showWaveTuner
+                    LaunchedEffect(pullEnabled) {
+                        if (!pullEnabled) {
+                            friendsPullPx = 0f
+                            friendsPullTriggeredHaptic = false
+                        }
+                    }
+                    val latestPullEnabled by rememberUpdatedState(pullEnabled)
+                    val latestUiActions by rememberUpdatedState(uiActions)
+                    val friendsPullConnection = remember {
+                        object : NestedScrollConnection {
+                            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                                if (friendsPullPx > 0f && available.x < 0f && source == NestedScrollSource.UserInput) {
+                                    val next = (friendsPullPx + available.x).coerceAtLeast(0f)
+                                    val consumedX = next - friendsPullPx
+                                    friendsPullPx = next
+                                    if (friendsPullPx < friendsPullThresholdPx * 0.85f) {
+                                        friendsPullTriggeredHaptic = false
+                                    }
+                                    return Offset(consumedX, 0f)
+                                }
+                                return Offset.Zero
+                            }
+
+                            override fun onPostScroll(
+                                consumed: Offset,
+                                available: Offset,
+                                source: NestedScrollSource,
+                            ): Offset {
+                                if (!latestPullEnabled || source != NestedScrollSource.UserInput) {
+                                    return Offset.Zero
+                                }
+                                if (available.x > 0f) {
+                                    friendsPullPx = (friendsPullPx + available.x * 0.55f).coerceAtMost(friendsPullMaxPx)
+                                    if (!friendsPullTriggeredHaptic && friendsPullPx >= friendsPullThresholdPx) {
+                                        friendsPullTriggeredHaptic = true
+                                        latestUiActions.triggerHaptic(PlatterHaptic.TICK)
+                                    }
+                                    return Offset(available.x, 0f)
+                                }
+                                return Offset.Zero
+                            }
+
+                            override suspend fun onPreFling(available: Velocity): Velocity {
+                                if (friendsPullPx > 0f) {
+                                    val shouldOpen = latestPullEnabled && (
+                                        friendsPullPx >= friendsPullThresholdPx ||
+                                            (friendsPullPx > friendsPullMinFlingPx && available.x > 650f)
+                                        )
+                                    friendsPullPx = 0f
+                                    friendsPullTriggeredHaptic = false
+                                    if (shouldOpen) {
+                                        latestUiActions.triggerHaptic(PlatterHaptic.MEDIUM_CLICK)
+                                        socialHubInitialTab = 0
+                                        showListeningRoom = true
+                                        return available
+                                    }
+                                }
+                                return Velocity.Zero
+                            }
+
+                            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                                friendsPullPx = 0f
+                                friendsPullTriggeredHaptic = false
+                                return super.onPostFling(consumed, available)
+                            }
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .nestedScroll(friendsPullConnection),
+                    ) {
+                        HorizontalPager(
+                            state = pagerState,
+                            beyondViewportPageCount = 1,
+                            userScrollEnabled = !showSearch,
+                            modifier = Modifier.fillMaxSize(),
+                            pageContent = pagerContent,
+                        )
+                        if (friendsPullAnimPx > 4f) {
+                            val pullProgress = (friendsPullAnimPx / friendsPullThresholdPx).coerceIn(0f, 1f)
+                            val activeColor = if (pullProgress >= 1f) colorScheme.primary else colorScheme.onSurface
+                            Surface(
+                                shape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp),
+                                color = colorScheme.surface.copy(alpha = 0.88f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (pullProgress >= 1f) {
+                                        colorScheme.primary.copy(alpha = 0.65f)
+                                    } else {
+                                        colorScheme.outline.copy(alpha = 0.35f)
+                                    },
+                                ),
+                                modifier = Modifier
+                                    .align(Alignment.CenterStart)
+                                    .graphicsLayer {
+                                        alpha = pullProgress.coerceIn(0.15f, 1f)
+                                        translationX = (friendsPullAnimPx - friendsPullThresholdPx).coerceAtMost(12f)
+                                    },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(start = 10.dp, end = 14.dp, top = 10.dp, bottom = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChatBubbleOutline,
+                                        contentDescription = null,
+                                        tint = activeColor,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Text(
+                                        text = strings.friendsDrawerSwipeHint,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = activeColor,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -2476,6 +2640,9 @@ fun PlatterRoot(
                     artistStack = emptyList()
                     startWaveFromCrate(c)
                 },
+                onShareCrateToChat = { c ->
+                    c.toChatAttachment()?.let { shareChatAttachment = it }
+                },
                 onRenamePlaylist = if (sheetCrate.type == CrateType.USER_PLAYLIST && isOwnPlaylist) {
                     ::handleRenamePlaylist
                 } else {
@@ -2712,6 +2879,11 @@ fun PlatterRoot(
             )
         }
 
+        IncomingReactionOverlay(
+            reactionBursts = app.friendsController.reactionBursts,
+            modifier = Modifier.zIndex(22f),
+        )
+
         if (showListeningRoom) {
             SocialHubSheet(
                 initialTab = socialHubInitialTab,
@@ -2720,15 +2892,20 @@ fun PlatterRoot(
                 roomState = roomState,
                 prefilledRoomJoinCode = roomPrefillCode,
                 glassTint = navGlassTint,
-                onRefreshFriends = { app.friendsController.refreshAll(silent = false) },
-                onSearchFriends = { q -> app.friendsController.searchUsers(q) },
+                onRefreshFriends = { scope.launch { app.friendsController.refreshAll(silent = false) } },
+                onSearchFriends = { q -> scope.launch { app.friendsController.searchUsers(q) } },
                 onSendFriendRequest = { uid, q -> app.friendsController.sendRequest(uid, q) },
                 onAcceptFriendRequest = { uid -> app.friendsController.acceptRequest(uid) },
                 onDeclineFriendRequest = { uid -> app.friendsController.declineRequest(uid) },
                 onUpdateMyProfile = { name, handle -> app.friendsController.updateProfile(name, handle) },
-                onMarkInboxRead = { app.friendsController.markInboxRead() },
+                onUploadAvatar = { bytes -> app.friendsController.uploadMyAvatar(bytes) },
+                onResetAvatar = { app.friendsController.resetMyAvatar(settings.accountInfo?.avatarUrl) },
+                onMarkInboxRead = { scope.launch { app.friendsController.markInboxRead() } },
                 onOpenFriendProfile = { friend -> openedFriendProfile = friend },
                 onOpenFriendPrivacy = { showFriendPrivacy = true },
+                onOpenChat = { chatId -> scope.launch { app.friendsController.loadChat(chatId) } },
+                onStartDmChat = { fUid -> app.friendsController.openDmChat(fUid) },
+                onCreateGroupChat = { title, uids -> app.friendsController.createGroupChat(title, uids) },
                 onPlayTrack = { track, list -> playFriendTracks(track, list, track.title) },
                 onEnqueueTrack = { track ->
                     app.playbackController.addToQueue(track)
@@ -2788,7 +2965,7 @@ fun PlatterRoot(
                     app.playbackController.joinListeningRoom(code).also { res ->
                         if (res.isSuccess) {
                             openedFriendProfile = null
-                            socialHubInitialTab = 1
+                            socialHubInitialTab = 2
                             showListeningRoom = true
                         }
                     }
@@ -2807,12 +2984,65 @@ fun PlatterRoot(
                         }
                     }
                 },
+                onOpenChat = { fUid ->
+                    app.friendsController.openDmChat(fUid).also { res ->
+                        res.getOrNull()?.let { chat ->
+                            openedFriendProfile = null
+                            app.friendsController.loadChat(chat.id)
+                        }
+                    }
+                },
                 onSendReaction = { fUid, emoji, trackId, trackTitle ->
                     app.friendsController.sendReaction(fUid, emoji, trackId, trackTitle)
                 },
                 onRemoveFriend = { fUid -> app.friendsController.removeFriend(fUid) },
                 onDismiss = { openedFriendProfile = null },
                 modifier = Modifier.zIndex(32f),
+            )
+        }
+
+        friendsState.activeChatId?.let { activeChatId ->
+            ChatConversationSheet(
+                myUid = friendsState.me?.uid ?: settings.accountInfo?.uid ?: 0L,
+                chatPage = friendsState.activeChatPage,
+                isLoading = friendsState.isLoadingChat,
+                glassTint = navGlassTint,
+                currentTrack = playerState.currentTrack,
+                queueTracks = playerState.queue,
+                userCrates = crates,
+                onSendMessage = { text, att ->
+                    app.friendsController.sendChatMessage(activeChatId, text, att)
+                },
+                onPlayTrack = { tr -> playFriendTracks(tr, listOf(tr), tr.title) },
+                onEnqueueTrack = { tr ->
+                    app.playbackController.addToQueue(tr)
+                    scope.launch { snackbarHostState.showSnackbar(strings.addedToQueueMsg) }
+                },
+                onOpenCrate = { crate ->
+                    app.friendsController.closeChat()
+                    showListeningRoom = false
+                    openCrate(crate)
+                },
+                onJoinRoom = { code ->
+                    scope.launch {
+                        app.playbackController.joinListeningRoom(code).onSuccess {
+                            app.friendsController.closeChat()
+                            socialHubInitialTab = 2
+                            showListeningRoom = true
+                        }
+                    }
+                },
+                onOpenFriendProfile = { uid, name, handle ->
+                    openedFriendProfile = friendsState.friends.firstOrNull { it.uid == uid }
+                        ?: FriendSummaryDto(uid = uid, displayName = name, handle = handle)
+                },
+                onLeaveGroup = if (friendsState.activeChatPage?.chat?.kind == "group") {
+                    { app.friendsController.leaveChat(activeChatId) }
+                } else {
+                    null
+                },
+                onDismiss = { app.friendsController.closeChat() },
+                modifier = Modifier.zIndex(33f),
             )
         }
 
@@ -3029,7 +3259,7 @@ fun PlatterRoot(
                     app.playbackController.cancelSleepTimer()
                     scope.launch { snackbarHostState.showSnackbar(strings.sleepTimerCancelledMsg) }
                 },
-                onShareTrackToFriend = { target -> shareTrackTarget = target },
+                onShareTrackToFriend = { target -> shareChatAttachment = target.toChatAttachment() },
                 onDismiss = {
                     activeMenuTrack = null
                     activeMenuFromDisc = false
@@ -3089,23 +3319,25 @@ fun PlatterRoot(
         )
     }
 
-    shareTrackTarget?.let { targetTrack ->
-        ShareTrackToFriendDialog(
-            track = targetTrack,
+    shareChatAttachment?.let { att ->
+        ShareToChatDialog(
+            attachment = att,
+            chats = friendsState.chats,
             friends = friendsState.friends,
-            onPickFriend = { friend, note ->
-                shareTrackTarget = null
+            onSend = { chatId, friendUid, note, targetName ->
+                shareChatAttachment = null
                 scope.launch {
-                    app.friendsController.shareTrack(friend.uid, targetTrack, note)
-                        .onSuccess { snackbarHostState.showSnackbar(strings.trackSentToFriendMsg(friend.displayName)) }
+                    app.friendsController.shareAttachmentToTarget(chatId, friendUid, note, att)
+                        .onSuccess { snackbarHostState.showSnackbar(strings.sentToChatMsg(targetName)) }
                         .onFailure { err -> snackbarHostState.showSnackbar(err.localizedMessage ?: strings.syncFailedMsg) }
                 }
             },
             onOpenFriendsHub = {
-                socialHubInitialTab = 0
+                shareChatAttachment = null
+                socialHubInitialTab = 1
                 showListeningRoom = true
             },
-            onDismiss = { shareTrackTarget = null },
+            onDismiss = { shareChatAttachment = null },
         )
     }
 

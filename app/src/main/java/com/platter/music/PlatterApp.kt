@@ -2,10 +2,14 @@ package com.platter.music
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.provider.Settings
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
@@ -39,9 +43,17 @@ import com.platter.music.platform.AndroidPlatformPaths
 import com.platter.music.platform.AndroidSecureTokenStore
 import com.platter.music.platform.AndroidVinylAudioOutput
 import com.platter.music.platform.PlatformUiActions
+import com.platter.music.platform.PlatterHaptic
 import com.platter.music.platform.ShareOutcome
 import com.platter.music.ui.theme.PlatterStrings
 import java.io.File
+import com.google.firebase.FirebaseApp
+import com.google.firebase.messaging.FirebaseMessaging
+import com.platter.music.notifications.PlatterNotificationHelper
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import okio.Path.Companion.toOkioPath
 
 @OptIn(UnstableApi::class)
@@ -77,6 +89,22 @@ class PlatterApp : Application() {
 
     @Volatile
     internal var pickCoverImageCallback: ((onResult: (Result<ByteArray>?) -> Unit) -> Unit)? = null
+
+    private val pushScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @Volatile
+    private var cachedPushToken: String? = null
+
+    fun onFcmTokenRefreshed(token: String) {
+        val clean = token.trim().takeIf { it.isNotEmpty() } ?: return
+        cachedPushToken = clean
+        if (::container.isInitialized && container.repository.hasToken()) {
+            pushScope.launch {
+                val devId = container.preferences.getOrCreateDeviceId()
+                runCatching { container.friendsApi.registerPushToken(devId, clean, "android") }
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -155,13 +183,23 @@ class PlatterApp : Application() {
             }
 
             override fun vibrateHoldStep(intensity: Float) {
+                if (!container.preferences.settings.value.hapticsEnabled) return
                 runCatching {
                     val vib = resolveVibrator() ?: return
                     if (!vib.hasVibrator()) return
                     val p = intensity.coerceIn(0f, 1f)
-                    val durationMs = (12L + p * 16L).toLong()
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                        vib.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_LOW_TICK)
+                    ) {
+                        val comp = VibrationEffect.startComposition()
+                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, (0.28f + p * 0.72f).coerceIn(0.15f, 1f))
+                            .compose()
+                        vib.vibrate(comp)
+                        return
+                    }
+                    val durationMs = (10L + p * 14L).toLong()
                     val amplitude = if (vib.hasAmplitudeControl()) {
-                        (28 + p * 215f).toInt().coerceIn(1, 255)
+                        (36 + p * 205f).toInt().coerceIn(1, 255)
                     } else {
                         VibrationEffect.DEFAULT_AMPLITUDE
                     }
@@ -170,19 +208,169 @@ class PlatterApp : Application() {
             }
 
             override fun vibrateActionBurst() {
+                triggerHaptic(PlatterHaptic.SUCCESS)
+            }
+
+            override fun triggerHaptic(type: PlatterHaptic) {
+                if (!container.preferences.settings.value.hapticsEnabled) return
                 runCatching {
                     val vib = resolveVibrator() ?: return
                     if (!vib.hasVibrator()) return
-                    if (vib.hasAmplitudeControl()) {
-                        vib.vibrate(
-                            VibrationEffect.createWaveform(
-                                longArrayOf(0L, 30L, 22L, 52L),
-                                intArrayOf(0, 185, 0, 255),
-                                -1,
-                            ),
-                        )
-                    } else {
-                        vib.vibrate(VibrationEffect.createOneShot(55L, VibrationEffect.DEFAULT_AMPLITUDE))
+                    val supportsPrimitives = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                    when (type) {
+                        PlatterHaptic.LIGHT_TAP -> {
+                            if (supportsPrimitives && vib.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK)) {
+                                vib.vibrate(
+                                    VibrationEffect.startComposition()
+                                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.55f)
+                                        .compose(),
+                                )
+                            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                vib.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK))
+                            } else {
+                                vib.vibrate(VibrationEffect.createOneShot(10L, if (vib.hasAmplitudeControl()) 90 else VibrationEffect.DEFAULT_AMPLITUDE))
+                            }
+                        }
+                        PlatterHaptic.TICK -> {
+                            if (supportsPrimitives && vib.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_LOW_TICK)) {
+                                vib.vibrate(
+                                    VibrationEffect.startComposition()
+                                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 0.65f)
+                                        .compose(),
+                                )
+                            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                vib.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK))
+                            } else {
+                                vib.vibrate(VibrationEffect.createOneShot(8L, if (vib.hasAmplitudeControl()) 110 else VibrationEffect.DEFAULT_AMPLITUDE))
+                            }
+                        }
+                        PlatterHaptic.MEDIUM_CLICK -> {
+                            if (supportsPrimitives && vib.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK)) {
+                                vib.vibrate(
+                                    VibrationEffect.startComposition()
+                                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.85f)
+                                        .compose(),
+                                )
+                            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                vib.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK))
+                            } else {
+                                vib.vibrate(VibrationEffect.createOneShot(16L, if (vib.hasAmplitudeControl()) 150 else VibrationEffect.DEFAULT_AMPLITUDE))
+                            }
+                        }
+                        PlatterHaptic.HEAVY_THUD -> {
+                            if (supportsPrimitives && vib.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_THUD)) {
+                                vib.vibrate(
+                                    VibrationEffect.startComposition()
+                                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_THUD, 0.92f)
+                                        .compose(),
+                                )
+                            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                vib.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK))
+                            } else {
+                                vib.vibrate(VibrationEffect.createOneShot(24L, if (vib.hasAmplitudeControl()) 210 else VibrationEffect.DEFAULT_AMPLITUDE))
+                            }
+                        }
+                        PlatterHaptic.SUCCESS -> {
+                            if (supportsPrimitives &&
+                                vib.areAllPrimitivesSupported(
+                                    VibrationEffect.Composition.PRIMITIVE_QUICK_RISE,
+                                    VibrationEffect.Composition.PRIMITIVE_CLICK,
+                                )
+                            ) {
+                                vib.vibrate(
+                                    VibrationEffect.startComposition()
+                                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, 0.72f)
+                                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 1.0f, 18)
+                                        .compose(),
+                                )
+                            } else if (vib.hasAmplitudeControl()) {
+                                vib.vibrate(VibrationEffect.createWaveform(longArrayOf(0L, 24L, 22L, 42L), intArrayOf(0, 175, 0, 255), -1))
+                            } else {
+                                vib.vibrate(VibrationEffect.createOneShot(45L, VibrationEffect.DEFAULT_AMPLITUDE))
+                            }
+                        }
+                        PlatterHaptic.ERROR -> {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                vib.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_DOUBLE_CLICK))
+                            } else if (vib.hasAmplitudeControl()) {
+                                vib.vibrate(VibrationEffect.createWaveform(longArrayOf(0L, 28L, 38L, 28L), intArrayOf(0, 210, 0, 210), -1))
+                            } else {
+                                vib.vibrate(VibrationEffect.createOneShot(60L, VibrationEffect.DEFAULT_AMPLITUDE))
+                            }
+                        }
+                        PlatterHaptic.REACTION_RECEIVED -> {
+                            if (supportsPrimitives &&
+                                vib.areAllPrimitivesSupported(
+                                    VibrationEffect.Composition.PRIMITIVE_CLICK,
+                                    VibrationEffect.Composition.PRIMITIVE_THUD,
+                                )
+                            ) {
+                                vib.vibrate(
+                                    VibrationEffect.startComposition()
+                                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.85f)
+                                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_THUD, 1.0f, 55)
+                                        .compose(),
+                                )
+                            } else if (vib.hasAmplitudeControl()) {
+                                vib.vibrate(VibrationEffect.createWaveform(longArrayOf(0L, 28L, 45L, 55L), intArrayOf(0, 190, 0, 255), -1))
+                            } else {
+                                vib.vibrate(VibrationEffect.createOneShot(75L, VibrationEffect.DEFAULT_AMPLITUDE))
+                            }
+                        }
+                        PlatterHaptic.MESSAGE_SENT -> {
+                            if (supportsPrimitives && vib.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK)) {
+                                vib.vibrate(
+                                    VibrationEffect.startComposition()
+                                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.62f)
+                                        .compose(),
+                                )
+                            } else {
+                                vib.vibrate(VibrationEffect.createOneShot(12L, if (vib.hasAmplitudeControl()) 125 else VibrationEffect.DEFAULT_AMPLITUDE))
+                            }
+                        }
+                    }
+                }
+            }
+
+            override fun getPushDeviceToken(): String? = cachedPushToken
+
+            override fun showLocalNotification(
+                id: Int,
+                channel: String,
+                title: String,
+                body: String,
+                deepLink: String?,
+            ) {
+                PlatterNotificationHelper.showNotification(
+                    context = this@PlatterApp,
+                    id = id,
+                    channelId = channel,
+                    title = title,
+                    body = body,
+                    deepLink = deepLink,
+                )
+            }
+
+            override fun supportsBatteryOptimizationPrompt(): Boolean = true
+
+            override fun isIgnoringBatteryOptimizations(): Boolean {
+                val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+                return pm.isIgnoringBatteryOptimizations(packageName)
+            }
+
+            override fun requestIgnoreBatteryOptimizations() {
+                runCatching {
+                    val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                    }
+                    startActivity(intent)
+                }.onFailure {
+                    runCatching {
+                        val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                            data = Uri.fromParts("package", packageName, null)
+                            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                        }
+                        startActivity(fallback)
                     }
                 }
             }
@@ -299,6 +487,17 @@ class PlatterApp : Application() {
                         .diskCachePolicy(CachePolicy.ENABLED)
                         .build(),
                 )
+            }
+        }
+
+        PlatterNotificationHelper.ensureChannels(this)
+        runCatching {
+            if (FirebaseApp.getApps(this).isNotEmpty()) {
+                FirebaseMessaging.getInstance().token.addOnSuccessListener { tok ->
+                    if (!tok.isNullOrBlank()) {
+                        onFcmTokenRefreshed(tok)
+                    }
+                }
             }
         }
     }

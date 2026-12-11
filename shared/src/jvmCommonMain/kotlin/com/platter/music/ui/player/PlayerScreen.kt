@@ -146,6 +146,7 @@ import com.platter.music.playback.ListeningRoomState
 import com.platter.music.playback.PlayerState
 import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.platform.LocalPlatterAnimationsActive
+import com.platter.music.platform.PlatterHaptic
 import com.platter.music.platform.supportsAmbientImageBlur
 import com.platter.music.ui.components.ArtistPickerDialog
 import com.platter.music.ui.components.CrossedHeartIcon
@@ -389,7 +390,7 @@ fun PlayerScreen(
                                     )
                                 ) {
                                     if (latestHapticsEnabled) {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        uiActions.triggerHaptic(PlatterHaptic.TICK)
                                     }
                                     latestExpandQueueOrWave()
                                 }
@@ -404,7 +405,7 @@ fun PlayerScreen(
                                     val menuTrack = latestTrack
                                     if (menuTrack != null) {
                                         if (latestHapticsEnabled) {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            uiActions.triggerHaptic(PlatterHaptic.HEAVY_THUD)
                                         }
                                         latestOnOpenTrackMenu(menuTrack)
                                     }
@@ -436,7 +437,7 @@ fun PlayerScreen(
                                 PlayerVerticalSwipeAction.TRIGGER_DOWN -> {
                                     change.consume()
                                     if (latestHapticsEnabled) {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        uiActions.triggerHaptic(PlatterHaptic.TICK)
                                     }
                                     latestExpandQueueOrWave()
                                     break
@@ -446,7 +447,7 @@ fun PlayerScreen(
                                     if (menuTrack != null) {
                                         change.consume()
                                         if (latestHapticsEnabled) {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            uiActions.triggerHaptic(PlatterHaptic.HEAVY_THUD)
                                         }
                                         latestOnOpenTrackMenu(menuTrack)
                                     }
@@ -457,7 +458,7 @@ fun PlayerScreen(
                                 change.consume()
                                 if (dy >= triggerPx) {
                                     if (latestHapticsEnabled) {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        uiActions.triggerHaptic(PlatterHaptic.TICK)
                                     }
                                     latestExpandQueueOrWave()
                                     break
@@ -469,7 +470,7 @@ fun PlayerScreen(
                                     val menuTrack = latestTrack
                                     if (menuTrack != null) {
                                         if (latestHapticsEnabled) {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            uiActions.triggerHaptic(PlatterHaptic.HEAVY_THUD)
                                         }
                                         latestOnOpenTrackMenu(menuTrack)
                                     }
@@ -1277,7 +1278,7 @@ private fun PlayerSeekSection(
     onSeekToMs: (Long) -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val haptics = LocalHapticFeedback.current
+    val uiActions = LocalPlatformUiActions.current
     val livePositionState = positionMsFlow.collectAsStateWithLifecycle()
     val durationMs = playerState.durationMs.takeIf { it > 0L } ?: track?.durationMs ?: 0L
     val enabled = !controlsLocked && track != null && durationMs > 0L
@@ -1301,7 +1302,7 @@ private fun PlayerSeekSection(
                     isDragging = true
                     latestOnPreview((frac * durationMs).roundToLong())
                     if (latestHaptics) {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        uiActions.triggerHaptic(PlatterHaptic.TICK)
                     }
                     try {
                         dragFraction = frac
@@ -1399,6 +1400,7 @@ private fun PlayerTransportRow(
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
+    val uiActions = LocalPlatformUiActions.current
     val reactionBtnSize = if (compact) 42.dp else 48.dp
     val reactionIconSize = if (compact) 21.dp else 24.dp
     val sideBtnSize = if (compact) 44.dp else 52.dp
@@ -1479,7 +1481,10 @@ private fun PlayerTransportRow(
             }
 
             GlassCircleButton(
-                onClick = onPrev,
+                onClick = {
+                    if (hapticsEnabled) uiActions.triggerHaptic(PlatterHaptic.LIGHT_TAP)
+                    onPrev()
+                },
                 size = sideBtnSize,
                 enabled = !skipLocked && track != null,
                 tint = glassTint,
@@ -1524,7 +1529,10 @@ private fun PlayerTransportRow(
                         indication = null,
                         enabled = !playbackLocked,
                         role = Role.Button,
-                        onClick = onTogglePlayPause,
+                        onClick = {
+                            if (hapticsEnabled) uiActions.triggerHaptic(PlatterHaptic.MEDIUM_CLICK)
+                            onTogglePlayPause()
+                        },
                     ),
                 contentAlignment = Alignment.Center,
             ) {
@@ -1590,7 +1598,10 @@ private fun PlayerTransportRow(
             }
 
             GlassCircleButton(
-                onClick = onNext,
+                onClick = {
+                    if (hapticsEnabled) uiActions.triggerHaptic(PlatterHaptic.LIGHT_TAP)
+                    onNext()
+                },
                 size = sideBtnSize,
                 enabled = !skipLocked && playerState.hasNextTrack,
                 tint = glassTint,
@@ -1784,6 +1795,7 @@ private fun TopQueueBar(
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
+    val uiActions = LocalPlatformUiActions.current
     val animationsActive = LocalPlatterAnimationsActive.current
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
@@ -2333,6 +2345,7 @@ private fun RemoteMirrorBanner(
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
+    val uiActions = LocalPlatformUiActions.current
     val isDesktopDevice = deviceType?.contains("DESKTOP", ignoreCase = true) == true
     Surface(
         shape = CircleShape,
@@ -2362,7 +2375,7 @@ private fun RemoteMirrorBanner(
                 modifier = Modifier
                     .size(7.dp)
                     .clip(CircleShape)
-                    .background(if (isRemotePlaying) Color(0xFF4CD964) else colorScheme.onSurfaceVariant.copy(alpha = 0.55f)),
+                    .background(if (isRemotePlaying) colorScheme.primary else colorScheme.onSurfaceVariant.copy(alpha = 0.55f)),
             )
             Icon(
                 imageVector = if (isDesktopDevice) Icons.Rounded.Computer else Icons.Rounded.Smartphone,
@@ -2410,6 +2423,7 @@ private fun DesktopVolumeBar(
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
+    val uiActions = LocalPlatformUiActions.current
     val clamped = volume.coerceIn(0f, 1f)
     val latestVol by rememberUpdatedState(clamped)
     val latestOnChange by rememberUpdatedState(onVolumeChange)

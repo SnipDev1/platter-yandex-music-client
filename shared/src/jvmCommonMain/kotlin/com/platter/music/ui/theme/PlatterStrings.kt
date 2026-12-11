@@ -1912,6 +1912,164 @@ interface PlatterStrings {
             AppLanguage.UKRAINIAN -> "Користувача з таким @ніком або кодом не знайдено"
             else -> "User not found"
         }
+
+    val chatsTabTitle: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Чаты"
+            AppLanguage.UKRAINIAN -> "Чати"
+            else -> "Chats"
+        }
+
+    val friendsDrawerSwipeHint: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Друзья и чаты"
+            AppLanguage.UKRAINIAN -> "Друзі та чати"
+            else -> "Friends & chats"
+        }
+
+    val newGroupChatAction: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Групповой чат"
+            AppLanguage.UKRAINIAN -> "Груповий чат"
+            else -> "Group chat"
+        }
+
+    val groupChatTitleHint: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Название группы"
+            AppLanguage.UKRAINIAN -> "Назва групи"
+            else -> "Group name"
+        }
+
+    val selectFriendsForGroup: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Выберите друзей"
+            AppLanguage.UKRAINIAN -> "Оберіть друзів"
+            else -> "Select friends"
+        }
+
+    val createGroupAction: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Создать чат"
+            AppLanguage.UKRAINIAN -> "Створити чат"
+            else -> "Create chat"
+        }
+
+    val chatsEmptyHint: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Пока нет диалогов. Откройте профиль друга или создайте группу."
+            AppLanguage.UKRAINIAN -> "Поки немає діалогів. Відкрийте профіль друга або створіть групу."
+            else -> "No chats yet. Message a friend or create a group."
+        }
+
+    val chatMessageHint: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Сообщение..."
+            AppLanguage.UKRAINIAN -> "Повідомлення..."
+            else -> "Message..."
+        }
+
+    val sendToChatAction: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Отправить в чат"
+            AppLanguage.UKRAINIAN -> "Надіслати в чат"
+            else -> "Send to chat"
+        }
+
+    val writeMessageAction: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Написать"
+            AppLanguage.UKRAINIAN -> "Написати"
+            else -> "Message"
+        }
+
+    val attachCurrentTrackLabel: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Текущий трек"
+            AppLanguage.UKRAINIAN -> "Поточний трек"
+            else -> "Current track"
+        }
+
+    val attachFromQueueLabel: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Треки"
+            AppLanguage.UKRAINIAN -> "Треки"
+            else -> "Tracks"
+        }
+
+    val chatLeaveGroupAction: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Выйти из группы"
+            AppLanguage.UKRAINIAN -> "Вийти з групи"
+            else -> "Leave group"
+        }
+
+    fun chatMembersCountLabel(count: Int): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "$count уч."
+        AppLanguage.UKRAINIAN -> "$count уч."
+        else -> "$count members"
+    }
+
+    fun sentToChatMsg(title: String): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Отправлено в чат: $title"
+        AppLanguage.UKRAINIAN -> "Надіслано в чат: $title"
+        else -> "Sent to $title"
+    }
+
+    fun reactionReceivedToast(name: String, emoji: String, trackTitle: String): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> if (trackTitle.isNotBlank()) "$name $emoji · $trackTitle" else "$name отреагировал(а) $emoji"
+        AppLanguage.UKRAINIAN -> if (trackTitle.isNotBlank()) "$name $emoji · $trackTitle" else "$name відреагував(ла) $emoji"
+        else -> if (trackTitle.isNotBlank()) "$name $emoji · $trackTitle" else "$name reacted $emoji"
+    }
+
+    val changeAvatarAction: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Загрузить фото"
+            AppLanguage.UKRAINIAN -> "Завантажити фото"
+            else -> "Upload photo"
+        }
+
+    val resetAvatarAction: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Сбросить аватар"
+            AppLanguage.UKRAINIAN -> "Скинути аватар"
+            else -> "Reset avatar"
+        }
+
+    val avatarUpdatedMsg: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Аватар обновлён"
+            AppLanguage.UKRAINIAN -> "Аватар оновлено"
+            else -> "Avatar updated"
+        }
+
+    val batteryOptimizationTitle: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Фоновое воспроизведение"
+            AppLanguage.UKRAINIAN -> "Фонове відтворення"
+            else -> "Background playback"
+        }
+
+    val batteryOptimizationUnrestricted: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Ограничения батареи сняты — треки в фоне не замирают"
+            AppLanguage.UKRAINIAN -> "Обмеження батареї знято — треки у фоні не завмирають"
+            else -> "Unrestricted battery mode is active"
+        }
+
+    val batteryOptimizationHint: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Отключите экономию заряда для Platter, чтобы звук не прерывался в фоне"
+            AppLanguage.UKRAINIAN -> "Вимкніть економію заряду для Platter, щоб звук не переривався у фоні"
+            else -> "Disable battery optimization so playback never stalls in background"
+        }
+
+    val configureAction: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Настроить"
+            AppLanguage.UKRAINIAN -> "Налаштувати"
+            else -> "Configure"
+        }
 }
 
 object EnglishStrings : PlatterStrings {

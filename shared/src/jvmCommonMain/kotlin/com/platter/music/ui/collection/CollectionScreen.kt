@@ -150,7 +150,9 @@ import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.WaveTuning
 import com.platter.music.platform.LocalPlatterAnimationsActive
+import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.platform.PlatformBackHandler
+import com.platter.music.platform.PlatterHaptic
 import com.platter.music.ui.components.AllTopArtistsSheet
 import com.platter.music.ui.components.DiscMedalStyle
 import com.platter.music.ui.components.DownloadedTrayIconVector
@@ -1286,7 +1288,7 @@ internal fun SharedPullToOpenAlbumsSection(
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     val density = LocalDensity.current
-    val haptics = LocalHapticFeedback.current
+    val uiActions = LocalPlatformUiActions.current
     val scope = rememberCoroutineScope()
     val rowState = rememberLazyListState()
     val pullPx = remember { Animatable(0f) }
@@ -1322,7 +1324,7 @@ internal fun SharedPullToOpenAlbumsSection(
                     scope.launch(start = CoroutineStart.UNDISPATCHED) { pullPx.snapTo(next) }
                     if (!didTickThreshold && next >= triggerPx) {
                         didTickThreshold = true
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        uiActions.triggerHaptic(PlatterHaptic.TICK)
                     }
                     return Offset(available.x, 0f)
                 }
@@ -1335,6 +1337,7 @@ internal fun SharedPullToOpenAlbumsSection(
                         (available.x > 420f && pullPx.value >= triggerPx * 0.35f)
                     if (shouldOpen && !triggeredOpen) {
                         triggeredOpen = true
+                        uiActions.triggerHaptic(PlatterHaptic.MEDIUM_CLICK)
                         latestOnOpenAll()
                     }
                     didTickThreshold = false

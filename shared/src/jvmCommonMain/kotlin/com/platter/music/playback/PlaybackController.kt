@@ -193,6 +193,7 @@ class PlaybackController(
     private var pendingAutoWave: PendingAutoWave? = null
     private var lastYnisonHeartbeatClockMs: Long = 0L
     private var lastLocalTakeoverClockMs: Long = 0L
+    private var lastLocalTakeoverWallMs: Long = 0L
     private var lastCloudSyncAppliedMonoMs: Long = 0L
     private var remoteAnchorPosMs: Long = 0L
     private var remoteAnchorMonoMs: Long = 0L
@@ -222,8 +223,14 @@ class PlaybackController(
     private val _pendingFriendInviteCode = MutableStateFlow<String?>(null)
     val pendingFriendInviteCode: StateFlow<String?> = _pendingFriendInviteCode.asStateFlow()
 
+    private val _pendingOpenChatId = MutableStateFlow<Long?>(null)
+    val pendingOpenChatId: StateFlow<Long?> = _pendingOpenChatId.asStateFlow()
+
     private val _pendingYandexLink = MutableStateFlow<String?>(null)
     val pendingYandexLink: StateFlow<String?> = _pendingYandexLink.asStateFlow()
+
+    val isAppInForeground: Boolean
+        get() = appInForeground
 
     val isRoomHost: Boolean
         get() = _roomState.value.let { it.isActive && it.isHost }
@@ -371,23 +378,30 @@ class PlaybackController(
                 val cur = _state.value
                 val curTrack = cur.currentTrack
                 if (curTrack != null && cur.isTonearmOnRecord && cur.currentIndex in cur.queue.indices && autoRetryCount < 2) {
-                    prefetchedSources.remove(streamCacheKeyFor(curTrack))
+                    val activeMediaId = backend.currentMediaId
+                    val mismatchedIdx = if (activeMediaId != null && activeMediaId != curTrack.id) {
+                        cur.queue.indexOfFirst { it.id == activeMediaId }.takeIf { it in cur.queue.indices }
+                    } else {
+                        null
+                    }
+                    val targetIdx = mismatchedIdx ?: cur.currentIndex
+                    val targetTrack = cur.queue[targetIdx]
+                    prefetchedSources.remove(streamCacheKeyFor(targetTrack))
                     val attempt = ++autoRetryCount
-                    val resumePos = livePositionMs()
-                    val idx = cur.currentIndex
+                    val resumePos = if (mismatchedIdx != null) 0L else livePositionMs()
                     retryPlaybackJob?.cancel()
                     retryPlaybackJob = scope.launch {
                         delay(1_200L * attempt)
                         val latest = _state.value
-                        if (latest.isTonearmOnRecord && latest.currentIndex == idx && latest.currentTrack?.id == curTrack.id) {
+                        if (latest.isTonearmOnRecord && targetIdx in latest.queue.indices && latest.queue[targetIdx].id == targetTrack.id) {
                             if (isRoomParticipant) {
                                 val latestWire = lastRoomWire
                                 if (latestWire != null && _roomState.value.isActive) {
-                                    loadSyncedRoomTrack(curTrack, idx, latestWire)
+                                    loadSyncedRoomTrack(targetTrack, targetIdx, latestWire)
                                 }
                             } else {
                                 loadAndPlayIndex(
-                                    index = idx,
+                                    index = targetIdx,
                                     playNeedleDrop = false,
                                     animateSwap = false,
                                     initialPositionMs = resumePos,
@@ -967,6 +981,7 @@ class PlaybackController(
         userPlaybackInitiated = true
         bootRestoreJob?.cancel()
         lastLocalTakeoverClockMs = monotonicMs()
+        lastLocalTakeoverWallMs = System.currentTimeMillis()
         remoteSyncJob?.cancel()
         remoteHydratingKey = null
         latestRemoteSnapshotForHydration = null
@@ -1001,7 +1016,9 @@ class PlaybackController(
 
         val curState = _state.value
         val inLocalTakeoverCooldown = (monotonicMs() - lastLocalTakeoverClockMs) < 2_500L
-        if (inLocalTakeoverCooldown && (curState.isPlaying || curState.isTonearmOnRecord || remote.paused)) {
+        val isStaleRemote = (curState.isPlaying || curState.isTonearmOnRecord) &&
+            remote.serverMs > 0L && lastLocalTakeoverWallMs > 0L && remote.serverMs <= lastLocalTakeoverWallMs
+        if (isStaleRemote || (inLocalTakeoverCooldown && (curState.isPlaying || curState.isTonearmOnRecord || remote.paused))) {
             return
         }
 
@@ -1099,7 +1116,9 @@ class PlaybackController(
             return
         }
         val inLocalTakeoverCooldown = (monotonicMs() - lastLocalTakeoverClockMs) < 2_500L
-        if (inLocalTakeoverCooldown && (curState.isPlaying || curState.isTonearmOnRecord || remote.paused)) {
+        val isStaleRemote = (curState.isPlaying || curState.isTonearmOnRecord) &&
+            remote.statusTimestampMs > 0L && lastLocalTakeoverWallMs > 0L && remote.statusTimestampMs <= lastLocalTakeoverWallMs
+        if (isStaleRemote || (inLocalTakeoverCooldown && (curState.isPlaying || curState.isTonearmOnRecord || remote.paused))) {
             return
         }
 
@@ -3117,12 +3136,24 @@ class PlaybackController(
             _pendingYandexLink.value = rawInput
             return
         }
+        val chatMatch = Regex("""platter://chat/(\d+)""", RegexOption.IGNORE_CASE).find(rawInput.trim())
+        if (chatMatch != null) {
+            chatMatch.groupValues[1].toLongOrNull()?.let { cid ->
+                if (cid > 0L) {
+                    _pendingOpenChatId.value = cid
+                    return
+                }
+            }
+        }
         FriendsLinkRules.parseFriendCodeInput(rawInput)?.let { friendCode ->
             _pendingFriendInviteCode.value = friendCode
             return
         }
         queuePendingRoomJoinCode(rawInput)
     }
+
+    fun consumePendingOpenChatId(): Long? =
+        _pendingOpenChatId.value.also { _pendingOpenChatId.value = null }
 
     fun consumePendingFriendInviteCode(): String? =
         _pendingFriendInviteCode.value.also { _pendingFriendInviteCode.value = null }

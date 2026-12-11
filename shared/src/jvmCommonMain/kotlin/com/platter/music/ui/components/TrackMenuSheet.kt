@@ -53,6 +53,7 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.AddToQueue
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -138,6 +139,7 @@ import com.platter.music.domain.model.Track
 import com.platter.music.playback.SleepTimerState
 import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.platform.PlatformBackHandler
+import com.platter.music.platform.PlatterHaptic
 import com.platter.music.ui.player.extractCopyableLyrics
 import com.platter.music.ui.theme.LocalModerateGlass
 import com.platter.music.ui.theme.LocalPlatterDeckColors
@@ -949,10 +951,11 @@ fun TrackMenuSheet(
                             if (onShareTrackToFriend != null && !isLocalTrack) {
                                 HorizontalDivider(color = hairlineColor)
                                 MenuSheetRow(
-                                    icon = Icons.Rounded.Share,
-                                    title = strings.shareWithFriendAction,
+                                    icon = Icons.Rounded.ChatBubbleOutline,
+                                    title = strings.sendToChatAction,
                                     accent = true,
                                     onClick = {
+                                        uiActions.triggerHaptic(PlatterHaptic.LIGHT_TAP)
                                         onDismiss()
                                         onShareTrackToFriend(track)
                                     },
@@ -1947,106 +1950,6 @@ fun AddToPlaylistDialog(
         confirmButton = {
             TextButton(onClick = onDismiss) {
                 Text(strings.close, color = colorScheme.primary)
-            }
-        },
-    )
-}
-
-@Composable
-fun ShareTrackToFriendDialog(
-    track: Track,
-    friends: List<FriendSummaryDto>,
-    onPickFriend: (friend: FriendSummaryDto, message: String) -> Unit,
-    onOpenFriendsHub: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    val strings = LocalPlatterStrings.current
-    var noteDraft by remember(track.id) { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(strings.shareWithFriendAction, fontWeight = FontWeight.Bold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "${track.artists.ifBlank { strings.unknownArtist }} — ${track.title}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (friends.isEmpty()) {
-                    Text(
-                        text = strings.friendsEmptyHint,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    OutlinedTextField(
-                        value = noteDraft,
-                        onValueChange = { noteDraft = it.take(160) },
-                        placeholder = { Text(strings.shareTrackMessageHint) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().trackTextInputFocus(),
-                    )
-                    LazyColumn(
-                        modifier = Modifier.heightIn(max = 300.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        items(friends, key = { it.uid }) { friend ->
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { onPickFriend(friend, noteDraft) },
-                                shape = RoundedCornerShape(12.dp),
-                                color = colorScheme.surfaceVariant,
-                                border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.45f)),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    FriendInitialsAvatar(
-                                        displayName = friend.displayName,
-                                        avatarUrl = friend.avatarUrl,
-                                        isOnline = friend.isOnline,
-                                        sizeDp = 34,
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = friend.displayName,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        friend.handle?.let {
-                                            Text("@$it", style = MaterialTheme.typography.labelSmall, color = colorScheme.onSurfaceVariant)
-                                        }
-                                    }
-                                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            if (friends.isEmpty()) {
-                TextButton(
-                    onClick = {
-                        onDismiss()
-                        onOpenFriendsHub()
-                    },
-                ) {
-                    Text(strings.socialHubFriendsTab, color = colorScheme.primary)
-                }
-            } else {
-                TextButton(onClick = onDismiss) {
-                    Text(strings.close, color = colorScheme.primary)
-                }
             }
         },
     )

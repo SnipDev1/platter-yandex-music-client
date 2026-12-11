@@ -106,10 +106,10 @@ class MainActivity : ComponentActivity() {
             var requestedNotifPermission by rememberSaveable { mutableStateOf(false) }
             LaunchedEffect(Unit) {
                 app.playbackController.state
-                    .map { it.isPlaying }
+                    .map { it.isPlaying || app.repository.hasToken() }
                     .distinctUntilChanged()
-                    .collect { playing ->
-                        if (playing && !requestedNotifPermission) {
+                    .collect { shouldPrompt ->
+                        if (shouldPrompt && !requestedNotifPermission) {
                             requestedNotifPermission = true
                             if (Build.VERSION.SDK_INT >= 33 &&
                                 ContextCompat.checkSelfPermission(

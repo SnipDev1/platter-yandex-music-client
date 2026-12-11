@@ -165,6 +165,7 @@ data class AccountInfo(
     val login: String,
     val displayName: String,
     val hasPlus: Boolean = false,
+    val avatarUrl: String? = null,
 )
 
 @Immutable

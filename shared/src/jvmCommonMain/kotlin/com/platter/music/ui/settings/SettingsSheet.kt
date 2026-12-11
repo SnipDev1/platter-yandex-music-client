@@ -393,6 +393,44 @@ fun SettingsScreen(
             onCheckedChange = onToggleCloudStats,
         )
 
+        if (uiActions.supportsBatteryOptimizationPrompt()) {
+            var ignoringBattery by remember { mutableStateOf(uiActions.isIgnoringBatteryOptimizations()) }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(strings.batteryOptimizationTitle, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        text = if (ignoringBattery) {
+                            strings.batteryOptimizationUnrestricted
+                        } else {
+                            strings.batteryOptimizationHint
+                        },
+                        fontSize = 12.sp,
+                        color = if (ignoringBattery) colorScheme.primary else colorScheme.onSurfaceVariant,
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        uiActions.requestIgnoreBatteryOptimizations()
+                        ignoringBattery = uiActions.isIgnoringBatteryOptimizations()
+                    },
+                    shape = CircleShape,
+                    border = BorderStroke(
+                        1.dp,
+                        if (ignoringBattery) colorScheme.outline else colorScheme.primary.copy(alpha = 0.65f),
+                    ),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = if (ignoringBattery) colorScheme.onSurface else colorScheme.primary,
+                    ),
+                ) {
+                    Text(strings.configureAction)
+                }
+            }
+        }
+
         if (uiActions.supportsTraySetting() || uiActions.supportsCustomMusicFolders()) {
             Text(strings.desktopSettingsSection, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             if (uiActions.supportsTraySetting()) {

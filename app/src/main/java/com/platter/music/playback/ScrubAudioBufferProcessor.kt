@@ -18,6 +18,7 @@ import kotlin.math.roundToInt
 @OptIn(UnstableApi::class)
 class ScrubAudioBufferProcessor(
     private val scrubBuffer: ScrubAudioBuffer,
+    private val isAppInForeground: () -> Boolean = { true },
 ) : BaseAudioProcessor() {
 
     private val activeSampleRate = AtomicInteger(44_100)
@@ -83,47 +84,49 @@ class ScrubAudioBufferProcessor(
         val bytesPerFrame = channels * bps
         val frameCount = remaining / bytesPerFrame
         if (frameCount > 0) {
-            if (monoScratch.size < frameCount) {
-                monoScratch = ShortArray(frameCount)
-            }
-            val src = if (inputBuffer.order() == ByteOrder.LITTLE_ENDIAN) {
-                inputBuffer
-            } else {
-                inputBuffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
-            }
             val sr = activeSampleRate.get().coerceAtLeast(8_000)
-            var pos = inputBuffer.position()
-            if (encoding == C.ENCODING_PCM_16BIT && channels == 2) {
-                for (f in 0 until frameCount) {
-                    val mono = (src.getShort(pos).toInt() + src.getShort(pos + 2).toInt()) shr 1
-                    pos += 4
-                    monoScratch[f] = mono.toShort()
-                }
-            } else if (encoding == C.ENCODING_PCM_16BIT && channels == 1) {
-                for (f in 0 until frameCount) {
-                    val mono = src.getShort(pos).toInt()
-                    pos += 2
-                    monoScratch[f] = mono.toShort()
-                }
-            } else {
-                val invChannels = 1f / channels.toFloat()
-                for (f in 0 until frameCount) {
-                    var sum = 0f
-                    for (ch in 0 until channels) {
-                        sum += readNormalizedSample(src, pos, encoding)
-                        pos += bps
-                    }
-                    val norm = (sum * invChannels).coerceIn(-1f, 1f)
-                    monoScratch[f] = (norm * 32767f).roundToInt()
-                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
-                        .toShort()
-                }
-            }
             val endSamples = timelineSamples.addAndGet(frameCount.toLong())
-            val endMs = (endSamples * 1000L) / sr
-            scrubBuffer.appendPcm16(monoScratch, frameCount, endMs)
-            val rhythm = rhythmAnalyzer.analyzePcm16(monoScratch, frameCount, sr)
-            scrubBuffer.updateRhythm(rhythm)
+            if (isAppInForeground()) {
+                if (monoScratch.size < frameCount) {
+                    monoScratch = ShortArray(frameCount)
+                }
+                val src = if (inputBuffer.order() == ByteOrder.LITTLE_ENDIAN) {
+                    inputBuffer
+                } else {
+                    inputBuffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+                }
+                var pos = inputBuffer.position()
+                if (encoding == C.ENCODING_PCM_16BIT && channels == 2) {
+                    for (f in 0 until frameCount) {
+                        val mono = (src.getShort(pos).toInt() + src.getShort(pos + 2).toInt()) shr 1
+                        pos += 4
+                        monoScratch[f] = mono.toShort()
+                    }
+                } else if (encoding == C.ENCODING_PCM_16BIT && channels == 1) {
+                    for (f in 0 until frameCount) {
+                        val mono = src.getShort(pos).toInt()
+                        pos += 2
+                        monoScratch[f] = mono.toShort()
+                    }
+                } else {
+                    val invChannels = 1f / channels.toFloat()
+                    for (f in 0 until frameCount) {
+                        var sum = 0f
+                        for (ch in 0 until channels) {
+                            sum += readNormalizedSample(src, pos, encoding)
+                            pos += bps
+                        }
+                        val norm = (sum * invChannels).coerceIn(-1f, 1f)
+                        monoScratch[f] = (norm * 32767f).roundToInt()
+                            .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                            .toShort()
+                    }
+                }
+                val endMs = (endSamples * 1000L) / sr
+                scrubBuffer.appendPcm16(monoScratch, frameCount, endMs)
+                val rhythm = rhythmAnalyzer.analyzePcm16(monoScratch, frameCount, sr)
+                scrubBuffer.updateRhythm(rhythm)
+            }
         }
 
         val out = replaceOutputBuffer(remaining)

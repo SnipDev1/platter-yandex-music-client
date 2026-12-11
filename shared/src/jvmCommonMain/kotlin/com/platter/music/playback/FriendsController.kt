@@ -1,5 +1,9 @@
 package com.platter.music.playback
 
+import com.platter.music.data.api.ChatAttachmentDto
+import com.platter.music.data.api.ChatMessageDto
+import com.platter.music.data.api.ChatMessagesPageDto
+import com.platter.music.data.api.ChatSummaryDto
 import com.platter.music.data.api.CloudPlaybackSyncClient
 import com.platter.music.data.api.FriendDetailProfileDto
 import com.platter.music.data.api.FriendInboxItemDto
@@ -16,16 +20,34 @@ import com.platter.music.data.api.YandexMusicApi
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.Track
+import com.platter.music.platform.PlatformUiActions
+import com.platter.music.platform.PlatterHaptic
+import com.platter.music.ui.theme.PlatterStrings
+import com.platter.music.ui.theme.RussianStrings
+import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+data class IncomingReactionBurst(
+    val id: Long,
+    val fromUid: Long,
+    val fromName: String,
+    val fromAvatarUrl: String?,
+    val emoji: String,
+    val trackTitle: String,
+    val createdAtMs: Long,
+)
 
 data class FriendsUiState(
     val me: FriendSelfProfileDto? = null,
@@ -34,14 +56,21 @@ data class FriendsUiState(
     val outgoing: List<FriendRequestItemDto> = emptyList(),
     val inbox: List<FriendInboxItemDto> = emptyList(),
     val unreadInboxCount: Int = 0,
+    val chats: List<ChatSummaryDto> = emptyList(),
+    val activeChatId: Long? = null,
+    val activeChatPage: ChatMessagesPageDto? = null,
+    val isLoadingChat: Boolean = false,
     val searchResults: List<FriendSearchResultDto> = emptyList(),
     val isLoading: Boolean = false,
     val isSearching: Boolean = false,
     val isUpdatingProfile: Boolean = false,
     val error: String? = null,
 ) {
+    val unreadChatsCount: Int
+        get() = chats.sumOf { it.unreadCount }
+
     val badgeCount: Int
-        get() = incoming.size + unreadInboxCount
+        get() = incoming.size + unreadChatsCount
 }
 
 data class FriendLoadedProfile(
@@ -54,11 +83,18 @@ class FriendsController(
     private val friendsApi: FriendsApi,
     private val yandexApi: YandexMusicApi,
     cloudSyncClient: CloudPlaybackSyncClient,
+    private val uiActions: PlatformUiActions? = null,
+    private val deviceIdProvider: () -> String = { "" },
+    private val isAppInForeground: () -> Boolean = { true },
+    private val stringsProvider: () -> PlatterStrings = { RussianStrings },
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _state = MutableStateFlow(FriendsUiState())
     val state: StateFlow<FriendsUiState> = _state.asStateFlow()
+
+    private val _reactionBursts = MutableSharedFlow<IncomingReactionBurst>(extraBufferCapacity = 16)
+    val reactionBursts: SharedFlow<IncomingReactionBurst> = _reactionBursts.asSharedFlow()
 
     private var refreshDebounceJob: Job? = null
     private var lastSyncedHash: Int = 0
@@ -66,11 +102,91 @@ class FriendsController(
 
     init {
         scope.launch {
-            cloudSyncClient.friendEvents.collect {
+            cloudSyncClient.friendEvents.collect { ev ->
+                when (ev.event) {
+                    "reaction" -> {
+                        val senderName = ev.fromName.ifBlank {
+                            _state.value.friends.firstOrNull { it.uid == ev.uid }?.displayName ?: "Platter"
+                        }
+                        val senderAvatar = ev.fromAvatarUrl
+                            ?: _state.value.friends.firstOrNull { it.uid == ev.uid }?.avatarUrl
+                        _reactionBursts.tryEmit(
+                            IncomingReactionBurst(
+                                id = System.nanoTime(),
+                                fromUid = ev.uid,
+                                fromName = senderName,
+                                fromAvatarUrl = senderAvatar,
+                                emoji = ev.emoji.ifBlank { "🔥" },
+                                trackTitle = ev.trackTitle,
+                                createdAtMs = System.currentTimeMillis(),
+                            ),
+                        )
+                        uiActions?.triggerHaptic(PlatterHaptic.REACTION_RECEIVED)
+                        if (!isAppInForeground()) {
+                            val title = "$senderName ${ev.emoji.ifBlank { "🔥" }}"
+                            val body = if (ev.trackTitle.isNotBlank()) {
+                                "${ev.trackTitle}"
+                            } else {
+                                stringsProvider().friendInboxReactionLabel(ev.emoji)
+                            }
+                            uiActions?.showLocalNotification(
+                                id = abs("react_${ev.uid}_${ev.emoji}".hashCode()),
+                                channel = "platter_reactions",
+                                title = title,
+                                body = body,
+                                deepLink = "platter://open",
+                            )
+                        }
+                    }
+                    "chat_message" -> {
+                        if (!isAppInForeground()) {
+                            uiActions?.triggerHaptic(PlatterHaptic.LIGHT_TAP)
+                            uiActions?.showLocalNotification(
+                                id = abs("chat_${ev.chatId}".hashCode()),
+                                channel = "platter_chat",
+                                title = ev.fromName.ifBlank { "Platter" },
+                                body = ev.preview.ifBlank { "Новое сообщение" },
+                                deepLink = if (ev.chatId > 0L) "platter://chat/${ev.chatId}" else "platter://open",
+                            )
+                        } else if (_state.value.activeChatId == ev.chatId && ev.chatId > 0L) {
+                            uiActions?.triggerHaptic(PlatterHaptic.LIGHT_TAP)
+                        }
+                    }
+                    "pending", "request", "accepted" -> {
+                        if (!isAppInForeground()) {
+                            uiActions?.showLocalNotification(
+                                id = abs("req_${ev.uid}".hashCode()),
+                                channel = "platter_social",
+                                title = ev.fromName.ifBlank { "Platter" },
+                                body = if (ev.event == "accepted") {
+                                    "Принял(а) вашу заявку в друзья"
+                                } else {
+                                    "Новая заявка в друзья"
+                                },
+                                deepLink = "platter://friend/requests",
+                            )
+                        }
+                    }
+                    "inbox" -> {
+                        if (!isAppInForeground() && ev.roomCode.isNotBlank()) {
+                            uiActions?.showLocalNotification(
+                                id = abs("room_${ev.roomCode}".hashCode()),
+                                channel = "platter_social",
+                                title = ev.fromName.ifBlank { "Platter" },
+                                body = "Приглашение в комнату ${ev.roomCode}",
+                                deepLink = "platter://room/${ev.roomCode}",
+                            )
+                        }
+                    }
+                }
                 refreshDebounceJob?.cancel()
                 refreshDebounceJob = scope.launch {
-                    delay(350L)
+                    delay(220L)
                     refreshAll(silent = true)
+                    val openChat = _state.value.activeChatId
+                    if (openChat != null && (ev.event == "chat_message" || ev.chatId == openChat)) {
+                        loadChat(openChat, silent = true)
+                    }
                 }
             }
         }
@@ -82,6 +198,7 @@ class FriendsController(
         }
         return runCatching {
             val overview = friendsApi.getOverview()
+            val chatsResp = runCatching { friendsApi.getChats() }.getOrNull()
             val inboxResp = if (includeInbox) {
                 runCatching { friendsApi.getInbox() }.getOrNull()
             } else {
@@ -96,6 +213,7 @@ class FriendsController(
                     outgoing = overview.outgoing,
                     inbox = inboxResp?.items ?: cur.inbox,
                     unreadInboxCount = inboxResp?.unreadCount ?: overview.unreadInboxCount,
+                    chats = chatsResp ?: cur.chats,
                     isLoading = false,
                     error = null,
                 )
@@ -113,6 +231,14 @@ class FriendsController(
         }
     }
 
+    fun registerCurrentPushToken() {
+        val tok = uiActions?.getPushDeviceToken()?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        val devId = deviceIdProvider().trim().takeIf { it.isNotEmpty() } ?: return
+        scope.launch {
+            runCatching { friendsApi.registerPushToken(devId, tok, "android") }
+        }
+    }
+
     fun resetSession() {
         lastSyncedHash = 0
         lastLoadedAtMs = 0L
@@ -123,6 +249,7 @@ class FriendsController(
         displayName: String?,
         accountUid: Long?,
         crates: List<Crate>,
+        defaultAvatarUrl: String? = null,
     ) {
         if (accountUid == null || accountUid <= 0L) return
         val cleanName = displayName?.trim()?.takeIf { it.isNotEmpty() }
@@ -156,7 +283,14 @@ class FriendsController(
                 }
             }
         }
-        val sig = (cleanName ?: "").hashCode() * 31 + syncablePlaylists.hashCode()
+        val currentAvatar = _state.value.me?.avatarUrl
+        val isCustomUploaded = currentAvatar?.contains("/v1/avatars/") == true
+        val avatarToSync = if (!isCustomUploaded && currentAvatar.isNullOrBlank()) {
+            defaultAvatarUrl?.trim()?.takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
+        val sig = ((cleanName ?: "").hashCode() * 31 + syncablePlaylists.hashCode()) * 31 + (avatarToSync ?: "").hashCode()
         if (sig == lastSyncedHash) return
         lastSyncedHash = sig
         scope.launch {
@@ -164,6 +298,7 @@ class FriendsController(
                 friendsApi.updateProfile(
                     FriendProfileUpdateBody(
                         displayName = cleanName,
+                        avatarUrl = avatarToSync,
                         playlists = syncablePlaylists,
                     ),
                 )
@@ -172,6 +307,30 @@ class FriendsController(
             }.onFailure {
                 lastSyncedHash = 0
             }
+        }
+    }
+
+    suspend fun uploadMyAvatar(jpegBytes: ByteArray): Result<FriendSelfProfileDto> {
+        _state.update { it.copy(isUpdatingProfile = true, error = null) }
+        return runCatching {
+            val updated = friendsApi.uploadAvatar(jpegBytes)
+            _state.update { it.copy(me = updated, isUpdatingProfile = false) }
+            uiActions?.triggerHaptic(PlatterHaptic.SUCCESS)
+            updated
+        }.onFailure { err ->
+            _state.update { it.copy(isUpdatingProfile = false, error = err.message) }
+        }
+    }
+
+    suspend fun resetMyAvatar(fallbackAvatarUrl: String?): Result<FriendSelfProfileDto> {
+        _state.update { it.copy(isUpdatingProfile = true, error = null) }
+        return runCatching {
+            val updated = friendsApi.deleteAvatar(fallbackAvatarUrl)
+            _state.update { it.copy(me = updated, isUpdatingProfile = false) }
+            uiActions?.triggerHaptic(PlatterHaptic.LIGHT_TAP)
+            updated
+        }.onFailure { err ->
+            _state.update { it.copy(isUpdatingProfile = false, error = err.message) }
         }
     }
 
@@ -258,6 +417,7 @@ class FriendsController(
 
     suspend fun acceptRequest(requesterUid: Long): Result<Unit> = runCatching {
         friendsApi.acceptRequest(requesterUid)
+        uiActions?.triggerHaptic(PlatterHaptic.SUCCESS)
         refreshAll(silent = true)
     }
 
@@ -309,6 +469,106 @@ class FriendsController(
         )
     }
 
+    suspend fun openDmChat(friendUid: Long): Result<ChatSummaryDto> = runCatching {
+        val summary = friendsApi.openDmChat(friendUid)
+        loadChat(summary.id, silent = false)
+        refreshAll(silent = true, includeInbox = false)
+        summary
+    }
+
+    suspend fun createGroupChat(title: String, memberUids: List<Long>): Result<ChatSummaryDto> = runCatching {
+        val summary = friendsApi.createGroupChat(title, memberUids)
+        loadChat(summary.id, silent = false)
+        refreshAll(silent = true, includeInbox = false)
+        uiActions?.triggerHaptic(PlatterHaptic.SUCCESS)
+        summary
+    }
+
+    suspend fun loadChat(chatId: Long, silent: Boolean = false): Result<ChatMessagesPageDto> {
+        if (!silent) {
+            _state.update { it.copy(activeChatId = chatId, isLoadingChat = true) }
+        }
+        return runCatching {
+            val page = friendsApi.getChatMessages(chatId)
+            val maxMsgId = page.messages.firstOrNull()?.id ?: 0L
+            if (maxMsgId > 0L) {
+                runCatching { friendsApi.markChatRead(chatId, maxMsgId) }
+            }
+            _state.update { cur ->
+                val updatedChats = cur.chats.map { c ->
+                    if (c.id == chatId) page.chat.copy(unreadCount = 0) else c
+                }
+                val finalChats = if (updatedChats.any { it.id == chatId }) updatedChats else listOf(page.chat.copy(unreadCount = 0)) + updatedChats
+                cur.copy(
+                    activeChatId = chatId,
+                    activeChatPage = page,
+                    chats = finalChats,
+                    isLoadingChat = false,
+                )
+            }
+            page
+        }.onFailure { err ->
+            if (!silent) {
+                _state.update { it.copy(isLoadingChat = false, error = err.message) }
+            }
+        }
+    }
+
+    fun closeChat() {
+        _state.update { it.copy(activeChatId = null, activeChatPage = null, isLoadingChat = false) }
+    }
+
+    suspend fun sendChatMessage(
+        chatId: Long,
+        text: String,
+        attachment: ChatAttachmentDto? = null,
+    ): Result<ChatMessageDto> = runCatching {
+        val msg = friendsApi.sendChatMessage(chatId, text, attachment)
+        uiActions?.triggerHaptic(PlatterHaptic.MESSAGE_SENT)
+        _state.update { cur ->
+            val nextPage = cur.activeChatPage?.let { page ->
+                if (page.chat.id == chatId) {
+                    val merged = (listOf(msg) + page.messages).distinctBy { it.id }
+                    page.copy(
+                        chat = page.chat.copy(lastMessage = msg, updatedAtMs = msg.createdAtMs, unreadCount = 0),
+                        messages = merged,
+                    )
+                } else {
+                    page
+                }
+            }
+            val nextChats = cur.chats.map { c ->
+                if (c.id == chatId) c.copy(lastMessage = msg, updatedAtMs = msg.createdAtMs, unreadCount = 0) else c
+            }.sortedByDescending { it.updatedAtMs }
+            cur.copy(activeChatPage = nextPage, chats = nextChats)
+        }
+        msg
+    }
+
+    suspend fun shareAttachmentToTarget(
+        chatId: Long?,
+        friendUid: Long?,
+        text: String,
+        attachment: ChatAttachmentDto,
+    ): Result<Unit> = runCatching {
+        val targetChatId = chatId ?: friendsApi.openDmChat(
+            requireNotNull(friendUid) { "friendUid or chatId required" },
+        ).id
+        sendChatMessage(targetChatId, text, attachment).getOrThrow()
+        refreshAll(silent = true, includeInbox = false)
+    }
+
+    suspend fun leaveChat(chatId: Long): Result<Unit> = runCatching {
+        friendsApi.leaveChat(chatId)
+        _state.update { cur ->
+            cur.copy(
+                activeChatId = if (cur.activeChatId == chatId) null else cur.activeChatId,
+                activeChatPage = if (cur.activeChatId == chatId) null else cur.activeChatPage,
+                chats = cur.chats.filterNot { it.id == chatId },
+            )
+        }
+    }
+
     suspend fun markInboxRead() {
         if (_state.value.unreadInboxCount == 0 && _state.value.inbox.all { it.isRead }) return
         _state.update { cur ->
@@ -322,6 +582,7 @@ class FriendsController(
 
     suspend fun shareTrack(friendUid: Long, track: Track, message: String): Result<Unit> = runCatching {
         friendsApi.shareTrack(friendUid, track, message)
+        refreshAll(silent = true, includeInbox = false)
     }
 
     suspend fun sendReaction(
@@ -331,6 +592,7 @@ class FriendsController(
         trackTitle: String,
     ): Result<Unit> = runCatching {
         friendsApi.sendReaction(friendUid, emoji, trackId, trackTitle)
+        uiActions?.triggerHaptic(PlatterHaptic.SUCCESS)
     }
 
     suspend fun inviteToRoom(friendUid: Long, roomCode: String): Result<Unit> = runCatching {

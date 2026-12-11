@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Groups
@@ -95,7 +96,14 @@ internal fun FriendInitialsAvatar(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
-    val formattedUrl = remember(avatarUrl) { formatYandexCoverUrl(avatarUrl, 200) }
+    val formattedUrl = remember(avatarUrl) {
+        val raw = avatarUrl?.trim().takeIf { !it.isNullOrEmpty() } ?: return@remember null
+        if (raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true)) {
+            raw
+        } else {
+            formatYandexCoverUrl(raw, 200)
+        }
+    }
     val initial = remember(displayName) {
         displayName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
     }
@@ -106,8 +114,8 @@ internal fun FriendInitialsAvatar(
                 .clip(CircleShape)
                 .background(colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.22f else 0.16f))
                 .border(
-                    1.2.dp,
-                    if (isOnline) Color(0xFF4CD964) else Color.White.copy(alpha = if (deckColors.isDark) 0.24f else 0.72f),
+                    1.4.dp,
+                    if (isOnline) colorScheme.primary else Color.White.copy(alpha = if (deckColors.isDark) 0.24f else 0.72f),
                     CircleShape,
                 ),
             contentAlignment = Alignment.Center,
@@ -134,7 +142,7 @@ internal fun FriendInitialsAvatar(
                     .align(Alignment.BottomEnd)
                     .size((sizeDp * 0.26f).coerceIn(10f, 14f).dp)
                     .clip(CircleShape)
-                    .background(Color(0xFF4CD964))
+                    .background(colorScheme.primary)
                     .border(1.5.dp, if (deckColors.isDark) Color(0xFF10131C) else Color.White, CircleShape),
             )
         }
@@ -155,6 +163,7 @@ fun FriendProfileSheet(
     onOpenPlaylist: (Crate) -> Unit,
     onJoinRoom: suspend (String) -> Result<Any>,
     onInviteToRoom: suspend (friendUid: Long) -> Result<Unit>,
+    onOpenChat: (suspend (friendUid: Long) -> Result<Any>)? = null,
     onSendReaction: suspend (friendUid: Long, emoji: String, trackId: String?, trackTitle: String) -> Result<Unit>,
     onRemoveFriend: suspend (Long) -> Result<Unit>,
     onDismiss: () -> Unit,
@@ -328,7 +337,7 @@ fun FriendProfileSheet(
                                 Text(
                                     text = subParts.joinToString(" · "),
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = if (isOnline) Color(0xFF4CD964) else colorScheme.onSurfaceVariant,
+                                    color = if (isOnline) colorScheme.primary else colorScheme.onSurfaceVariant,
                                 )
                             }
                             IconButton(onClick = { confirmRemove = true }) {
@@ -500,6 +509,30 @@ fun FriendProfileSheet(
                                         Spacer(Modifier.width(6.dp))
                                         Text(
                                             text = strings.friendsWaveCta,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                if (onOpenChat != null) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            scope.launch {
+                                                val res = onOpenChat(friendUid)
+                                                if (res.isSuccess) triggerDismiss()
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ChatBubbleOutline,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = strings.writeMessageAction,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )

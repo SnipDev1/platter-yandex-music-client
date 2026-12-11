@@ -129,6 +129,57 @@ CREATE TABLE IF NOT EXISTS friend_inbox_items (
 
 CREATE INDEX IF NOT EXISTS idx_friend_inbox_to_created ON friend_inbox_items (to_uid, created_at_ms DESC);
 
+CREATE TABLE IF NOT EXISTS user_avatars (
+    uid BIGINT PRIMARY KEY REFERENCES users(uid) ON DELETE CASCADE,
+    content_type TEXT NOT NULL,
+    data BYTEA NOT NULL,
+    updated_at_ms BIGINT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS device_push_tokens (
+    uid BIGINT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+    device_id TEXT NOT NULL,
+    fcm_token TEXT NOT NULL,
+    platform TEXT NOT NULL DEFAULT 'android',
+    updated_at_ms BIGINT NOT NULL,
+    PRIMARY KEY (uid, device_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_device_push_tokens_uid ON device_push_tokens (uid);
+
+CREATE TABLE IF NOT EXISTS chats (
+    id BIGSERIAL PRIMARY KEY,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    dm_pair_key TEXT UNIQUE,
+    creator_uid BIGINT NOT NULL,
+    created_at_ms BIGINT NOT NULL,
+    updated_at_ms BIGINT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS chat_members (
+    chat_id BIGINT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    uid BIGINT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+    role TEXT NOT NULL DEFAULT 'member',
+    joined_at_ms BIGINT NOT NULL,
+    last_read_message_id BIGINT NOT NULL DEFAULT 0,
+    PRIMARY KEY (chat_id, uid)
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_members_uid ON chat_members (uid);
+
+CREATE TABLE IF NOT EXISTS chat_messages (
+    id BIGSERIAL PRIMARY KEY,
+    chat_id BIGINT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    sender_uid BIGINT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    text TEXT NOT NULL DEFAULT '',
+    attachment_json JSONB,
+    created_at_ms BIGINT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_messages_chat_id_id ON chat_messages (chat_id, id DESC);
+
 CREATE TABLE IF NOT EXISTS play_events (
     id BIGSERIAL PRIMARY KEY,
     uid BIGINT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,

@@ -814,3 +814,99 @@ class FriendInboxItemOut(BaseModel):
 class FriendInboxResponse(BaseModel):
     items: list[FriendInboxItemOut] = Field(default_factory=list)
     unread_count: int = 0
+
+
+class PushTokenRegisterRequest(BaseModel):
+    device_id: str = Field(min_length=1, max_length=128)
+    fcm_token: str = Field(min_length=12, max_length=4096)
+    platform: str = Field(default="android", max_length=24)
+
+    @field_validator("device_id", "fcm_token", mode="before")
+    @classmethod
+    def strip_required(cls, v: Any) -> str:
+        return str(v or "").strip()
+
+
+class ChatAttachmentModel(BaseModel):
+    type: Literal["track", "playlist", "album", "room_invite"]
+    id: str = Field(min_length=1, max_length=128)
+    title: str = Field(min_length=1, max_length=200)
+    subtitle: str = Field(default="", max_length=240)
+    cover_uri: str | None = Field(default=None, max_length=512)
+    owner_uid: int | None = None
+    kind: int | None = None
+    album_id: str | None = Field(default=None, max_length=128)
+    track_count: int = Field(default=0, ge=0, le=50000)
+    duration_ms: int = Field(default=0, ge=0, le=86_400_000)
+    room_code: str | None = Field(default=None, max_length=16)
+
+
+class ChatCreateDmRequest(BaseModel):
+    friend_uid: int = Field(ge=1)
+
+
+class ChatCreateGroupRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=60)
+    member_uids: list[int] = Field(min_length=1, max_length=30)
+
+    @field_validator("title", mode="before")
+    @classmethod
+    def clean_title(cls, v: Any) -> str:
+        val = str(v or "").strip()
+        if not val:
+            raise ValueError("title is required")
+        return val[:60]
+
+
+class ChatSendMessageRequest(BaseModel):
+    text: str = Field(default="", max_length=1000)
+    attachment: ChatAttachmentModel | None = None
+
+    @field_validator("text", mode="before")
+    @classmethod
+    def clean_text(cls, v: Any) -> str:
+        return str(v or "").strip()[:1000]
+
+
+class ChatReadRequest(BaseModel):
+    last_read_message_id: int = Field(ge=0)
+
+
+class ChatMemberOut(BaseModel):
+    uid: int
+    display_name: str
+    handle: str | None = None
+    avatar_url: str | None = None
+    is_online: bool = False
+    role: str = "member"
+
+
+class ChatMessageOut(BaseModel):
+    id: int
+    chat_id: int
+    sender_uid: int
+    sender_name: str
+    sender_avatar_url: str | None = None
+    kind: str
+    text: str = ""
+    attachment: ChatAttachmentModel | None = None
+    created_at_ms: int
+
+
+class ChatSummaryOut(BaseModel):
+    id: int
+    kind: Literal["dm", "group"]
+    title: str
+    avatar_url: str | None = None
+    other_uid: int | None = None
+    is_online: bool = False
+    members_count: int = 2
+    unread_count: int = 0
+    last_message: ChatMessageOut | None = None
+    updated_at_ms: int = 0
+
+
+class ChatMessagesPageResponse(BaseModel):
+    chat: ChatSummaryOut
+    members: list[ChatMemberOut] = Field(default_factory=list)
+    messages: list[ChatMessageOut] = Field(default_factory=list)

@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import com.platter.music.playback.AudioRhythmSnapshot
 import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.platform.LocalPlatterAnimationsActive
+import com.platter.music.platform.PlatterHaptic
 import com.platter.music.platform.PlatformBeatWaterRipplesCanvas
 import com.platter.music.platform.platformAmbientBlur
 import com.platter.music.platform.supportsAmbientImageBlur
@@ -162,7 +163,7 @@ fun HoldReactionButton(
                                 if (shouldCelebrate) {
                                     uiActions.vibrateActionBurst()
                                 } else {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    uiActions.triggerHaptic(PlatterHaptic.MEDIUM_CLICK)
                                 }
                             }
                             latestOnTriggered()

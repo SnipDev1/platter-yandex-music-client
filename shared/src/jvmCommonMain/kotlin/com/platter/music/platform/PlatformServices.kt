@@ -134,6 +134,17 @@ interface PlaybackBackend {
     }
 }
 
+enum class PlatterHaptic {
+    LIGHT_TAP,
+    MEDIUM_CLICK,
+    HEAVY_THUD,
+    TICK,
+    SUCCESS,
+    ERROR,
+    REACTION_RECEIVED,
+    MESSAGE_SENT,
+}
+
 sealed interface ShareOutcome {
     data object OpenedSystemShare : ShareOutcome
     data class CopiedOrSaved(val message: String) : ShareOutcome
@@ -163,6 +174,18 @@ interface PlatformUiActions {
     fun clearOAuthSession() = Unit
     fun vibrateHoldStep(intensity: Float) = Unit
     fun vibrateActionBurst() = Unit
+    fun triggerHaptic(type: PlatterHaptic) = Unit
+    fun showLocalNotification(
+        id: Int,
+        channel: String,
+        title: String,
+        body: String,
+        deepLink: String? = null,
+    ) = Unit
+    fun getPushDeviceToken(): String? = null
+    fun supportsBatteryOptimizationPrompt(): Boolean = false
+    fun isIgnoringBatteryOptimizations(): Boolean = true
+    fun requestIgnoreBatteryOptimizations() = Unit
 
     suspend fun shareRecapPoster(
         recap: ListeningRecap,

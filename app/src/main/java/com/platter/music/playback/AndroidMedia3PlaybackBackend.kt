@@ -95,6 +95,7 @@ class AndroidMedia3PlaybackBackend(
                                 it.onIsPlayingChanged(false)
                                 it.onPlaybackStateChanged(isBuffering = false, isReady = false, isEnded = false)
                             }
+                            mainHandler.postDelayed({ connectService() }, 600L)
                         }
                     }
                 },
@@ -206,6 +207,9 @@ class AndroidMedia3PlaybackBackend(
     }
 
     override fun play() {
+        if (app.playbackController.isAppInForeground) {
+            PlatterPlaybackService.ensureStarted(context)
+        }
         mediaController?.play()
     }
 
@@ -222,6 +226,9 @@ class AndroidMedia3PlaybackBackend(
     }
 
     override fun setPlayWhenReady(playWhenReady: Boolean) {
+        if (playWhenReady && app.playbackController.isAppInForeground) {
+            PlatterPlaybackService.ensureStarted(context)
+        }
         mediaController?.playWhenReady = playWhenReady
     }
 

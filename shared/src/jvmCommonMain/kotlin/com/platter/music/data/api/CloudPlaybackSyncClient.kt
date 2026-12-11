@@ -34,6 +34,14 @@ import okhttp3.WebSocketListener
 data class FriendRealtimeEvent(
     val event: String,
     val uid: Long = 0L,
+    val chatId: Long = 0L,
+    val messageId: Long = 0L,
+    val emoji: String = "",
+    val fromName: String = "",
+    val fromAvatarUrl: String? = null,
+    val trackTitle: String = "",
+    val preview: String = "",
+    val roomCode: String = "",
 )
 
 data class CloudRemotePlaybackState(
@@ -82,6 +90,14 @@ private data class CloudSyncIncomingFrameWire(
     @SerialName("server_ms") val serverMs: Long = 0L,
     val event: String = "",
     val uid: Long = 0L,
+    @SerialName("chat_id") val chatId: Long = 0L,
+    @SerialName("message_id") val messageId: Long = 0L,
+    val emoji: String = "",
+    @SerialName("from_name") val fromName: String = "",
+    @SerialName("from_avatar_url") val fromAvatarUrl: String? = null,
+    @SerialName("track_title") val trackTitle: String = "",
+    val preview: String = "",
+    @SerialName("room_code") val roomCode: String = "",
 )
 
 /**
@@ -298,7 +314,18 @@ class CloudPlaybackSyncClient(
     internal fun parseIncomingFriendEvent(text: String): FriendRealtimeEvent? = runCatching {
         val frame = json.decodeFromString<CloudSyncIncomingFrameWire>(text)
         if (frame.type != "friend_event") return null
-        FriendRealtimeEvent(event = frame.event, uid = frame.uid)
+        FriendRealtimeEvent(
+            event = frame.event,
+            uid = frame.uid,
+            chatId = frame.chatId,
+            messageId = frame.messageId,
+            emoji = frame.emoji,
+            fromName = frame.fromName,
+            fromAvatarUrl = frame.fromAvatarUrl,
+            trackTitle = frame.trackTitle,
+            preview = frame.preview,
+            roomCode = frame.roomCode,
+        )
     }.getOrNull()
 
     internal fun parseIncomingFrame(text: String): CloudRemotePlaybackState? = runCatching {

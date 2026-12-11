@@ -96,3 +96,15 @@ val Icons.AutoMirrored.Rounded.VolumeUp: ImageVector
         )
     }.also { _volumeUp = it }
 
+private var _send: ImageVector? = null
+val Icons.AutoMirrored.Rounded.Send: ImageVector
+    get() = _send ?: materialIcon(name = "AutoMirrored.Rounded.Send", autoMirror = true) {
+        addPath(
+            pathData = addPathNodes("M3.4,20.4 l17.45,-7.48 c0.81,-0.35,0.81,-1.49,0.0,-1.84 L3.4,3.6 c-0.66,-0.29,-1.39,0.2,-1.39,0.91 L2.0,9.12 c0.0,0.5,0.37,0.93,0.87,0.99 L17.0,12.0 L2.87,13.88 c-0.5,0.07,-0.87,0.5,-0.87,1.0 l0.01,4.61 c0.0,0.71,0.73,1.2,1.39,0.91 Z"),
+            fill = SolidColor(Color.Black),
+            strokeLineCap = StrokeCap.Butt,
+            strokeLineJoin = StrokeJoin.Bevel,
+            strokeLineMiter = 1.0f,
+        )
+    }.also { _send = it }
+

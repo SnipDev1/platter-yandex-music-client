@@ -2,13 +2,16 @@ package com.platter.music.playback
 
 import android.app.ForegroundServiceStartNotAllowedException
 import android.app.PendingIntent
+import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import androidx.annotation.OptIn
+import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
@@ -47,12 +50,34 @@ class PlatterPlaybackService : MediaSessionService() {
     private var forwardingPlayer: PlatterForwardingPlayer? = null
     private var streamClient: OkHttpClient? = null
     private var lastSyncedButtonsKey: Triple<Boolean, Boolean, Int>? = null
+    private var playbackWakeLock: PowerManager.WakeLock? = null
+
+    private fun updateWakeLock(shouldHold: Boolean) {
+        if (shouldHold) {
+            val wl = playbackWakeLock ?: run {
+                val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+                pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Platter:PlaybackWakeLock").apply {
+                    setReferenceCounted(false)
+                }.also { playbackWakeLock = it }
+            }
+            if (!wl.isHeld) {
+                runCatching { wl.acquire(2 * 60 * 60 * 1000L) }
+            }
+        } else {
+            playbackWakeLock?.let { wl ->
+                if (wl.isHeld) runCatching { wl.release() }
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
         val app = application as PlatterApp
 
-        val processor = ScrubAudioBufferProcessor(app.scrubAudioBuffer)
+        val processor = ScrubAudioBufferProcessor(
+            scrubBuffer = app.scrubAudioBuffer,
+            isAppInForeground = { app.playbackController.isAppInForeground },
+        )
         scrubProcessor = processor
 
         val renderersFactory = object : DefaultRenderersFactory(this) {
@@ -92,7 +117,7 @@ class PlatterPlaybackService : MediaSessionService() {
         val exoPlayer = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(DefaultMediaSourceFactory(cacheFactory))
             .setLoadControl(loadControl)
-            .setWakeMode(C.WAKE_MODE_LOCAL)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .setHandleAudioBecomingNoisy(true)
             .setPauseAtEndOfMediaItems(false)
             .build()
@@ -106,6 +131,15 @@ class PlatterPlaybackService : MediaSessionService() {
                 )
                 repeatMode = Player.REPEAT_MODE_OFF
                 addListener(object : Player.Listener {
+                    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                        val state = playbackState
+                        updateWakeLock(playWhenReady && (state == Player.STATE_READY || state == Player.STATE_BUFFERING))
+                    }
+
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        updateWakeLock(playWhenReady && (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING))
+                    }
+
                     override fun onPositionDiscontinuity(
                         oldPosition: Player.PositionInfo,
                         newPosition: Player.PositionInfo,
@@ -260,6 +294,11 @@ class PlatterPlaybackService : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        super.onStartCommand(intent, flags, startId)
+        return Service.START_STICKY
+    }
+
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = mediaSession?.player
         if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
@@ -271,6 +310,8 @@ class PlatterPlaybackService : MediaSessionService() {
         val app = application as PlatterApp
         app.onServiceSyncTrackState = null
         app.onServiceTimelineReset = null
+        updateWakeLock(false)
+        playbackWakeLock = null
         mediaSession?.run {
             player.release()
             release()
@@ -392,5 +433,13 @@ class PlatterPlaybackService : MediaSessionService() {
         const val ACTION_TOGGLE_DISLIKE = "com.platter.music.ACTION_TOGGLE_DISLIKE"
         val CMD_TOGGLE_LIKE = SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY)
         val CMD_TOGGLE_DISLIKE = SessionCommand(ACTION_TOGGLE_DISLIKE, Bundle.EMPTY)
+
+        fun ensureStarted(context: Context) {
+            runCatching {
+                context.startService(
+                    Intent(context, PlatterPlaybackService::class.java),
+                )
+            }
+        }
     }
 }

@@ -1,0 +1,491 @@
+from __future__ import annotations
+
+import json
+import sys
+import types
+from typing import Any
+
+if "asyncpg" not in sys.modules:
+    _mock_asyncpg = types.ModuleType("asyncpg")
+    _mock_asyncpg.Pool = object  # type: ignore[attr-defined]
+    _mock_asyncpg.Connection = object  # type: ignore[attr-defined]
+    _mock_asyncpg.Record = dict  # type: ignore[attr-defined]
+    sys.modules["asyncpg"] = _mock_asyncpg
+
+from fastapi.testclient import TestClient
+
+from app.auth import issue_jwt
+from app.chats import detect_image_mime
+from app.fcm import FcmClient
+from app.main import app
+from app.rate_limit import auth_ip_limiter, public_ip_limiter, read_uid_limiter, write_ip_limiter, write_uid_limiter
+
+
+class _FakeTx:
+    async def __aenter__(self) -> _FakeTx:
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        return None
+
+
+class _FakeChatDb:
+    def __init__(self) -> None:
+        self.users: dict[int, dict[str, Any]] = {}
+        self.friendships: dict[tuple[int, int], dict[str, Any]] = {}
+        self.avatars: dict[int, dict[str, Any]] = {}
+        self.push_tokens: dict[tuple[int, str], dict[str, Any]] = {}
+        self.chats: dict[int, dict[str, Any]] = {}
+        self.chat_members: dict[tuple[int, int], dict[str, Any]] = {}
+        self.chat_messages: list[dict[str, Any]] = []
+        self.next_chat_id = 1
+        self.next_msg_id = 1
+
+    def seed_user(self, uid: int, name: str, handle: str | None = None) -> None:
+        self.users[uid] = {
+            "uid": uid,
+            "login": name.lower(),
+            "display_name": name,
+            "handle": handle,
+            "friend_code": f"CODE{uid:04d}"[:8],
+            "avatar_url": None,
+            "privacy_json": "{}",
+            "playlists_json": "[]",
+            "last_seen_at_ms": 1_000,
+        }
+
+    def befriend(self, a: int, b: int) -> None:
+        lo, hi = (a, b) if a < b else (b, a)
+        self.friendships[(lo, hi)] = {
+            "uid_a": lo,
+            "uid_b": hi,
+            "status": "accepted",
+            "requester_uid": lo,
+            "created_at_ms": 1_000,
+            "updated_at_ms": 1_000,
+        }
+
+
+class _FakeChatConn:
+    def __init__(self, db: _FakeChatDb) -> None:
+        self.db = db
+
+    def transaction(self) -> _FakeTx:
+        return _FakeTx()
+
+    def _self_row(self, u: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "uid": u["uid"],
+            "login": u["login"],
+            "display_name": u["display_name"],
+            "handle": u["handle"],
+            "friend_code": u["friend_code"],
+            "avatar_url": u["avatar_url"],
+            "privacy_text": u["privacy_json"],
+            "playlists_text": u["playlists_json"],
+            "last_seen_at_ms": u["last_seen_at_ms"],
+        }
+
+    def _message_row(self, m: dict[str, Any]) -> dict[str, Any]:
+        u = self.db.users.get(m["sender_uid"], {})
+        return {
+            "id": m["id"],
+            "chat_id": m["chat_id"],
+            "sender_uid": m["sender_uid"],
+            "kind": m["kind"],
+            "text": m["text"],
+            "attachment_text": m["attachment_json"],
+            "created_at_ms": m["created_at_ms"],
+            "sender_login": u.get("login", ""),
+            "sender_display_name": u.get("display_name", ""),
+            "sender_avatar_url": u.get("avatar_url"),
+        }
+
+    async def execute(self, sql: str, *args: Any) -> str:
+        s = " ".join(sql.split())
+        if s.startswith("INSERT INTO users (uid, login"):
+            uid, now_ms = int(args[0]), int(args[1])
+            if uid not in self.db.users:
+                self.db.seed_user(uid, f"User {uid}")
+                self.db.users[uid]["last_seen_at_ms"] = now_ms
+            return "INSERT 0 1"
+        if s.startswith("INSERT INTO user_avatars"):
+            uid, mime, data, now_ms = int(args[0]), str(args[1]), bytes(args[2]), int(args[3])
+            self.db.avatars[uid] = {"content_type": mime, "data": data, "updated_at_ms": now_ms}
+            return "INSERT 0 1"
+        if s.startswith("DELETE FROM user_avatars WHERE uid = $1"):
+            self.db.avatars.pop(int(args[0]), None)
+            return "DELETE"
+        if s.startswith("INSERT INTO device_push_tokens"):
+            uid, dev_id, tok, plat, now_ms = int(args[0]), str(args[1]), str(args[2]), str(args[3]), int(args[4])
+            self.db.push_tokens[(uid, dev_id)] = {
+                "uid": uid,
+                "device_id": dev_id,
+                "fcm_token": tok,
+                "platform": plat,
+                "updated_at_ms": now_ms,
+            }
+            return "INSERT 0 1"
+        if s.startswith("DELETE FROM device_push_tokens WHERE uid = $1 AND device_id = $2"):
+            self.db.push_tokens.pop((int(args[0]), str(args[1])), None)
+            return "DELETE"
+        if s.startswith("DELETE FROM device_push_tokens WHERE uid = $1"):
+            uid = int(args[0])
+            for k in [k for k in self.db.push_tokens if k[0] == uid]:
+                del self.db.push_tokens[k]
+            return "DELETE"
+        if s.startswith("INSERT INTO chat_members"):
+            chat_id, uid = int(args[0]), int(args[1])
+            now_ms = int(args[2])
+            role = "owner" if "'owner'" in s else "member"
+            if (chat_id, uid) not in self.db.chat_members:
+                self.db.chat_members[(chat_id, uid)] = {
+                    "chat_id": chat_id,
+                    "uid": uid,
+                    "role": role,
+                    "joined_at_ms": now_ms,
+                    "last_read_message_id": 0,
+                }
+            return "INSERT 0 1"
+        if s.startswith("UPDATE chats SET updated_at_ms = $2 WHERE id = $1"):
+            chat_id, now_ms = int(args[0]), int(args[1])
+            if chat_id in self.db.chats:
+                self.db.chats[chat_id]["updated_at_ms"] = now_ms
+            return "UPDATE 1"
+        if s.startswith("UPDATE chat_members SET last_read_message_id = GREATEST"):
+            chat_id, uid, msg_id = int(args[0]), int(args[1]), int(args[2])
+            m = self.db.chat_members.get((chat_id, uid))
+            if not m:
+                return "UPDATE 0"
+            m["last_read_message_id"] = max(int(m["last_read_message_id"]), msg_id)
+            return "UPDATE 1"
+        if s.startswith("DELETE FROM chat_members WHERE chat_id = $1 AND uid = $2"):
+            self.db.chat_members.pop((int(args[0]), int(args[1])), None)
+            return "DELETE 1"
+        raise AssertionError(f"Unhandled execute SQL: {s}")
+
+    async def fetchrow(self, sql: str, *args: Any) -> dict[str, Any] | None:
+        s = " ".join(sql.split())
+        if s.startswith("UPDATE users SET avatar_url = $2"):
+            uid, avatar_url, now_ms = int(args[0]), args[1], int(args[2])
+            u = self.db.users[uid]
+            u["avatar_url"] = avatar_url
+            u["last_seen_at_ms"] = now_ms
+            return self._self_row(u)
+        if s.startswith("UPDATE users SET friend_code = COALESCE"):
+            return self._self_row(self.db.users[int(args[0])])
+        if "FROM user_avatars WHERE uid = $1" in s:
+            return self.db.avatars.get(int(args[0]))
+        if s.startswith("SELECT id, kind, title, created_at_ms, updated_at_ms FROM chats WHERE id = $1"):
+            return self.db.chats.get(int(args[0]))
+        if "FROM chat_messages m JOIN users u ON u.uid = m.sender_uid WHERE m.chat_id = $1 ORDER BY m.id DESC LIMIT 1" in s:
+            chat_id = int(args[0])
+            msgs = [m for m in self.db.chat_messages if m["chat_id"] == chat_id]
+            return self._message_row(max(msgs, key=lambda x: x["id"])) if msgs else None
+        if s.startswith("SELECT uid, login, display_name, avatar_url FROM users WHERE uid = $1"):
+            u = self.db.users.get(int(args[0]))
+            return dict(u) if u else None
+        if "FROM users WHERE uid = $1" in s:
+            u = self.db.users.get(int(args[0]))
+            return self._self_row(u) if u else None
+        raise AssertionError(f"Unhandled fetchrow SQL: {s}")
+
+    async def fetchval(self, sql: str, *args: Any) -> Any:
+        s = " ".join(sql.split())
+        if s.startswith("SELECT status FROM friendships WHERE uid_a = $1 AND uid_b = $2"):
+            row = self.db.friendships.get((int(args[0]), int(args[1])))
+            return row["status"] if row else None
+        if s.startswith("SELECT id FROM chats WHERE dm_pair_key = $1"):
+            key = str(args[0])
+            for c in self.db.chats.values():
+                if c.get("dm_pair_key") == key:
+                    return c["id"]
+            return None
+        if s.startswith("INSERT INTO chats (kind, title, dm_pair_key"):
+            if "VALUES ('dm'" in s:
+                pair_key, creator_uid, now_ms = str(args[0]), int(args[1]), int(args[2])
+                for c in self.db.chats.values():
+                    if c.get("dm_pair_key") == pair_key:
+                        return c["id"]
+                cid = self.db.next_chat_id
+                self.db.next_chat_id += 1
+                self.db.chats[cid] = {
+                    "id": cid,
+                    "kind": "dm",
+                    "title": "",
+                    "dm_pair_key": pair_key,
+                    "creator_uid": creator_uid,
+                    "created_at_ms": now_ms,
+                    "updated_at_ms": now_ms,
+                }
+                return cid
+            title, creator_uid, now_ms = str(args[0]), int(args[1]), int(args[2])
+            cid = self.db.next_chat_id
+            self.db.next_chat_id += 1
+            self.db.chats[cid] = {
+                "id": cid,
+                "kind": "group",
+                "title": title,
+                "dm_pair_key": None,
+                "creator_uid": creator_uid,
+                "created_at_ms": now_ms,
+                "updated_at_ms": now_ms,
+            }
+            return cid
+        if s.startswith("SELECT COUNT(*) FROM chat_messages WHERE chat_id = $1 AND id > $2 AND sender_uid <> $3"):
+            chat_id, last_read, uid = int(args[0]), int(args[1]), int(args[2])
+            return sum(
+                1
+                for m in self.db.chat_messages
+                if m["chat_id"] == chat_id and m["id"] > last_read and m["sender_uid"] != uid
+            )
+        if s.startswith("SELECT 1 FROM chat_members WHERE chat_id = $1 AND uid = $2"):
+            return 1 if (int(args[0]), int(args[1])) in self.db.chat_members else None
+        if s.startswith("INSERT INTO chat_messages"):
+            chat_id, uid, kind, clean_text, att_json, now_ms = (
+                int(args[0]),
+                int(args[1]),
+                str(args[2]),
+                str(args[3]),
+                args[4],
+                int(args[5]),
+            )
+            mid = self.db.next_msg_id
+            self.db.next_msg_id += 1
+            self.db.chat_messages.append(
+                {
+                    "id": mid,
+                    "chat_id": chat_id,
+                    "sender_uid": uid,
+                    "kind": kind,
+                    "text": clean_text,
+                    "attachment_json": att_json,
+                    "created_at_ms": now_ms,
+                }
+            )
+            return mid
+        if s.startswith("SELECT kind FROM chats WHERE id = $1"):
+            c = self.db.chats.get(int(args[0]))
+            return c["kind"] if c else None
+        raise AssertionError(f"Unhandled fetchval SQL: {s}")
+
+    async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
+        s = " ".join(sql.split())
+        if "FROM chat_members cm JOIN users u ON u.uid = cm.uid WHERE cm.chat_id = $1" in s:
+            chat_id = int(args[0])
+            rows = []
+            for (cid, uid), m in self.db.chat_members.items():
+                if cid == chat_id:
+                    u = self.db.users[uid]
+                    rows.append(
+                        {
+                            "uid": uid,
+                            "role": m["role"],
+                            "last_read_message_id": m["last_read_message_id"],
+                            "login": u["login"],
+                            "display_name": u["display_name"],
+                            "handle": u["handle"],
+                            "avatar_url": u["avatar_url"],
+                        }
+                    )
+            return rows
+        if s.startswith("SELECT c.id FROM chat_members cm JOIN chats c ON c.id = cm.chat_id WHERE cm.uid = $1"):
+            uid = int(args[0])
+            cids = [cid for (cid, m_uid) in self.db.chat_members if m_uid == uid]
+            cids.sort(key=lambda cid: (self.db.chats[cid]["updated_at_ms"], cid), reverse=True)
+            return [{"id": cid} for cid in cids]
+        if "FROM chat_messages m JOIN users u ON u.uid = m.sender_uid" in s:
+            chat_id = int(args[0])
+            if "AND m.id < $2" in s:
+                before_id, limit = int(args[1]), int(args[2])
+                msgs = [m for m in self.db.chat_messages if m["chat_id"] == chat_id and m["id"] < before_id]
+            else:
+                limit = int(args[1])
+                msgs = [m for m in self.db.chat_messages if m["chat_id"] == chat_id]
+            msgs.sort(key=lambda x: x["id"], reverse=True)
+            return [self._message_row(m) for m in msgs[:limit]]
+        if s.startswith("SELECT uid FROM chat_members WHERE chat_id = $1 AND uid <> $2"):
+            chat_id, my_uid = int(args[0]), int(args[1])
+            return [{"uid": m_uid} for (cid, m_uid) in self.db.chat_members if cid == chat_id and m_uid != my_uid]
+        if "AS friend_uid FROM friendships" in s:
+            uid = int(args[0])
+            out = []
+            for (a, b), row in self.db.friendships.items():
+                if row["status"] == "accepted" and (a == uid or b == uid):
+                    out.append({"friend_uid": b if a == uid else a})
+            return out
+        raise AssertionError(f"Unhandled fetch SQL: {s}")
+
+
+class _FakeAcquireCtx:
+    def __init__(self, db: _FakeChatDb) -> None:
+        self.db = db
+
+    async def __aenter__(self) -> _FakeChatConn:
+        return _FakeChatConn(self.db)
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        return None
+
+
+class _FakeChatPool:
+    def __init__(self, db: _FakeChatDb) -> None:
+        self.db = db
+
+    def acquire(self) -> _FakeAcquireCtx:
+        return _FakeAcquireCtx(self.db)
+
+
+def _reset_limiters() -> None:
+    for lim in (auth_ip_limiter, public_ip_limiter, read_uid_limiter, write_ip_limiter, write_uid_limiter):
+        lim._hits.clear()
+
+
+def test_detect_image_mime_magic_bytes() -> None:
+    assert detect_image_mime(b"\xff\xd8\xff\xe0" + b"0" * 32) == "image/jpeg"
+    assert detect_image_mime(b"\x89PNG\r\n\x1a\n" + b"0" * 32) == "image/png"
+    assert detect_image_mime(b"RIFF\x00\x00\x00\x00WEBP" + b"0" * 32) == "image/webp"
+    assert detect_image_mime(b"<html>not image</html>") is None
+    assert detect_image_mime(b"short") is None
+
+
+def test_fcm_unconfigured_is_graceful_noop(monkeypatch) -> None:
+    monkeypatch.delenv("FIREBASE_SERVICE_ACCOUNT_JSON", raising=False)
+    monkeypatch.delenv("FIREBASE_SERVICE_ACCOUNT_FILE", raising=False)
+    client = FcmClient()
+    assert client.is_configured is False
+
+
+def test_avatar_upload_fetch_and_delete(monkeypatch) -> None:
+    _reset_limiters()
+    monkeypatch.setenv("JWT_SECRET", "test-jwt-secret-key-for-platter-backend-tests-12345")
+    db = _FakeChatDb()
+    db.seed_user(101, "Dmitry", "dmitry")
+    prev_pool = getattr(app.state, "pool", None)
+    app.state.pool = _FakeChatPool(db)
+    token = issue_jwt(101)[0]
+    headers = {"Authorization": f"Bearer {token}"}
+    try:
+        client = TestClient(app)
+        bad = client.post("/v1/friends/me/avatar", content=b"<html>nope</html>", headers=headers)
+        assert bad.status_code == 400
+
+        jpeg = b"\xff\xd8\xff\xe0" + b"\x00" * 64
+        up = client.post("/v1/friends/me/avatar", content=jpeg, headers=headers)
+        assert up.status_code == 200
+        avatar_url = up.json()["avatar_url"]
+        assert "/v1/avatars/101" in avatar_url
+
+        got = client.get("/v1/avatars/101")
+        assert got.status_code == 200
+        assert got.headers["content-type"].startswith("image/jpeg")
+        assert got.headers["x-content-type-options"] == "nosniff"
+        assert got.content == jpeg
+
+        deleted = client.delete("/v1/friends/me/avatar?fallback_url=https://avatars.yandex.net/test", headers=headers)
+        assert deleted.status_code == 200
+        assert deleted.json()["avatar_url"] == "https://avatars.yandex.net/test"
+        assert client.get("/v1/avatars/101").status_code == 404
+    finally:
+        app.state.pool = prev_pool
+
+
+def test_push_tokens_and_dm_group_chat_lifecycle(monkeypatch) -> None:
+    _reset_limiters()
+    monkeypatch.setenv("JWT_SECRET", "test-jwt-secret-key-for-platter-backend-tests-12345")
+    db = _FakeChatDb()
+    db.seed_user(101, "Alice", "alice")
+    db.seed_user(202, "Bob", "bob")
+    db.seed_user(303, "Charlie", "charlie")
+    db.befriend(101, 202)
+    # Note: 101 and 303 are NOT friends; 202 and 303 not needed here.
+    prev_pool = getattr(app.state, "pool", None)
+    app.state.pool = _FakeChatPool(db)
+    h101 = {"Authorization": f"Bearer {issue_jwt(101)[0]}"}
+    h202 = {"Authorization": f"Bearer {issue_jwt(202)[0]}"}
+    try:
+        client = TestClient(app)
+        # Push token register & unregister
+        reg = client.post(
+            "/v1/push/register",
+            json={"device_id": "dev-1", "fcm_token": "tok-" + "a" * 24, "platform": "android"},
+            headers=h101,
+        )
+        assert reg.status_code == 200
+        assert (101, "dev-1") in db.push_tokens
+        unreg = client.request("DELETE", "/v1/push/register?device_id=dev-1", headers=h101)
+        assert unreg.status_code == 200
+        assert (101, "dev-1") not in db.push_tokens
+
+        # DM requires friendship
+        non_friend = client.post("/v1/chats/dm", json={"friend_uid": 303}, headers=h101)
+        assert non_friend.status_code == 403
+
+        # DM creation is idempotent
+        dm1 = client.post("/v1/chats/dm", json={"friend_uid": 202}, headers=h101)
+        assert dm1.status_code == 200
+        dm_id = dm1.json()["id"]
+        dm2 = client.post("/v1/chats/dm", json={"friend_uid": 101}, headers=h202)
+        assert dm2.status_code == 200
+        assert dm2.json()["id"] == dm_id
+
+        # Send track attachment & text message from 101 -> unread count for 202 is 2
+        m1 = client.post(
+            f"/v1/chats/{dm_id}/messages",
+            json={
+                "text": "Зацени трек",
+                "attachment": {
+                    "type": "track",
+                    "id": "track-99",
+                    "title": "Supercut",
+                    "subtitle": "Lorde",
+                    "duration_ms": 277000,
+                },
+            },
+            headers=h101,
+        )
+        assert m1.status_code == 200
+        m2 = client.post(
+            f"/v1/chats/{dm_id}/messages",
+            json={
+                "text": "",
+                "attachment": {
+                    "type": "playlist",
+                    "id": "101_5",
+                    "title": "Night Drive",
+                    "owner_uid": 101,
+                    "kind": 5,
+                    "track_count": 14,
+                },
+            },
+            headers=h101,
+        )
+        assert m2.status_code == 200
+        last_mid = m2.json()["id"]
+
+        bob_chats = client.get("/v1/chats", headers=h202).json()
+        assert bob_chats[0]["unread_count"] == 2
+        assert bob_chats[0]["last_message"]["attachment"]["type"] == "playlist"
+
+        page = client.get(f"/v1/chats/{dm_id}/messages", headers=h202).json()
+        assert len(page["messages"]) == 2
+        assert client.post(
+            f"/v1/chats/{dm_id}/read",
+            json={"last_read_message_id": last_mid},
+            headers=h202,
+        ).status_code == 200
+        assert client.get("/v1/chats", headers=h202).json()[0]["unread_count"] == 0
+
+        # Group chat create & leave
+        grp = client.post(
+            "/v1/chats/group",
+            json={"title": "Винил клуб", "member_uids": [202]},
+            headers=h101,
+        )
+        assert grp.status_code == 200
+        grp_id = grp.json()["id"]
+        assert grp.json()["kind"] == "group"
+        assert client.post(f"/v1/chats/{grp_id}/leave", headers=h202).status_code == 200
+        assert client.post(f"/v1/chats/{dm_id}/leave", headers=h202).status_code == 400
+    finally:
+        app.state.pool = prev_pool

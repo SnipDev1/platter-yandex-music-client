@@ -23,6 +23,7 @@ import com.platter.music.platform.PlatformUiActions
 import com.platter.music.platform.PlaybackBackend
 import com.platter.music.platform.SecureTokenStore
 import com.platter.music.platform.VinylAudioOutput
+import com.platter.music.ui.theme.resolveStrings
 import okhttp3.OkHttpClient
 
 class PlatterContainer(
@@ -92,11 +93,6 @@ class PlatterContainer(
         httpClient = api.httpClient,
         jwtProvider = { force -> repository.getOrRefreshStatsJwt(force) },
     )
-    val friendsController = FriendsController(
-        friendsApi = friendsApi,
-        yandexApi = api,
-        cloudSyncClient = cloudSyncClient,
-    )
     private var logicalVolumeProvider: () -> Float = { 1f }
     val vinylSound = VinylSoundEngine(
         audioOutput = vinylAudioOutput,
@@ -116,4 +112,13 @@ class PlatterContainer(
     ).also { controller ->
         logicalVolumeProvider = { if (uiActions.isDesktop) controller.volumeFlow.value else 1f }
     }
+    val friendsController = FriendsController(
+        friendsApi = friendsApi,
+        yandexApi = api,
+        cloudSyncClient = cloudSyncClient,
+        uiActions = uiActions,
+        deviceIdProvider = { preferences.getOrCreateDeviceId() },
+        isAppInForeground = { playbackController.isAppInForeground },
+        stringsProvider = { resolveStrings(preferences.settings.value.appLanguage) },
+    )
 }
