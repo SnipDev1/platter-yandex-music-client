@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import time
@@ -109,9 +110,10 @@ class FcmClient:
         async with _acquire_conn(pool) as conn:
             rows = await conn.fetch(
                 """
-                SELECT device_id, fcm_token
+                SELECT DISTINCT ON (fcm_token) device_id, fcm_token
                 FROM device_push_tokens
                 WHERE uid = ANY($1::bigint[])
+                ORDER BY fcm_token, updated_at_ms DESC
                 """,
                 clean_uids,
             )
@@ -126,6 +128,11 @@ class FcmClient:
         str_data.setdefault("title", title[:120])
         str_data.setdefault("body", body[:240])
         str_data.setdefault("channel_id", channel_id)
+        if not str_data.get("event_id"):
+            digest = hashlib.sha1(
+                f"{channel_id}:{str_data.get('deep_link', '')}:{title[:120]}:{body[:240]}".encode("utf-8")
+            ).hexdigest()[:16]
+            str_data["event_id"] = f"auto:{digest}"
 
         async with httpx.AsyncClient() as client:
             token = await self._get_access_token(client)
@@ -137,19 +144,14 @@ class FcmClient:
             }
             for r in rows:
                 fcm_tok = str(r["fcm_token"])
+                # Data-only message ensures Android always invokes PlatterFirebaseMessagingService
+                # for deterministic dedup and PendingIntent deep-link routing in all app states.
                 msg = {
                     "message": {
                         "token": fcm_tok,
-                        "notification": {
-                            "title": title[:120],
-                            "body": body[:240],
-                        },
                         "data": str_data,
                         "android": {
                             "priority": "HIGH",
-                            "notification": {
-                                "channel_id": channel_id,
-                            },
                         },
                     }
                 }

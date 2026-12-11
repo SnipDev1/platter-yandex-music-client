@@ -3,6 +3,8 @@ package com.platter.music
 import com.platter.music.data.api.ChatMessageDto
 import com.platter.music.data.api.ChatSummaryDto
 import com.platter.music.data.api.FriendDetailProfileDto
+import com.platter.music.data.api.FriendNowPlayingDto
+import com.platter.music.data.api.FriendSummaryDto
 import com.platter.music.data.api.FriendsLinkRules
 import com.platter.music.domain.ListeningStatsSnapshot
 import com.platter.music.domain.PlayStatsPeriod
@@ -11,6 +13,8 @@ import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.Track
 import com.platter.music.playback.FriendLoadedProfile
+import com.platter.music.playback.FriendsUiState
+import com.platter.music.playback.mergeFriendPresence
 import com.platter.music.ui.components.toChatAttachment
 import com.platter.music.ui.theme.computeCoverWhiteness
 import kotlinx.serialization.json.Json
@@ -206,5 +210,30 @@ class FriendsAndWhitenessTest {
         assertEquals(true, msg.listened)
         assertEquals(listOf(99L), msg.listenedByUids)
         assertFalse(msg.text.isBlank())
+    }
+
+    @Test
+    fun `reserved friend links do not parse as invite codes and mergeFriendPresence preserves state when online is null`() {
+        assertTrue(FriendsLinkRules.isFriendHubLink("platter://friend/requests"))
+        assertTrue(FriendsLinkRules.isFriendHubLink("platter://friend/inbox"))
+        assertNull(FriendsLinkRules.parseFriendCodeInput("platter://friend/requests"))
+        assertNull(FriendsLinkRules.parseFriendCodeInput("platter://friend/inbox"))
+
+        val np = FriendNowPlayingDto(trackId = "10", title = "Song", artists = "Artist")
+        val initial = FriendsUiState(
+            friends = listOf(FriendSummaryDto(uid = 202L, displayName = "Bob", isOnline = true, nowPlaying = np)),
+            chats = listOf(ChatSummaryDto(id = 5L, otherUid = 202L, isOnline = true)),
+        )
+        // Missing online flag (null) must keep friend online & preserve nowPlaying
+        val kept = mergeFriendPresence(initial, uid = 202L, online = null)
+        assertTrue(kept.friends.single().isOnline)
+        assertNotNull(kept.friends.single().nowPlaying)
+        assertTrue(kept.chats.single().isOnline)
+
+        // Explicit offline clears nowPlaying
+        val off = mergeFriendPresence(kept, uid = 202L, online = false)
+        assertFalse(off.friends.single().isOnline)
+        assertNull(off.friends.single().nowPlaying)
+        assertFalse(off.chats.single().isOnline)
     }
 }

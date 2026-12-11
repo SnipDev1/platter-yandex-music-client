@@ -90,6 +90,9 @@ class PlatterApp : Application() {
     @Volatile
     internal var pickCoverImageCallback: ((onResult: (Result<ByteArray>?) -> Unit) -> Unit)? = null
 
+    @Volatile
+    internal var pickChatImageCallback: ((onResult: (Result<ByteArray>?) -> Unit) -> Unit)? = null
+
     private val pushScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile
@@ -148,6 +151,15 @@ class PlatterApp : Application() {
                     cb(onResult)
                 } else {
                     onResult(null)
+                }
+            }
+
+            override fun pickChatImage(onResult: (Result<ByteArray>?) -> Unit) {
+                val cb = pickChatImageCallback
+                if (cb != null) {
+                    cb(onResult)
+                } else {
+                    pickPlaylistCoverImage(onResult)
                 }
             }
 
@@ -340,6 +352,7 @@ class PlatterApp : Application() {
                 title: String,
                 body: String,
                 deepLink: String?,
+                eventId: String?,
             ) {
                 PlatterNotificationHelper.showNotification(
                     context = this@PlatterApp,
@@ -348,6 +361,7 @@ class PlatterApp : Application() {
                     title = title,
                     body = body,
                     deepLink = deepLink,
+                    eventId = eventId,
                 )
             }
 

@@ -632,10 +632,13 @@ fun BeatWaterRipplesBackground(
             return@LaunchedEffect
         }
         var lastNanos = 0L
+        var lastCommitNanos = 0L
+        var accumDtSec = 0f
         var prevBass = 0f
         var prevMid = 0f
         var sinceBassSpawnSec = 10f
         var sinceMidSpawnSec = 10f
+        val minFrameIntervalNs = 33_333_333L // Cap water shader updates to ~30fps to prevent thermal throttling on 120Hz phones.
         while (true) {
             if (!latestIsPlaying && rings.isEmpty() && smoothedEnergyRef[0] < 0.01f) {
                 ringCountRef[0] = 0
@@ -645,8 +648,15 @@ fun BeatWaterRipplesBackground(
                 break
             }
             withFrameNanos { now ->
-                val dt = if (lastNanos == 0L) 0f else ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                val rawDt = if (lastNanos == 0L) 0f else ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
                 lastNanos = now
+                accumDtSec += rawDt
+                if (lastCommitNanos != 0L && (now - lastCommitNanos) < minFrameIntervalNs) {
+                    return@withFrameNanos
+                }
+                lastCommitNanos = now
+                val dt = accumDtSec.coerceAtMost(0.08f)
+                accumDtSec = 0f
                 timeSecRef[0] += dt
                 sinceBassSpawnSec += dt
                 sinceMidSpawnSec += dt

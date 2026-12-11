@@ -226,6 +226,9 @@ class PlaybackController(
     private val _pendingOpenChatId = MutableStateFlow<Long?>(null)
     val pendingOpenChatId: StateFlow<Long?> = _pendingOpenChatId.asStateFlow()
 
+    private val _pendingOpenFriendsHub = MutableStateFlow(false)
+    val pendingOpenFriendsHub: StateFlow<Boolean> = _pendingOpenFriendsHub.asStateFlow()
+
     private val _pendingYandexLink = MutableStateFlow<String?>(null)
     val pendingYandexLink: StateFlow<String?> = _pendingYandexLink.asStateFlow()
 
@@ -3134,28 +3137,34 @@ class PlaybackController(
     }
 
     fun queuePendingExternalLink(rawInput: String) {
-        if (YandexMusicLinkParser.parse(rawInput) != null) {
-            _pendingYandexLink.value = rawInput
+        val trimmed = rawInput.trim()
+        if (trimmed.equals("platter://open", ignoreCase = true)) {
             return
         }
-        val chatMatch = Regex("""platter://chat/(\d+)""", RegexOption.IGNORE_CASE).find(rawInput.trim())
-        if (chatMatch != null) {
-            chatMatch.groupValues[1].toLongOrNull()?.let { cid ->
-                if (cid > 0L) {
-                    _pendingOpenChatId.value = cid
-                    return
-                }
-            }
+        if (YandexMusicLinkParser.parse(trimmed) != null) {
+            _pendingYandexLink.value = trimmed
+            return
         }
-        FriendsLinkRules.parseFriendCodeInput(rawInput)?.let { friendCode ->
+        FriendsLinkRules.parseChatIdInput(trimmed)?.let { cid ->
+            _pendingOpenChatId.value = cid
+            return
+        }
+        if (FriendsLinkRules.isFriendHubLink(trimmed)) {
+            _pendingOpenFriendsHub.value = true
+            return
+        }
+        FriendsLinkRules.parseFriendCodeInput(trimmed)?.let { friendCode ->
             _pendingFriendInviteCode.value = friendCode
             return
         }
-        queuePendingRoomJoinCode(rawInput)
+        queuePendingRoomJoinCode(trimmed)
     }
 
     fun consumePendingOpenChatId(): Long? =
         _pendingOpenChatId.value.also { _pendingOpenChatId.value = null }
+
+    fun consumePendingOpenFriendsHub(): Boolean =
+        _pendingOpenFriendsHub.value.also { _pendingOpenFriendsHub.value = false }
 
     fun consumePendingFriendInviteCode(): String? =
         _pendingFriendInviteCode.value.also { _pendingFriendInviteCode.value = null }

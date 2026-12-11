@@ -158,6 +158,7 @@ interface PlatformUiActions {
     fun hasLocalAudioPermission(): Boolean
     fun requestLocalAudioPermission(onResult: (Boolean) -> Unit)
     fun pickPlaylistCoverImage(onResult: (Result<ByteArray>?) -> Unit)
+    fun pickChatImage(onResult: (Result<ByteArray>?) -> Unit) = pickPlaylistCoverImage(onResult)
 
     fun supportsCustomMusicFolders(): Boolean = false
     fun getLocalMusicFolders(): List<String> = emptyList()
@@ -181,6 +182,7 @@ interface PlatformUiActions {
         title: String,
         body: String,
         deepLink: String? = null,
+        eventId: String? = null,
     ) = Unit
     fun getPushDeviceToken(): String? = null
     fun supportsBatteryOptimizationPrompt(): Boolean = false

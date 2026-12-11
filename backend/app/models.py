@@ -595,6 +595,8 @@ class SyncedPlaylistIn(BaseModel):
     cover_uri: str | None = Field(default=None, max_length=512)
     track_count: int = Field(default=0, ge=0, le=1_000_000)
     is_likes: bool = False
+    playlist_uuid: str | None = Field(default=None, max_length=128)
+    track_ids: list[str] = Field(default_factory=list, max_length=400)
 
     @field_validator("title", mode="before")
     @classmethod
@@ -606,6 +608,25 @@ class SyncedPlaylistIn(BaseModel):
     def clip_cover(cls, v: object) -> str | None:
         return _clip_opt(v, 512)
 
+    @field_validator("playlist_uuid", mode="before")
+    @classmethod
+    def clip_playlist_uuid(cls, v: object) -> str | None:
+        return _clip_opt(v, 128)
+
+    @field_validator("track_ids", mode="before")
+    @classmethod
+    def clean_track_ids(cls, v: object) -> list[str]:
+        if not isinstance(v, list):
+            return []
+        seen: set[str] = set()
+        out: list[str] = []
+        for item in v[:400]:
+            s = str(item or "").strip()[:64]
+            if s and ID_RE.match(s) and s not in seen:
+                seen.add(s)
+                out.append(s)
+        return out
+
 
 class FriendPlaylistOut(BaseModel):
     kind: int
@@ -614,6 +635,8 @@ class FriendPlaylistOut(BaseModel):
     cover_uri: str | None = None
     track_count: int = 0
     is_likes: bool = False
+    playlist_uuid: str | None = None
+    track_ids: list[str] = Field(default_factory=list)
 
 
 class FriendProfileUpdateRequest(BaseModel):
@@ -728,6 +751,13 @@ class FriendTopTrackOut(BaseModel):
     plays: int = 0
 
 
+class CommonTrackOut(BaseModel):
+    track_id: str
+    reason: Literal["liked", "listened"] = "liked"
+    my_plays: int = 0
+    friend_plays: int = 0
+
+
 class FriendDetailProfileResponse(BaseModel):
     uid: int
     display_name: str
@@ -748,6 +778,7 @@ class FriendDetailProfileResponse(BaseModel):
     current_streak_days: int = 0
     top_artists: list[ArtistStatsOut] = Field(default_factory=list)
     top_tracks: list[FriendTopTrackOut] = Field(default_factory=list)
+    common_tracks: list[CommonTrackOut] = Field(default_factory=list)
     playlists: list[FriendPlaylistOut] = Field(default_factory=list)
     wave_seeds: list[str] = Field(default_factory=list)
 
@@ -828,7 +859,7 @@ class PushTokenRegisterRequest(BaseModel):
 
 
 class ChatAttachmentModel(BaseModel):
-    type: Literal["track", "playlist", "album", "room_invite"]
+    type: Literal["track", "playlist", "album", "room_invite", "image"]
     id: str = Field(min_length=1, max_length=128)
     title: str = Field(min_length=1, max_length=200)
     subtitle: str = Field(default="", max_length=240)
@@ -839,6 +870,16 @@ class ChatAttachmentModel(BaseModel):
     track_count: int = Field(default=0, ge=0, le=50000)
     duration_ms: int = Field(default=0, ge=0, le=86_400_000)
     room_code: str | None = Field(default=None, max_length=16)
+    image_url: str | None = Field(default=None, max_length=600)
+    width: int | None = Field(default=None, ge=0, le=16384)
+    height: int | None = Field(default=None, ge=0, le=16384)
+
+
+class ChatImageUploadResponse(BaseModel):
+    image_id: str
+    image_url: str
+    content_type: str
+    size_bytes: int
 
 
 class ChatCreateDmRequest(BaseModel):
@@ -870,7 +911,7 @@ class ChatSendMessageRequest(BaseModel):
 
 
 class ChatMessageReactRequest(BaseModel):
-    emoji: str = Field(min_length=1, max_length=12)
+    emoji: str = Field(min_length=1, max_length=16)
 
     @field_validator("emoji", mode="before")
     @classmethod
@@ -878,7 +919,7 @@ class ChatMessageReactRequest(BaseModel):
         val = str(v or "").strip()
         if not val:
             raise ValueError("emoji is required")
-        return val[:12]
+        return val[:16]
 
 
 class ChatUpdateGroupRequest(BaseModel):

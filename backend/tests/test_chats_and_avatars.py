@@ -37,6 +37,7 @@ class _FakeChatDb:
         self.friendships: dict[tuple[int, int], dict[str, Any]] = {}
         self.avatars: dict[int, dict[str, Any]] = {}
         self.chat_avatars: dict[int, dict[str, Any]] = {}
+        self.chat_images: dict[tuple[int, str], dict[str, Any]] = {}
         self.push_tokens: dict[tuple[int, str], dict[str, Any]] = {}
         self.chats: dict[int, dict[str, Any]] = {}
         self.chat_members: dict[tuple[int, int], dict[str, Any]] = {}
@@ -122,6 +123,11 @@ class _FakeChatConn:
         if s.startswith("DELETE FROM user_avatars WHERE uid = $1"):
             self.db.avatars.pop(int(args[0]), None)
             return "DELETE"
+        if s.startswith("DELETE FROM device_push_tokens WHERE fcm_token = $1"):
+            tok, keep_uid, keep_dev = str(args[0]), int(args[1]), str(args[2])
+            for k in [k for k, v in self.db.push_tokens.items() if v["fcm_token"] == tok and k != (keep_uid, keep_dev)]:
+                del self.db.push_tokens[k]
+            return "DELETE"
         if s.startswith("INSERT INTO device_push_tokens"):
             uid, dev_id, tok, plat, now_ms = int(args[0]), str(args[1]), str(args[2]), str(args[3]), int(args[4])
             self.db.push_tokens[(uid, dev_id)] = {
@@ -195,6 +201,10 @@ class _FakeChatConn:
             cid, mime, data, now_ms = int(args[0]), str(args[1]), bytes(args[2]), int(args[3])
             self.db.chat_avatars[cid] = {"content_type": mime, "data": data, "updated_at_ms": now_ms}
             return "INSERT 0 1"
+        if s.startswith("INSERT INTO chat_images"):
+            image_id, cid, up_uid, mime, data, now_ms = str(args[0]), int(args[1]), int(args[2]), str(args[3]), bytes(args[4]), int(args[5])
+            self.db.chat_images[(cid, image_id)] = {"content_type": mime, "data": data, "uploader_uid": up_uid, "created_at_ms": now_ms}
+            return "INSERT 0 1"
         if s.startswith("UPDATE chat_members SET role = $3"):
             cid, tuid, role = int(args[0]), int(args[1]), str(args[2])
             m = self.db.chat_members.get((cid, tuid))
@@ -242,6 +252,8 @@ class _FakeChatConn:
             return self.db.avatars.get(int(args[0]))
         if "FROM chat_avatars WHERE chat_id = $1" in s:
             return self.db.chat_avatars.get(int(args[0]))
+        if "FROM chat_images WHERE chat_id = $1 AND image_id = $2" in s:
+            return self.db.chat_images.get((int(args[0]), str(args[1])))
         if "FROM chats WHERE id = $1" in s and "active_room_code" in s:
             return self.db.chats.get(int(args[0]))
         if "FROM chats c LEFT JOIN chat_members cm" in s:
@@ -703,6 +715,37 @@ def test_chat_replies_reactions_listened_delete_and_group_admin(monkeypatch) -> 
         )
         assert bound.status_code == 200
         assert bound.json()["active_room_code"] == room_res["code"]
+
+        # Chat image upload, fetch & message sending + reply fallback
+        img_up = client.post(f"/v1/chats/{dm_id}/images", content=png, headers=h101)
+        assert img_up.status_code == 200
+        up_json = img_up.json()
+        assert up_json["content_type"] == "image/png"
+        img_got = client.get(f"/v1/chats/{dm_id}/images/{up_json['image_id']}")
+        assert img_got.status_code == 200 and img_got.content == png
+        img_msg = client.post(
+            f"/v1/chats/{dm_id}/messages",
+            json={
+                "text": "",
+                "attachment": {
+                    "type": "image",
+                    "id": up_json["image_id"],
+                    "title": "Фото",
+                    "image_url": up_json["image_url"],
+                },
+            },
+            headers=h101,
+        )
+        assert img_msg.status_code == 200
+        assert img_msg.json()["kind"] == "image"
+        assert img_msg.json()["attachment"]["image_url"] == up_json["image_url"]
+
+        # Register push token deduplication across device_id changes
+        tok = "fcm_tok_shared_123456"
+        assert client.post("/v1/push/register", json={"device_id": "d_old", "fcm_token": tok}, headers=h101).status_code == 200
+        assert client.post("/v1/push/register", json={"device_id": "d_new", "fcm_token": tok}, headers=h101).status_code == 200
+        matching = [k for k, v in db.push_tokens.items() if v["fcm_token"] == tok]
+        assert matching == [(101, "d_new")]
     finally:
         app.state.pool = prev_pool
         app.state.rooms = prev_rooms
@@ -714,3 +757,76 @@ def test_sync_hub_room_online_unification() -> None:
     hub.set_room_online_checker(lambda uid: uid in in_room)
     assert hub.is_uid_online(777) is True
     assert hub.is_uid_online(888) is False
+
+
+def test_fcm_data_only_payload_and_token_dedup(monkeypatch: Any) -> None:
+    import asyncio
+    from app import fcm as fcm_mod
+
+    monkeypatch.setenv(
+        "FIREBASE_SERVICE_ACCOUNT_JSON",
+        json.dumps({"project_id": "proj1", "client_email": "a@b.c", "private_key": "k"}),
+    )
+    client_inst = FcmClient()
+    captured: list[dict[str, Any]] = []
+
+    class _FakeResp:
+        status_code = 200
+        text = "{}"
+
+    class _FakeAsyncClient:
+        async def __aenter__(self) -> "_FakeAsyncClient":
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb) -> None:
+            return None
+
+        async def post(self, url: str, json: dict[str, Any] | None = None, headers: Any = None, timeout: float = 0.0):
+            if json is not None:
+                captured.append(json)
+            return _FakeResp()
+
+    async def _fake_tok(self, c):
+        return "tok123"
+
+    class _FakeFcmConn:
+        async def fetch(self, sql: str, *args: Any):
+            assert "DISTINCT ON (fcm_token)" in sql
+            return [{"device_id": "d1", "fcm_token": "tok_dup_123456"}]
+
+        async def execute(self, sql: str, *args: Any):
+            return "DELETE 0"
+
+    class _FakeFcmCtx:
+        async def __aenter__(self):
+            return _FakeFcmConn()
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return None
+
+    class _FakeFcmPool:
+        def acquire(self, timeout: float = 5.0):
+            return _FakeFcmCtx()
+
+    monkeypatch.setattr(fcm_mod.httpx, "AsyncClient", _FakeAsyncClient)
+    monkeypatch.setattr(FcmClient, "_get_access_token", _fake_tok)
+
+    sent = asyncio.run(
+        client_inst.send_push_to_uids(
+            _FakeFcmPool(),  # type: ignore[arg-type]
+            [101],
+            title="Alice",
+            body="Привет",
+            channel_id="platter_chat",
+            data={"deep_link": "platter://chat/5", "event_id": "chat:5:99"},
+        )
+    )
+    assert sent == 1
+    assert len(captured) == 1
+    msg = captured[0]["message"]
+    assert "notification" not in msg
+    assert "notification" not in msg["android"]
+    assert msg["android"]["priority"] == "HIGH"
+    assert msg["data"]["deep_link"] == "platter://chat/5"
+    assert msg["data"]["event_id"] == "chat:5:99"
+    assert msg["data"]["title"] == "Alice"

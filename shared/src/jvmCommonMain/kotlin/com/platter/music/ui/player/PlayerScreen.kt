@@ -1062,7 +1062,7 @@ private fun PlayerDeckStage(
                         hasPrevTrack = !skipLocked && playerState.hasPrevTrack,
                         controlsLocked = controlsLocked,
                         skipLocked = skipLocked,
-                        freezeDiscEffectsProvider = { isMenuFlipping || menuFlipProgressProvider() > 0.001f },
+                        freezeDiscEffectsProvider = { showLyrics || isMenuFlipping || menuFlipProgressProvider() > 0.001f },
                         onCenterCoverClick = onCenterCoverClick,
                         modifier = Modifier
                             .fillMaxSize()

@@ -29,18 +29,23 @@ object FriendsLinkRules {
     private val LINK_REGEX = Regex("(?:platter://friend/|https?://[^/]+/f/)([A-Za-z0-9]{6,12})", RegexOption.IGNORE_CASE)
     private val BARE_CODE_REGEX = Regex("^[A-Za-z0-9]{8}$")
     private val CHAT_LINK_REGEX = Regex("""platter://chat/(\d+)""", RegexOption.IGNORE_CASE)
+    private val FRIEND_HUB_LINK_REGEX = Regex("""^platter://friend/(?:requests|inbox)/?$""", RegexOption.IGNORE_CASE)
+    private val RESERVED_FRIEND_SLUGS = setOf("REQUESTS", "INBOX", "OPEN")
 
     fun parseChatIdInput(raw: String): Long? =
         CHAT_LINK_REGEX.find(raw.trim())?.groupValues?.getOrNull(1)?.toLongOrNull()?.takeIf { it > 0L }
 
+    fun isFriendHubLink(raw: String): Boolean = FRIEND_HUB_LINK_REGEX.matches(raw.trim())
+
     fun parseFriendCodeInput(raw: String): String? {
         val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return null
+        if (trimmed.isEmpty() || isFriendHubLink(trimmed)) return null
         LINK_REGEX.find(trimmed)?.let { m ->
-            return m.groupValues[1].uppercase()
+            val candidate = m.groupValues[1].uppercase()
+            return candidate.takeUnless { it in RESERVED_FRIEND_SLUGS }
         }
         val clean = trimmed.filter { it.isLetterOrDigit() }
-        if (BARE_CODE_REGEX.matches(trimmed) && clean.length == 8) {
+        if (BARE_CODE_REGEX.matches(trimmed) && clean.length == 8 && clean.uppercase() !in RESERVED_FRIEND_SLUGS) {
             return clean.uppercase()
         }
         return null
@@ -66,6 +71,8 @@ data class SyncedPlaylistDto(
     @SerialName("cover_uri") val coverUri: String? = null,
     @SerialName("track_count") val trackCount: Int = 0,
     @SerialName("is_likes") val isLikes: Boolean = false,
+    @SerialName("playlist_uuid") val playlistUuid: String? = null,
+    @SerialName("track_ids") val trackIds: List<String> = emptyList(),
 )
 
 @Serializable
@@ -148,6 +155,14 @@ data class FriendTopTrackDto(
 )
 
 @Serializable
+data class CommonTrackDto(
+    @SerialName("track_id") val trackId: String,
+    val reason: String = "liked",
+    @SerialName("my_plays") val myPlays: Int = 0,
+    @SerialName("friend_plays") val friendPlays: Int = 0,
+)
+
+@Serializable
 data class FriendDetailProfileDto(
     val uid: Long,
     @SerialName("display_name") val displayName: String = "",
@@ -168,6 +183,7 @@ data class FriendDetailProfileDto(
     @SerialName("current_streak_days") val currentStreakDays: Int = 0,
     @SerialName("top_artists") val topArtists: List<CloudArtistStatsDto> = emptyList(),
     @SerialName("top_tracks") val topTracks: List<FriendTopTrackDto> = emptyList(),
+    @SerialName("common_tracks") val commonTracks: List<CommonTrackDto> = emptyList(),
     val playlists: List<SyncedPlaylistDto> = emptyList(),
     @SerialName("wave_seeds") val waveSeeds: List<String> = emptyList(),
 )
@@ -236,7 +252,7 @@ private data class FriendInviteRoomBody(
 
 @Serializable
 data class ChatAttachmentDto(
-    val type: String, // "track" | "playlist" | "album" | "room_invite"
+    val type: String, // "track" | "playlist" | "album" | "room_invite" | "image"
     val id: String,
     val title: String,
     val subtitle: String = "",
@@ -247,6 +263,17 @@ data class ChatAttachmentDto(
     @SerialName("track_count") val trackCount: Int = 0,
     @SerialName("duration_ms") val durationMs: Long = 0L,
     @SerialName("room_code") val roomCode: String? = null,
+    @SerialName("image_url") val imageUrl: String? = null,
+    val width: Int? = null,
+    val height: Int? = null,
+)
+
+@Serializable
+data class ChatImageUploadResponseDto(
+    @SerialName("image_id") val imageId: String,
+    @SerialName("image_url") val imageUrl: String,
+    @SerialName("content_type") val contentType: String = "image/jpeg",
+    @SerialName("size_bytes") val sizeBytes: Int = 0,
 )
 
 @Serializable
@@ -550,6 +577,11 @@ class FriendsApi(
     suspend fun uploadChatAvatar(chatId: Long, jpegBytes: ByteArray): ChatSummaryDto = withContext(Dispatchers.IO) {
         val raw = executeBinaryWithAuthRetry("POST", "$normalizedBaseUrl/v1/chats/$chatId/avatar", jpegBytes, JPEG_MEDIA_TYPE)
         json.decodeFromString<ChatSummaryDto>(raw)
+    }
+
+    suspend fun uploadChatImage(chatId: Long, imageBytes: ByteArray): ChatImageUploadResponseDto = withContext(Dispatchers.IO) {
+        val raw = executeBinaryWithAuthRetry("POST", "$normalizedBaseUrl/v1/chats/$chatId/images", imageBytes, JPEG_MEDIA_TYPE)
+        json.decodeFromString<ChatImageUploadResponseDto>(raw)
     }
 
     suspend fun updateGroupChat(chatId: Long, title: String): ChatSummaryDto = requestJson(

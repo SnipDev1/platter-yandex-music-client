@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import secrets
 import time
 from typing import Any
 
@@ -11,6 +12,7 @@ from app.db import _acquire_conn
 from app.friends import _display_name_from_row, _to_self_profile, are_friends, ensure_user_profile_row
 from app.models import (
     ChatAttachmentModel,
+    ChatImageUploadResponse,
     ChatMemberOut,
     ChatMessageOut,
     ChatMessagesPageResponse,
@@ -23,6 +25,7 @@ from app.playback_sync import UserPlaybackSyncHub
 from app.rooms import public_base_url
 
 MAX_AVATAR_BYTES = 512 * 1024
+MAX_CHAT_IMAGE_BYTES = 1_500_000
 
 
 def _now_ms() -> int:
@@ -40,8 +43,8 @@ async def get_user_brief(pool: asyncpg.Pool, uid: int) -> tuple[str, str | None]
     return _display_name_from_row(row), (row.get("avatar_url") or None)
 
 
-def detect_image_mime(data: bytes) -> str | None:
-    if len(data) < 12 or len(data) > MAX_AVATAR_BYTES:
+def detect_image_mime(data: bytes, max_bytes: int = MAX_AVATAR_BYTES) -> str | None:
+    if len(data) < 12 or len(data) > max_bytes:
         return None
     if data[:3] == b"\xff\xd8\xff":
         return "image/jpeg"
@@ -148,6 +151,60 @@ async def load_chat_avatar(pool: asyncpg.Pool, chat_id: int) -> tuple[bytes, str
     return bytes(row["data"]), str(row["content_type"]), int(row["updated_at_ms"])
 
 
+async def save_chat_image(
+    pool: asyncpg.Pool,
+    uid: int,
+    chat_id: int,
+    data: bytes,
+) -> ChatImageUploadResponse:
+    mime = detect_image_mime(data, max_bytes=MAX_CHAT_IMAGE_BYTES)
+    if mime is None:
+        if len(data) > MAX_CHAT_IMAGE_BYTES:
+            raise HTTPException(status_code=413, detail="image_too_large")
+        raise HTTPException(status_code=400, detail="invalid_image_format")
+    now_ms = _now_ms()
+    image_id = secrets.token_urlsafe(18)
+    async with _acquire_conn(pool) as conn:
+        async with conn.transaction():
+            is_member = await conn.fetchval(
+                "SELECT 1 FROM chat_members WHERE chat_id = $1 AND uid = $2",
+                chat_id,
+                uid,
+            )
+            if not is_member:
+                raise HTTPException(status_code=403, detail="not_chat_member")
+            await conn.execute(
+                """
+                INSERT INTO chat_images (image_id, chat_id, uploader_uid, content_type, data, width, height, created_at_ms)
+                VALUES ($1, $2, $3, $4, $5, 0, 0, $6)
+                """,
+                image_id,
+                chat_id,
+                uid,
+                mime,
+                data,
+                now_ms,
+            )
+    return ChatImageUploadResponse(
+        image_id=image_id,
+        image_url=f"{public_base_url()}/v1/chats/{chat_id}/images/{image_id}",
+        content_type=mime,
+        size_bytes=len(data),
+    )
+
+
+async def load_chat_image(pool: asyncpg.Pool, chat_id: int, image_id: str) -> tuple[bytes, str] | None:
+    async with _acquire_conn(pool) as conn:
+        row = await conn.fetchrow(
+            "SELECT content_type, data FROM chat_images WHERE chat_id = $1 AND image_id = $2",
+            chat_id,
+            image_id,
+        )
+    if row is None:
+        return None
+    return bytes(row["data"]), str(row["content_type"])
+
+
 async def register_push_token(
     pool: asyncpg.Pool,
     uid: int,
@@ -159,6 +216,12 @@ async def register_push_token(
     async with _acquire_conn(pool) as conn:
         async with conn.transaction():
             await ensure_user_profile_row(conn, uid)
+            await conn.execute(
+                "DELETE FROM device_push_tokens WHERE fcm_token = $1 AND NOT (uid = $2 AND device_id = $3)",
+                fcm_token,
+                uid,
+                device_id,
+            )
             await conn.execute(
                 """
                 INSERT INTO device_push_tokens (uid, device_id, fcm_token, platform, updated_at_ms)
@@ -206,6 +269,9 @@ def _parse_attachment(raw: Any) -> ChatAttachmentModel | None:
 
 def _row_to_reply_preview(row: dict[str, Any] | asyncpg.Record) -> ChatReplyPreviewOut:
     att = _parse_attachment(row.get("attachment_text"))
+    att_title = ""
+    if att is not None:
+        att_title = att.title or ("Фото" if att.type == "image" else "")
     return ChatReplyPreviewOut(
         id=int(row["id"]),
         sender_uid=int(row["sender_uid"]),
@@ -217,7 +283,7 @@ def _row_to_reply_preview(row: dict[str, Any] | asyncpg.Record) -> ChatReplyPrev
             }
         ),
         text=str(row.get("text") or ""),
-        attachment_title=att.title if att is not None else "",
+        attachment_title=att_title,
     )
 
 

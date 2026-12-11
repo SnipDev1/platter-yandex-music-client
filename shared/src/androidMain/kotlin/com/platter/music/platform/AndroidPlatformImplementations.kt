@@ -807,6 +807,71 @@ object AndroidMediaHelper {
         }
     }
 
+    fun decodeCompressedChatJpeg(
+        resolver: ContentResolver,
+        uri: Uri,
+        maxDimPx: Int = 1280,
+    ): ByteArray {
+        val decoded = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val source = ImageDecoder.createSource(resolver, uri)
+            ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                val maxSide = maxOf(info.size.width, info.size.height)
+                if (maxSide > maxDimPx && maxSide > 0) {
+                    val scale = maxDimPx.toFloat() / maxSide.toFloat()
+                    decoder.setTargetSize(
+                        (info.size.width * scale).toInt().coerceAtLeast(1),
+                        (info.size.height * scale).toInt().coerceAtLeast(1),
+                    )
+                }
+            }
+        } else {
+            val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: error("Unable to read image")
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            var sampleSize = 1
+            val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+            while (maxSide > 0 && maxSide / sampleSize > maxDimPx * 2) {
+                sampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+                ?: error("Unable to decode image")
+        }
+
+        var scaled: Bitmap? = null
+        return try {
+            val curMax = maxOf(decoded.width, decoded.height)
+            scaled = if (curMax > maxDimPx && curMax > 0) {
+                val scale = maxDimPx.toFloat() / curMax.toFloat()
+                Bitmap.createScaledBitmap(
+                    decoded,
+                    (decoded.width * scale).toInt().coerceAtLeast(1),
+                    (decoded.height * scale).toInt().coerceAtLeast(1),
+                    true,
+                )
+            } else {
+                decoded
+            }
+            val out82 = ByteArrayOutputStream().use { out ->
+                scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                out.toByteArray()
+            }
+            if (out82.size <= 1_200_000) {
+                out82
+            } else {
+                ByteArrayOutputStream().use { out ->
+                    scaled.compress(Bitmap.CompressFormat.JPEG, 66, out)
+                    out.toByteArray()
+                }
+            }
+        } finally {
+            if (scaled != null && scaled !== decoded && !scaled.isRecycled) scaled.recycle()
+            if (!decoded.isRecycled) decoded.recycle()
+        }
+    }
+
     suspend fun shareRecapPoster(
         context: Context,
         recap: ListeningRecap,

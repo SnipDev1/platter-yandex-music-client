@@ -143,11 +143,13 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.platter.music.data.api.FriendSummaryDto
 import com.platter.music.domain.ListeningStatsSnapshot
 import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.WaveTuning
+import com.platter.music.playback.FriendsUiState
 import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.platform.PlatformBackHandler
@@ -155,6 +157,7 @@ import com.platter.music.platform.PlatterHaptic
 import com.platter.music.ui.components.AllTopArtistsSheet
 import com.platter.music.ui.components.DiscMedalStyle
 import com.platter.music.ui.components.DownloadedTrayIconVector
+import com.platter.music.ui.components.FriendInitialsAvatar
 import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.TopArtistsSection
 import com.platter.music.ui.components.VinylTrackCover
@@ -257,6 +260,9 @@ fun CollectionScreen(
     onStartWaveFromCrate: (Crate) -> Unit = {},
     onDeletePlaylist: (Crate) -> Unit = {},
     accountUid: Long? = null,
+    friendsState: FriendsUiState = FriendsUiState(),
+    onOpenFriendsHub: () -> Unit = {},
+    onOpenFriendProfile: (FriendSummaryDto) -> Unit = {},
     isRefreshing: Boolean = false,
     onRefresh: () -> Unit = {},
     bottomContentPadding: Dp = 0.dp,
@@ -533,6 +539,155 @@ fun CollectionScreen(
                         tint = androidx.compose.ui.graphics.lerp(colorScheme.onBackground, colorScheme.primary, 0.28f),
                         modifier = Modifier.size(21.dp),
                     )
+                }
+            }
+        }
+
+        // Compact Friends Strip (online & listening first)
+        item(contentType = "friendsStrip") {
+            val deckColors = LocalPlatterDeckColors.current
+            val sortedFriends = remember(friendsState.friends) {
+                friendsState.friends.sortedWith(
+                    compareByDescending<FriendSummaryDto> { it.isOnline }
+                        .thenByDescending { it.nowPlaying != null }
+                        .thenBy { it.displayName.lowercase() },
+                )
+            }
+            val onlineCount = remember(sortedFriends) { sortedFriends.count { it.isOnline } }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onOpenFriendsHub() }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        SectionTitle(strings.friendsSectionTitle)
+                        if (onlineCount > 0) {
+                            Surface(
+                                shape = CircleShape,
+                                color = colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.22f else 0.16f),
+                                border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.40f)),
+                            ) {
+                                Text(
+                                    text = strings.friendsOnlineCountLabel(onlineCount),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = strings.friendsSectionTitle,
+                        tint = colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+
+                if (sortedFriends.isEmpty()) {
+                    Surface(
+                        onClick = onOpenFriendsHub,
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color.Transparent,
+                        shadowElevation = 0.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .liquidGlass(
+                                cornerRadius = 16.dp,
+                                isDark = deckColors.isDark,
+                                tint = colorScheme.primary,
+                                useContentBackdrop = false,
+                                blurRadius = 0.dp,
+                                refractionThickness = 12.dp,
+                            ),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Groups,
+                                contentDescription = null,
+                                tint = colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(
+                                text = strings.friendsAddBannerHint,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colorScheme.onSurface,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                } else {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(sortedFriends, key = { "cf_${it.uid}" }) { fr ->
+                            Surface(
+                                onClick = { onOpenFriendProfile(fr) },
+                                shape = RoundedCornerShape(16.dp),
+                                color = Color.Transparent,
+                                shadowElevation = 0.dp,
+                                modifier = Modifier
+                                    .widthIn(min = 136.dp, max = 196.dp)
+                                    .liquidGlass(
+                                        cornerRadius = 16.dp,
+                                        isDark = deckColors.isDark,
+                                        tint = if (fr.isOnline) colorScheme.primary else Color.Transparent,
+                                        useContentBackdrop = false,
+                                        blurRadius = 0.dp,
+                                        refractionThickness = 12.dp,
+                                    ),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    FriendInitialsAvatar(
+                                        displayName = fr.displayName,
+                                        avatarUrl = fr.avatarUrl,
+                                        isOnline = fr.isOnline,
+                                        sizeDp = 34,
+                                    )
+                                    Column(modifier = Modifier.weight(1f, fill = false)) {
+                                        Text(
+                                            text = fr.displayName,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        val npTitle = fr.nowPlaying?.title?.takeIf { it.isNotBlank() }
+                                        val sub = when {
+                                            npTitle != null -> "♪ $npTitle"
+                                            fr.isOnline -> strings.friendsOnlineLabel
+                                            else -> strings.friendsOfflineLabel
+                                        }
+                                        Text(
+                                            text = sub,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontSize = 10.5.sp,
+                                            color = if (fr.isOnline || npTitle != null) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

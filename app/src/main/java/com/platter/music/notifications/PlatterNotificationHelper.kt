@@ -14,14 +14,36 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.platter.music.MainActivity
 import com.platter.music.R
+import kotlin.math.abs
 
 object PlatterNotificationHelper {
     const val CHANNEL_CHAT = "platter_chat"
     const val CHANNEL_REACTIONS = "platter_reactions"
     const val CHANNEL_SOCIAL = "platter_social"
 
+    private const val DEDUP_TTL_MS = 30_000L
+    private const val DEDUP_MAX_SIZE = 128
+
     @Volatile
     private var channelsReady = false
+
+    private val recentEventIds = object : LinkedHashMap<String, Long>(64, 0.75f, false) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean =
+            size > DEDUP_MAX_SIZE
+    }
+
+    private fun isDuplicateEvent(eventId: String?): Boolean {
+        val clean = eventId?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+        val now = System.currentTimeMillis()
+        synchronized(recentEventIds) {
+            val prev = recentEventIds[clean]
+            if (prev != null && (now - prev) < DEDUP_TTL_MS) {
+                return true
+            }
+            recentEventIds[clean] = now
+            return false
+        }
+    }
 
     fun ensureChannels(context: Context) {
         if (channelsReady || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -62,6 +84,7 @@ object PlatterNotificationHelper {
         title: String,
         body: String,
         deepLink: String? = null,
+        eventId: String? = null,
     ) {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
@@ -69,17 +92,26 @@ object PlatterNotificationHelper {
         ) {
             return
         }
+        if (isDuplicateEvent(eventId)) {
+            return
+        }
+        val resolvedNotifId = if (id != 0) {
+            abs(id)
+        } else {
+            abs((eventId ?: deepLink ?: "$channelId:$title:$body").hashCode())
+        }
         ensureChannels(context)
         val launchIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             if (!deepLink.isNullOrBlank()) {
                 action = Intent.ACTION_VIEW
                 data = Uri.parse(deepLink)
+                putExtra("deep_link", deepLink)
             }
         }
         val pi = PendingIntent.getActivity(
             context,
-            id,
+            resolvedNotifId,
             launchIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -100,7 +132,7 @@ object PlatterNotificationHelper {
             )
             .build()
         runCatching {
-            NotificationManagerCompat.from(context).notify(id, notification)
+            NotificationManagerCompat.from(context).notify(resolvedNotifId, notification)
         }
     }
 }

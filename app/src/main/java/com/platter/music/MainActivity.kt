@@ -35,6 +35,7 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     private var pendingPermissionCallback: ((Boolean) -> Unit)? = null
     private var pendingCoverCallback: ((Result<ByteArray>?) -> Unit)? = null
+    private var pendingImagePreserveAspect: Boolean = false
 
     private val notifLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -52,7 +53,9 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.GetContent(),
     ) { uri ->
         val cb = pendingCoverCallback
+        val preserveAspect = pendingImagePreserveAspect
         pendingCoverCallback = null
+        pendingImagePreserveAspect = false
         if (cb == null) return@registerForActivityResult
         if (uri == null) {
             cb(null)
@@ -61,7 +64,11 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    AndroidMediaHelper.decodeCenteredSquareJpeg(contentResolver, uri)
+                    if (preserveAspect) {
+                        AndroidMediaHelper.decodeCompressedChatJpeg(contentResolver, uri)
+                    } else {
+                        AndroidMediaHelper.decodeCenteredSquareJpeg(contentResolver, uri)
+                    }
                 }
             }
             cb(result)
@@ -73,6 +80,7 @@ class MainActivity : ComponentActivity() {
     private var animationsEnabledState by mutableStateOf(true)
     private var registeredAudioPermCallback: (((Boolean) -> Unit) -> Unit)? = null
     private var registeredCoverCallback: (((Result<ByteArray>?) -> Unit) -> Unit)? = null
+    private var registeredChatImageCallback: (((Result<ByteArray>?) -> Unit) -> Unit)? = null
 
     private fun isAnimatorEnabled(): Boolean = runCatching {
         Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
@@ -92,12 +100,20 @@ class MainActivity : ComponentActivity() {
         }
         val coverCb: ((Result<ByteArray>?) -> Unit) -> Unit = { onResult ->
             pendingCoverCallback = onResult
+            pendingImagePreserveAspect = false
+            coverPickerLauncher.launch("image/*")
+        }
+        val chatImgCb: ((Result<ByteArray>?) -> Unit) -> Unit = { onResult ->
+            pendingCoverCallback = onResult
+            pendingImagePreserveAspect = true
             coverPickerLauncher.launch("image/*")
         }
         registeredAudioPermCallback = audioCb
         registeredCoverCallback = coverCb
+        registeredChatImageCallback = chatImgCb
         app.requestAudioPermissionCallback = audioCb
         app.pickCoverImageCallback = coverCb
+        app.pickChatImageCallback = chatImgCb
         if (savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
             handleRoomIntent(app, intent)
         }
@@ -163,6 +179,7 @@ class MainActivity : ComponentActivity() {
 
     private fun handleRoomIntent(app: PlatterApp, intent: Intent?) {
         val raw = intent?.dataString
+            ?: intent?.getStringExtra("deep_link")
             ?: intent?.getStringExtra(Intent.EXTRA_TEXT)
             ?: return
         app.playbackController.queuePendingExternalLink(raw)
@@ -189,6 +206,9 @@ class MainActivity : ComponentActivity() {
         }
         if (app.pickCoverImageCallback === registeredCoverCallback) {
             app.pickCoverImageCallback = null
+        }
+        if (app.pickChatImageCallback === registeredChatImageCallback) {
+            app.pickChatImageCallback = null
         }
         unregisterDisplayListener?.invoke()
         unregisterDisplayListener = null

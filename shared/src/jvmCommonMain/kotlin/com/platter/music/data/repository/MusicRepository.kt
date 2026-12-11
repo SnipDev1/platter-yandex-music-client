@@ -1027,11 +1027,11 @@ class MusicRepository(
                     } catch (ce: CancellationException) {
                         throw ce
                     } catch (t: Throwable) {
-                        if (cached.isEmpty()) throw t
+                        if (cached.isEmpty() && crate.syncedTrackIds.isEmpty()) throw t
                         null
                     }
                 } else {
-                    if (cached.isEmpty()) error("Playlist identifier unavailable")
+                    if (cached.isEmpty() && crate.syncedTrackIds.isEmpty()) error("Playlist identifier unavailable")
                     null
                 }
                 if (refreshed != null) {
@@ -1049,6 +1049,12 @@ class MusicRepository(
                         decorated
                     }
                     mergedCrate to safeTracks
+                } else if (crate.syncedTrackIds.isNotEmpty()) {
+                    val hydrated = runCatching { api.getTracksByIds(crate.syncedTrackIds.take(200)) }
+                        .getOrDefault(emptyList())
+                    val decorated = decorate(enrichPopularFlags(hydrated, cachedPopularIds))
+                        .map { it.copy(playCount = 0) }
+                    crate.copy(trackCount = maxOf(crate.trackCount, decorated.size)) to decorated
                 } else {
                     crate to decorate(enrichPopularFlags(cached, cachedPopularIds))
                 }
@@ -1406,6 +1412,26 @@ class MusicRepository(
         deleteLocalCustomCoverFile(crate.id)
         prefs.clearCustomPlaylistCover(crate.id)
         dao.deleteCrateAndRefs(crate.id)
+    }
+
+    suspend fun getSyncedTrackIdsForCrate(crate: Crate, limit: Int = 300): List<String> = withContext(Dispatchers.IO) {
+        val cachedIds = dao.getTracksForCrate(crate.id).map { it.id }
+        if (cachedIds.isNotEmpty()) {
+            cachedIds.distinct().take(limit)
+        } else if (crate.type == CrateType.LIKES) {
+            _likedTrackIds.value.toList().take(limit)
+        } else {
+            emptyList()
+        }
+    }
+
+    suspend fun isTrackInPlaylist(playlist: Crate, trackId: String): Boolean = withContext(Dispatchers.IO) {
+        val cached = dao.getTracksForCrate(playlist.id)
+        if (cached.isNotEmpty()) {
+            return@withContext cached.any { it.id == trackId }
+        }
+        val fetched = runCatching { loadCrateTracks(playlist).second }.getOrDefault(emptyList())
+        fetched.any { it.id == trackId }
     }
 
     suspend fun addTrackToPlaylist(crate: Crate, track: Track): Crate = withContext(Dispatchers.IO) {

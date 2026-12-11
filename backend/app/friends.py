@@ -14,6 +14,7 @@ from fastapi import HTTPException
 from app.db import _acquire_conn, invalidate_summary_cache, load_user_summary
 from app.models import (
     ArtistStatsOut,
+    CommonTrackOut,
     FRIEND_CODE_RE,
     FriendDetailProfileResponse,
     FriendInboxItemOut,
@@ -703,6 +704,10 @@ async def build_friend_detail_profile(
         )
         if user_row is None:
             raise HTTPException(status_code=404, detail="user_not_found")
+        my_playlists_row = await conn.fetchrow(
+            "SELECT uid, playlists_json::text AS playlists_text FROM users WHERE uid = $1",
+            uid,
+        )
         pb_row = await conn.fetchrow(
             """
             SELECT uid, updated_at_ms, current_index, state_json::text AS state_text
@@ -713,6 +718,7 @@ async def build_friend_detail_profile(
 
     privacy = _parse_privacy(user_row["privacy_text"])
     playlists = _parse_playlists(user_row["playlists_text"])
+    my_playlists = _parse_playlists(my_playlists_row["playlists_text"] if my_playlists_row else "[]")
     is_online = hub.is_uid_online(friend_uid)
     now_playing = _resolve_now_playing(friend_uid, privacy, hub, pb_row, now_ms)
     room_code = rooms.find_room_for_uid(friend_uid) if privacy.allow_room_invites else None
@@ -724,6 +730,7 @@ async def build_friend_detail_profile(
     streak_days = 0
     top_artists: list[ArtistStatsOut] = []
     top_tracks: list[FriendTopTrackOut] = []
+    common_tracks_out: list[CommonTrackOut] = []
     wave_seeds: list[str] = []
 
     if privacy.show_stats or privacy.allow_wave:
@@ -747,6 +754,7 @@ async def build_friend_detail_profile(
         except Exception:
             pass
 
+    my_summary = None
     if friend_summary is not None:
         sorted_track_stats = sorted(
             friend_summary.track_stats.items(),
@@ -789,6 +797,32 @@ async def build_friend_detail_profile(
 
     visible_playlists = filter_friend_playlists(playlists, privacy)
 
+    # Compute common tracks: mutually liked tracks first, then commonly listened tracks up to 25.
+    seen_common_ids: set[str] = set()
+    my_likes_pl = next((pl for pl in my_playlists if pl.is_likes or pl.kind == 3), None)
+    friend_likes_pl = next((pl for pl in visible_playlists if pl.is_likes or pl.kind == 3), None)
+    if my_likes_pl is not None and friend_likes_pl is not None and my_likes_pl.track_ids and friend_likes_pl.track_ids:
+        friend_liked_set = set(friend_likes_pl.track_ids)
+        for tid in my_likes_pl.track_ids:
+            if tid in friend_liked_set and tid not in seen_common_ids:
+                seen_common_ids.add(tid)
+                my_p = my_summary.track_stats[tid].all_time_count if (my_summary and tid in my_summary.track_stats) else 0
+                fr_p = friend_summary.track_stats[tid].all_time_count if (friend_summary and tid in friend_summary.track_stats) else 0
+                common_tracks_out.append(CommonTrackOut(track_id=tid, reason="liked", my_plays=my_p, friend_plays=fr_p))
+                if len(common_tracks_out) >= 25:
+                    break
+
+    if len(common_tracks_out) < 25 and privacy.show_stats and my_summary is not None and friend_summary is not None:
+        shared_played = [
+            (tid, my_summary.track_stats[tid].all_time_count, friend_summary.track_stats[tid].all_time_count)
+            for tid in friend_summary.track_stats
+            if tid in my_summary.track_stats and tid not in seen_common_ids
+        ]
+        shared_played.sort(key=lambda item: (min(item[1], item[2]), item[1] + item[2]), reverse=True)
+        for tid, my_p, fr_p in shared_played[: 25 - len(common_tracks_out)]:
+            seen_common_ids.add(tid)
+            common_tracks_out.append(CommonTrackOut(track_id=tid, reason="listened", my_plays=my_p, friend_plays=fr_p))
+
     return FriendDetailProfileResponse(
         uid=friend_uid,
         display_name=_display_name_from_row(user_row),
@@ -804,11 +838,12 @@ async def build_friend_detail_profile(
         can_invite_room=privacy.allow_room_invites,
         taste_match_percent=taste_match,
         common_artists=common_artists,
-        common_tracks_count=common_tracks_count,
+        common_tracks_count=max(common_tracks_count, len(common_tracks_out)),
         total_plays=total_plays,
         current_streak_days=streak_days,
         top_artists=top_artists,
         top_tracks=top_tracks,
+        common_tracks=common_tracks_out,
         playlists=visible_playlists,
         wave_seeds=wave_seeds,
     )

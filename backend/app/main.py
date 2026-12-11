@@ -48,10 +48,12 @@ from app.chats import (
     leave_chat,
     list_user_chats,
     load_chat_avatar,
+    load_chat_image,
     load_user_avatar,
     mark_chat_read,
     register_push_token,
     save_chat_avatar,
+    save_chat_image,
     save_user_avatar,
     send_chat_message,
     toggle_chat_message_reaction,
@@ -83,6 +85,7 @@ from app.models import (
     ChatAttachmentModel,
     ChatCreateDmRequest,
     ChatCreateGroupRequest,
+    ChatImageUploadResponse,
     ChatMemberRoleRequest,
     ChatMessageOut,
     ChatMessageReactRequest,
@@ -409,9 +412,10 @@ async def patch_friends_me(
     res = await update_self_profile(request.app.state.pool, uid, body)
     friend_uids = await get_accepted_friend_uids(request.app.state.pool, uid)
     if friend_uids:
-        await _get_sync_hub(request.app).notify_uids(
+        hub = _get_sync_hub(request.app)
+        await hub.notify_uids(
             friend_uids,
-            {"type": "friend_event", "event": "presence", "uid": uid},
+            {"type": "friend_event", "event": "presence", "uid": uid, "online": hub.is_uid_online(uid)},
         )
     return res
 
@@ -486,12 +490,14 @@ async def post_friend_request(
     if status == "accepted":
         hub.invalidate_friend_cache(uid, target_uid)
     sender_name, sender_avatar = await get_user_brief(request.app.state.pool, uid)
+    req_event_id = f"req:{uid}:{target_uid}:{status}"
     await hub.notify_uids(
         [target_uid],
         {
             "type": "friend_event",
             "event": status,
             "uid": uid,
+            "event_id": req_event_id,
             "from_name": sender_name,
             "from_avatar_url": sender_avatar,
         },
@@ -503,7 +509,7 @@ async def post_friend_request(
             title="Новая заявка в друзья",
             body=f"{sender_name} хочет добавить вас в друзья",
             channel_id="platter_social",
-            data={"deep_link": "platter://friend/requests", "kind": "request"},
+            data={"deep_link": "platter://friend/requests", "kind": "request", "event_id": req_event_id},
         )
     elif status == "accepted":
         _schedule_fcm(
@@ -512,7 +518,7 @@ async def post_friend_request(
             title="Теперь вы друзья",
             body=f"{sender_name} принял(а) вашу заявку",
             channel_id="platter_social",
-            data={"deep_link": "platter://friend/requests", "kind": "accepted"},
+            data={"deep_link": "platter://friend/requests", "kind": "accepted", "event_id": req_event_id},
         )
     return {"status": status, "target_uid": target_uid}
 
@@ -626,6 +632,7 @@ async def post_share_track_to_friend(
     hub = _get_sync_hub(request.app)
     sender_name, sender_avatar = await get_user_brief(request.app.state.pool, uid)
     chat_id_for_link = 0
+    msg_event_id = f"inbox:{item_id}"
     try:
         dm = await get_or_create_dm_chat(request.app.state.pool, uid, friend_uid, hub)
         att = ChatAttachmentModel(
@@ -645,6 +652,7 @@ async def post_share_track_to_friend(
             att,
         )
         chat_id_for_link = dm.id
+        msg_event_id = f"chat:{dm.id}:{msg_out.id}"
         if recipients:
             await hub.notify_uids(
                 recipients,
@@ -654,6 +662,7 @@ async def post_share_track_to_friend(
                     "uid": uid,
                     "chat_id": dm.id,
                     "message_id": msg_out.id,
+                    "event_id": msg_event_id,
                     "from_name": sender_name,
                     "from_avatar_url": sender_avatar,
                     "preview": f"♪ {body.track.title}",
@@ -667,6 +676,7 @@ async def post_share_track_to_friend(
             "type": "friend_event",
             "event": "inbox",
             "uid": uid,
+            "event_id": msg_event_id,
             "from_name": sender_name,
             "from_avatar_url": sender_avatar,
             "track_title": body.track.title,
@@ -681,6 +691,8 @@ async def post_share_track_to_friend(
         data={
             "deep_link": f"platter://chat/{chat_id_for_link}" if chat_id_for_link > 0 else "platter://friend/inbox",
             "kind": "track_share",
+            "chat_id": str(chat_id_for_link),
+            "event_id": msg_event_id,
         },
     )
     return {"id": item_id}
@@ -703,12 +715,14 @@ async def post_react_to_friend(
         {"emoji": body.emoji, "track_id": body.track_id, "track_title": body.track_title},
     )
     sender_name, sender_avatar = await get_user_brief(request.app.state.pool, uid)
+    react_event_id = f"react:{item_id}"
     await _get_sync_hub(request.app).notify_uids(
         [friend_uid],
         {
             "type": "friend_event",
             "event": "reaction",
             "uid": uid,
+            "event_id": react_event_id,
             "from_name": sender_name,
             "from_avatar_url": sender_avatar,
             "emoji": body.emoji,
@@ -721,7 +735,7 @@ async def post_react_to_friend(
         title=f"{sender_name} {body.emoji}",
         body=f"Реакция на трек «{body.track_title}»" if body.track_title else "Новая реакция на трек",
         channel_id="platter_reactions",
-        data={"deep_link": "platter://open", "kind": "reaction", "emoji": body.emoji},
+        data={"deep_link": "platter://open", "kind": "reaction", "emoji": body.emoji, "event_id": react_event_id},
     )
     return {"id": item_id}
 
@@ -744,12 +758,14 @@ async def post_invite_friend_to_room(
         require_room_invite_allowed=True,
     )
     sender_name, sender_avatar = await get_user_brief(request.app.state.pool, uid)
+    inv_event_id = f"room_inv:{item_id}"
     await _get_sync_hub(request.app).notify_uids(
         [friend_uid],
         {
             "type": "friend_event",
             "event": "inbox",
             "uid": uid,
+            "event_id": inv_event_id,
             "from_name": sender_name,
             "from_avatar_url": sender_avatar,
             "room_code": body.room_code,
@@ -761,7 +777,7 @@ async def post_invite_friend_to_room(
         title="Приглашение в комнату",
         body=f"{sender_name} зовёт слушать вместе ({body.room_code})",
         channel_id="platter_social",
-        data={"deep_link": f"platter://room/{body.room_code}", "kind": "room_invite"},
+        data={"deep_link": f"platter://room/{body.room_code}", "kind": "room_invite", "event_id": inv_event_id},
     )
     return {"id": item_id}
 
@@ -777,9 +793,10 @@ async def post_upload_my_avatar(
     res = await save_user_avatar(request.app.state.pool, uid, body_bytes)
     friend_uids = await get_accepted_friend_uids(request.app.state.pool, uid)
     if friend_uids:
-        await _get_sync_hub(request.app).notify_uids(
+        hub = _get_sync_hub(request.app)
+        await hub.notify_uids(
             friend_uids,
-            {"type": "friend_event", "event": "presence", "uid": uid},
+            {"type": "friend_event", "event": "presence", "uid": uid, "online": hub.is_uid_online(uid)},
         )
     return res
 
@@ -795,9 +812,10 @@ async def delete_my_avatar(
     res = await delete_user_avatar(request.app.state.pool, uid, fallback_url)
     friend_uids = await get_accepted_friend_uids(request.app.state.pool, uid)
     if friend_uids:
-        await _get_sync_hub(request.app).notify_uids(
+        hub = _get_sync_hub(request.app)
+        await hub.notify_uids(
             friend_uids,
-            {"type": "friend_event", "event": "presence", "uid": uid},
+            {"type": "friend_event", "event": "presence", "uid": uid, "online": hub.is_uid_online(uid)},
         )
     return res
 
@@ -897,6 +915,7 @@ async def post_create_group_chat(
     sender_name, sender_avatar = await get_user_brief(request.app.state.pool, uid)
     other_uids = [int(m) for m in body.member_uids if int(m) != uid]
     if other_uids:
+        grp_event_id = f"chat_group:{summary.id}"
         await _get_sync_hub(request.app).notify_uids(
             other_uids,
             {
@@ -904,6 +923,7 @@ async def post_create_group_chat(
                 "event": "chat_message",
                 "uid": uid,
                 "chat_id": summary.id,
+                "event_id": grp_event_id,
                 "from_name": sender_name,
                 "from_avatar_url": sender_avatar,
                 "preview": f"Создан чат «{summary.title}»",
@@ -915,7 +935,12 @@ async def post_create_group_chat(
             title=summary.title,
             body=f"{sender_name} добавил(а) вас в групповой чат",
             channel_id="platter_chat",
-            data={"deep_link": f"platter://chat/{summary.id}", "kind": "chat_group"},
+            data={
+                "deep_link": f"platter://chat/{summary.id}",
+                "kind": "chat_group",
+                "chat_id": str(summary.id),
+                "event_id": grp_event_id,
+            },
         )
     return summary
 
@@ -958,10 +983,14 @@ async def post_chat_message(
         reply_to_message_id=body.reply_to_message_id,
     )
     if body.attachment is not None:
-        preview = body.text or f"♪ {body.attachment.title}"
+        if body.attachment.type == "image":
+            preview = body.text or "📷 Фото"
+        else:
+            preview = body.text or f"♪ {body.attachment.title}"
     else:
         preview = body.text
     if recipients:
+        chat_event_id = f"chat:{chat_id}:{msg_out.id}"
         await _get_sync_hub(request.app).notify_uids(
             recipients,
             {
@@ -970,6 +999,7 @@ async def post_chat_message(
                 "uid": uid,
                 "chat_id": chat_id,
                 "message_id": msg_out.id,
+                "event_id": chat_event_id,
                 "from_name": msg_out.sender_name,
                 "from_avatar_url": msg_out.sender_avatar_url,
                 "preview": preview[:140],
@@ -981,9 +1011,48 @@ async def post_chat_message(
             title=msg_out.sender_name,
             body=preview[:200],
             channel_id="platter_chat",
-            data={"deep_link": f"platter://chat/{chat_id}", "kind": "chat_message"},
+            data={
+                "deep_link": f"platter://chat/{chat_id}",
+                "kind": "chat_message",
+                "chat_id": str(chat_id),
+                "message_id": str(msg_out.id),
+                "event_id": chat_event_id,
+            },
         )
     return msg_out
+
+
+@app.post("/v1/chats/{chat_id}/images", response_model=ChatImageUploadResponse)
+async def post_upload_chat_image(
+    request: Request,
+    chat_id: int = Path(ge=1),
+    uid: int = Depends(require_uid),
+) -> ChatImageUploadResponse:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    body_bytes = await request.body()
+    return await save_chat_image(request.app.state.pool, uid, chat_id, body_bytes)
+
+
+@app.get("/v1/chats/{chat_id}/images/{image_id}")
+async def get_chat_image(
+    request: Request,
+    chat_id: int = Path(ge=1),
+    image_id: str = Path(pattern=r"^[A-Za-z0-9_-]{8,64}$"),
+) -> Response:
+    public_ip_limiter.check(client_ip(request))
+    loaded = await load_chat_image(request.app.state.pool, chat_id, image_id)
+    if loaded is None:
+        raise HTTPException(status_code=404, detail="image_not_found")
+    raw, mime = loaded
+    return Response(
+        content=raw,
+        media_type=mime,
+        headers={
+            "Cache-Control": "public, max-age=604800",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @app.delete("/v1/chats/{chat_id}/messages/{message_id}")
@@ -1193,6 +1262,7 @@ async def post_bind_group_room(
         _get_rooms(request.app),
     )
     if recipients:
+        room_event_id = f"chat:{chat_id}:{msg_out.id}" if msg_out is not None else f"chat_upd:{chat_id}"
         await _get_sync_hub(request.app).notify_uids(
             recipients,
             {
@@ -1201,6 +1271,7 @@ async def post_bind_group_room(
                 "uid": uid,
                 "chat_id": chat_id,
                 "message_id": msg_out.id if msg_out is not None else 0,
+                "event_id": room_event_id,
                 "from_name": msg_out.sender_name if msg_out is not None else "",
                 "room_code": body.room_code or "",
                 "preview": f"Комната {body.room_code}" if body.room_code else "",
@@ -1213,7 +1284,12 @@ async def post_bind_group_room(
                 title=summary.title,
                 body=f"{msg_out.sender_name} запустил(а) комнату {body.room_code}",
                 channel_id="platter_chat",
-                data={"deep_link": f"platter://chat/{chat_id}", "kind": "room_invite"},
+                data={
+                    "deep_link": f"platter://chat/{chat_id}",
+                    "kind": "room_invite",
+                    "chat_id": str(chat_id),
+                    "event_id": room_event_id,
+                },
             )
     return summary
 
@@ -1350,11 +1426,16 @@ async def playback_sync_websocket(
     msg_times: deque[float] = deque()
     try:
         while websocket.application_state == WebSocketState.CONNECTED:
-            text = await websocket.receive_text()
+            text = await asyncio.wait_for(websocket.receive_text(), timeout=55.0)
             if not _allow_ws_message(msg_times):
                 await websocket.close(code=4429, reason="message_rate_limited")
                 break
             await hub.handle_message(uid, device_id, device_name, device_type, websocket, text)
+    except asyncio.TimeoutError:
+        try:
+            await websocket.close(code=4408, reason="ping_timeout")
+        except Exception:
+            pass
     except (WebSocketDisconnect, RuntimeError):
         pass
     finally:

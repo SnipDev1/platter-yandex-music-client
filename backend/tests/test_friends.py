@@ -501,3 +501,48 @@ def test_friends_end_to_end_requests_privacy_search_and_inbox(friends_env) -> No
     # Remove friend deletes friendship
     assert client.delete("/v1/friends/202", headers=_auth(101)).status_code == 200
     assert client.get("/v1/friends", headers=_auth(101)).json()["friends"] == []
+
+
+def test_common_liked_tracks_and_playlist_uuid_in_friend_profile(friends_env: tuple[TestClient, _FakeFriendsDb]) -> None:
+    client, _db = friends_env
+    client.get("/v1/friends/me", headers=_auth(101))
+    # Seed playlists with Likes (kind=3) + custom playlist UUID & track_ids
+    alice_prof = client.patch(
+        "/v1/friends/me",
+        headers=_auth(101),
+        json={
+            "display_name": "Alice",
+            "playlists": [
+                {"kind": 3, "owner_uid": 101, "title": "Мне нравится", "is_likes": True, "track_ids": ["11", "22", "33"]},
+            ],
+        },
+    )
+    assert alice_prof.status_code == 200
+    bob_prof = client.patch(
+        "/v1/friends/me",
+        headers=_auth(202),
+        json={
+            "display_name": "Bob",
+            "playlists": [
+                {"kind": 3, "owner_uid": 202, "title": "Мне нравится", "is_likes": True, "track_ids": ["22", "44", "11"]},
+                {
+                    "kind": 1005,
+                    "owner_uid": 202,
+                    "title": "Synth",
+                    "playlist_uuid": "uuid-synth-1",
+                    "track_ids": ["77", "88"],
+                },
+            ],
+        },
+    )
+    assert bob_prof.status_code == 200
+    bob_code = bob_prof.json()["friend_code"]
+    assert client.post("/v1/friends/requests", headers=_auth(101), json={"query": bob_code}).status_code == 200
+    assert client.post("/v1/friends/requests/101/accept", headers=_auth(202)).status_code == 200
+
+    prof = client.get("/v1/friends/202/profile", headers=_auth(101)).json()
+    assert [c["track_id"] for c in prof["common_tracks"]] == ["11", "22"]
+    assert all(c["reason"] == "liked" for c in prof["common_tracks"])
+    synth = next(p for p in prof["playlists"] if p["kind"] == 1005)
+    assert synth["playlist_uuid"] == "uuid-synth-1"
+    assert synth["track_ids"] == ["77", "88"]

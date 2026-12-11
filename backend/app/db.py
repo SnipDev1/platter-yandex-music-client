@@ -201,6 +201,19 @@ CREATE TABLE IF NOT EXISTS chat_avatars (
     updated_at_ms BIGINT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS chat_images (
+    image_id TEXT PRIMARY KEY,
+    chat_id BIGINT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    uploader_uid BIGINT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+    content_type TEXT NOT NULL,
+    data BYTEA NOT NULL,
+    width INTEGER NOT NULL DEFAULT 0,
+    height INTEGER NOT NULL DEFAULT 0,
+    created_at_ms BIGINT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_images_chat ON chat_images (chat_id, created_at_ms DESC);
+
 CREATE TABLE IF NOT EXISTS play_events (
     id BIGSERIAL PRIMARY KEY,
     uid BIGINT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,

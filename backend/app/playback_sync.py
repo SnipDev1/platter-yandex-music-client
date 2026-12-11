@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Awaitable, Callable
 
 from fastapi import WebSocket
@@ -19,6 +19,7 @@ class _ConnectedDevice:
     device_name: str
     device_type: str
     websocket: WebSocket
+    last_seen_mono: float = field(default_factory=time.monotonic)
 
 
 @dataclass
@@ -40,6 +41,7 @@ class UserPlaybackSyncHub:
     """Real-time per-UID WebSocket broadcast hub for cross-device silent playback mirroring."""
 
     STALE_MS = 15 * 60 * 1000
+    ONLINE_STALE_SEC = 70.0
     MAX_FRAME_CHARS = 256_000
     MAX_LATEST_USERS = 5_000
     MAX_DEVICES_PER_UID = 8
@@ -74,9 +76,12 @@ class UserPlaybackSyncHub:
             self._friend_cache.pop(u, None)
 
     def is_uid_online(self, uid: int) -> bool:
-        return bool(self._connections.get(uid)) or bool(
-            self._room_online_checker and self._room_online_checker(uid)
-        )
+        user_map = self._connections.get(uid)
+        if user_map:
+            now_m = time.monotonic()
+            if any((now_m - dev.last_seen_mono) <= self.ONLINE_STALE_SEC for dev in user_map.values()):
+                return True
+        return bool(self._room_online_checker and self._room_online_checker(uid))
 
     async def _notify_friend_presence(self, uid: int, online: bool) -> None:
         if self._friend_uids_resolver is None:
@@ -304,6 +309,9 @@ class UserPlaybackSyncHub:
         if not isinstance(data, dict):
             return
         msg_type = data.get("type")
+        conn_dev = self._connections.get(uid, {}).get(device_id)
+        if conn_dev is not None and conn_dev.websocket is websocket:
+            conn_dev.last_seen_mono = time.monotonic()
         if msg_type == "ping":
             try:
                 await websocket.send_text(json.dumps({"type": "pong", "server_ms": _now_ms()}))
@@ -374,7 +382,7 @@ class UserPlaybackSyncHub:
             if friend_uids:
                 await self.notify_uids(
                     friend_uids,
-                    {"type": "friend_event", "event": "presence", "uid": uid},
+                    {"type": "friend_event", "event": "presence", "uid": uid, "online": True},
                 )
 
     @classmethod

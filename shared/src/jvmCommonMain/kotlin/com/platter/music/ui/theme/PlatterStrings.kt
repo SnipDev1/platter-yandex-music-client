@@ -2226,6 +2226,130 @@ interface PlatterStrings {
             AppLanguage.UKRAINIAN -> "Налаштувати"
             else -> "Configure"
         }
+
+    val duplicateTrackInPlaylistTitle: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Трек уже в плейлисте"
+            AppLanguage.UKRAINIAN -> "Трек уже в плейлісті"
+            else -> "Already in playlist"
+        }
+
+    fun duplicateTrackInPlaylistBody(trackTitle: String, playlistTitle: String): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "«$trackTitle» уже добавлен в «$playlistTitle». Добавить ещё раз?"
+        AppLanguage.UKRAINIAN -> "«$trackTitle» уже додано до «$playlistTitle». Додати ще раз?"
+        else -> "\"$trackTitle\" is already in \"$playlistTitle\". Add it again?"
+    }
+
+    val addAgainAction: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Добавить ещё раз"
+            AppLanguage.UKRAINIAN -> "Додати ще раз"
+            else -> "Add again"
+        }
+
+    val friendsCommonTracksSection: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Схожие треки"
+            AppLanguage.UKRAINIAN -> "Спільні треки"
+            else -> "Common tracks"
+        }
+
+    val commonTrackLikedBadge: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Обоим нравится"
+            AppLanguage.UKRAINIAN -> "Обом подобається"
+            else -> "Both liked"
+        }
+
+    val friendsSectionTitle: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Друзья"
+            AppLanguage.UKRAINIAN -> "Друзі"
+            else -> "Friends"
+        }
+
+    fun friendsOnlineCountLabel(count: Int): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "$count в сети"
+        AppLanguage.UKRAINIAN -> "$count у мережі"
+        else -> "$count online"
+    }
+
+    val friendsAddBannerHint: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Добавьте друзей, чтобы делиться треками и слушать вместе"
+            AppLanguage.UKRAINIAN -> "Додайте друзів, щоб ділитися треками та слухати разом"
+            else -> "Add friends to share tracks and listen together"
+        }
+
+    val chatPhotoLabel: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Фото"
+            AppLanguage.UKRAINIAN -> "Фото"
+            else -> "Photo"
+        }
+
+    val chatSendPhotoDesc: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Прикрепить фото"
+            AppLanguage.UKRAINIAN -> "Прикріпити фото"
+            else -> "Attach photo"
+        }
+
+    val chatCopyAction: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Копировать"
+            AppLanguage.UKRAINIAN -> "Копіювати"
+            else -> "Copy"
+        }
+
+    val chatForwardAction: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Переслать"
+            AppLanguage.UKRAINIAN -> "Переслати"
+            else -> "Forward"
+        }
+
+    val chatForwardToTitle: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Переслать в чат"
+            AppLanguage.UKRAINIAN -> "Переслати в чат"
+            else -> "Forward to"
+        }
+
+    val chatForwardedMsg: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Сообщение переслано"
+            AppLanguage.UKRAINIAN -> "Повідомлення переслано"
+            else -> "Message forwarded"
+        }
+
+    val chatCopiedMsg: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Скопировано"
+            AppLanguage.UKRAINIAN -> "Скопійовано"
+            else -> "Copied"
+        }
+
+    val chatTodayLabel: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Сегодня"
+            AppLanguage.UKRAINIAN -> "Сьогодні"
+            else -> "Today"
+        }
+
+    val chatYesterdayLabel: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Вчера"
+            AppLanguage.UKRAINIAN -> "Учора"
+            else -> "Yesterday"
+        }
+
+    val chatScrollDownDesc: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Вниз"
+            AppLanguage.UKRAINIAN -> "Вниз"
+            else -> "Scroll to bottom"
+        }
 }
 
 object EnglishStrings : PlatterStrings {

@@ -108,11 +108,37 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 
 private val CHAT_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+private val CHAT_DAY_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM")
 
 internal fun formatChatTimestamp(ms: Long): String {
     if (ms <= 0L) return ""
     return runCatching {
         CHAT_TIME_FORMATTER.format(Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()))
+    }.getOrDefault("")
+}
+
+internal fun chatDayKey(ms: Long): Long {
+    if (ms <= 0L) return -1L
+    return runCatching {
+        Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay()
+    }.getOrDefault(-1L)
+}
+
+internal fun formatChatDayLabel(
+    ms: Long,
+    todayLabel: String,
+    yesterdayLabel: String,
+): String {
+    if (ms <= 0L) return ""
+    return runCatching {
+        val zone = ZoneId.systemDefault()
+        val msgDate = Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
+        val today = java.time.LocalDate.now(zone)
+        when (msgDate) {
+            today -> todayLabel
+            today.minusDays(1) -> yesterdayLabel
+            else -> CHAT_DAY_FORMATTER.format(msgDate)
+        }
     }.getOrDefault("")
 }
 

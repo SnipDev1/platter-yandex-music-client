@@ -43,6 +43,7 @@ data class FriendRealtimeEvent(
     val preview: String = "",
     val roomCode: String = "",
     val online: Boolean? = null,
+    val eventId: String = "",
 )
 
 data class CloudRemotePlaybackState(
@@ -100,6 +101,7 @@ private data class CloudSyncIncomingFrameWire(
     val preview: String = "",
     @SerialName("room_code") val roomCode: String = "",
     val online: Boolean? = null,
+    @SerialName("event_id") val eventId: String = "",
 )
 
 /**
@@ -249,6 +251,7 @@ class CloudPlaybackSyncClient(
             .build()
 
         var openedAtNano = 0L
+        var keepaliveJob: Job? = null
         fun hasStableSession(): Boolean =
             openedAtNano > 0L && (System.nanoTime() - openedAtNano) >= 20_000_000_000L
         val ws = wsHttpClient.newWebSocket(
@@ -262,6 +265,15 @@ class CloudPlaybackSyncClient(
                     }
                     openedAtNano = System.nanoTime()
                     activeSocket = webSocket
+                    keepaliveJob?.cancel()
+                    keepaliveJob = scope.launch {
+                        while (isActive && activeSocket === webSocket && !intentionalStop) {
+                            delay(20_000L)
+                            if (activeSocket === webSocket && !intentionalStop) {
+                                runCatching { webSocket.send("""{"type":"ping"}""") }
+                            }
+                        }
+                    }
                     onConnectedCallback?.invoke()
                 }
 
@@ -308,6 +320,7 @@ class CloudPlaybackSyncClient(
         return try {
             done.await()
         } finally {
+            keepaliveJob?.cancel()
             if (activeSocket === ws) activeSocket = null
             ws.cancel()
         }
@@ -328,6 +341,7 @@ class CloudPlaybackSyncClient(
             preview = frame.preview,
             roomCode = frame.roomCode,
             online = frame.online,
+            eventId = frame.eventId,
         )
     }.getOrNull()
 

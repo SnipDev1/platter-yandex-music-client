@@ -1,13 +1,13 @@
 package com.platter.music.ui.player
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -112,6 +113,7 @@ fun LyricsOverlay(
     val resolvedTint = if (tintColor != Color.Unspecified) tintColor else colorScheme.primary
 
     val surfaceMod = if (circular) {
+        val rimColor = Color.White.copy(alpha = if (deckColors.isDark) 0.18f else 0.46f)
         modifier
             .liquidGlass(
                 cornerRadius = 999.dp,
@@ -120,8 +122,11 @@ fun LyricsOverlay(
                 strong = false,
                 useContentBackdrop = false,
                 blurRadius = 0.dp,
-                refractionThickness = 18.dp,
-                dispersion = 3.6f,
+                refractionThickness = 10.dp,
+                dispersion = 1.2f,
+                glareFactor = 0.04f,
+                fresnelFactor = 0.03f,
+                darkEdgeFactor = 0.05f,
                 shapeOverride = CircleShape,
             )
             .background(
@@ -132,13 +137,15 @@ fun LyricsOverlay(
                 },
                 shape = CircleShape,
             )
-            .border(
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.48f),
-                ),
-                shape = CircleShape,
-            )
+            .drawWithContent {
+                drawContent()
+                val strokePx = 1.dp.toPx()
+                drawCircle(
+                    color = rimColor,
+                    radius = (size.minDimension * 0.5f - strokePx * 0.75f).coerceAtLeast(1f),
+                    style = Stroke(width = strokePx),
+                )
+            }
     } else {
         modifier
             .fillMaxWidth(0.96f)
@@ -224,9 +231,7 @@ fun LyricsOverlay(
                                 delay((3_500L - elapsedSinceScroll).coerceAtLeast(0L))
                             }
                             if (circular) {
-                                // Let the newly activated line measure at bold/active size before computing center offset.
-                                withFrameNanos { }
-                                suspend fun centerVisibleItem(durationMs: Int): Boolean {
+                                suspend fun centerVisibleItem(): Boolean {
                                     val info = listState.layoutInfo
                                     val visibleItem = info.visibleItemsInfo.firstOrNull { it.index == activeIdx } ?: return false
                                     val viewportMid = (info.viewportStartOffset + info.viewportEndOffset) * 0.5f
@@ -235,15 +240,15 @@ fun LyricsOverlay(
                                     if (abs(delta) > 1.5f) {
                                         listState.animateScrollBy(
                                             value = delta,
-                                            animationSpec = tween(
-                                                durationMillis = durationMs,
-                                                easing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f),
+                                            animationSpec = spring(
+                                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                                stiffness = 190f,
                                             ),
                                         )
                                     }
                                     return true
                                 }
-                                if (!centerVisibleItem(durationMs = 440)) {
+                                if (!centerVisibleItem()) {
                                     val info = listState.layoutInfo
                                     val viewportH = info.viewportSize.height.takeIf { it > 0 }?.toFloat()
                                         ?: viewportFallbackPx
@@ -253,7 +258,7 @@ fun LyricsOverlay(
                                         scrollOffset = initialOffset,
                                     )
                                     withFrameNanos { }
-                                    centerVisibleItem(durationMs = 260)
+                                    centerVisibleItem()
                                 }
                             } else {
                                 listState.animateScrollToItem(
@@ -363,7 +368,7 @@ private fun LyricLineRow(
     }
     val textColor by animateColorAsState(
         targetValue = targetTextColor,
-        animationSpec = tween(durationMillis = 420, easing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)),
+        animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
         label = "lyricLineColor",
     )
     if (circular) {
@@ -373,7 +378,7 @@ private fun LyricLineRow(
                 distanceFromActive == 1 -> 0.86f
                 else -> 0.78f
             },
-            animationSpec = tween(durationMillis = 420, easing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)),
+            animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 240f),
             label = "lyricLineScale",
         )
         Box(

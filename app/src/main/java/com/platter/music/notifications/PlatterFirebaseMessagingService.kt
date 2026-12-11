@@ -20,15 +20,16 @@ class PlatterFirebaseMessagingService : FirebaseMessagingService() {
             return
         }
         val data = message.data
-        val title = message.notification?.title
-            ?: data["title"]
+        val title = data["title"]?.takeIf { it.isNotBlank() }
+            ?: message.notification?.title
             ?: "Platter"
-        val body = message.notification?.body
-            ?: data["body"]
+        val body = data["body"]?.takeIf { it.isNotBlank() }
+            ?: message.notification?.body
             ?: return
         val channelId = data["channel_id"] ?: PlatterNotificationHelper.CHANNEL_SOCIAL
         val deepLink = data["deep_link"]
-        val notifId = abs((message.messageId ?: "$channelId:$title:$body").hashCode())
+        val eventId = data["event_id"]?.takeIf { it.isNotBlank() }
+        val notifId = abs((eventId ?: deepLink ?: message.messageId ?: "$channelId:$title:$body").hashCode())
         PlatterNotificationHelper.showNotification(
             context = this,
             id = notifId,
@@ -36,6 +37,7 @@ class PlatterFirebaseMessagingService : FirebaseMessagingService() {
             title = title,
             body = body,
             deepLink = deepLink,
+            eventId = eventId,
         )
     }
 }

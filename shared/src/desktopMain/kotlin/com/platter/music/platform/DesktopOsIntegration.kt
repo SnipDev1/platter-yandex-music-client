@@ -541,13 +541,19 @@ class DesktopPlatformUiActions(
         onResult(true)
     }
 
-    override fun pickPlaylistCoverImage(onResult: (Result<ByteArray>?) -> Unit) {
+    override fun pickPlaylistCoverImage(onResult: (Result<ByteArray>?) -> Unit) =
+        pickDesktopImage(preserveAspect = false, onResult = onResult)
+
+    override fun pickChatImage(onResult: (Result<ByteArray>?) -> Unit) =
+        pickDesktopImage(preserveAspect = true, onResult = onResult)
+
+    private fun pickDesktopImage(preserveAspect: Boolean, onResult: (Result<ByteArray>?) -> Unit) {
         if (GraphicsEnvironment.isHeadless()) {
             onResult(null)
             return
         }
         SwingUtilities.invokeLater {
-            val dialog = FileDialog(ownerFrameProvider(), "Platter — Cover Image", FileDialog.LOAD).apply {
+            val dialog = FileDialog(ownerFrameProvider(), "Platter — Image", FileDialog.LOAD).apply {
                 filenameFilter = FilenameFilter { _, name ->
                     val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
                     ext in setOf("jpg", "jpeg", "png", "webp", "bmp")
@@ -560,7 +566,10 @@ class DesktopPlatformUiActions(
                 return@invokeLater
             }
             java.util.concurrent.ForkJoinPool.commonPool().execute {
-                val result = runCatching { DesktopImageHelper.decodeCenteredSquareJpeg(filePath) }
+                val result = runCatching {
+                    if (preserveAspect) DesktopImageHelper.decodeCompressedChatJpeg(filePath)
+                    else DesktopImageHelper.decodeCenteredSquareJpeg(filePath)
+                }
                 onResult(result)
             }
         }

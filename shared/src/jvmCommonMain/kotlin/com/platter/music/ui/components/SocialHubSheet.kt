@@ -11,10 +11,14 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,6 +46,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -62,10 +68,13 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.HeadsetOff
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
@@ -89,14 +98,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -108,24 +121,29 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.platter.music.data.api.ChatAttachmentDto
+import com.platter.music.data.api.ChatImageUploadResponseDto
 import com.platter.music.data.api.ChatMemberDto
 import com.platter.music.data.api.ChatMessageDto
 import com.platter.music.data.api.ChatMessagesPageDto
 import com.platter.music.data.api.ChatReactionDto
 import com.platter.music.data.api.ChatSummaryDto
+import com.platter.music.data.api.CommonTrackDto
 import com.platter.music.data.api.FriendNowPlayingDto
 import com.platter.music.data.api.FriendPrivacySettings
 import com.platter.music.data.api.FriendRequestItemDto
@@ -150,6 +168,9 @@ import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.glassSheetScrimColor
 import com.platter.music.ui.theme.liquidGlass
 import com.platter.music.ui.theme.modalGlassContainerColor
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 sealed interface SocialDrawerRoute {
@@ -171,6 +192,7 @@ sealed interface SocialDrawerRoute {
 fun SocialHubSheet(
     initialTab: Int = 0, // 0 = Friends+Chats, 1 = Room
     initialRoute: SocialDrawerRoute = SocialDrawerRoute.Home,
+    routeEpoch: Int = 0,
     friendsState: FriendsUiState,
     prefilledFriendCode: String? = null,
     roomState: ListeningRoomState,
@@ -196,6 +218,7 @@ fun SocialHubSheet(
     onStartDmChat: suspend (Long) -> Result<ChatSummaryDto>,
     onCreateGroupChat: suspend (title: String, memberUids: List<Long>) -> Result<ChatSummaryDto>,
     onUploadChatAvatar: suspend (chatId: Long, jpegBytes: ByteArray) -> Result<ChatSummaryDto>,
+    onUploadChatImage: suspend (chatId: Long, imageBytes: ByteArray) -> Result<ChatImageUploadResponseDto>,
     onUpdateGroupChat: suspend (chatId: Long, title: String) -> Result<ChatSummaryDto>,
     onAddGroupMembers: suspend (chatId: Long, memberUids: List<Long>) -> Result<ChatSummaryDto>,
     onUpdateGroupMemberRole: suspend (chatId: Long, targetUid: Long, role: String) -> Result<Unit>,
@@ -267,12 +290,14 @@ fun SocialHubSheet(
         }
     }
 
-    LaunchedEffect(initialRoute) {
-        if (initialRoute != SocialDrawerRoute.Home && routeStack.lastOrNull() != initialRoute) {
+    LaunchedEffect(initialRoute, routeEpoch) {
+        if (initialRoute != SocialDrawerRoute.Home) {
             if (initialRoute is SocialDrawerRoute.Chat) {
                 onOpenChat(initialRoute.chatId)
             }
-            routeStack.add(initialRoute)
+            if (routeStack.lastOrNull() != initialRoute) {
+                routeStack.add(initialRoute)
+            }
         }
     }
 
@@ -291,6 +316,13 @@ fun SocialHubSheet(
     var isDragging by remember { mutableStateOf(false) }
     var panelWidthPx by remember { mutableFloatStateOf(with(density) { 360.dp.toPx() }) }
     var isClosing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(currentRoute) {
+        if (currentRoute != SocialDrawerRoute.Home) {
+            dragOffsetX = 0f
+            isDragging = false
+        }
+    }
 
     LaunchedEffect(Unit) {
         onRefreshFriends()
@@ -347,33 +379,39 @@ fun SocialHubSheet(
                 .width(drawerMaxWidth)
                 .fillMaxHeight()
                 .onSizeChanged { if (it.width > 0) panelWidthPx = it.width.toFloat() }
-                .pointerInput(currentRoute) {
-                    val velocityTracker = VelocityTracker()
-                    detectHorizontalDragGestures(
-                        onDragStart = {
-                            isDragging = true
-                            velocityTracker.resetTracking()
-                        },
-                        onHorizontalDrag = { change, dragAmount ->
-                            change.consume()
-                            velocityTracker.addPosition(change.uptimeMillis, change.position)
-                            dragOffsetX = (dragOffsetX + dragAmount).coerceAtMost(0f)
-                        },
-                        onDragEnd = {
-                            isDragging = false
-                            val vx = velocityTracker.calculateVelocity().x
-                            if (dragOffsetX < -panelWidthPx * 0.28f || vx < -650f) {
-                                closeDrawer()
-                            } else {
-                                dragOffsetX = 0f
-                            }
-                        },
-                        onDragCancel = {
-                            isDragging = false
-                            dragOffsetX = 0f
-                        },
-                    )
-                }
+                .then(
+                    if (currentRoute == SocialDrawerRoute.Home) {
+                        Modifier.pointerInput(Unit) {
+                            val velocityTracker = VelocityTracker()
+                            detectHorizontalDragGestures(
+                                onDragStart = {
+                                    isDragging = true
+                                    velocityTracker.resetTracking()
+                                },
+                                onHorizontalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                    dragOffsetX = (dragOffsetX + dragAmount).coerceAtMost(0f)
+                                },
+                                onDragEnd = {
+                                    isDragging = false
+                                    val vx = velocityTracker.calculateVelocity().x
+                                    if (dragOffsetX < -panelWidthPx * 0.28f || vx < -650f) {
+                                        closeDrawer()
+                                    } else {
+                                        dragOffsetX = 0f
+                                    }
+                                },
+                                onDragCancel = {
+                                    isDragging = false
+                                    dragOffsetX = 0f
+                                },
+                            )
+                        }
+                    } else {
+                        Modifier
+                    },
+                )
                 .graphicsLayer {
                     translationX = translationXProvider()
                     alpha = (openAnim.value * 4f).coerceIn(0f, 1f)
@@ -557,11 +595,26 @@ fun SocialHubSheet(
                             cardBg = cardBg,
                             cardBorder = cardBorder,
                             onBack = { popRouteOrClose(closeDrawer) },
+                            onLoadChat = { onOpenChat(route.chatId) },
                             onGetChatDraft = onGetChatDraft,
                             onSaveChatDraft = onSaveChatDraft,
                             onSendMessage = { text, att, replyId ->
                                 onSendChatMessage(route.chatId, text, att, replyId)
                             },
+                            onUploadChatImage = { bytes -> onUploadChatImage(route.chatId, bytes) },
+                            onForwardToTarget = { targetChatId, targetFriendUid, msg ->
+                                val resolvedId = targetChatId ?: if (targetFriendUid != null) {
+                                    onStartDmChat(targetFriendUid).getOrNull()?.id
+                                } else {
+                                    null
+                                }
+                                if (resolvedId == null) {
+                                    Result.failure(IllegalStateException("Target chat unavailable"))
+                                } else {
+                                    onSendChatMessage(resolvedId, msg.text, msg.attachment, null)
+                                }
+                            },
+                            onNotice = { noticeBanner = it },
                             onDeleteMessage = { msgId -> onDeleteChatMessage(route.chatId, msgId) },
                             onToggleReaction = { msgId, emoji ->
                                 onToggleChatReaction(route.chatId, msgId, emoji)
@@ -768,6 +821,7 @@ fun SocialHubSheet(
                                 onPlayTrack(tr, list)
                                 closeDrawer()
                             },
+                            onEnqueueTrack = onEnqueueTrack,
                             onPlayFriendWave = { seeds, title ->
                                 closeDrawer()
                                 onPlayFriendWave(seeds, title)
@@ -1633,7 +1687,11 @@ private fun IncomingRequestCompactRow(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+private val TELEGRAM_CHAT_REACTIONS = listOf(
+    "❤️", "🔥", "😂", "😮", "😢", "👍", "👎", "🎉", "🤯", "🎧", "⚡", "🙏",
+)
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun InPlaceChatScreen(
     chatId: Long,
@@ -1646,9 +1704,13 @@ private fun InPlaceChatScreen(
     cardBg: Color,
     cardBorder: Color,
     onBack: () -> Unit,
+    onLoadChat: () -> Unit,
     onGetChatDraft: (Long) -> String,
     onSaveChatDraft: (Long, String) -> Unit,
     onSendMessage: suspend (text: String, attachment: ChatAttachmentDto?, replyToMessageId: Long?) -> Result<ChatMessageDto>,
+    onUploadChatImage: suspend (ByteArray) -> Result<ChatImageUploadResponseDto>,
+    onForwardToTarget: suspend (targetChatId: Long?, targetFriendUid: Long?, msg: ChatMessageDto) -> Result<Any>,
+    onNotice: (String?) -> Unit,
     onDeleteMessage: suspend (messageId: Long) -> Result<Unit>,
     onToggleReaction: suspend (messageId: Long, emoji: String) -> Result<List<ChatReactionDto>>,
     onPlayTrack: (Track) -> Unit,
@@ -1664,6 +1726,7 @@ private fun InPlaceChatScreen(
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     val uiActions = LocalPlatformUiActions.current
+    val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
 
     val page: ChatMessagesPageDto? = friendsState.activeChatPage?.takeIf { it.chat.id == chatId }
@@ -1673,11 +1736,50 @@ private fun InPlaceChatScreen(
     val liveFriend = if (otherUid != null) friendsState.friends.firstOrNull { it.uid == otherUid } else null
     val isOnline = liveFriend?.isOnline ?: summary?.isOnline ?: false
 
+    LaunchedEffect(chatId) {
+        if (page == null) {
+            onLoadChat()
+        }
+    }
+
     var draft by remember(chatId) { mutableStateOf(onGetChatDraft(chatId)) }
     var isSending by remember { mutableStateOf(false) }
+    var isUploadingImage by remember { mutableStateOf(false) }
     var showAttachBar by remember { mutableStateOf(false) }
     var replyTarget by remember(chatId) { mutableStateOf<ChatMessageDto?>(null) }
-    var selectedMessageId by remember(chatId) { mutableStateOf<Long?>(null) }
+    var contextMenuMsg by remember(chatId) { mutableStateOf<ChatMessageDto?>(null) }
+    var forwardTargetMsg by remember(chatId) { mutableStateOf<ChatMessageDto?>(null) }
+    var fullscreenImageUrl by remember(chatId) { mutableStateOf<String?>(null) }
+    var highlightedMsgId by remember(chatId) { mutableStateOf<Long?>(null) }
+    val listState = rememberLazyListState()
+
+    val msgs = page?.messages.orEmpty()
+    val isAtBottom by remember { derivedStateOf { listState.firstVisibleItemIndex <= 1 } }
+    var lastTopMsgId by remember(chatId) { mutableLongStateOf(0L) }
+    var unreadWhileScrolled by remember(chatId) { mutableIntStateOf(0) }
+
+    LaunchedEffect(msgs.firstOrNull()?.id) {
+        val newest = msgs.firstOrNull() ?: return@LaunchedEffect
+        if (lastTopMsgId == 0L) {
+            lastTopMsgId = newest.id
+        } else if (newest.id > lastTopMsgId) {
+            if (!isAtBottom && newest.senderUid != myUid) {
+                unreadWhileScrolled++
+            } else {
+                unreadWhileScrolled = 0
+            }
+            lastTopMsgId = newest.id
+        }
+    }
+    LaunchedEffect(isAtBottom) {
+        if (isAtBottom) unreadWhileScrolled = 0
+    }
+    LaunchedEffect(highlightedMsgId) {
+        if (highlightedMsgId != null) {
+            delay(1_150L)
+            highlightedMsgId = null
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Compact Top Bar
@@ -1826,7 +1928,6 @@ private fun InPlaceChatScreen(
 
         // Messages list
         Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-            val msgs = page?.messages.orEmpty()
             if (friendsState.isLoadingChat && msgs.isEmpty()) {
                 CircularProgressIndicator(
                     color = colorScheme.primary,
@@ -1834,46 +1935,149 @@ private fun InPlaceChatScreen(
                 )
             } else {
                 LazyColumn(
+                    state = listState,
                     reverseLayout = true,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    contentPadding = PaddingValues(vertical = 8.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    items(msgs, key = { it.id }) { msg ->
+                    itemsIndexed(msgs, key = { _, m -> m.id }) { idx, msg ->
+                        val older = msgs.getOrNull(idx + 1)
+                        val newer = msgs.getOrNull(idx - 1)
+                        val msgDay = chatDayKey(msg.createdAtMs)
+                        val olderDay = older?.let { chatDayKey(it.createdAtMs) } ?: -1L
+                        val showDateDivider = older == null || (msgDay >= 0L && msgDay != olderDay)
+                        val isGroupedWithOlder = !showDateDivider &&
+                            older.senderUid == msg.senderUid &&
+                            abs(msg.createdAtMs - older.createdAtMs) <= 180_000L
+                        val isGroupedWithNewer = newer != null &&
+                            chatDayKey(newer.createdAtMs) == msgDay &&
+                            newer.senderUid == msg.senderUid &&
+                            abs(newer.createdAtMs - msg.createdAtMs) <= 180_000L
+
                         val isMine = msg.senderUid == myUid
                         val canDelete = isMine || (isGroup && summary?.myRole in setOf("owner", "admin"))
-                        val isSelected = selectedMessageId == msg.id
-                        InPlaceChatMessageBubble(
-                            msg = msg,
-                            isMine = isMine,
-                            isGroup = isGroup,
-                            canDelete = canDelete,
-                            showActions = isSelected,
-                            cardBg = cardBg,
-                            cardBorder = cardBorder,
-                            onSelect = {
-                                selectedMessageId = if (isSelected) null else msg.id
-                            },
-                            onReply = {
-                                selectedMessageId = null
-                                replyTarget = msg
-                            },
-                            onDelete = {
-                                selectedMessageId = null
-                                scope.launch { onDeleteMessage(msg.id) }
-                            },
-                            onToggleReaction = { emoji ->
-                                selectedMessageId = null
-                                scope.launch { onToggleReaction(msg.id, emoji) }
-                            },
-                            onPlayTrack = onPlayTrack,
-                            onEnqueueTrack = onEnqueueTrack,
-                            onOpenCrate = onOpenCrate,
-                            onJoinRoom = onJoinRoom,
-                            onOpenSenderProfile = {
-                                onOpenFriendProfile(msg.senderUid, msg.senderName, null)
-                            },
-                        )
+                        val memberAvatar = if (!isMine && isGroup && !isGroupedWithNewer) {
+                            msg.senderAvatarUrl ?: page?.members?.firstOrNull { it.uid == msg.senderUid }?.avatarUrl
+                        } else {
+                            null
+                        }
+
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            if (showDateDivider) {
+                                val dayLabel = formatChatDayLabel(
+                                    msg.createdAtMs,
+                                    strings.chatTodayLabel,
+                                    strings.chatYesterdayLabel,
+                                )
+                                if (dayLabel.isNotBlank()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 8.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = cardBg,
+                                            border = BorderStroke(0.8.dp, cardBorder),
+                                        ) {
+                                            Text(
+                                                text = dayLabel,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            InPlaceChatMessageBubble(
+                                msg = msg,
+                                isMine = isMine,
+                                isGroup = isGroup,
+                                isFirstInGroup = !isGroupedWithOlder,
+                                isLastInGroup = !isGroupedWithNewer,
+                                senderAvatarUrl = memberAvatar,
+                                isHighlighted = highlightedMsgId == msg.id,
+                                cardBg = cardBg,
+                                cardBorder = cardBorder,
+                                onSwipeReply = {
+                                    replyTarget = msg
+                                },
+                                onDoubleTapHeart = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    scope.launch { onToggleReaction(msg.id, "❤️") }
+                                },
+                                onLongPress = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    contextMenuMsg = msg
+                                },
+                                onTapReplyQuote = { repId ->
+                                    val targetIdx = msgs.indexOfFirst { it.id == repId }
+                                    if (targetIdx >= 0) {
+                                        highlightedMsgId = repId
+                                        scope.launch { listState.animateScrollToItem(targetIdx) }
+                                    }
+                                },
+                                onToggleReaction = { emoji ->
+                                    scope.launch { onToggleReaction(msg.id, emoji) }
+                                },
+                                onOpenImage = { url -> fullscreenImageUrl = url },
+                                onPlayTrack = onPlayTrack,
+                                onEnqueueTrack = onEnqueueTrack,
+                                onOpenCrate = onOpenCrate,
+                                onJoinRoom = onJoinRoom,
+                                onOpenSenderProfile = {
+                                    onOpenFriendProfile(msg.senderUid, msg.senderName, null)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Scroll-to-bottom FAB with unread counter
+            androidx.compose.animation.AnimatedVisibility(
+                visible = !isAtBottom && msgs.isNotEmpty(),
+                enter = fadeIn() + scaleIn(initialScale = 0.85f),
+                exit = fadeOut() + scaleOut(targetScale = 0.85f),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 4.dp, bottom = 8.dp),
+            ) {
+                Box {
+                    GlassIconCircle(
+                        icon = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = strings.chatScrollDownDesc,
+                        cardBg = modalGlassContainerColor(deckColors.isDark, true),
+                        cardBorder = cardBorder,
+                        tint = colorScheme.onSurface,
+                        sizeDp = 38,
+                        iconSizeDp = 22,
+                        onClick = {
+                            scope.launch {
+                                unreadWhileScrolled = 0
+                                listState.animateScrollToItem(0)
+                            }
+                        },
+                    )
+                    if (unreadWhileScrolled > 0) {
+                        Surface(
+                            shape = CircleShape,
+                            color = colorScheme.primary,
+                            modifier = Modifier.align(Alignment.TopEnd).offset(x = 2.dp, y = (-4).dp),
+                        ) {
+                            Text(
+                                text = unreadWhileScrolled.coerceAtMost(99).toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colorScheme.onPrimary,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -2017,7 +2221,7 @@ private fun InPlaceChatScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 6.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 GlassIconCircle(
                     icon = Icons.Rounded.MusicNote,
@@ -2025,10 +2229,56 @@ private fun InPlaceChatScreen(
                     cardBg = if (showAttachBar) colorScheme.primary.copy(alpha = 0.22f) else Color.Transparent,
                     cardBorder = Color.Transparent,
                     tint = if (showAttachBar) colorScheme.primary else colorScheme.onSurfaceVariant,
-                    sizeDp = 34,
+                    sizeDp = 32,
                     iconSizeDp = 18,
                     onClick = { showAttachBar = !showAttachBar },
                 )
+                if (isUploadingImage) {
+                    Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = colorScheme.primary,
+                        )
+                    }
+                } else {
+                    GlassIconCircle(
+                        icon = Icons.Rounded.Image,
+                        contentDescription = strings.chatSendPhotoDesc,
+                        cardBg = Color.Transparent,
+                        cardBorder = Color.Transparent,
+                        tint = colorScheme.onSurfaceVariant,
+                        sizeDp = 32,
+                        iconSizeDp = 18,
+                        onClick = {
+                            uiActions.pickChatImage { pickResult ->
+                                val bytes = pickResult?.getOrNull() ?: return@pickChatImage
+                                scope.launch {
+                                    isUploadingImage = true
+                                    onUploadChatImage(bytes).onSuccess { uploaded ->
+                                        val txt = draft.trim()
+                                        val repId = replyTarget?.id
+                                        draft = ""
+                                        replyTarget = null
+                                        onSaveChatDraft(chatId, "")
+                                        val att = ChatAttachmentDto(
+                                            type = "image",
+                                            id = uploaded.imageId,
+                                            title = strings.chatPhotoLabel,
+                                            imageUrl = uploaded.imageUrl,
+                                        )
+                                        onSendMessage(txt, att, repId).onFailure {
+                                            onNotice(it.localizedMessage)
+                                        }
+                                    }.onFailure { err ->
+                                        onNotice(err.localizedMessage)
+                                    }
+                                    isUploadingImage = false
+                                }
+                            }
+                        },
+                    )
+                }
                 Box(modifier = Modifier.weight(1f).padding(horizontal = 2.dp)) {
                     if (draft.isEmpty()) {
                         Text(
@@ -2079,22 +2329,307 @@ private fun InPlaceChatScreen(
             }
         }
     }
+
+    // Long-press Telegram Liquid Glass Context Menu Overlay
+    contextMenuMsg?.let { menuMsg ->
+        val canDeleteMenu = menuMsg.senderUid == myUid || (isGroup && summary?.myRole in setOf("owner", "admin"))
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.44f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = { contextMenuMsg = null },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth(0.88f)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    ),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = modalGlassContainerColor(deckColors.isDark, true),
+                    border = BorderStroke(1.dp, cardBorder),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TELEGRAM_CHAT_REACTIONS.forEach { emoji ->
+                            val already = menuMsg.reactions.any { it.emoji == emoji && it.reactedByMe }
+                            Surface(
+                                shape = CircleShape,
+                                color = if (already) colorScheme.primary.copy(alpha = 0.24f) else Color.Transparent,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        contextMenuMsg = null
+                                        scope.launch { onToggleReaction(menuMsg.id, emoji) }
+                                    },
+                            ) {
+                                Text(
+                                    text = emoji,
+                                    fontSize = 21.sp,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = modalGlassContainerColor(deckColors.isDark, true),
+                    border = BorderStroke(1.dp, cardBorder),
+                    modifier = Modifier.fillMaxWidth(0.84f),
+                ) {
+                    Column(modifier = Modifier.padding(vertical = 6.dp)) {
+                        ChatContextMenuRow(
+                            icon = Icons.Rounded.Reply,
+                            label = strings.chatReplyAction,
+                            tint = colorScheme.onSurface,
+                            onClick = {
+                                contextMenuMsg = null
+                                replyTarget = menuMsg
+                            },
+                        )
+                        if (menuMsg.text.isNotBlank()) {
+                            ChatContextMenuRow(
+                                icon = Icons.Rounded.ContentCopy,
+                                label = strings.chatCopyAction,
+                                tint = colorScheme.onSurface,
+                                onClick = {
+                                    contextMenuMsg = null
+                                    uiActions.copyToClipboard("Platter Chat", menuMsg.text)
+                                    onNotice(strings.chatCopiedMsg)
+                                },
+                            )
+                        }
+                        ChatContextMenuRow(
+                            icon = Icons.Rounded.Share,
+                            label = strings.chatForwardAction,
+                            tint = colorScheme.onSurface,
+                            onClick = {
+                                contextMenuMsg = null
+                                forwardTargetMsg = menuMsg
+                            },
+                        )
+                        if (canDeleteMenu) {
+                            HorizontalDivider(color = cardBorder.copy(alpha = 0.5f))
+                            ChatContextMenuRow(
+                                icon = Icons.Rounded.DeleteOutline,
+                                label = strings.chatDeleteMessageAction,
+                                tint = colorScheme.error,
+                                onClick = {
+                                    contextMenuMsg = null
+                                    scope.launch { onDeleteMessage(menuMsg.id) }
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    forwardTargetMsg?.let { fwdMsg ->
+        val existingChatOtherUids = remember(friendsState.chats) {
+            friendsState.chats.mapNotNull { it.otherUid }.toSet()
+        }
+        val extraFriends = remember(friendsState.friends, existingChatOtherUids) {
+            friendsState.friends.filterNot { it.uid in existingChatOtherUids }
+        }
+        AlertDialog(
+            onDismissRequest = { forwardTargetMsg = null },
+            title = { Text(strings.chatForwardToTitle) },
+            text = {
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 300.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    items(friendsState.chats.filter { it.id != chatId }, key = { "fc_${it.id}" }) { ch ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = cardBg,
+                            border = BorderStroke(1.dp, cardBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    forwardTargetMsg = null
+                                    scope.launch {
+                                        onForwardToTarget(ch.id, null, fwdMsg).onSuccess {
+                                            onNotice(strings.chatForwardedMsg)
+                                        }.onFailure { err ->
+                                            onNotice(err.localizedMessage)
+                                        }
+                                    }
+                                },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                FriendInitialsAvatar(
+                                    displayName = ch.title,
+                                    avatarUrl = ch.avatarUrl,
+                                    isOnline = ch.isOnline,
+                                    sizeDp = 34,
+                                )
+                                Text(ch.title, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                    items(extraFriends, key = { "ff_${it.uid}" }) { fr ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = cardBg,
+                            border = BorderStroke(1.dp, cardBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    forwardTargetMsg = null
+                                    scope.launch {
+                                        onForwardToTarget(null, fr.uid, fwdMsg).onSuccess {
+                                            onNotice(strings.chatForwardedMsg)
+                                        }.onFailure { err ->
+                                            onNotice(err.localizedMessage)
+                                        }
+                                    }
+                                },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                FriendInitialsAvatar(
+                                    displayName = fr.displayName,
+                                    avatarUrl = fr.avatarUrl,
+                                    isOnline = fr.isOnline,
+                                    sizeDp = 34,
+                                )
+                                Text(fr.displayName, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { forwardTargetMsg = null }) { Text(strings.cancel) }
+            },
+        )
+    }
+
+    fullscreenImageUrl?.let { imgUrl ->
+        var imgScale by remember(imgUrl) { mutableFloatStateOf(1f) }
+        var imgOffset by remember(imgUrl) { mutableStateOf(Offset.Zero) }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.92f))
+                .pointerInput(imgUrl) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        val nextScale = (imgScale * zoom).coerceIn(1f, 3.8f)
+                        imgScale = nextScale
+                        imgOffset = if (nextScale > 1.02f) imgOffset + pan else Offset.Zero
+                    }
+                }
+                .clickable {
+                    if (imgScale <= 1.05f) fullscreenImageUrl = null else {
+                        imgScale = 1f
+                        imgOffset = Offset.Zero
+                    }
+                },
+        ) {
+            AsyncImage(
+                model = imgUrl,
+                contentDescription = strings.chatPhotoLabel,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = imgScale
+                        scaleY = imgScale
+                        translationX = imgOffset.x
+                        translationY = imgOffset.y
+                    },
+            )
+            GlassIconCircle(
+                icon = Icons.Rounded.Close,
+                contentDescription = strings.close,
+                cardBg = Color.Black.copy(alpha = 0.55f),
+                cardBorder = Color.White.copy(alpha = 0.28f),
+                tint = Color.White,
+                sizeDp = 40,
+                iconSizeDp = 22,
+                onClick = { fullscreenImageUrl = null },
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(14.dp),
+            )
+        }
+    }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ChatContextMenuRow(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(19.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = tint,
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun InPlaceChatMessageBubble(
     msg: ChatMessageDto,
     isMine: Boolean,
     isGroup: Boolean,
-    canDelete: Boolean,
-    showActions: Boolean,
+    isFirstInGroup: Boolean,
+    isLastInGroup: Boolean,
+    senderAvatarUrl: String?,
+    isHighlighted: Boolean,
     cardBg: Color,
     cardBorder: Color,
-    onSelect: () -> Unit,
-    onReply: () -> Unit,
-    onDelete: () -> Unit,
+    onSwipeReply: () -> Unit,
+    onDoubleTapHeart: () -> Unit,
+    onLongPress: () -> Unit,
+    onTapReplyQuote: (Long) -> Unit,
     onToggleReaction: (String) -> Unit,
+    onOpenImage: (String) -> Unit,
     onPlayTrack: (Track) -> Unit,
     onEnqueueTrack: (Track) -> Unit,
     onOpenCrate: (Crate) -> Unit,
@@ -2104,149 +2639,175 @@ private fun InPlaceChatMessageBubble(
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
-    val bubbleBg = if (isMine) {
-        colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.24f else 0.16f)
-    } else {
-        cardBg
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val swipeOffsetX = remember(msg.id) { Animatable(0f) }
+    val replyThresholdPx = with(density) { 46.dp.toPx() }
+    val maxSwipePx = with(density) { 68.dp.toPx() }
+    val bubbleBg = when {
+        isHighlighted -> colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.42f else 0.30f)
+        isMine -> colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.24f else 0.16f)
+        else -> cardBg
     }
-    val bubbleBorder = if (isMine) {
-        colorScheme.primary.copy(alpha = 0.40f)
-    } else {
-        cardBorder
+    val bubbleBorder = when {
+        isHighlighted -> colorScheme.primary
+        isMine -> colorScheme.primary.copy(alpha = 0.40f)
+        else -> cardBorder
     }
+    val bubbleShape = RoundedCornerShape(
+        topStart = if (!isMine && !isFirstInGroup) 6.dp else 16.dp,
+        topEnd = if (isMine && !isFirstInGroup) 6.dp else 16.dp,
+        bottomStart = if (!isMine && isLastInGroup) 4.dp else if (!isMine) 6.dp else 16.dp,
+        bottomEnd = if (isMine && isLastInGroup) 4.dp else if (isMine) 6.dp else 16.dp,
+    )
 
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = if (isMine) Alignment.End else Alignment.Start,
-    ) {
-        if (isGroup && !isMine) {
-            Text(
-                text = msg.senderName,
-                style = MaterialTheme.typography.labelSmall,
-                color = colorScheme.primary,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .clickable(onClick = onOpenSenderProfile)
-                    .padding(horizontal = 4.dp, vertical = 1.dp),
-            )
-        }
-
-        Surface(
-            shape = RoundedCornerShape(
-                topStart = 16.dp,
-                topEnd = 16.dp,
-                bottomStart = if (isMine) 16.dp else 4.dp,
-                bottomEnd = if (isMine) 4.dp else 16.dp,
-            ),
-            color = bubbleBg,
-            border = BorderStroke(1.dp, bubbleBorder),
-            modifier = Modifier
-                .widthIn(max = 310.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .clickable(onClick = onSelect),
-        ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                msg.replyTo?.let { rep ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(colorScheme.primary.copy(alpha = 0.10f))
-                            .padding(horizontal = 8.dp, vertical = 5.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(2.5.dp)
-                                .height(22.dp)
-                                .clip(CircleShape)
-                                .background(colorScheme.primary),
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = rep.senderName,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = colorScheme.primary,
-                                maxLines = 1,
-                            )
-                            Text(
-                                text = rep.text.ifBlank { rep.attachmentTitle.orEmpty() },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+    val swipeModifier = Modifier.pointerInput(msg.id) {
+        var triggeredHaptic = false
+        detectHorizontalDragGestures(
+            onDragStart = { triggeredHaptic = false },
+            onHorizontalDrag = { change, dragAmount ->
+                if (dragAmount < 0f || swipeOffsetX.value < -1f) {
+                    change.consume()
+                    val next = (swipeOffsetX.value + dragAmount).coerceIn(-maxSwipePx, 0f)
+                    scope.launch { swipeOffsetX.snapTo(next) }
+                    if (!triggeredHaptic && abs(next) >= replyThresholdPx) {
+                        triggeredHaptic = true
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     }
                 }
+            },
+            onDragEnd = {
+                val fired = abs(swipeOffsetX.value) >= replyThresholdPx
+                scope.launch { swipeOffsetX.animateTo(0f, spring(stiffness = 480f, dampingRatio = 0.82f)) }
+                if (fired) onSwipeReply()
+            },
+            onDragCancel = {
+                scope.launch { swipeOffsetX.animateTo(0f, spring(stiffness = 480f, dampingRatio = 0.82f)) }
+            },
+        )
+    }
 
-                msg.attachment?.let { att ->
-                    val cov = formatYandexCoverUrl(att.coverUri, 150)
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (deckColors.isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.55f),
-                        border = BorderStroke(0.8.dp, cardBorder),
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = if (isLastInGroup) 6.dp else 0.dp)
+            .then(swipeModifier),
+    ) {
+        val swipeFraction = (abs(swipeOffsetX.value) / replyThresholdPx).coerceIn(0f, 1f)
+        if (swipeFraction > 0.05f) {
+            Surface(
+                shape = CircleShape,
+                color = colorScheme.primary.copy(alpha = 0.20f * swipeFraction),
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 6.dp)
+                    .size(30.dp)
+                    .graphicsLayer {
+                        alpha = swipeFraction
+                        scaleX = 0.72f + 0.28f * swipeFraction
+                        scaleY = scaleX
+                    },
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Reply,
+                        contentDescription = strings.chatReplyAction,
+                        tint = colorScheme.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .offset { IntOffset(swipeOffsetX.value.roundToInt(), 0) },
+            horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start,
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            if (!isMine && isGroup) {
+                if (isLastInGroup) {
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable {
-                                when (att.type) {
-                                    "track" -> onPlayTrack(att.toTrack())
-                                    "room_invite" -> att.roomCode?.let(onJoinRoom)
-                                    else -> onOpenCrate(att.toCrate())
-                                }
-                            },
+                            .padding(end = 6.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onOpenSenderProfile),
                     ) {
-                        Row(
-                            modifier = Modifier.padding(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Box(
+                        FriendInitialsAvatar(
+                            displayName = msg.senderName,
+                            avatarUrl = senderAvatarUrl,
+                            isOnline = false,
+                            sizeDp = 28,
+                        )
+                    }
+                } else {
+                    Spacer(Modifier.width(34.dp))
+                }
+            }
+
+            Column(
+                horizontalAlignment = if (isMine) Alignment.End else Alignment.Start,
+            ) {
+                if (isGroup && !isMine && isFirstInGroup) {
+                    Text(
+                        text = msg.senderName,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(onClick = onOpenSenderProfile)
+                            .padding(horizontal = 4.dp, vertical = 1.dp),
+                    )
+                }
+
+                Surface(
+                    shape = bubbleShape,
+                    color = bubbleBg,
+                    border = BorderStroke(1.dp, bubbleBorder),
+                    modifier = Modifier
+                        .widthIn(max = 304.dp)
+                        .clip(bubbleShape)
+                        .combinedClickable(
+                            onClick = {},
+                            onDoubleClick = onDoubleTapHeart,
+                            onLongClick = onLongPress,
+                        ),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        msg.replyTo?.let { rep ->
+                            Row(
                                 modifier = Modifier
-                                    .size(40.dp)
+                                    .fillMaxWidth()
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(colorScheme.surfaceVariant),
-                                contentAlignment = Alignment.Center,
+                                    .background(colorScheme.primary.copy(alpha = 0.12f))
+                                    .clickable { onTapReplyQuote(rep.id) }
+                                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                if (cov != null) {
-                                    AsyncImage(
-                                        model = cov,
-                                        contentDescription = att.title,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = when (att.type) {
-                                            "room_invite" -> Icons.Rounded.Groups
-                                            "album" -> Icons.Rounded.Album
-                                            "playlist" -> Icons.Rounded.LibraryMusic
-                                            else -> Icons.Rounded.MusicNote
-                                        },
-                                        contentDescription = null,
-                                        tint = colorScheme.primary,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                }
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = att.title,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                Box(
+                                    modifier = Modifier
+                                        .width(2.5.dp)
+                                        .height(22.dp)
+                                        .clip(CircleShape)
+                                        .background(colorScheme.primary),
                                 )
-                                if (att.subtitle.isNotBlank()) {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = att.subtitle,
+                                        text = rep.senderName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colorScheme.primary,
+                                        maxLines = 1,
+                                    )
+                                    Text(
+                                        text = rep.text.ifBlank { rep.attachmentTitle.orEmpty() },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -2254,120 +2815,160 @@ private fun InPlaceChatMessageBubble(
                                     )
                                 }
                             }
-                            if (att.type == "track") {
-                                val listened = msg.listened == true
-                                Icon(
-                                    imageVector = if (listened) Icons.Rounded.Headphones else Icons.Rounded.HeadsetOff,
-                                    contentDescription = if (listened) strings.chatListenedDesc else strings.chatNotListenedDesc,
-                                    tint = if (listened) colorScheme.primary else colorScheme.onSurfaceVariant.copy(alpha = 0.62f),
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Icon(
-                                    imageVector = Icons.Rounded.AddToQueue,
-                                    contentDescription = strings.addToQueueAction,
-                                    tint = colorScheme.onSurfaceVariant,
+                        }
+
+                        msg.attachment?.let { att ->
+                            if (att.type == "image" && !att.imageUrl.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = att.imageUrl,
+                                    contentDescription = att.title,
+                                    contentScale = ContentScale.Crop,
                                     modifier = Modifier
-                                        .size(18.dp)
-                                        .clip(CircleShape)
-                                        .clickable { onEnqueueTrack(att.toTrack()) },
+                                        .widthIn(min = 140.dp, max = 248.dp)
+                                        .heightIn(min = 120.dp, max = 240.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(colorScheme.surfaceVariant)
+                                        .clickable { onOpenImage(att.imageUrl) },
                                 )
+                            } else {
+                                val cov = formatYandexCoverUrl(att.coverUri, 150)
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (deckColors.isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.55f),
+                                    border = BorderStroke(0.8.dp, cardBorder),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            when (att.type) {
+                                                "track" -> onPlayTrack(att.toTrack())
+                                                "room_invite" -> att.roomCode?.let(onJoinRoom)
+                                                else -> onOpenCrate(att.toCrate())
+                                            }
+                                        },
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(colorScheme.surfaceVariant),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            if (cov != null) {
+                                                AsyncImage(
+                                                    model = cov,
+                                                    contentDescription = att.title,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = when (att.type) {
+                                                        "room_invite" -> Icons.Rounded.Groups
+                                                        "album" -> Icons.Rounded.Album
+                                                        "playlist" -> Icons.Rounded.LibraryMusic
+                                                        else -> Icons.Rounded.MusicNote
+                                                    },
+                                                    contentDescription = null,
+                                                    tint = colorScheme.primary,
+                                                    modifier = Modifier.size(20.dp),
+                                                )
+                                            }
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = att.title,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            if (att.subtitle.isNotBlank()) {
+                                                Text(
+                                                    text = att.subtitle,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                        if (att.type == "track") {
+                                            val listened = msg.listened == true
+                                            Icon(
+                                                imageVector = if (listened) Icons.Rounded.Headphones else Icons.Rounded.HeadsetOff,
+                                                contentDescription = if (listened) strings.chatListenedDesc else strings.chatNotListenedDesc,
+                                                tint = if (listened) colorScheme.primary else colorScheme.onSurfaceVariant.copy(alpha = 0.62f),
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                            Icon(
+                                                imageVector = Icons.Rounded.AddToQueue,
+                                                contentDescription = strings.addToQueueAction,
+                                                tint = colorScheme.onSurfaceVariant,
+                                                modifier = Modifier
+                                                    .size(18.dp)
+                                                    .clip(CircleShape)
+                                                    .clickable { onEnqueueTrack(att.toTrack()) },
+                                            )
+                                        }
+                                    }
+                                }
                             }
+                        }
+
+                        if (msg.text.isNotBlank()) {
+                            Text(
+                                text = msg.text,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colorScheme.onSurface,
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            Text(
+                                text = formatChatTimestamp(msg.createdAtMs),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 10.sp,
+                                color = colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                            )
                         }
                     }
                 }
 
-                if (msg.text.isNotBlank()) {
-                    Text(
-                        text = msg.text,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colorScheme.onSurface,
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    Text(
-                        text = formatChatTimestamp(msg.createdAtMs),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontSize = 10.sp,
-                        color = colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                    )
-                }
-            }
-        }
-
-        if (msg.reactions.isNotEmpty()) {
-            Spacer(Modifier.height(3.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                msg.reactions.forEach { r ->
-                    Surface(
-                        shape = CircleShape,
-                        color = if (r.reactedByMe) colorScheme.primary.copy(alpha = 0.22f) else cardBg,
-                        border = BorderStroke(
-                            1.dp,
-                            if (r.reactedByMe) colorScheme.primary.copy(alpha = 0.50f) else cardBorder,
-                        ),
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable { onToggleReaction(r.emoji) },
+                if (msg.reactions.isNotEmpty()) {
+                    Spacer(Modifier.height(3.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Text(
-                            text = if (r.count > 1) "${r.emoji} ${r.count}" else r.emoji,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (r.reactedByMe) colorScheme.primary else colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        )
-                    }
-                }
-            }
-        }
-
-        AnimatedVisibility(visible = showActions) {
-            Surface(
-                shape = CircleShape,
-                color = cardBg,
-                border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.35f)),
-                modifier = Modifier.padding(top = 4.dp),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    listOf("🔥", "❤️", "😂", "👍", "😮").forEach { emoji ->
-                        Text(
-                            text = emoji,
-                            fontSize = 15.sp,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable { onToggleReaction(emoji) }
-                                .padding(horizontal = 3.dp, vertical = 2.dp),
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.Rounded.Reply,
-                        contentDescription = strings.chatReplyAction,
-                        tint = colorScheme.primary,
-                        modifier = Modifier
-                            .size(18.dp)
-                            .clip(CircleShape)
-                            .clickable(onClick = onReply),
-                    )
-                    if (canDelete) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = strings.chatDeleteMessageAction,
-                            tint = colorScheme.error,
-                            modifier = Modifier
-                                .size(18.dp)
-                                .clip(CircleShape)
-                                .clickable(onClick = onDelete),
-                        )
+                        msg.reactions.forEach { r ->
+                            Surface(
+                                shape = CircleShape,
+                                color = if (r.reactedByMe) colorScheme.primary.copy(alpha = 0.22f) else cardBg,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (r.reactedByMe) colorScheme.primary.copy(alpha = 0.50f) else cardBorder,
+                                ),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { onToggleReaction(r.emoji) },
+                            ) {
+                                Text(
+                                    text = if (r.count > 1) "${r.emoji} ${r.count}" else r.emoji,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (r.reactedByMe) colorScheme.primary else colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -3138,6 +3739,7 @@ private fun InPlaceFriendProfileScreen(
     onInviteToRoom: () -> Unit,
     onRemoveFriend: () -> Unit,
     onPlayTrack: (Track, List<Track>) -> Unit,
+    onEnqueueTrack: (Track) -> Unit,
     onPlayFriendWave: (seeds: List<String>, title: String) -> Unit,
     onOpenArtist: (Long, String) -> Unit,
     onOpenCrate: (Crate) -> Unit,
@@ -3324,6 +3926,37 @@ private fun InPlaceFriendProfileScreen(
                     }
                 }
 
+                val commonTracks = loaded?.hydratedCommonTracks.orEmpty()
+                if (commonTracks.isNotEmpty()) {
+                    val commonPlayList = commonTracks.map { it.first }
+                    item(key = "common_tracks_hdr") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(strings.friendsCommonTracksSection, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = commonTracks.size.toString(),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colorScheme.primary,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                    items(commonTracks.take(15), key = { "fc_${it.first.id}" }) { (tr, meta) ->
+                        FriendProfileTrackRow(
+                            track = tr,
+                            playsBadge = if (meta.reason == "liked") 0 else maxOf(meta.myPlays, meta.friendPlays),
+                            isMutualLike = meta.reason == "liked",
+                            cardBg = cardBg,
+                            cardBorder = cardBorder,
+                            onPlay = { onPlayTrack(tr, commonPlayList) },
+                            onEnqueue = { onEnqueueTrack(tr) },
+                        )
+                    }
+                }
+
                 if (profile.canSeeStats) {
                     val topTracks = loaded?.hydratedTopTracks.orEmpty()
                     if (topTracks.isNotEmpty()) {
@@ -3341,26 +3974,15 @@ private fun InPlaceFriendProfileScreen(
                         }
                         items(topTracks.take(15), key = { "ft_${it.id}" }) { tr ->
                             val friendPlays = loaded?.friendTrackPlays?.get(tr.id) ?: 0
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = cardBg,
-                                border = BorderStroke(1.dp, cardBorder),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable { onPlayTrack(tr, topTracks) },
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Text(tr.title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    if (friendPlays > 0) {
-                                        Text("$friendPlays ♪", style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
-                                    }
-                                }
-                            }
+                            FriendProfileTrackRow(
+                                track = tr,
+                                playsBadge = friendPlays,
+                                isMutualLike = false,
+                                cardBg = cardBg,
+                                cardBorder = cardBorder,
+                                onPlay = { onPlayTrack(tr, topTracks) },
+                                onEnqueue = { onEnqueueTrack(tr) },
+                            )
                         }
                     }
                 }
@@ -3380,23 +4002,53 @@ private fun InPlaceFriendProfileScreen(
                                     trackCount = pl.trackCount,
                                     ownerUid = pl.ownerUid,
                                     kind = pl.kind,
+                                    seeds = listOfNotNull(pl.playlistUuid?.takeIf { it.isNotBlank() }?.let { "uuid:$it" }),
+                                    syncedTrackIds = pl.trackIds,
                                 )
                             }
                         }
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             items(cratesList, key = { it.id }) { pl ->
+                                val plCover = pl.coverUrl(200)
                                 Surface(
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = RoundedCornerShape(16.dp),
                                     color = cardBg,
                                     border = BorderStroke(1.dp, cardBorder),
                                     modifier = Modifier
-                                        .width(136.dp)
-                                        .clip(RoundedCornerShape(14.dp))
+                                        .width(128.dp)
+                                        .clip(RoundedCornerShape(16.dp))
                                         .clickable { onOpenCrate(pl) },
                                 ) {
-                                    Column(modifier = Modifier.padding(10.dp)) {
+                                    Column(
+                                        modifier = Modifier.padding(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(92.dp)
+                                                .clip(RoundedCornerShape(11.dp))
+                                                .background(colorScheme.surfaceVariant),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            if (plCover != null) {
+                                                AsyncImage(
+                                                    model = plCover,
+                                                    contentDescription = pl.title,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.LibraryMusic,
+                                                    contentDescription = null,
+                                                    tint = colorScheme.primary,
+                                                    modifier = Modifier.size(28.dp),
+                                                )
+                                            }
+                                        }
                                         Text(pl.title, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text("${pl.trackCount}", style = MaterialTheme.typography.labelSmall, color = colorScheme.onSurfaceVariant)
+                                        Text(strings.formatTrackCount(pl.trackCount), style = MaterialTheme.typography.labelSmall, color = colorScheme.onSurfaceVariant, maxLines = 1)
                                     }
                                 }
                             }
@@ -3671,6 +4323,99 @@ private fun AttachChip(
 }
 
 @Composable
+private fun FriendProfileTrackRow(
+    track: Track,
+    playsBadge: Int,
+    isMutualLike: Boolean,
+    cardBg: Color,
+    cardBorder: Color,
+    onPlay: () -> Unit,
+    onEnqueue: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = cardBg,
+        border = BorderStroke(1.dp, cardBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onPlay),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            VinylTrackCover(
+                coverUrl = track.coverUrl(150),
+                size = 44.dp,
+                isActive = false,
+                isPopular = track.isPopular,
+                isPersonalTop = false,
+                playCount = 0,
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = track.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (track.artists.isNotBlank()) {
+                    Text(
+                        text = track.artists,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (isMutualLike) {
+                Surface(
+                    shape = CircleShape,
+                    color = LikedPink.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, LikedPink.copy(alpha = 0.36f)),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Favorite,
+                        contentDescription = strings.commonTrackLikedBadge,
+                        tint = LikedPink,
+                        modifier = Modifier.padding(6.dp).size(13.dp),
+                    )
+                }
+            } else if (playsBadge > 0) {
+                Surface(
+                    shape = CircleShape,
+                    color = colorScheme.primary.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.32f)),
+                ) {
+                    Text(
+                        text = "♪ $playsBadge",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                    )
+                }
+            }
+            Icon(
+                imageVector = Icons.Rounded.AddToQueue,
+                contentDescription = strings.addToQueueAction,
+                tint = colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onEnqueue),
+            )
+        }
+    }
+}
+
+@Composable
 private fun GlassIconCircle(
     icon: ImageVector,
     contentDescription: String,
@@ -3679,13 +4424,14 @@ private fun GlassIconCircle(
     tint: Color,
     sizeDp: Int = 36,
     iconSizeDp: Int = 18,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     Surface(
         shape = CircleShape,
         color = cardBg,
         border = BorderStroke(1.dp, cardBorder),
-        modifier = Modifier
+        modifier = modifier
             .size(sizeDp.dp)
             .clip(CircleShape)
             .clickable(onClick = onClick),

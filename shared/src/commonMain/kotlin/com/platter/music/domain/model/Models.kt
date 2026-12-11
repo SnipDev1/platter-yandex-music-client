@@ -88,6 +88,7 @@ data class Crate(
     val isLiked: Boolean = false,
     val year: Int? = null,
     val releaseDate: String? = null,
+    val syncedTrackIds: List<String> = emptyList(),
 ) {
     fun coverUrl(size: Int = 600): String? = formatYandexCoverUrl(coverUri, size)
 }

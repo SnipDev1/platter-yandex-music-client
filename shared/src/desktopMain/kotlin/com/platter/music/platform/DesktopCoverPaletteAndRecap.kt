@@ -304,6 +304,28 @@ internal object DesktopImageHelper {
         }
     }
 
+    fun decodeCompressedChatJpeg(file: File, maxDimPx: Int = 1280): ByteArray {
+        val buffered = ImageIO.read(file) ?: decodeViaSkiaToBufferedImage(file, maxDimPx)
+            ?: error("Unable to decode image: ${file.name}")
+        val maxSide = maxOf(buffered.width, buffered.height).coerceAtLeast(1)
+        val scale = if (maxSide > maxDimPx) maxDimPx.toFloat() / maxSide.toFloat() else 1f
+        val tw = (buffered.width * scale).toInt().coerceAtLeast(1)
+        val th = (buffered.height * scale).toInt().coerceAtLeast(1)
+        val out = BufferedImage(tw, th, BufferedImage.TYPE_INT_RGB)
+        val g = out.createGraphics()
+        try {
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC)
+            g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
+            g.drawImage(buffered, 0, 0, tw, th, null)
+        } finally {
+            g.dispose()
+        }
+        return ByteArrayOutputStream().use { baos ->
+            check(ImageIO.write(out, "jpg", baos)) { "JPEG encoder unavailable" }
+            baos.toByteArray()
+        }
+    }
+
     private fun decodeViaSkiaToBufferedImage(file: File, maxSizePx: Int = 800): BufferedImage? = runCatching {
         val skiaImg = Image.makeFromEncoded(file.readBytes())
         try {

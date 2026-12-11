@@ -755,8 +755,9 @@ private fun AgslVinylDiscSurface(
                 clipCache[2] = platterRadius
             }
 
-            if (activeBackdrop === discBackdrop &&
-                ensureAndroidSharedBlurredBackdrop(discBackdrop, discBlurPx, 48L) &&
+            if (!freezeBackdropProvider() &&
+                activeBackdrop === discBackdrop &&
+                ensureAndroidSharedBlurredBackdrop(discBackdrop, discBlurPx, 80L) &&
                 discBackdrop.blurredSourceWidth > 0 &&
                 discBackdrop.blurredSourceHeight > 0
             ) {
@@ -985,8 +986,8 @@ private fun AgslBeatWaterRipplesCanvas(
         if (canRefract) {
             val backdrop = bgBackdrop!!
             val shader = refractShader!!
-            // Run fullscreen refracting water shader at 0.45x scale (visually lossless over 34dp-blurred bg, ~5x fewer pixels)
-            val waterScale = 0.45f
+            // Run fullscreen refracting water shader at 0.34x scale matching blurScale (lowers GPU thermal load significantly).
+            val waterScale = 0.34f
             val sw = (w * waterScale).roundToInt().coerceAtLeast(2)
             val sh = (h * waterScale).roundToInt().coerceAtLeast(2)
             val sx = sw.toFloat() / w.toFloat()

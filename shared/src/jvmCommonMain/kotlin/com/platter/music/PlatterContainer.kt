@@ -123,6 +123,7 @@ class PlatterContainer(
         deviceIdProvider = { preferences.getOrCreateDeviceId() },
         isAppInForeground = { playbackController.isAppInForeground },
         stringsProvider = { resolveStrings(preferences.settings.value.appLanguage) },
+        crateTrackIdsProvider = { crate -> repository.getSyncedTrackIdsForCrate(crate) },
     ).also { controller ->
         trackListenedCallback = { trackId -> controller.markTrackListenedLocally(trackId) }
     }
