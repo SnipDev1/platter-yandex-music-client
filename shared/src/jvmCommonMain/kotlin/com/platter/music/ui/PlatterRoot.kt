@@ -208,20 +208,20 @@ import com.platter.music.ui.collection.CollectionScreen
 import com.platter.music.ui.collection.LocalOpenAllAlbumsSheet
 import com.platter.music.ui.components.AddToPlaylistDialog
 import com.platter.music.ui.components.BeatWaterRipplesBackground
-import com.platter.music.ui.components.ChatConversationSheet
 import com.platter.music.ui.components.CrossedHeartIcon
 import com.platter.music.ui.components.FireworkBurstOverlay
-import com.platter.music.ui.components.FriendPrivacySheet
-import com.platter.music.ui.components.FriendProfileSheet
 import com.platter.music.ui.components.HoldReactionButton
-import com.platter.music.ui.components.IncomingReactionOverlay
+import com.platter.music.ui.components.IncomingReactionBackgroundOverlay
+import com.platter.music.ui.components.IncomingReactionToastOverlay
 import com.platter.music.ui.components.LikedPink
+import com.platter.music.ui.components.rememberIncomingReactionState
 import com.platter.music.ui.components.ListeningRecapOverlay
 import com.platter.music.ui.components.LocalLikedPulseAlpha
 import com.platter.music.ui.components.LocalPopularTrackIds
 import com.platter.music.ui.components.LocalVinylTextMeasurer
 import com.platter.music.ui.components.RztReleaseScreen
 import com.platter.music.ui.components.ShareToChatDialog
+import com.platter.music.ui.components.SocialDrawerRoute
 import com.platter.music.ui.components.SocialHubSheet
 import com.platter.music.ui.components.TrackMenuSheet
 import com.platter.music.ui.components.TrackStatsSheet
@@ -341,14 +341,18 @@ fun PlatterRoot(
     var showRecap by rememberSaveable { mutableStateOf(false) }
     var showListeningRoom by rememberSaveable { mutableStateOf(false) }
     var socialHubInitialTab by rememberSaveable { mutableIntStateOf(0) }
+    var socialInitialRoute by remember { mutableStateOf<SocialDrawerRoute>(SocialDrawerRoute.Home) }
     var friendPrefillCode by remember { mutableStateOf<String?>(null) }
-    var openedFriendProfile by remember { mutableStateOf<FriendSummaryDto?>(null) }
-    var showFriendPrivacy by rememberSaveable { mutableStateOf(false) }
     var shareChatAttachment by remember { mutableStateOf<ChatAttachmentDto?>(null) }
     var showLyrics by rememberSaveable { mutableStateOf(false) }
     var isMiniQueueExpanded by remember { mutableStateOf(false) }
     var fireworkBurstEpoch by remember { mutableIntStateOf(0) }
     var fireworkBurstIsLike by remember { mutableStateOf(true) }
+    var discEffectFrameTick by remember { mutableIntStateOf(0) }
+    val incomingReactionState = rememberIncomingReactionState(
+        reactionBursts = app.friendsController.reactionBursts,
+        onBackgroundFrameTick = { discEffectFrameTick++ },
+    )
     val queueOpenFractionState = remember { mutableFloatStateOf(0f) }
     val queueCapsuleBoundsRef = remember { mutableStateOf<Rect?>(null) }
     val waveOpenFractionState = remember { mutableFloatStateOf(0f) }
@@ -461,7 +465,8 @@ fun PlatterRoot(
     LaunchedEffect(isAuthenticated, pendingRoomJoinCode) {
         if (isAuthenticated && pendingRoomJoinCode != null) {
             roomPrefillCode = app.playbackController.consumePendingRoomJoinCode()
-            socialHubInitialTab = 2
+            socialHubInitialTab = 1
+            socialInitialRoute = SocialDrawerRoute.Home
             showListeningRoom = true
         }
     }
@@ -469,7 +474,8 @@ fun PlatterRoot(
     LaunchedEffect(isAuthenticated, pendingFriendInviteCode) {
         if (isAuthenticated && pendingFriendInviteCode != null) {
             friendPrefillCode = app.playbackController.consumePendingFriendInviteCode()
-            socialHubInitialTab = 1
+            socialHubInitialTab = 0
+            socialInitialRoute = SocialDrawerRoute.AddFriend
             showListeningRoom = true
         }
     }
@@ -479,6 +485,7 @@ fun PlatterRoot(
             val chatId = app.playbackController.consumePendingOpenChatId()
             if (chatId != null) {
                 socialHubInitialTab = 0
+                socialInitialRoute = SocialDrawerRoute.Chat(chatId)
                 showListeningRoom = true
                 app.friendsController.loadChat(chatId)
             }
@@ -672,7 +679,7 @@ fun PlatterRoot(
     }
 
     LaunchedEffect(isAuthenticated, settings.autoSyncAcrossDevices) {
-        if (isAuthenticated && settings.autoSyncAcrossDevices) {
+        if (isAuthenticated) {
             app.playbackController.startRemoteSync()
         } else {
             app.playbackController.stopRemoteSync()
@@ -686,8 +693,7 @@ fun PlatterRoot(
         showWaveTuner = false
         showRecap = false
         showListeningRoom = false
-        openedFriendProfile = null
-        showFriendPrivacy = false
+        socialInitialRoute = SocialDrawerRoute.Home
         shareChatAttachment = null
         friendPrefillCode = null
         app.friendsController.closeChat()
@@ -908,20 +914,21 @@ fun PlatterRoot(
     }
 
     fun playFriendTracks(track: Track, list: List<Track>, sourceTitle: String) {
-        openedFriendProfile = null
         showListeningRoom = false
-        if (list.size <= 1) {
-            app.playbackController.playSingleTrack(track)
+        val cleanTrack = track.copy(playCount = 0)
+        val cleanList = list.map { it.copy(playCount = 0) }
+        if (cleanList.size <= 1) {
+            app.playbackController.playSingleTrack(cleanTrack)
         } else {
-            val idx = list.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+            val idx = cleanList.indexOfFirst { it.id == cleanTrack.id }.coerceAtLeast(0)
             val crate = Crate(
-                id = "friend_tracks_${track.id}",
+                id = "friend_tracks_${cleanTrack.id}",
                 type = CrateType.SEARCH,
                 title = sourceTitle,
-                coverUri = track.coverUri,
-                trackCount = list.size,
+                coverUri = cleanTrack.coverUri,
+                trackCount = cleanList.size,
             )
-            app.playbackController.playCrate(crate, list, idx)
+            app.playbackController.playCrate(crate, cleanList, idx)
         }
         scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
     }
@@ -1420,9 +1427,6 @@ fun PlatterRoot(
                     showDragDropDock,
                     showWaveTuner,
                     showListeningRoom,
-                    openedFriendProfile,
-                    showFriendPrivacy,
-                    friendsState.activeChatId,
                     shareChatAttachment,
                     activeMenuTrack,
                     activeAllAlbumsRequest,
@@ -1441,9 +1445,6 @@ fun PlatterRoot(
                                 showingQueueSheet ||
                                 showWaveTuner ||
                                 showListeningRoom ||
-                                openedFriendProfile != null ||
-                                showFriendPrivacy ||
-                                friendsState.activeChatId != null ||
                                 shareChatAttachment != null ||
                                 (activeMenuTrack != null && !activeMenuFromDisc) ||
                                 activeAllAlbumsRequest != null ||
@@ -1481,9 +1482,6 @@ fun PlatterRoot(
                         activeSheetCrate == null &&
                         !showWaveTuner &&
                         !showListeningRoom &&
-                        openedFriendProfile == null &&
-                        !showFriendPrivacy &&
-                        friendsState.activeChatId == null &&
                         shareChatAttachment == null &&
                         activeMenuTrack == null &&
                         statsTrack == null &&
@@ -1555,7 +1553,8 @@ fun PlatterRoot(
                                     roomState = roomState,
                                     friendBadgeCount = friendsState.badgeCount,
                                     onOpenRoom = {
-                                        socialHubInitialTab = if (roomState.isActive) 2 else 0
+                                        socialHubInitialTab = if (roomState.isActive) 1 else 0
+                                        socialInitialRoute = SocialDrawerRoute.Home
                                         showListeningRoom = true
                                     },
                                     onOpenSearch = { showSearch = true },
@@ -1677,12 +1676,6 @@ fun PlatterRoot(
                                 onStartWaveFromCrate = ::startWaveFromCrate,
                                 onDeletePlaylist = ::handleDeletePlaylist,
                                 accountUid = settings.accountInfo?.uid,
-                                friends = friendsState.friends,
-                                onOpenFriendProfile = { friend -> openedFriendProfile = friend },
-                                onOpenSocialHub = {
-                                    socialHubInitialTab = 0
-                                    showListeningRoom = true
-                                },
                                 isRefreshing = isSyncing,
                                 onRefresh = {
                                     if (!isSyncing) {
@@ -1729,7 +1722,6 @@ fun PlatterRoot(
                         !showRecap &&
                         !showQueueSheet &&
                         !showListeningRoom &&
-                        friendsState.activeChatId == null &&
                         openedCrate == null &&
                         openedArtistId == null &&
                         activeMenuTrack == null &&
@@ -1788,6 +1780,7 @@ fun PlatterRoot(
                                     if (shouldOpen) {
                                         latestUiActions.triggerHaptic(PlatterHaptic.MEDIUM_CLICK)
                                         socialHubInitialTab = 0
+                                        socialInitialRoute = SocialDrawerRoute.Home
                                         showListeningRoom = true
                                         return available
                                     }
@@ -1995,6 +1988,8 @@ fun PlatterRoot(
                     .fillMaxSize()
                     .liquidGlassBackdropSource(discBackdrop, enabled = needsDiscBackdrop)
                     .drawBehind {
+                        @Suppress("UNUSED_VARIABLE")
+                        val effectTick = discEffectFrameTick
                         if (needsDiscBackdrop && bgBackdrop.isReady) {
                             drawLayer(bgBackdrop.layer)
                         }
@@ -2004,6 +1999,11 @@ fun PlatterRoot(
                     burstEpoch = fireworkBurstEpoch,
                     burstColor = if (fireworkBurstIsLike) LikedPink else Color(0xFFFF5252),
                     originPxProvider = discOriginPxProvider,
+                    onFrameTick = { discEffectFrameTick++ },
+                    modifier = Modifier.fillMaxSize(),
+                )
+                IncomingReactionBackgroundOverlay(
+                    state = incomingReactionState,
                     modifier = Modifier.fillMaxSize(),
                 )
                 if (hasTrackBackdrop && !mainAreaOccluded && openedCrate == null && !showRecap && activeRztTrack == null && isPlayerVisibleInPager) {
@@ -2879,41 +2879,87 @@ fun PlatterRoot(
             )
         }
 
-        IncomingReactionOverlay(
-            reactionBursts = app.friendsController.reactionBursts,
+        IncomingReactionToastOverlay(
+            state = incomingReactionState,
+            showFallbackParticles = settings.moderateGlassEnabled ||
+                openedCrate != null ||
+                showSettings ||
+                showRecap ||
+                activeRztTrack != null ||
+                showQueueSheet ||
+                showListeningRoom ||
+                pagerState.currentPage != PlatterTab.PLAYER.ordinal,
             modifier = Modifier.zIndex(22f),
         )
 
         if (showListeningRoom) {
             SocialHubSheet(
                 initialTab = socialHubInitialTab,
+                initialRoute = socialInitialRoute,
                 friendsState = friendsState,
                 prefilledFriendCode = friendPrefillCode,
                 roomState = roomState,
                 prefilledRoomJoinCode = roomPrefillCode,
+                currentTrack = playerState.currentTrack,
+                queueTracks = playerState.queue,
+                userCrates = crates,
+                accountUid = settings.accountInfo?.uid,
                 glassTint = navGlassTint,
                 onRefreshFriends = { scope.launch { app.friendsController.refreshAll(silent = false) } },
                 onSearchFriends = { q -> scope.launch { app.friendsController.searchUsers(q) } },
                 onSendFriendRequest = { uid, q -> app.friendsController.sendRequest(uid, q) },
                 onAcceptFriendRequest = { uid -> app.friendsController.acceptRequest(uid) },
                 onDeclineFriendRequest = { uid -> app.friendsController.declineRequest(uid) },
+                onRemoveFriend = { fUid -> app.friendsController.removeFriend(fUid) },
                 onUpdateMyProfile = { name, handle -> app.friendsController.updateProfile(name, handle) },
                 onUploadAvatar = { bytes -> app.friendsController.uploadMyAvatar(bytes) },
                 onResetAvatar = { app.friendsController.resetMyAvatar(settings.accountInfo?.avatarUrl) },
-                onMarkInboxRead = { scope.launch { app.friendsController.markInboxRead() } },
-                onOpenFriendProfile = { friend -> openedFriendProfile = friend },
-                onOpenFriendPrivacy = { showFriendPrivacy = true },
+                onUpdatePrivacy = { next -> app.friendsController.updatePrivacy(next) },
+                onToggleHiddenPlaylist = { kind -> app.friendsController.toggleHiddenPlaylist(kind) },
+                onLoadFriendProfile = { uid -> app.friendsController.loadFriendProfile(uid) },
                 onOpenChat = { chatId -> scope.launch { app.friendsController.loadChat(chatId) } },
                 onStartDmChat = { fUid -> app.friendsController.openDmChat(fUid) },
                 onCreateGroupChat = { title, uids -> app.friendsController.createGroupChat(title, uids) },
+                onUploadChatAvatar = { chatId, bytes -> app.friendsController.uploadChatAvatar(chatId, bytes) },
+                onUpdateGroupChat = { chatId, title -> app.friendsController.updateGroupChat(chatId, title) },
+                onAddGroupMembers = { chatId, uids -> app.friendsController.addGroupMembers(chatId, uids) },
+                onUpdateGroupMemberRole = { chatId, targetUid, role ->
+                    app.friendsController.updateGroupMemberRole(chatId, targetUid, role)
+                },
+                onKickGroupMember = { chatId, targetUid -> app.friendsController.kickGroupMember(chatId, targetUid) },
+                onBindGroupRoom = { chatId, roomCode -> app.friendsController.bindGroupRoom(chatId, roomCode) },
+                onLeaveChat = { chatId -> app.friendsController.leaveChat(chatId) },
+                onGetChatDraft = { chatId -> app.friendsController.getChatDraft(chatId) },
+                onSaveChatDraft = { chatId, text -> app.friendsController.saveChatDraft(chatId, text) },
+                onSendChatMessage = { chatId, text, att, replyId ->
+                    app.friendsController.sendChatMessage(chatId, text, att, replyId)
+                },
+                onDeleteChatMessage = { chatId, msgId -> app.friendsController.deleteChatMessage(chatId, msgId) },
+                onToggleChatReaction = { chatId, msgId, emoji ->
+                    app.friendsController.toggleChatMessageReaction(chatId, msgId, emoji)
+                },
                 onPlayTrack = { track, list -> playFriendTracks(track, list, track.title) },
                 onEnqueueTrack = { track ->
                     app.playbackController.addToQueue(track)
                     scope.launch { snackbarHostState.showSnackbar(strings.addedToQueueMsg) }
                 },
+                onPlayFriendWave = { seeds, title ->
+                    showListeningRoom = false
+                    app.playbackController.playWave(seeds, title)
+                    scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
+                },
+                onOpenArtist = { aid, name ->
+                    showListeningRoom = false
+                    openArtist(aid, name)
+                },
+                onOpenCrate = { crate ->
+                    showListeningRoom = false
+                    openCrate(crate)
+                },
                 onSendReaction = { fUid, emoji, trackId, trackTitle ->
                     app.friendsController.sendReaction(fUid, emoji, trackId, trackTitle)
                 },
+                onInviteFriendToRoom = { fUid, code -> app.friendsController.inviteToRoom(fUid, code) },
                 onCreateRoom = { guestPermissions ->
                     app.playbackController.createListeningRoom(guestPermissions)
                 },
@@ -2929,137 +2975,12 @@ fun PlatterRoot(
                 onUpdateNickname = { nick -> app.playbackController.updateRoomNickname(nick) },
                 onDismiss = {
                     showListeningRoom = false
+                    socialInitialRoute = SocialDrawerRoute.Home
+                    app.friendsController.closeChat()
                     roomPrefillCode = null
                     friendPrefillCode = null
                 },
                 modifier = Modifier.zIndex(30f),
-            )
-        }
-
-        openedFriendProfile?.let { friend ->
-            FriendProfileSheet(
-                friendUid = friend.uid,
-                fallbackName = friend.displayName,
-                fallbackHandle = friend.handle,
-                activeRoomCode = roomState.code.takeIf { roomState.isActive && it.isNotBlank() },
-                glassTint = navGlassTint,
-                onLoadProfile = { uid -> app.friendsController.loadFriendProfile(uid) },
-                onPlayTrack = { track, list -> playFriendTracks(track, list, friend.displayName) },
-                onPlayFriendWave = { seeds, title ->
-                    openedFriendProfile = null
-                    showListeningRoom = false
-                    app.playbackController.playWave(seeds, title)
-                    scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
-                },
-                onOpenArtist = { aid, name ->
-                    openedFriendProfile = null
-                    showListeningRoom = false
-                    openArtist(aid, name)
-                },
-                onOpenPlaylist = { pl ->
-                    openedFriendProfile = null
-                    showListeningRoom = false
-                    openCrate(pl)
-                },
-                onJoinRoom = { code ->
-                    app.playbackController.joinListeningRoom(code).also { res ->
-                        if (res.isSuccess) {
-                            openedFriendProfile = null
-                            socialHubInitialTab = 2
-                            showListeningRoom = true
-                        }
-                    }
-                },
-                onInviteToRoom = { targetUid ->
-                    val currentCode = roomState.code.takeIf { roomState.isActive && it.isNotBlank() }
-                    if (currentCode != null) {
-                        app.friendsController.inviteToRoom(targetUid, currentCode)
-                    } else {
-                        val created = app.playbackController.createListeningRoom(RoomPermissions())
-                        val code = created.getOrNull()?.code
-                        if (created.isSuccess && !code.isNullOrBlank()) {
-                            app.friendsController.inviteToRoom(targetUid, code)
-                        } else {
-                            Result.failure(created.exceptionOrNull() ?: IllegalStateException("room_create_failed"))
-                        }
-                    }
-                },
-                onOpenChat = { fUid ->
-                    app.friendsController.openDmChat(fUid).also { res ->
-                        res.getOrNull()?.let { chat ->
-                            openedFriendProfile = null
-                            app.friendsController.loadChat(chat.id)
-                        }
-                    }
-                },
-                onSendReaction = { fUid, emoji, trackId, trackTitle ->
-                    app.friendsController.sendReaction(fUid, emoji, trackId, trackTitle)
-                },
-                onRemoveFriend = { fUid -> app.friendsController.removeFriend(fUid) },
-                onDismiss = { openedFriendProfile = null },
-                modifier = Modifier.zIndex(32f),
-            )
-        }
-
-        friendsState.activeChatId?.let { activeChatId ->
-            ChatConversationSheet(
-                myUid = friendsState.me?.uid ?: settings.accountInfo?.uid ?: 0L,
-                chatPage = friendsState.activeChatPage,
-                isLoading = friendsState.isLoadingChat,
-                glassTint = navGlassTint,
-                currentTrack = playerState.currentTrack,
-                queueTracks = playerState.queue,
-                userCrates = crates,
-                onSendMessage = { text, att ->
-                    app.friendsController.sendChatMessage(activeChatId, text, att)
-                },
-                onPlayTrack = { tr -> playFriendTracks(tr, listOf(tr), tr.title) },
-                onEnqueueTrack = { tr ->
-                    app.playbackController.addToQueue(tr)
-                    scope.launch { snackbarHostState.showSnackbar(strings.addedToQueueMsg) }
-                },
-                onOpenCrate = { crate ->
-                    app.friendsController.closeChat()
-                    showListeningRoom = false
-                    openCrate(crate)
-                },
-                onJoinRoom = { code ->
-                    scope.launch {
-                        app.playbackController.joinListeningRoom(code).onSuccess {
-                            app.friendsController.closeChat()
-                            socialHubInitialTab = 2
-                            showListeningRoom = true
-                        }
-                    }
-                },
-                onOpenFriendProfile = { uid, name, handle ->
-                    openedFriendProfile = friendsState.friends.firstOrNull { it.uid == uid }
-                        ?: FriendSummaryDto(uid = uid, displayName = name, handle = handle)
-                },
-                onLeaveGroup = if (friendsState.activeChatPage?.chat?.kind == "group") {
-                    { app.friendsController.leaveChat(activeChatId) }
-                } else {
-                    null
-                },
-                onDismiss = { app.friendsController.closeChat() },
-                modifier = Modifier.zIndex(33f),
-            )
-        }
-
-        if (showFriendPrivacy) {
-            FriendPrivacySheet(
-                privacy = friendsState.me?.privacy ?: FriendPrivacySettings(),
-                userCrates = crates,
-                accountUid = settings.accountInfo?.uid,
-                glassTint = navGlassTint,
-                onUpdatePrivacy = { next ->
-                    scope.launch { app.friendsController.updatePrivacy(next) }
-                },
-                onToggleHiddenPlaylist = { kind ->
-                    scope.launch { app.friendsController.toggleHiddenPlaylist(kind) }
-                },
-                onDismiss = { showFriendPrivacy = false },
-                modifier = Modifier.zIndex(34f),
             )
         }
 
@@ -3260,6 +3181,17 @@ fun PlatterRoot(
                     scope.launch { snackbarHostState.showSnackbar(strings.sleepTimerCancelledMsg) }
                 },
                 onShareTrackToFriend = { target -> shareChatAttachment = target.toChatAttachment() },
+                onOpenShareSheet = if (!liveMenuTrack.id.startsWith("local_")) {
+                    {
+                        activeMenuTrack = null
+                        activeMenuFromDisc = false
+                        discMenuFlipProgressState.floatValue = 0f
+                        activeMenuRemoveAction = null
+                        shareChatAttachment = liveMenuTrack.toChatAttachment()
+                    }
+                } else {
+                    null
+                },
                 onDismiss = {
                     activeMenuTrack = null
                     activeMenuFromDisc = false
@@ -3307,7 +3239,13 @@ fun PlatterRoot(
                 addToPlaylistTrack = null
                 scope.launch {
                     runUiCatching { app.repository.addTrackToPlaylist(playlist, targetTrack) }
-                        .onSuccess {
+                        .onSuccess { updatedCrate ->
+                            if (openedCrate?.id == updatedCrate.id) {
+                                openedCrate = updatedCrate
+                                if (openedCrateTracks.firstOrNull()?.id != targetTrack.id) {
+                                    openedCrateTracks = listOf(targetTrack) + openedCrateTracks
+                                }
+                            }
                             snackbarHostState.showSnackbar(strings.addedToPlaylistMsg(playlist.title))
                         }
                         .onFailure { err ->
@@ -3320,6 +3258,24 @@ fun PlatterRoot(
     }
 
     shareChatAttachment?.let { att ->
+        val shareText = when (att.type) {
+            "track" -> {
+                val base = if (att.subtitle.isNotBlank()) "${att.subtitle} — ${att.title}" else att.title
+                val url = if (!att.albumId.isNullOrBlank()) {
+                    "https://music.yandex.ru/album/${att.albumId}/track/${att.id}"
+                } else {
+                    "https://music.yandex.ru/track/${att.id}"
+                }
+                "$base\n$url"
+            }
+            "album" -> if (!att.id.isBlank()) "${att.title}\nhttps://music.yandex.ru/album/${att.id}" else att.title
+            "playlist" -> if (att.ownerUid != null && att.kind != null) {
+                "${att.title}\nhttps://music.yandex.ru/users/${att.ownerUid}/playlists/${att.kind}"
+            } else {
+                att.title
+            }
+            else -> att.title
+        }
         ShareToChatDialog(
             attachment = att,
             chats = friendsState.chats,
@@ -3332,9 +3288,13 @@ fun PlatterRoot(
                         .onFailure { err -> snackbarHostState.showSnackbar(err.localizedMessage ?: strings.syncFailedMsg) }
                 }
             },
+            onSystemShare = {
+                uiActions.shareText(strings.shareTrackChooserTitle, shareText)
+            },
             onOpenFriendsHub = {
                 shareChatAttachment = null
-                socialHubInitialTab = 1
+                socialHubInitialTab = 0
+                socialInitialRoute = SocialDrawerRoute.AddFriend
                 showListeningRoom = true
             },
             onDismiss = { shareChatAttachment = null },
@@ -3421,7 +3381,7 @@ fun PlatterRoot(
         TrackStatsSheet(
             track = t,
             stats = listeningStats.trackStats[t.id],
-            fallbackAllTimeCount = t.playCount,
+            fallbackAllTimeCount = 0,
             detailed = detailedAnalytics,
             audioStreamBadge = if (t.id == playerState.currentTrack?.id) playerState.streamBadge else null,
             onOpenRecap = { openRecap() },

@@ -1,12 +1,22 @@
 package com.platter.music
 
+import com.platter.music.data.api.ChatMessageDto
+import com.platter.music.data.api.ChatSummaryDto
+import com.platter.music.data.api.FriendDetailProfileDto
 import com.platter.music.data.api.FriendsLinkRules
+import com.platter.music.domain.ListeningStatsSnapshot
+import com.platter.music.domain.PlayStatsPeriod
+import com.platter.music.domain.TrackListeningStats
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.Track
+import com.platter.music.playback.FriendLoadedProfile
 import com.platter.music.ui.components.toChatAttachment
 import com.platter.music.ui.theme.computeCoverWhiteness
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -114,5 +124,87 @@ class FriendsAndWhitenessTest {
             title = "Search",
         )
         assertNull(searchCrate.toChatAttachment())
+    }
+
+    @Test
+    fun `personal play count isolation ignores foreign track playCount when zero fallback is passed`() {
+        val personalSnapshot = ListeningStatsSnapshot(
+            periodRangeLabel = "all",
+            trackStats = mapOf(
+                "100" to TrackListeningStats(
+                    trackId = "100",
+                    weekCount = 1,
+                    monthCount = 2,
+                    yearCount = 3,
+                    allTimeCount = 4,
+                    monthlyBuckets = emptyList(),
+                    firstPlayedAtMs = 1L,
+                    lastPlayedAtMs = 2L,
+                ),
+            ),
+            topArtists = emptyList(),
+        )
+        assertEquals(4, personalSnapshot.countFor("100", PlayStatsPeriod.ALL_TIME, 0))
+        assertEquals(0, personalSnapshot.countFor("999", PlayStatsPeriod.ALL_TIME, 0))
+
+        val loadedFriend = FriendLoadedProfile(
+            profile = FriendDetailProfileDto(uid = 20L, displayName = "Max"),
+            hydratedTopTracks = listOf(Track(id = "999", title = "Friend Hit", artists = "Artist", durationMs = 180_000L, playCount = 0)),
+            friendTrackPlays = mapOf("999" to 47),
+        )
+        assertEquals(0, loadedFriend.hydratedTopTracks.first().playCount)
+        assertEquals(47, loadedFriend.friendTrackPlays["999"])
+    }
+
+    @Test
+    fun `chat v1_18 DTOs deserialize reply reactions listened activeRoomCode and myRole`() {
+        val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
+        val summary = json.decodeFromString<ChatSummaryDto>(
+            """
+            {
+              "id": 77,
+              "kind": "group",
+              "title": "Night Crew",
+              "members_count": 4,
+              "unread_count": 2,
+              "active_room_code": "ROOM42",
+              "my_role": "admin"
+            }
+            """.trimIndent(),
+        )
+        assertEquals("ROOM42", summary.activeRoomCode)
+        assertEquals("admin", summary.myRole)
+
+        val msg = json.decodeFromString<ChatMessageDto>(
+            """
+            {
+              "id": 501,
+              "chat_id": 77,
+              "sender_uid": 12,
+              "sender_name": "Alice",
+              "kind": "track",
+              "text": "Listen this",
+              "reply_to": {
+                "id": 500,
+                "sender_uid": 99,
+                "sender_name": "Bob",
+                "text": "prev",
+                "attachment_title": null
+              },
+              "reactions": [
+                {"emoji": "🔥", "count": 2, "reacted_by_me": true, "uids": [12, 99]}
+              ],
+              "listened": true,
+              "listened_by_uids": [99]
+            }
+            """.trimIndent(),
+        )
+        assertNotNull(msg.replyTo)
+        assertEquals("Bob", msg.replyTo?.senderName)
+        assertEquals(1, msg.reactions.size)
+        assertTrue(msg.reactions.first().reactedByMe)
+        assertEquals(true, msg.listened)
+        assertEquals(listOf(99L), msg.listenedByUids)
+        assertFalse(msg.text.isBlank())
     }
 }

@@ -1075,7 +1075,7 @@ internal fun MiniQueueTrackRow(
                 isActive = isCurrent,
                 isPopular = track.isPopular || popularTrackIds.contains(track.id),
                 isPersonalTop = personalTopTrackIds.contains(track.id),
-                playCount = listeningStats.countFor(track.id, PlayStatsPeriod.ALL_TIME, track.playCount),
+                playCount = listeningStats.countFor(track.id, PlayStatsPeriod.ALL_TIME, 0),
                 playStatsPeriod = playStatsPeriod,
                 showCornerRibbon = false,
                 audioEnergyProvider = audioEnergyProvider,

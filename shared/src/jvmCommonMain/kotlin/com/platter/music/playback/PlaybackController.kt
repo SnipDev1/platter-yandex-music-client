@@ -502,10 +502,7 @@ class PlaybackController(
             }
         } else if (pausedSyncsForBackground) {
             pausedSyncsForBackground = false
-            if (!_roomState.value.isActive &&
-                prefs.settings.value.accountInfo != null &&
-                prefs.settings.value.autoSyncAcrossDevices
-            ) {
+            if (prefs.settings.value.accountInfo != null) {
                 startRemoteSync()
             }
         }
@@ -844,7 +841,7 @@ class PlaybackController(
         val pos = (positionMsOverride ?: livePositionMs()).coerceAtLeast(0L)
         val dur = s.durationMs.takeIf { it > 0L } ?: track.durationMs
         val paused = pausedOverride ?: !s.isPlaying
-        if (!track.id.startsWith("local_")) {
+        if (!track.id.startsWith("local_") && prefs.settings.value.autoSyncAcrossDevices) {
             if (fullQueue) {
                 ynisonClient.publishFullState(
                     crate = crate,
@@ -876,7 +873,7 @@ class PlaybackController(
     }
 
     fun startRemoteSync() {
-        if (!prefs.settings.value.autoSyncAcrossDevices) return
+        val autoSync = prefs.settings.value.autoSyncAcrossDevices
         val onConnectedRepublish: () -> Unit = {
             scope.launch {
                 val cur = _state.value
@@ -885,16 +882,21 @@ class PlaybackController(
                 }
             }
         }
-        ynisonClient.start(onConnected = onConnectedRepublish) { remote ->
-            scope.launch {
-                applyRemoteYnisonState(remote)
+        if (autoSync && !_roomState.value.isActive) {
+            ynisonClient.start(onConnected = onConnectedRepublish) { remote ->
+                scope.launch {
+                    applyRemoteYnisonState(remote)
+                }
             }
+        } else {
+            ynisonClient.stop()
         }
         cloudSyncClient?.start(onConnected = onConnectedRepublish) { remote ->
             scope.launch {
                 applyCloudSyncPlaybackState(remote)
             }
         }
+        if (!autoSync || _roomState.value.isActive) return
         scope.launch {
             bootRestoreJob?.join()
             if (!userPlaybackInitiated && _state.value.currentTrack == null) {
@@ -1038,7 +1040,7 @@ class PlaybackController(
         }
 
         lastCloudSyncAppliedMonoMs = monotonicMs()
-        val enrichedQueue = remote.queue.map(::applyAuthoritativeReactions)
+        val enrichedQueue = remote.queue.map { applyAuthoritativeReactions(it.copy(playCount = 0)) }
         val safeIdx = remote.currentIndex.coerceIn(0, enrichedQueue.lastIndex)
         val targetTrack = enrichedQueue[safeIdx]
         val dur = (targetTrack.durationMs.takeIf { it > 0L } ?: remote.durationMs).coerceAtLeast(remote.progressMs)
@@ -3304,7 +3306,7 @@ class PlaybackController(
     ) {
         val devId = prefs.getOrCreateDeviceId()
         val nick = defaultRoomNickname()
-        stopRemoteSync()
+        ynisonClient.stop()
         lastRoomWire = null
         lastReadySentSyncSeq = 0L
         lastHostBarrierSyncSeq = 0L
@@ -3352,7 +3354,7 @@ class PlaybackController(
             myDeviceId = prefs.getOrCreateDeviceId(),
             myNickname = defaultRoomNickname(),
         )
-        if (prefs.settings.value.accountInfo != null && prefs.settings.value.autoSyncAcrossDevices && appInForeground) {
+        if (prefs.settings.value.accountInfo != null && appInForeground) {
             startRemoteSync()
         }
     }
@@ -3542,7 +3544,7 @@ class PlaybackController(
                 pendingRemoteBarrierSyncSeq = 0L
             }
             if (wire.event == "guest_enqueued") {
-                val remoteQueue = wire.queue.map { applyAuthoritativeReactions(it.toDomain()) }
+                val remoteQueue = wire.queue.map { applyAuthoritativeReactions(it.toDomain().copy(playCount = 0)) }
                 if (remoteQueue.isNotEmpty()) {
                     val curState = _state.value
                     val curQueue = curState.queue
@@ -3625,7 +3627,7 @@ class PlaybackController(
     }
 
     private fun applyRoomSynchronizedWire(wire: RoomStateWireResponse) {
-        val remoteQueue = wire.queue.map { applyAuthoritativeReactions(it.toDomain()) }
+        val remoteQueue = wire.queue.map { applyAuthoritativeReactions(it.toDomain().copy(playCount = 0)) }
         val remoteCrate = wire.crate?.toDomain()
         val remoteIdx = if (remoteQueue.isEmpty()) -1 else wire.currentIndex.coerceIn(0, remoteQueue.lastIndex)
         val remoteTrack = remoteQueue.getOrNull(remoteIdx)

@@ -327,7 +327,7 @@ fun SearchScreen(
                                             size = 48.dp,
                                             isPopular = track.isPopular || popularTrackIds.contains(track.id),
                                             isPersonalTop = personalTopTrackIds.contains(track.id),
-                                            playCount = listeningStats.countFor(track.id, playStatsPeriod, track.playCount),
+                                            playCount = listeningStats.countFor(track.id, playStatsPeriod, 0),
                                             playStatsPeriod = playStatsPeriod,
                                             showCornerRibbon = false,
                                             onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,

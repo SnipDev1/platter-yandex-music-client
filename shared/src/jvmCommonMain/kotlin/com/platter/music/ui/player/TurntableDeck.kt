@@ -252,7 +252,6 @@ fun TurntableDeck(
             angularVelocityRef.value = startVel
         }
         fun shouldTickFrame(): Boolean {
-            if (latestFreezeDiscEffects()) return false
             if (latestIsPlaying || isCoastingScrub || dragMode != DragMode.NONE) return true
             if (abs(angularVelocityRef.value) > 0.2f) return true
             if (displayEnergy > 0.002f) return true

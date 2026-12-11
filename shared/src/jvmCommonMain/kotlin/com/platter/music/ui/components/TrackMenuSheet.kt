@@ -243,6 +243,7 @@ fun TrackMenuSheet(
     onSetSleepTimerEndOfTrack: (() -> Unit)? = null,
     onCancelSleepTimer: (() -> Unit)? = null,
     onShareTrackToFriend: ((Track) -> Unit)? = null,
+    onOpenShareSheet: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -285,10 +286,10 @@ fun TrackMenuSheet(
         isExiting = true
         scope.launch {
             val cur = flipAnim.value.coerceIn(0f, 1f)
-            val durMs = (460f * cur).roundToInt().coerceIn(130, 460)
+            val durMs = (620f * cur).roundToInt().coerceIn(180, 620)
             flipAnim.animateTo(
                 targetValue = 0f,
-                animationSpec = tween(durMs, easing = CubicBezierEasing(0.22f, 0.0f, 0.16f, 1.0f)),
+                animationSpec = tween(durMs, easing = CubicBezierEasing(0.30f, 0.0f, 0.22f, 1.0f)),
             ) {
                 latestOnFlipProgressChanged?.invoke(value)
             }
@@ -459,7 +460,7 @@ fun TrackMenuSheet(
             withFrameNanos { }
             flipAnim.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(560, easing = CubicBezierEasing(0.22f, 0.0f, 0.14f, 1.0f)),
+                animationSpec = tween(680, easing = CubicBezierEasing(0.30f, 0.0f, 0.22f, 1.0f)),
             ) {
                 latestOnFlipProgressChanged?.invoke(value)
             }
@@ -888,7 +889,13 @@ fun TrackMenuSheet(
                             tint = colorScheme.onSurface,
                             glassTint = Color.Transparent,
                             enabled = true,
-                            onClick = { uiActions.shareText(strings.shareTrackChooserTitle, buildTrackShareText(track)) },
+                            onClick = {
+                                if (onOpenShareSheet != null) {
+                                    onOpenShareSheet()
+                                } else {
+                                    uiActions.shareText(strings.shareTrackChooserTitle, buildTrackShareText(track))
+                                }
+                            },
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -1887,6 +1894,7 @@ fun AddToPlaylistDialog(
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
+    var isPicked by remember(track.id) { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = colorScheme.surface,
@@ -1917,7 +1925,13 @@ fun AddToPlaylistDialog(
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onPickPlaylist(playlist) },
+                                .alpha(if (isPicked) 0.5f else 1f)
+                                .clickable(enabled = !isPicked) {
+                                    if (!isPicked) {
+                                        isPicked = true
+                                        onPickPlaylist(playlist)
+                                    }
+                                },
                             shape = RoundedCornerShape(10.dp),
                             color = colorScheme.surfaceVariant,
                             border = BorderStroke(1.dp, colorScheme.outline),

@@ -2043,6 +2043,162 @@ interface PlatterStrings {
             else -> "Avatar updated"
         }
 
+    val socialSearchFriendsHint: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Поиск друзей и чатов..."
+            AppLanguage.UKRAINIAN -> "Пошук друзів і чатів..."
+            else -> "Search friends & chats..."
+        }
+
+    val chatDraftPrefix: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Черновик: "
+            AppLanguage.UKRAINIAN -> "Чернетка: "
+            else -> "Draft: "
+        }
+
+    val chatReplyAction: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Ответить"
+            AppLanguage.UKRAINIAN -> "Відповісти"
+            else -> "Reply"
+        }
+
+    val chatDeleteMessageAction: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Удалить"
+            AppLanguage.UKRAINIAN -> "Видалити"
+            else -> "Delete"
+        }
+
+    val chatListenedDesc: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Прослушано"
+            AppLanguage.UKRAINIAN -> "Прослухано"
+            else -> "Listened"
+        }
+
+    val chatNotListenedDesc: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Не прослушано"
+            AppLanguage.UKRAINIAN -> "Не прослухано"
+            else -> "Not listened"
+        }
+
+    val groupSettingsTitle: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Настройки группы"
+            AppLanguage.UKRAINIAN -> "Налаштування групи"
+            else -> "Group settings"
+        }
+
+    val groupRoleOwner: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Владелец"
+            AppLanguage.UKRAINIAN -> "Власник"
+            else -> "Owner"
+        }
+
+    val groupRoleAdmin: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Админ"
+            AppLanguage.UKRAINIAN -> "Адмін"
+            else -> "Admin"
+        }
+
+    val groupRoleMember: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Участник"
+            AppLanguage.UKRAINIAN -> "Учасник"
+            else -> "Member"
+        }
+
+    val groupPromoteAdminAction: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Сделать админом"
+            AppLanguage.UKRAINIAN -> "Зробити адміном"
+            else -> "Make admin"
+        }
+
+    val groupDemoteAdminAction: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Снять админа"
+            AppLanguage.UKRAINIAN -> "Зняти адміна"
+            else -> "Remove admin"
+        }
+
+    val groupKickMemberAction: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Исключить"
+            AppLanguage.UKRAINIAN -> "Виключити"
+            else -> "Remove"
+        }
+
+    val groupAddMembersTitle: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Добавить участников"
+            AppLanguage.UKRAINIAN -> "Додати учасників"
+            else -> "Add members"
+        }
+
+    val groupStartRoomAction: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Запустить комнату"
+            AppLanguage.UKRAINIAN -> "Запустити кімнату"
+            else -> "Start room"
+        }
+
+    val groupJoinActiveRoomAction: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Войти в комнату"
+            AppLanguage.UKRAINIAN -> "Увійти в кімнату"
+            else -> "Join room"
+        }
+
+    val groupClearRoomAction: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Открепить комнату"
+            AppLanguage.UKRAINIAN -> "Відкріпити кімнату"
+            else -> "Clear room"
+        }
+
+    fun groupRoomActiveBanner(code: String): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Комната группы · $code"
+        AppLanguage.UKRAINIAN -> "Кімната групи · $code"
+        else -> "Group room · $code"
+    }
+
+    val socialMoreMenuDesc: String
+        get() = "Меню"
+
+    val socialAddFriendAction: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Добавить друга"
+            AppLanguage.UKRAINIAN -> "Додати друга"
+            else -> "Add friend"
+        }
+
+    val socialCreateGroupAction: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Создать группу"
+            AppLanguage.UKRAINIAN -> "Створити групу"
+            else -> "New group"
+        }
+
+    val socialCopyInviteAction: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Скопировать ссылку"
+            AppLanguage.UKRAINIAN -> "Скопіювати посилання"
+            else -> "Copy invite link"
+        }
+
+    val socialMyQrAction: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Мой QR-код"
+            AppLanguage.UKRAINIAN -> "Мій QR-код"
+            else -> "My QR code"
+        }
+
     val batteryOptimizationTitle: String
         get() = when (effectiveLanguage) {
             AppLanguage.RUSSIAN -> "Фоновое воспроизведение"

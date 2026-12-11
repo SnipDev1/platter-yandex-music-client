@@ -261,6 +261,7 @@ fun FireworkBurstOverlay(
     burstEpoch: Int,
     burstColor: Color = LikedPink,
     originPxProvider: (() -> Offset)? = null,
+    onFrameTick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val animationsActive = LocalPlatterAnimationsActive.current
@@ -296,7 +297,7 @@ fun FireworkBurstOverlay(
         }
     }
 
-    var lastHandledEpoch by remember { mutableIntStateOf(burstEpoch) }
+    var lastHandledEpoch by remember { mutableIntStateOf(0) }
     var progress by remember { mutableFloatStateOf(1f) }
     var isBursting by remember { mutableStateOf(false) }
 
@@ -306,10 +307,12 @@ fun FireworkBurstOverlay(
         if (!animationsActive) {
             isBursting = false
             progress = 1f
+            onFrameTick?.invoke()
             return@LaunchedEffect
         }
         progress = 0f
         isBursting = true
+        onFrameTick?.invoke()
         try {
             val startNanos = withFrameNanos { it }
             val durationNs = 1_250_000_000f
@@ -318,6 +321,7 @@ fun FireworkBurstOverlay(
                 withFrameNanos { now ->
                     val t = ((now - startNanos) / durationNs).coerceIn(0f, 1f)
                     progress = t
+                    onFrameTick?.invoke()
                     if (t >= 1f) done = true
                 }
                 if (done) break
@@ -325,6 +329,7 @@ fun FireworkBurstOverlay(
             progress = 1f
         } finally {
             isBursting = false
+            onFrameTick?.invoke()
         }
     }
 

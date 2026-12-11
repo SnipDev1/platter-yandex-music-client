@@ -13,16 +13,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,6 +40,8 @@ import coil3.compose.AsyncImage
 import com.platter.music.domain.model.formatYandexCoverUrl
 import com.platter.music.playback.IncomingReactionBurst
 import com.platter.music.platform.LocalPlatterAnimationsActive
+import com.platter.music.platform.platformAmbientBlur
+import com.platter.music.platform.supportsAmbientImageBlur
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.liquidGlass
@@ -46,12 +49,12 @@ import kotlin.math.PI
 import kotlin.math.sin
 import kotlinx.coroutines.flow.SharedFlow
 
-private data class ReactionParticle(
+internal data class ReactionParticle(
     val id: Long,
     val fromName: String,
     val avatarUrl: String?,
     val emoji: String,
-    val startNanos: Long,
+    var startNanos: Long,
     val durationSec: Float,
     val xFrac: Float,
     val swayDp: Float,
@@ -60,145 +63,148 @@ private data class ReactionParticle(
     val scaleBase: Float,
 )
 
+@Stable
+class IncomingReactionState internal constructor() {
+    internal val particles = mutableStateListOf<ReactionParticle>()
+    internal val activeBanner = mutableStateListOf<IncomingReactionBurst>()
+    internal val frameNanosState = mutableLongStateOf(0L)
+}
+
 @Composable
-fun IncomingReactionOverlay(
+fun rememberIncomingReactionState(
     reactionBursts: SharedFlow<IncomingReactionBurst>,
+    onBackgroundFrameTick: (() -> Unit)? = null,
+): IncomingReactionState {
+    val state = remember { IncomingReactionState() }
+    val animationsActive = LocalPlatterAnimationsActive.current
+    val latestOnBgTick by rememberUpdatedState(onBackgroundFrameTick)
+
+    LaunchedEffect(reactionBursts) {
+        reactionBursts.collect { burst ->
+            val count = 8
+            for (i in 0 until count) {
+                val seed = ((burst.id + i * 31L) % 100L).toInt().let { if (it < 0) it + 100 else it }
+                state.particles += ReactionParticle(
+                    id = burst.id * 16L + i,
+                    fromName = burst.fromName,
+                    avatarUrl = burst.fromAvatarUrl,
+                    emoji = burst.emoji,
+                    startNanos = -1L,
+                    durationSec = 2.9f + (seed % 5) * 0.25f,
+                    xFrac = 0.10f + ((i + 0.5f) / count) * 0.80f + ((seed % 7) - 3) * 0.014f,
+                    swayDp = 10f + (seed % 6) * 2.5f,
+                    swayFreq = 1.6f + (seed % 4) * 0.35f,
+                    startDelaySec = i * 0.12f,
+                    scaleBase = 0.94f + (seed % 4) * 0.08f,
+                )
+            }
+            state.activeBanner.clear()
+            state.activeBanner += burst
+            latestOnBgTick?.invoke()
+        }
+    }
+
+    val hasAny = state.particles.isNotEmpty() || state.activeBanner.isNotEmpty()
+    LaunchedEffect(hasAny, animationsActive) {
+        if (!hasAny) {
+            latestOnBgTick?.invoke()
+            return@LaunchedEffect
+        }
+        if (!animationsActive) {
+            state.particles.clear()
+            state.activeBanner.clear()
+            latestOnBgTick?.invoke()
+            return@LaunchedEffect
+        }
+        try {
+            while (state.particles.isNotEmpty() || state.activeBanner.isNotEmpty()) {
+                withFrameNanos { nanos ->
+                    state.frameNanosState.longValue = nanos
+                    var i = state.particles.lastIndex
+                    while (i >= 0) {
+                        val p = state.particles[i]
+                        if (p.startNanos < 0L) {
+                            p.startNanos = nanos
+                        }
+                        val elapsed = (nanos - p.startNanos) / 1_000_000_000.0f - p.startDelaySec
+                        if (elapsed >= p.durationSec) {
+                            state.particles.removeAt(i)
+                        }
+                        i--
+                    }
+                    val nowMs = System.currentTimeMillis()
+                    state.activeBanner.removeAll { nowMs - it.createdAtMs > 3_400L }
+                    if (state.particles.isNotEmpty()) {
+                        latestOnBgTick?.invoke()
+                    }
+                }
+            }
+        } finally {
+            latestOnBgTick?.invoke()
+        }
+    }
+
+    return state
+}
+
+/**
+ * Ambient blurred layer of incoming reaction bubbles rendered inside [discBackdrop]
+ * alongside [FireworkBurstOverlay] so the transparent vinyl disc refracts it directly.
+ */
+@Composable
+fun IncomingReactionBackgroundOverlay(
+    state: IncomingReactionState,
+    modifier: Modifier = Modifier,
+) {
+    val animationsActive = LocalPlatterAnimationsActive.current
+    if (!animationsActive || state.particles.isEmpty()) return
+
+    val blurModifier = if (supportsAmbientImageBlur()) {
+        Modifier.platformAmbientBlur(10.dp)
+    } else {
+        Modifier
+    }
+    Box(modifier = modifier.fillMaxSize().then(blurModifier)) {
+        ReactionParticlesField(
+            state = state,
+            bubbleSizeDp = 64,
+            avatarSizeDp = 52,
+            emojiBadgeDp = 26,
+            emojiFontSizeSp = 15,
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
+
+/**
+ * Foreground Liquid Glass notification pill (and crisp fallback particles when off-player).
+ */
+@Composable
+fun IncomingReactionToastOverlay(
+    state: IncomingReactionState,
+    showFallbackParticles: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalPlatterStrings.current
     val deckColors = LocalPlatterDeckColors.current
     val colorScheme = MaterialTheme.colorScheme
     val animationsActive = LocalPlatterAnimationsActive.current
-    val particles = remember { mutableStateListOf<ReactionParticle>() }
-    val activeBanner = remember { mutableStateListOf<IncomingReactionBurst>() }
-    val frameTimeSec = remember { mutableFloatStateOf(0f) }
+    val banner = state.activeBanner.lastOrNull()
+    if ((!showFallbackParticles || state.particles.isEmpty()) && banner == null) return
 
-    LaunchedEffect(reactionBursts) {
-        reactionBursts.collect { burst ->
-            val nowNanos = System.nanoTime()
-            val count = 7
-            for (i in 0 until count) {
-                val seed = ((burst.id + i * 31L) % 100L).toInt().let { if (it < 0) it + 100 else it }
-                particles += ReactionParticle(
-                    id = burst.id * 16L + i,
-                    fromName = burst.fromName,
-                    avatarUrl = burst.fromAvatarUrl,
-                    emoji = burst.emoji,
-                    startNanos = nowNanos,
-                    durationSec = 2.8f + (seed % 5) * 0.25f,
-                    xFrac = 0.12f + ((i + 0.5f) / count) * 0.76f + ((seed % 7) - 3) * 0.014f,
-                    swayDp = 8f + (seed % 6) * 2.5f,
-                    swayFreq = 1.6f + (seed % 4) * 0.35f,
-                    startDelaySec = i * 0.13f,
-                    scaleBase = 0.88f + (seed % 4) * 0.07f,
-                )
-            }
-            activeBanner.clear()
-            activeBanner += burst
-        }
-    }
-
-    val hasAny = particles.isNotEmpty() || activeBanner.isNotEmpty()
-    LaunchedEffect(hasAny, animationsActive) {
-        if (!hasAny || !animationsActive) return@LaunchedEffect
-        val epochNanos = System.nanoTime()
-        while (particles.isNotEmpty() || activeBanner.isNotEmpty()) {
-            withFrameNanos { nanos ->
-                frameTimeSec.floatValue = (nanos - epochNanos) / 1_000_000_000.0f
-                particles.removeAll { p ->
-                    val elapsed = (nanos - p.startNanos) / 1_000_000_000.0f - p.startDelaySec
-                    elapsed >= p.durationSec
-                }
-                val nowMs = System.currentTimeMillis()
-                activeBanner.removeAll { nowMs - it.createdAtMs > 3_400L }
-            }
-        }
-    }
-
-    if (!hasAny) return
-
-    val density = LocalDensity.current
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val widthPx = with(density) { maxWidth.toPx() }
-        val heightPx = with(density) { maxHeight.toPx() }
-        val currentClockNanos = System.nanoTime()
-
-        particles.forEach { p ->
-            val elapsed = (currentClockNanos - p.startNanos) / 1_000_000_000.0f - p.startDelaySec
-            if (elapsed in 0f..p.durationSec) {
-                val progress = (elapsed / p.durationSec).coerceIn(0f, 1f)
-                val fadeIn = (progress / 0.14f).coerceIn(0f, 1f)
-                val fadeOut = ((1f - progress) / 0.25f).coerceIn(0f, 1f)
-                val alpha = (fadeIn * fadeOut).coerceIn(0f, 1f)
-                val swayPx = sin(elapsed * p.swayFreq * PI.toFloat()) * with(density) { p.swayDp.dp.toPx() }
-                val xPx = (widthPx * p.xFrac + swayPx - with(density) { 26.dp.toPx() }).coerceIn(0f, widthPx)
-                val yPx = heightPx * (0.90f - progress * 0.72f)
-                val scale = p.scaleBase * (0.76f + 0.28f * fadeIn)
-                val formattedAvatar = p.avatarUrl?.let { raw ->
-                    if (raw.startsWith("http", ignoreCase = true)) raw else formatYandexCoverUrl(raw, 200)
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(54.dp)
-                        .graphicsLayer {
-                            translationX = xPx
-                            translationY = yPx
-                            scaleX = scale
-                            scaleY = scale
-                            this.alpha = alpha
-                        },
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .align(Alignment.Center)
-                            .clip(CircleShape)
-                            .background(colorScheme.primary.copy(alpha = 0.25f))
-                            .border(
-                                1.5.dp,
-                                Color.White.copy(alpha = if (deckColors.isDark) 0.55f else 0.85f),
-                                CircleShape,
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (formattedAvatar != null) {
-                            AsyncImage(
-                                model = formattedAvatar,
-                                contentDescription = p.fromName,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        } else {
-                            Text(
-                                text = p.fromName.firstOrNull()?.uppercaseChar()?.toString() ?: "?",
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                            )
-                        }
-                    }
-                    Surface(
-                        shape = CircleShape,
-                        color = if (deckColors.isDark) Color(0xFF1A1E2B) else Color.White,
-                        border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.55f)),
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .offset(x = (-1).dp, y = (-1).dp)
-                            .size(22.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(text = p.emoji, fontSize = 12.sp)
-                        }
-                    }
-                }
-            }
+    Box(modifier = modifier.fillMaxSize()) {
+        if (showFallbackParticles && animationsActive && state.particles.isNotEmpty()) {
+            ReactionParticlesField(
+                state = state,
+                bubbleSizeDp = 54,
+                avatarSizeDp = 44,
+                emojiBadgeDp = 22,
+                emojiFontSizeSp = 12,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
 
-        // Keep reading frameTimeSec so particle loop redraws each frame
-        val banner = activeBanner.lastOrNull()
-        val _tick = frameTimeSec.floatValue
-        if (banner != null && _tick >= 0f) {
+        if (banner != null) {
             Surface(
                 shape = CircleShape,
                 color = Color.Transparent,
@@ -233,6 +239,100 @@ fun IncomingReactionOverlay(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReactionParticlesField(
+    state: IncomingReactionState,
+    bubbleSizeDp: Int,
+    avatarSizeDp: Int,
+    emojiBadgeDp: Int,
+    emojiFontSizeSp: Int,
+    modifier: Modifier = Modifier,
+) {
+    val deckColors = LocalPlatterDeckColors.current
+    val colorScheme = MaterialTheme.colorScheme
+    val density = LocalDensity.current
+    val currentClockNanos = state.frameNanosState.longValue
+
+    BoxWithConstraints(modifier = modifier) {
+        val widthPx = with(density) { maxWidth.toPx() }
+        val heightPx = with(density) { maxHeight.toPx() }
+        val halfBubblePx = with(density) { (bubbleSizeDp * 0.5f).dp.toPx() }
+
+        state.particles.forEach { p ->
+            val effectiveStart = if (p.startNanos >= 0L) p.startNanos else currentClockNanos
+            val elapsed = (currentClockNanos - effectiveStart) / 1_000_000_000.0f - p.startDelaySec
+            if (elapsed in 0f..p.durationSec) {
+                val progress = (elapsed / p.durationSec).coerceIn(0f, 1f)
+                val fadeIn = (progress / 0.14f).coerceIn(0f, 1f)
+                val fadeOut = ((1f - progress) / 0.25f).coerceIn(0f, 1f)
+                val alpha = (fadeIn * fadeOut).coerceIn(0f, 1f)
+                val swayPx = sin(elapsed * p.swayFreq * PI.toFloat()) * with(density) { p.swayDp.dp.toPx() }
+                val xPx = (widthPx * p.xFrac + swayPx - halfBubblePx).coerceIn(0f, widthPx)
+                val yPx = heightPx * (0.90f - progress * 0.72f)
+                val scale = p.scaleBase * (0.76f + 0.28f * fadeIn)
+                val formattedAvatar = p.avatarUrl?.let { raw ->
+                    if (raw.startsWith("http", ignoreCase = true)) raw else formatYandexCoverUrl(raw, 200)
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(bubbleSizeDp.dp)
+                        .graphicsLayer {
+                            translationX = xPx
+                            translationY = yPx
+                            scaleX = scale
+                            scaleY = scale
+                            this.alpha = alpha
+                        },
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(avatarSizeDp.dp)
+                            .align(Alignment.Center)
+                            .clip(CircleShape)
+                            .background(colorScheme.primary.copy(alpha = 0.34f))
+                            .border(
+                                1.6.dp,
+                                Color.White.copy(alpha = if (deckColors.isDark) 0.58f else 0.85f),
+                                CircleShape,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (formattedAvatar != null) {
+                            AsyncImage(
+                                model = formattedAvatar,
+                                contentDescription = p.fromName,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Text(
+                                text = p.fromName.firstOrNull()?.uppercaseChar()?.toString() ?: "?",
+                                fontSize = (avatarSizeDp / 3).sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = if (deckColors.isDark) Color(0xFF1A1E2B) else Color.White,
+                        border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .offset(x = (-1).dp, y = (-1).dp)
+                            .size(emojiBadgeDp.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(text = p.emoji, fontSize = emojiFontSizeSp.sp)
+                        }
+                    }
                 }
             }
         }

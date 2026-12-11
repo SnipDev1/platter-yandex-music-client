@@ -94,9 +94,13 @@ class MusicRepository(
     val offlineManager: OfflineDownloadManager,
     private val statsApi: PlatterStatsApi = PlatterStatsApi(api.httpClient),
     private val onClearOAuthSession: () -> Unit = {},
+    private val onTrackListened: ((String) -> Unit)? = null,
 ) {
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val likeMutex = Mutex()
+    private val playlistMutationMutex = Mutex()
+    private var lastPlaylistAddKey: String? = null
+    private var lastPlaylistAddMonoNs: Long = 0L
     private val statsAuthMutex = Mutex()
     private val statsSyncMutex = Mutex()
     private val lenientJson = Json { ignoreUnknownKeys = true }
@@ -1037,11 +1041,14 @@ class MusicRepository(
                     val myUid = prefs.settings.value.accountInfo?.uid
                     val isExternalFriendPlaylist = crate.id.startsWith("friend_") ||
                         (myUid != null && ownerUid != null && ownerUid != myUid && dao.getCrateSortOrder(crate.id) == null)
-                    if (!isExternalFriendPlaylist) {
+                    val safeTracks = if (isExternalFriendPlaylist) {
+                        decorated.map { it.copy(playCount = 0) }
+                    } else {
                         upsertCratePreservingOrder(mergedCrate, defaultSortOrder = 20)
                         dao.replaceCrateTracks(crate.id, decorated.map { it.toEntity() })
+                        decorated
                     }
-                    mergedCrate to decorated
+                    mergedCrate to safeTracks
                 } else {
                     crate to decorate(enrichPopularFlags(cached, cachedPopularIds))
                 }
@@ -1225,6 +1232,7 @@ class MusicRepository(
                 syncedToCloud = false,
             )
             dao.recordPlayedInHistoryDb(entity, playEvent, HISTORY_CRATE_ID)
+            onTrackListened?.invoke(track.id)
             recomputePersonalTop()
         }
         repoScope.launch {
@@ -1401,26 +1409,41 @@ class MusicRepository(
     }
 
     suspend fun addTrackToPlaylist(crate: Crate, track: Track): Crate = withContext(Dispatchers.IO) {
-        val uid = crate.ownerUid ?: prefs.settings.value.accountInfo?.uid ?: error("No UID")
-        val kind = crate.kind ?: error("Not a playlist")
-        val updated = applyCustomPlaylistCover(
-            api.insertTrackToPlaylist(
-                uid = uid,
-                kind = kind,
-                revision = crate.revision,
-                trackId = track.id,
-                albumId = track.albumId,
-                at = 0,
-            ).copy(id = crate.id),
-        )
-        upsertCratePreservingOrder(updated, defaultSortOrder = 20)
-        val existing = dao.getTracksForCrate(crate.id)
-        if (existing.isNotEmpty()) {
-            dao.replaceCrateTracks(crate.id, listOf(track.toEntity()) + existing)
-        } else {
-            dao.upsertTracksPreservingFlags(listOf(track.toEntity()))
+        playlistMutationMutex.withLock {
+            val uid = crate.ownerUid ?: prefs.settings.value.accountInfo?.uid ?: error("No UID")
+            val kind = crate.kind ?: error("Not a playlist")
+            val dedupKey = "${crate.id}:${track.id}"
+            val nowNs = System.nanoTime()
+            if (dedupKey == lastPlaylistAddKey && (nowNs - lastPlaylistAddMonoNs) < 4_000_000_000L) {
+                return@withLock crate
+            }
+            val rev = if (crate.revision > 0) {
+                crate.revision
+            } else {
+                runCatching { api.getPlaylistTracks(uid, kind).first.revision }.getOrDefault(crate.revision)
+            }
+            val updated = applyCustomPlaylistCover(
+                api.insertTrackToPlaylist(
+                    uid = uid,
+                    kind = kind,
+                    revision = rev,
+                    trackId = track.id,
+                    albumId = track.albumId,
+                    at = 0,
+                ).copy(id = crate.id),
+            )
+            lastPlaylistAddKey = dedupKey
+            lastPlaylistAddMonoNs = System.nanoTime()
+            upsertCratePreservingOrder(updated, defaultSortOrder = 20)
+            val existing = dao.getTracksForCrate(crate.id)
+            if (existing.isNotEmpty()) {
+                val nextTracks = if (existing.firstOrNull()?.id == track.id) existing else listOf(track.toEntity()) + existing
+                dao.replaceCrateTracks(crate.id, nextTracks)
+            } else {
+                dao.upsertTracksPreservingFlags(listOf(track.toEntity()))
+            }
+            updated
         }
-        updated
     }
 
     suspend fun removeTrackFromPlaylist(crate: Crate, index: Int): Crate = withContext(Dispatchers.IO) {

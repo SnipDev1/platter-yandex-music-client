@@ -62,6 +62,7 @@ class PlatterContainer(
         dao = database.dao(),
         prefs = preferences,
     )
+    private var trackListenedCallback: (String) -> Unit = {}
     val repository = MusicRepository(
         paths = paths,
         localAudioProvider = localAudioProvider,
@@ -72,6 +73,7 @@ class PlatterContainer(
         offlineManager = offlineManager,
         statsApi = statsApi,
         onClearOAuthSession = uiActions::clearOAuthSession,
+        onTrackListened = { trackId -> trackListenedCallback(trackId) },
     )
     val roomClient = RoomSyncClient(
         httpClient = api.httpClient,
@@ -117,8 +119,11 @@ class PlatterContainer(
         yandexApi = api,
         cloudSyncClient = cloudSyncClient,
         uiActions = uiActions,
+        prefs = preferences,
         deviceIdProvider = { preferences.getOrCreateDeviceId() },
         isAppInForeground = { playbackController.isAppInForeground },
         stringsProvider = { resolveStrings(preferences.settings.value.appLanguage) },
-    )
+    ).also { controller ->
+        trackListenedCallback = { trackId -> controller.markTrackListenedLocally(trackId) }
+    }
 }

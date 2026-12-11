@@ -12,6 +12,7 @@ import androidx.compose.material.icons.rounded.AddToQueue
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
@@ -22,6 +23,8 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.HeadsetOff
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Key
@@ -31,12 +34,14 @@ import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Reply
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Shuffle
@@ -57,6 +62,7 @@ class PlatterIconsTest {
             Icons.Rounded.Album,
             Icons.Rounded.AutoAwesome,
             Icons.Rounded.BookmarkAdd,
+            Icons.Rounded.ChatBubbleOutline,
             Icons.Rounded.Computer,
             Icons.Rounded.ContentCopy,
             Icons.Rounded.ContentPaste,
@@ -67,6 +73,8 @@ class PlatterIconsTest {
             Icons.Rounded.ExpandMore,
             Icons.Rounded.GraphicEq,
             Icons.Rounded.Groups,
+            Icons.Rounded.Headphones,
+            Icons.Rounded.HeadsetOff,
             Icons.Rounded.History,
             Icons.Rounded.Image,
             Icons.Rounded.Key,
@@ -76,12 +84,14 @@ class PlatterIconsTest {
             Icons.Rounded.MusicNote,
             Icons.Rounded.OpenInBrowser,
             Icons.Rounded.Pause,
+            Icons.Rounded.PersonAdd,
             Icons.Rounded.PhoneAndroid,
             Icons.Rounded.PhotoLibrary,
             Icons.Rounded.QrCode2,
             Icons.Rounded.QrCodeScanner,
             Icons.Rounded.Repeat,
             Icons.Rounded.RepeatOne,
+            Icons.Rounded.Reply,
             Icons.Rounded.RestartAlt,
             Icons.Rounded.Schedule,
             Icons.Rounded.Shuffle,

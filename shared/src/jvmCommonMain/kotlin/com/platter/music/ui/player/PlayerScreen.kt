@@ -321,7 +321,7 @@ fun PlayerScreen(
         null
     }
     val currentTrackAllTimePlays = track?.let {
-        listeningStats.countFor(it.id, PlayStatsPeriod.ALL_TIME, it.playCount)
+        listeningStats.countFor(it.id, PlayStatsPeriod.ALL_TIME, 0)
     } ?: 0
 
     val playingSourceTitle = activeCrate?.let { strings.crateTitle(it) }?.trim()?.takeIf { it.isNotBlank() }
@@ -2182,7 +2182,7 @@ private fun TopQueueBar(
                                     },
                                 ),
                         ) {
-                            val trackPlays = listeningStats.countFor(nextTrack.id, playStatsPeriod, nextTrack.playCount)
+                            val trackPlays = listeningStats.countFor(nextTrack.id, playStatsPeriod, 0)
                             TopQueueUpcomingCard(
                                 nextTrack = nextTrack,
                                 compact = compact,
@@ -2222,7 +2222,7 @@ private fun TopQueueBar(
                             compact = compact,
                             isPersonalTop = personalTopTrackIds.contains(overlayTrack.id),
                             playStatsPeriod = playStatsPeriod,
-                            allTimePlays = listeningStats.countFor(overlayTrack.id, playStatsPeriod, overlayTrack.playCount),
+                            allTimePlays = listeningStats.countFor(overlayTrack.id, playStatsPeriod, 0),
                             audioEnergyProvider = audioEnergyProvider,
                             isDragging = true,
                             marqueeActive = false,

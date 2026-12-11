@@ -390,6 +390,32 @@ class AppPreferences(
         store.putLong(KEY_DESKTOP_VOLUME_PERMIL, (volume.coerceIn(0f, 1f) * 1000f).toLong())
     }
 
+    fun getChatDraft(chatId: Long): String {
+        val raw = store.getString(KEY_CHAT_DRAFTS, null) ?: return ""
+        val map = runCatching { json.decodeFromString<Map<String, String>>(raw) }.getOrDefault(emptyMap())
+        return map[chatId.toString()].orEmpty()
+    }
+
+    fun setChatDraft(chatId: Long, text: String) {
+        val raw = store.getString(KEY_CHAT_DRAFTS, null)
+        val map = (if (raw != null) {
+            runCatching { json.decodeFromString<Map<String, String>>(raw) }.getOrDefault(emptyMap())
+        } else {
+            emptyMap()
+        }).toMutableMap()
+        val key = chatId.toString()
+        if (text.isBlank()) {
+            map.remove(key)
+        } else {
+            map[key] = text.take(1500)
+        }
+        while (map.size > 50) {
+            val firstKey = map.keys.firstOrNull() ?: break
+            map.remove(firstKey)
+        }
+        store.putString(KEY_CHAT_DRAFTS, json.encodeToString(map))
+    }
+
     private fun readSettings(): AppSettings {
         val themeMode = store.getString(KEY_THEME_MODE, null)?.let { name ->
             ThemeMode.entries.firstOrNull { it.name == name }
@@ -453,6 +479,7 @@ class AppPreferences(
         const val KEY_AUTO_SYNC_ACROSS_DEVICES = "auto_sync_across_devices"
         const val KEY_CLOUD_STATS_ENABLED = "cloud_stats_enabled"
         const val KEY_DESKTOP_VOLUME_PERMIL = "desktop_volume_permil"
+        const val KEY_CHAT_DRAFTS = "chat_drafts_json"
         const val FILE_CLOUD_STATS = "cloud_stats_cache.json"
         const val FILE_ARTIST_AVATARS = "artist_avatars_cache.json"
         const val FILE_RESUME_SNAPSHOT = "playback_resume_cache.json"

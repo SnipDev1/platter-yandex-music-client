@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -99,6 +100,7 @@ import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.glassSheetScrimColor
 import com.platter.music.ui.theme.liquidGlass
+import com.platter.music.ui.theme.modalGlassContainerColor
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -107,7 +109,7 @@ import kotlinx.coroutines.launch
 
 private val CHAT_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
-private fun formatChatTimestamp(ms: Long): String {
+internal fun formatChatTimestamp(ms: Long): String {
     if (ms <= 0L) return ""
     return runCatching {
         CHAT_TIME_FORMATTER.format(Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()))
@@ -158,7 +160,7 @@ fun Crate.toChatAttachment(): ChatAttachmentDto? = when (type) {
     else -> null
 }
 
-private fun ChatAttachmentDto.toTrack(): Track = Track(
+internal fun ChatAttachmentDto.toTrack(): Track = Track(
     id = id,
     albumId = albumId,
     title = title,
@@ -167,7 +169,7 @@ private fun ChatAttachmentDto.toTrack(): Track = Track(
     coverUri = coverUri,
 )
 
-private fun ChatAttachmentDto.toCrate(): Crate = when (type) {
+internal fun ChatAttachmentDto.toCrate(): Crate = when (type) {
     "album" -> {
         val aid = ownerUid ?: id.toLongOrNull()
         Crate(
@@ -981,10 +983,12 @@ fun ShareToChatDialog(
     chats: List<ChatSummaryDto>,
     friends: List<FriendSummaryDto>,
     onSend: (chatId: Long?, friendUid: Long?, note: String, targetName: String) -> Unit,
+    onSystemShare: (() -> Unit)? = null,
     onOpenFriendsHub: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     var noteDraft by remember(attachment.id, attachment.type) { mutableStateOf("") }
 
@@ -992,9 +996,12 @@ fun ShareToChatDialog(
         chats.filter { it.kind == "dm" && it.otherUid != null }.associateBy { it.otherUid!! }
     }
     val groupChats = remember(chats) { chats.filter { it.kind == "group" } }
+    val rowBg = if (deckColors.isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.56f)
+    val rowBorder = Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.58f)
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = modalGlassContainerColor(deckColors.isDark, false),
         title = { Text(strings.sendToChatAction, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1009,6 +1016,39 @@ fun ShareToChatDialog(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (onSystemShare != null) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.18f else 0.14f),
+                        border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.42f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                onDismiss()
+                                onSystemShare()
+                            },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Share,
+                                contentDescription = strings.shareAction,
+                                tint = colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = strings.shareAction,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colorScheme.primary,
+                            )
+                        }
+                    }
+                }
                 if (groupChats.isEmpty() && friends.isEmpty()) {
                     Text(
                         text = strings.friendsEmptyHint,
@@ -1024,17 +1064,17 @@ fun ShareToChatDialog(
                         modifier = Modifier.fillMaxWidth().trackTextInputFocus(),
                     )
                     LazyColumn(
-                        modifier = Modifier.heightIn(max = 300.dp),
+                        modifier = Modifier.heightIn(max = 280.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         items(groupChats, key = { "grp_${it.id}" }) { chat ->
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = colorScheme.surfaceVariant,
-                                border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.45f)),
+                                shape = RoundedCornerShape(14.dp),
+                                color = rowBg,
+                                border = BorderStroke(1.dp, rowBorder),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .clickable { onSend(chat.id, null, noteDraft, chat.title) },
                             ) {
                                 Row(
@@ -1044,7 +1084,7 @@ fun ShareToChatDialog(
                                 ) {
                                     FriendInitialsAvatar(
                                         displayName = chat.title,
-                                        avatarUrl = null,
+                                        avatarUrl = chat.avatarUrl,
                                         isOnline = chat.isOnline,
                                         sizeDp = 34,
                                     )
@@ -1062,12 +1102,12 @@ fun ShareToChatDialog(
                         items(friends, key = { "fr_${it.uid}" }) { friend ->
                             val existingDmId = dmByFriendUid[friend.uid]?.id
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = colorScheme.surfaceVariant,
-                                border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.45f)),
+                                shape = RoundedCornerShape(14.dp),
+                                color = rowBg,
+                                border = BorderStroke(1.dp, rowBorder),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .clickable { onSend(existingDmId, friend.uid, noteDraft, friend.displayName) },
                             ) {
                                 Row(

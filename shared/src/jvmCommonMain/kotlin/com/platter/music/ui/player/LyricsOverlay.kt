@@ -1,6 +1,7 @@
 package com.platter.music.ui.player
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -234,12 +235,15 @@ fun LyricsOverlay(
                                     if (abs(delta) > 1.5f) {
                                         listState.animateScrollBy(
                                             value = delta,
-                                            animationSpec = tween(durationMillis = durationMs, easing = FastOutSlowInEasing),
+                                            animationSpec = tween(
+                                                durationMillis = durationMs,
+                                                easing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f),
+                                            ),
                                         )
                                     }
                                     return true
                                 }
-                                if (!centerVisibleItem(durationMs = 200)) {
+                                if (!centerVisibleItem(durationMs = 440)) {
                                     val info = listState.layoutInfo
                                     val viewportH = info.viewportSize.height.takeIf { it > 0 }?.toFloat()
                                         ?: viewportFallbackPx
@@ -249,7 +253,7 @@ fun LyricsOverlay(
                                         scrollOffset = initialOffset,
                                     )
                                     withFrameNanos { }
-                                    centerVisibleItem(durationMs = 130)
+                                    centerVisibleItem(durationMs = 260)
                                 }
                             } else {
                                 listState.animateScrollToItem(
@@ -352,20 +356,24 @@ private fun LyricLineRow(
     val colorScheme = MaterialTheme.colorScheme
     val targetTextColor = when {
         circular && isActive -> colorScheme.onSurface
-        circular && distanceFromActive == 1 -> colorScheme.onSurface.copy(alpha = 0.66f)
-        circular -> colorScheme.onSurface.copy(alpha = 0.42f)
+        circular && distanceFromActive == 1 -> colorScheme.onSurface.copy(alpha = 0.60f)
+        circular -> colorScheme.onSurface.copy(alpha = 0.34f)
         isActive -> colorScheme.onSurface
         else -> colorScheme.onSurfaceVariant.copy(alpha = 0.74f)
     }
     val textColor by animateColorAsState(
         targetValue = targetTextColor,
-        animationSpec = tween(220),
+        animationSpec = tween(durationMillis = 420, easing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)),
         label = "lyricLineColor",
     )
     if (circular) {
         val lineScale by animateFloatAsState(
-            targetValue = if (isActive) 1.0f else 0.94f,
-            animationSpec = tween(220),
+            targetValue = when {
+                isActive -> 1.06f
+                distanceFromActive == 1 -> 0.86f
+                else -> 0.78f
+            },
+            animationSpec = tween(durationMillis = 420, easing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)),
             label = "lyricLineScale",
         )
         Box(
@@ -375,7 +383,7 @@ private fun LyricLineRow(
                 .then(
                     if (onSeekToMs != null) Modifier.clickable { onSeekToMs(line.timeMs) } else Modifier,
                 )
-                .padding(horizontal = 8.dp, vertical = 6.dp)
+                .padding(horizontal = 10.dp, vertical = 7.dp)
                 .graphicsLayer {
                     scaleX = lineScale
                     scaleY = lineScale
@@ -384,17 +392,9 @@ private fun LyricLineRow(
         ) {
             Text(
                 text = line.text,
-                fontSize = when {
-                    isActive -> 19.sp
-                    distanceFromActive == 1 -> 15.5.sp
-                    else -> 14.5.sp
-                },
-                fontWeight = when {
-                    isActive -> FontWeight.Bold
-                    distanceFromActive == 1 -> FontWeight.Medium
-                    else -> FontWeight.Normal
-                },
-                lineHeight = if (isActive) 26.sp else 21.sp,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                lineHeight = 25.sp,
                 textAlign = TextAlign.Center,
                 color = textColor,
             )

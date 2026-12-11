@@ -769,9 +769,10 @@ fun FriendProfileSheet(
                                                             )
                                                         }
                                                     }
-                                                    if (tr.playCount > 0) {
+                                                    val friendPlays = loaded?.friendTrackPlays?.get(tr.id) ?: 0
+                                                    if (friendPlays > 0) {
                                                         Text(
-                                                            text = "${tr.playCount} ♪",
+                                                            text = "$friendPlays ♪",
                                                             style = MaterialTheme.typography.labelSmall,
                                                             color = colorScheme.primary,
                                                         )

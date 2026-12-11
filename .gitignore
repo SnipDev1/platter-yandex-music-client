@@ -13,3 +13,4 @@ backend/.env
 *.pyc
 backend/*.db
 backend/*.sqlite*
+app/google-services.json

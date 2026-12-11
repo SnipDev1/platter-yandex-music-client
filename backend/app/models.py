@@ -861,11 +861,58 @@ class ChatCreateGroupRequest(BaseModel):
 class ChatSendMessageRequest(BaseModel):
     text: str = Field(default="", max_length=1000)
     attachment: ChatAttachmentModel | None = None
+    reply_to_message_id: int | None = Field(default=None, ge=1)
 
     @field_validator("text", mode="before")
     @classmethod
     def clean_text(cls, v: Any) -> str:
         return str(v or "").strip()[:1000]
+
+
+class ChatMessageReactRequest(BaseModel):
+    emoji: str = Field(min_length=1, max_length=12)
+
+    @field_validator("emoji", mode="before")
+    @classmethod
+    def clean_emoji(cls, v: Any) -> str:
+        val = str(v or "").strip()
+        if not val:
+            raise ValueError("emoji is required")
+        return val[:12]
+
+
+class ChatUpdateGroupRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=60)
+
+    @field_validator("title", mode="before")
+    @classmethod
+    def clean_group_title(cls, v: Any) -> str | None:
+        if v is None:
+            return None
+        val = str(v).strip()
+        if not val:
+            raise ValueError("title cannot be empty")
+        return val[:60]
+
+
+class ChatMemberRoleRequest(BaseModel):
+    role: Literal["admin", "member"]
+
+
+class ChatAddMembersRequest(BaseModel):
+    member_uids: list[int] = Field(min_length=1, max_length=30)
+
+
+class ChatRoomBindRequest(BaseModel):
+    room_code: str | None = Field(default=None, max_length=16)
+
+    @field_validator("room_code", mode="before")
+    @classmethod
+    def clean_room_code(cls, v: Any) -> str | None:
+        if v is None:
+            return None
+        val = str(v).strip().upper()
+        return val[:16] if val else None
 
 
 class ChatReadRequest(BaseModel):
@@ -881,6 +928,21 @@ class ChatMemberOut(BaseModel):
     role: str = "member"
 
 
+class ChatReplyPreviewOut(BaseModel):
+    id: int
+    sender_uid: int
+    sender_name: str
+    text: str = ""
+    attachment_title: str = ""
+
+
+class ChatReactionOut(BaseModel):
+    emoji: str
+    count: int
+    reacted_by_me: bool = False
+    uids: list[int] = Field(default_factory=list)
+
+
 class ChatMessageOut(BaseModel):
     id: int
     chat_id: int
@@ -890,6 +952,10 @@ class ChatMessageOut(BaseModel):
     kind: str
     text: str = ""
     attachment: ChatAttachmentModel | None = None
+    reply_to: ChatReplyPreviewOut | None = None
+    reactions: list[ChatReactionOut] = Field(default_factory=list)
+    listened: bool | None = None
+    listened_by_uids: list[int] = Field(default_factory=list)
     created_at_ms: int
 
 
@@ -902,6 +968,8 @@ class ChatSummaryOut(BaseModel):
     is_online: bool = False
     members_count: int = 2
     unread_count: int = 0
+    active_room_code: str | None = None
+    my_role: Literal["owner", "admin", "member"] = "member"
     last_message: ChatMessageOut | None = None
     updated_at_ms: int = 0
 

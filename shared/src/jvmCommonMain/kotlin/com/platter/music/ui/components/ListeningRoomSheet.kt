@@ -42,11 +42,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ExitToApp
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.QrCode2
@@ -404,7 +406,7 @@ fun ListeningRoomSheetBody(
                 }
             }
 
-            // Display Name Editor
+            // Display Name Editor (glass capsule)
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = cardBg,
@@ -413,24 +415,57 @@ fun ListeningRoomSheetBody(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    OutlinedTextField(
-                        value = nicknameInput,
-                        onValueChange = { nicknameInput = it.take(40) },
-                        label = { Text(strings.roomNicknameLabel) },
-                        singleLine = true,
-                        modifier = Modifier
-                            .weight(1f)
-                            .trackTextInputFocus(),
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = strings.roomNicknameLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colorScheme.onSurfaceVariant,
+                        )
+                        Box(modifier = Modifier.fillMaxWidth().padding(top = 2.dp)) {
+                            if (nicknameInput.isEmpty()) {
+                                Text(
+                                    text = strings.roomNicknameLabel,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                )
+                            }
+                            BasicTextField(
+                                value = nicknameInput,
+                                onValueChange = { nicknameInput = it.take(40) },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                    color = colorScheme.onSurface,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                cursorBrush = SolidColor(colorScheme.primary),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .trackTextInputFocus(),
+                            )
+                        }
+                    }
                     if (nicknameInput.trim().isNotEmpty() && nicknameInput.trim() != roomState.myNickname) {
-                        TextButton(
-                            onClick = { onUpdateNickname(nicknameInput.trim()) },
+                        Surface(
+                            shape = CircleShape,
+                            color = colorScheme.primary.copy(alpha = 0.18f),
+                            border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .clickable { onUpdateNickname(nicknameInput.trim()) },
                         ) {
-                            Text(strings.roomSaveNameAction)
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = strings.roomSaveNameAction,
+                                    tint = colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -557,39 +592,57 @@ fun ListeningRoomSheetBody(
                             style = MaterialTheme.typography.labelMedium,
                             color = colorScheme.onSurfaceVariant,
                         )
-                        RoomCodeSixCellInput(
-                            value = joinInput,
-                            enabled = !isBusy,
-                            onValueChange = { raw ->
-                                joinInput = normalizeRoomCodeDraft(raw)
-                                errorMessage = null
-                            },
-                            onSubmit = { submitJoin(joinInput) },
-                        )
-                        OutlinedButton(
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(modifier = Modifier.weight(1f)) {
+                                RoomCodeSixCellInput(
+                                    value = joinInput,
+                                    enabled = !isBusy,
+                                    onValueChange = { raw ->
+                                        joinInput = normalizeRoomCodeDraft(raw)
+                                        errorMessage = null
+                                    },
+                                    onSubmit = { submitJoin(joinInput) },
+                                )
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = if (deckColors.isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.65f),
+                                border = BorderStroke(1.dp, cardBorder),
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .clickable(enabled = !isBusy) {
+                                        errorMessage = null
+                                        showQrScanner = true
+                                    },
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.QrCodeScanner,
+                                        contentDescription = strings.roomScanQrAction,
+                                        tint = colorScheme.primary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                        }
+                        Button(
                             onClick = { submitJoin(joinInput) },
                             enabled = !isBusy && joinInput.length == 6,
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(14.dp),
                         ) {
-                            Text(strings.roomJoinAction, fontWeight = FontWeight.SemiBold)
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                errorMessage = null
-                                showQrScanner = true
-                            },
-                            enabled = !isBusy,
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
-                        ) {
                             Icon(
-                                imageVector = Icons.Rounded.QrCodeScanner,
+                                imageVector = Icons.Rounded.GraphicEq,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp),
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text(strings.roomScanQrAction, fontWeight = FontWeight.SemiBold)
+                            Text(strings.roomJoinAction, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -641,43 +694,42 @@ fun ListeningRoomSheetBody(
                                     color = colorScheme.onSurfaceVariant,
                                 )
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                IconButton(
-                                    onClick = { showQrDialog = true },
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.QrCode2,
-                                        contentDescription = strings.roomShowQrAction,
-                                        tint = colorScheme.onSurface,
-                                    )
-                                }
-                                IconButton(
-                                    onClick = {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(
+                                    Triple(Icons.Rounded.QrCode2, strings.roomShowQrAction) { showQrDialog = true },
+                                    Triple(
+                                        if (copiedBanner) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                                        strings.roomCopyCodeDesc,
+                                    ) {
                                         uiActions.copyToClipboard("Platter Room Code", roomState.code)
                                         copiedBanner = true
                                     },
-                                ) {
-                                    Icon(
-                                        imageVector = if (copiedBanner) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                                        contentDescription = strings.roomCopyCodeDesc,
-                                        tint = if (copiedBanner) colorScheme.primary else colorScheme.onSurface,
-                                    )
-                                }
-                                IconButton(
-                                    onClick = {
+                                    Triple(Icons.Rounded.Share, strings.roomShareInviteAction) {
                                         val opened = uiActions.shareText(
                                             title = strings.roomShareInviteAction,
                                             text = strings.roomShareText(roomState.code, roomState.shareUrl),
                                         )
-                                        if (!opened) {
-                                            copiedBanner = true
-                                        }
+                                        if (!opened) copiedBanner = true
                                     },
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Share,
-                                        contentDescription = strings.roomShareInviteAction,
-                                    )
+                                ).forEach { (vec, desc, action) ->
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (deckColors.isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.65f),
+                                        border = BorderStroke(1.dp, cardBorder),
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .clickable(onClick = action),
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = vec,
+                                                contentDescription = desc,
+                                                tint = if (vec == Icons.Rounded.Check) colorScheme.primary else colorScheme.onSurface,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1100,7 +1152,7 @@ private fun ParticipantPermissionsDialog(
                                     .size(8.dp)
                                     .clip(CircleShape)
                                     .background(
-                                        if (effective) Color(0xFF4CD964) else colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                                        if (effective) colorScheme.primary else colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
                                     ),
                             )
                         }
@@ -1112,13 +1164,13 @@ private fun ParticipantPermissionsDialog(
                                 val selected = overrideVal == value
                                 val pillBg = when {
                                     !selected -> colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                                    value == true -> Color(0xFF4CD964).copy(alpha = 0.22f)
+                                    value == true -> colorScheme.primary.copy(alpha = 0.22f)
                                     value == false -> colorScheme.error.copy(alpha = 0.22f)
                                     else -> colorScheme.primary.copy(alpha = 0.20f)
                                 }
                                 val pillTextColor = when {
                                     !selected -> colorScheme.onSurfaceVariant
-                                    value == true -> Color(0xFF4CD964)
+                                    value == true -> colorScheme.primary
                                     value == false -> colorScheme.error
                                     else -> colorScheme.primary
                                 }

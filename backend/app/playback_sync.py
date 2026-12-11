@@ -50,6 +50,7 @@ class UserPlaybackSyncHub:
         self._connections: dict[int, dict[str, _ConnectedDevice]] = {}
         self._latest: dict[int, _LatestUserPlayback] = {}
         self._friend_uids_resolver: Callable[[int], Awaitable[list[int]]] | None = None
+        self._room_online_checker: Callable[[int], bool] | None = None
         self._friend_cache: dict[int, tuple[float, list[int]]] = {}
         self._last_friend_notify: dict[int, tuple[float, str, bool]] = {}
 
@@ -59,6 +60,12 @@ class UserPlaybackSyncHub:
     ) -> None:
         self._friend_uids_resolver = resolver
 
+    def set_room_online_checker(
+        self,
+        checker: Callable[[int], bool] | None,
+    ) -> None:
+        self._room_online_checker = checker
+
     def invalidate_friend_cache(self, *uids: int) -> None:
         if not uids:
             self._friend_cache.clear()
@@ -67,7 +74,22 @@ class UserPlaybackSyncHub:
             self._friend_cache.pop(u, None)
 
     def is_uid_online(self, uid: int) -> bool:
-        return bool(self._connections.get(uid))
+        return bool(self._connections.get(uid)) or bool(
+            self._room_online_checker and self._room_online_checker(uid)
+        )
+
+    async def _notify_friend_presence(self, uid: int, online: bool) -> None:
+        if self._friend_uids_resolver is None:
+            return
+        try:
+            friend_uids = await self._get_friend_uids(uid)
+            if friend_uids:
+                await self.notify_uids(
+                    friend_uids,
+                    {"type": "friend_event", "event": "presence", "uid": uid, "online": online},
+                )
+        except Exception:
+            pass
 
     def get_latest_playback(self, uid: int) -> _LatestUserPlayback | None:
         entry = self._latest.get(uid)
@@ -199,14 +221,17 @@ class UserPlaybackSyncHub:
         stale_ws: WebSocket | None = None
         snapshot_to_send: dict | None = None
         rejected = False
+        became_online = False
         async with self._lock:
             now = _now_ms()
             self._prune_stale_locked(now)
             user_map = self._connections.setdefault(uid, {})
+            was_online = bool(user_map)
             prev = user_map.get(device_id)
             if prev is None and len(user_map) >= self.MAX_DEVICES_PER_UID:
                 rejected = True
             else:
+                became_online = not was_online
                 if prev is not None and prev.websocket is not websocket:
                     stale_ws = prev.websocket
                 user_map[device_id] = _ConnectedDevice(
@@ -242,9 +267,12 @@ class UserPlaybackSyncHub:
                 await asyncio.wait_for(websocket.send_text(json.dumps(snapshot_to_send)), timeout=self.WS_TIMEOUT_SEC)
             except Exception:
                 pass
+        if became_online:
+            asyncio.create_task(self._notify_friend_presence(uid, True))
         return True
 
     async def disconnect(self, uid: int, device_id: str, websocket: WebSocket) -> None:
+        went_offline = False
         async with self._lock:
             user_map = self._connections.get(uid)
             if not user_map:
@@ -254,6 +282,9 @@ class UserPlaybackSyncHub:
                 user_map.pop(device_id, None)
             if not user_map:
                 self._connections.pop(uid, None)
+                went_offline = True
+        if went_offline and not self.is_uid_online(uid):
+            asyncio.create_task(self._notify_friend_presence(uid, False))
 
     async def handle_message(
         self,

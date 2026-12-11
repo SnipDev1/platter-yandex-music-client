@@ -494,3 +494,51 @@ val Icons.Rounded.ChatBubbleOutline: ImageVector
         )
     }.also { _chatBubbleOutline = it }
 
+private var _headphones: ImageVector? = null
+val Icons.Rounded.Headphones: ImageVector
+    get() = _headphones ?: materialIcon(name = "Rounded.Headphones") {
+        addPath(
+            pathData = addPathNodes("M12.0,3.0 c-4.97,0.0,-9.0,4.03,-9.0,9.0 v7.0 c0.0,1.1,0.9,2.0,2.0,2.0 h2.0 c1.1,0.0,2.0,-0.9,2.0,-2.0 v-4.0 c0.0,-1.1,-0.9,-2.0,-2.0,-2.0 H5.0 v-1.0 c0.0,-3.87,3.13,-7.0,7.0,-7.0 s7.0,3.13,7.0,7.0 v1.0 h-2.0 c-1.1,0.0,-2.0,0.9,-2.0,2.0 v4.0 c0.0,1.1,0.9,2.0,2.0,2.0 h2.0 c1.1,0.0,2.0,-0.9,2.0,-2.0 v-7.0 c0.0,-4.97,-4.03,-9.0,-9.0,-9.0 Z"),
+            fill = SolidColor(Color.Black),
+            strokeLineCap = StrokeCap.Butt,
+            strokeLineJoin = StrokeJoin.Bevel,
+            strokeLineMiter = 1.0f,
+        )
+    }.also { _headphones = it }
+
+private var _headsetOff: ImageVector? = null
+val Icons.Rounded.HeadsetOff: ImageVector
+    get() = _headsetOff ?: materialIcon(name = "Rounded.HeadsetOff") {
+        addPath(
+            pathData = addPathNodes("M12.0,4.0 c3.87,0.0,7.0,3.13,7.0,7.0 v1.0 h-2.0 c-0.8,0.0,-1.48,0.47,-1.81,1.15 l5.75,5.75 C20.98,18.77,21.0,18.64,21.0,18.5 V11.0 c0.0,-4.97,-4.03,-9.0,-9.0,-9.0 c-1.69,0.0,-3.27,0.47,-4.62,1.28 l1.48,1.48 C9.81,4.28,10.87,4.0,12.0,4.0 Z M2.81,2.81 c-0.39,-0.39,-1.02,-0.39,-1.41,0.0 c-0.39,0.39,-0.39,1.02,0.0,1.41 l2.02,2.02 C3.15,7.39,3.0,9.16,3.0,11.0 v7.0 c0.0,1.1,0.9,2.0,2.0,2.0 h2.0 c1.1,0.0,2.0,-0.9,2.0,-2.0 v-4.0 c0.0,-1.1,-0.9,-2.0,-2.0,-2.0 H5.0 v-1.0 c0.0,-1.28,0.35,-2.48,0.96,-3.51 l9.41,9.41 C15.14,17.22,15.0,17.6,15.0,18.0 v0.0 c0.0,0.49,0.18,0.93,0.47,1.28 l4.31,4.31 c0.39,0.39,1.02,0.39,1.41,0.0 c0.39,-0.39,0.39,-1.02,0.0,-1.41 L2.81,2.81 Z"),
+            fill = SolidColor(Color.Black),
+            strokeLineCap = StrokeCap.Butt,
+            strokeLineJoin = StrokeJoin.Bevel,
+            strokeLineMiter = 1.0f,
+        )
+    }.also { _headsetOff = it }
+
+private var _personAdd: ImageVector? = null
+val Icons.Rounded.PersonAdd: ImageVector
+    get() = _personAdd ?: materialIcon(name = "Rounded.PersonAdd") {
+        addPath(
+            pathData = addPathNodes("M15.0,12.0 c2.21,0.0,4.0,-1.79,4.0,-4.0 s-1.79,-4.0,-4.0,-4.0 s-4.0,1.79,-4.0,4.0 s1.79,4.0,4.0,4.0 Z M6.0,10.0 V8.0 c0.0,-0.55,-0.45,-1.0,-1.0,-1.0 s-1.0,0.45,-1.0,1.0 v2.0 H2.0 c-0.55,0.0,-1.0,0.45,-1.0,1.0 s0.45,1.0,1.0,1.0 h2.0 v2.0 c0.0,0.55,0.45,1.0,1.0,1.0 s1.0,-0.45,1.0,-1.0 v-2.0 h2.0 c0.55,0.0,1.0,-0.45,1.0,-1.0 s-0.45,-1.0,-1.0,-1.0 H6.0 Z M15.0,14.0 c-2.67,0.0,-8.0,1.34,-8.0,4.0 v1.0 c0.0,0.55,0.45,1.0,1.0,1.0 h14.0 c0.55,0.0,1.0,-0.45,1.0,-1.0 v-1.0 c0.0,-2.66,-5.33,-4.0,-8.0,-4.0 Z"),
+            fill = SolidColor(Color.Black),
+            strokeLineCap = StrokeCap.Butt,
+            strokeLineJoin = StrokeJoin.Bevel,
+            strokeLineMiter = 1.0f,
+        )
+    }.also { _personAdd = it }
+
+private var _reply: ImageVector? = null
+val Icons.Rounded.Reply: ImageVector
+    get() = _reply ?: materialIcon(name = "Rounded.Reply") {
+        addPath(
+            pathData = addPathNodes("M10.0,9.0 V7.41 c0.0,-0.89,-1.08,-1.34,-1.71,-0.71 L3.7,11.29 c-0.39,0.39,-0.39,1.02,0.0,1.41 l4.59,4.59 c0.63,0.63,1.71,0.19,1.71,-0.7 V14.9 c5.0,0.0,8.5,1.6,11.0,5.1 c-1.0,-5.0,-4.0,-10.0,-11.0,-11.0 Z"),
+            fill = SolidColor(Color.Black),
+            strokeLineCap = StrokeCap.Butt,
+            strokeLineJoin = StrokeJoin.Bevel,
+            strokeLineMiter = 1.0f,
+        )
+    }.also { _reply = it }
+

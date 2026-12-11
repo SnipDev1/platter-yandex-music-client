@@ -36,19 +36,28 @@ from app.db import (
     upsert_wave_preset,
 )
 from app.chats import (
+    add_group_members,
+    bind_group_room,
     create_group_chat,
+    delete_chat_message,
     delete_user_avatar,
     get_chat_messages,
     get_or_create_dm_chat,
     get_user_brief,
+    kick_group_member,
     leave_chat,
     list_user_chats,
+    load_chat_avatar,
     load_user_avatar,
     mark_chat_read,
     register_push_token,
+    save_chat_avatar,
     save_user_avatar,
     send_chat_message,
+    toggle_chat_message_reaction,
     unregister_push_token,
+    update_group_chat,
+    update_group_member_role,
 )
 from app.fcm import fcm_client
 from app.friends import (
@@ -70,14 +79,20 @@ from app.friends import (
 )
 from app.models import (
     AuthResponse,
+    ChatAddMembersRequest,
     ChatAttachmentModel,
     ChatCreateDmRequest,
     ChatCreateGroupRequest,
+    ChatMemberRoleRequest,
     ChatMessageOut,
+    ChatMessageReactRequest,
     ChatMessagesPageResponse,
+    ChatReactionOut,
     ChatReadRequest,
+    ChatRoomBindRequest,
     ChatSendMessageRequest,
     ChatSummaryOut,
+    ChatUpdateGroupRequest,
     FriendDetailProfileResponse,
     FriendInboxResponse,
     FriendProfileUpdateRequest,
@@ -132,6 +147,8 @@ def _get_sync_hub(app_obj: FastAPI) -> UserPlaybackSyncHub:
     pool: asyncpg.Pool | None = getattr(app_obj.state, "pool", None)
     if pool is not None and hub._friend_uids_resolver is None:
         hub.set_friend_uids_resolver(lambda uid: get_accepted_friend_uids(pool, uid))
+    if hub._room_online_checker is None:
+        hub.set_room_online_checker(lambda check_uid: _get_rooms(app_obj).is_uid_online(check_uid))
     return hub
 
 
@@ -836,7 +853,12 @@ async def get_my_chats(
     uid: int = Depends(require_uid),
 ) -> list[ChatSummaryOut]:
     read_uid_limiter.check(str(uid))
-    return await list_user_chats(request.app.state.pool, uid, _get_sync_hub(request.app))
+    return await list_user_chats(
+        request.app.state.pool,
+        uid,
+        _get_sync_hub(request.app),
+        _get_rooms(request.app),
+    )
 
 
 @app.post("/v1/chats/dm", response_model=ChatSummaryOut)
@@ -847,7 +869,13 @@ async def post_open_dm_chat(
 ) -> ChatSummaryOut:
     write_ip_limiter.check(client_ip(request))
     write_uid_limiter.check(str(uid))
-    return await get_or_create_dm_chat(request.app.state.pool, uid, body.friend_uid, _get_sync_hub(request.app))
+    return await get_or_create_dm_chat(
+        request.app.state.pool,
+        uid,
+        body.friend_uid,
+        _get_sync_hub(request.app),
+        _get_rooms(request.app),
+    )
 
 
 @app.post("/v1/chats/group", response_model=ChatSummaryOut)
@@ -864,6 +892,7 @@ async def post_create_group_chat(
         body.title,
         body.member_uids,
         _get_sync_hub(request.app),
+        _get_rooms(request.app),
     )
     sender_name, sender_avatar = await get_user_brief(request.app.state.pool, uid)
     other_uids = [int(m) for m in body.member_uids if int(m) != uid]
@@ -907,6 +936,7 @@ async def get_chat_history(
         _get_sync_hub(request.app),
         before_id=before_id,
         limit=limit,
+        room_manager=_get_rooms(request.app),
     )
 
 
@@ -925,6 +955,7 @@ async def post_chat_message(
         chat_id,
         body.text,
         body.attachment,
+        reply_to_message_id=body.reply_to_message_id,
     )
     if body.attachment is not None:
         preview = body.text or f"♪ {body.attachment.title}"
@@ -953,6 +984,238 @@ async def post_chat_message(
             data={"deep_link": f"platter://chat/{chat_id}", "kind": "chat_message"},
         )
     return msg_out
+
+
+@app.delete("/v1/chats/{chat_id}/messages/{message_id}")
+async def delete_chat_message_route(
+    request: Request,
+    chat_id: int = Path(ge=1),
+    message_id: int = Path(ge=1),
+    uid: int = Depends(require_uid),
+) -> dict[str, bool]:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    recipients = await delete_chat_message(request.app.state.pool, uid, chat_id, message_id)
+    if recipients:
+        await _get_sync_hub(request.app).notify_uids(
+            recipients,
+            {
+                "type": "friend_event",
+                "event": "chat_message_deleted",
+                "uid": uid,
+                "chat_id": chat_id,
+                "message_id": message_id,
+            },
+        )
+    return {"ok": True}
+
+
+@app.post("/v1/chats/{chat_id}/messages/{message_id}/react", response_model=list[ChatReactionOut])
+async def post_chat_message_react(
+    request: Request,
+    body: ChatMessageReactRequest,
+    chat_id: int = Path(ge=1),
+    message_id: int = Path(ge=1),
+    uid: int = Depends(require_uid),
+) -> list[ChatReactionOut]:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    reactions, recipients = await toggle_chat_message_reaction(
+        request.app.state.pool,
+        uid,
+        chat_id,
+        message_id,
+        body.emoji,
+    )
+    if recipients:
+        await _get_sync_hub(request.app).notify_uids(
+            recipients,
+            {
+                "type": "friend_event",
+                "event": "chat_reaction",
+                "uid": uid,
+                "chat_id": chat_id,
+                "message_id": message_id,
+                "emoji": body.emoji,
+            },
+        )
+    return reactions
+
+
+@app.post("/v1/chats/{chat_id}/avatar", response_model=ChatSummaryOut)
+async def post_upload_chat_avatar(
+    request: Request,
+    chat_id: int = Path(ge=1),
+    uid: int = Depends(require_uid),
+) -> ChatSummaryOut:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    body_bytes = await request.body()
+    summary, recipients = await save_chat_avatar(
+        request.app.state.pool,
+        uid,
+        chat_id,
+        body_bytes,
+        _get_sync_hub(request.app),
+        _get_rooms(request.app),
+    )
+    if recipients:
+        await _get_sync_hub(request.app).notify_uids(
+            recipients,
+            {"type": "friend_event", "event": "chat_updated", "uid": uid, "chat_id": chat_id},
+        )
+    return summary
+
+
+@app.get("/v1/chats/{chat_id}/avatar")
+async def get_public_chat_avatar(
+    request: Request,
+    chat_id: int = Path(ge=1),
+) -> Response:
+    public_ip_limiter.check(client_ip(request))
+    loaded = await load_chat_avatar(request.app.state.pool, chat_id)
+    if loaded is None:
+        raise HTTPException(status_code=404, detail="avatar_not_found")
+    raw, mime, updated_at = loaded
+    return Response(
+        content=raw,
+        media_type=mime,
+        headers={
+            "Cache-Control": "public, max-age=86400",
+            "ETag": f'"chat-{chat_id}-{updated_at}"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@app.patch("/v1/chats/{chat_id}", response_model=ChatSummaryOut)
+async def patch_group_chat(
+    request: Request,
+    body: ChatUpdateGroupRequest,
+    chat_id: int = Path(ge=1),
+    uid: int = Depends(require_uid),
+) -> ChatSummaryOut:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    summary, recipients = await update_group_chat(
+        request.app.state.pool,
+        uid,
+        chat_id,
+        body.title,
+        _get_sync_hub(request.app),
+        _get_rooms(request.app),
+    )
+    if recipients:
+        await _get_sync_hub(request.app).notify_uids(
+            recipients,
+            {"type": "friend_event", "event": "chat_updated", "uid": uid, "chat_id": chat_id},
+        )
+    return summary
+
+
+@app.post("/v1/chats/{chat_id}/members", response_model=ChatSummaryOut)
+async def post_add_group_members(
+    request: Request,
+    body: ChatAddMembersRequest,
+    chat_id: int = Path(ge=1),
+    uid: int = Depends(require_uid),
+) -> ChatSummaryOut:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    summary, recipients = await add_group_members(
+        request.app.state.pool,
+        uid,
+        chat_id,
+        body.member_uids,
+        _get_sync_hub(request.app),
+        _get_rooms(request.app),
+    )
+    if recipients:
+        await _get_sync_hub(request.app).notify_uids(
+            recipients,
+            {"type": "friend_event", "event": "chat_updated", "uid": uid, "chat_id": chat_id},
+        )
+    return summary
+
+
+@app.patch("/v1/chats/{chat_id}/members/{target_uid}/role")
+async def patch_group_member_role(
+    request: Request,
+    body: ChatMemberRoleRequest,
+    chat_id: int = Path(ge=1),
+    target_uid: int = Path(ge=1),
+    uid: int = Depends(require_uid),
+) -> dict[str, bool]:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    recipients = await update_group_member_role(request.app.state.pool, uid, chat_id, target_uid, body.role)
+    if recipients:
+        await _get_sync_hub(request.app).notify_uids(
+            recipients,
+            {"type": "friend_event", "event": "chat_updated", "uid": uid, "chat_id": chat_id},
+        )
+    return {"ok": True}
+
+
+@app.delete("/v1/chats/{chat_id}/members/{target_uid}")
+async def delete_group_member(
+    request: Request,
+    chat_id: int = Path(ge=1),
+    target_uid: int = Path(ge=1),
+    uid: int = Depends(require_uid),
+) -> dict[str, bool]:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    recipients = await kick_group_member(request.app.state.pool, uid, chat_id, target_uid)
+    if recipients:
+        await _get_sync_hub(request.app).notify_uids(
+            recipients,
+            {"type": "friend_event", "event": "chat_updated", "uid": uid, "chat_id": chat_id},
+        )
+    return {"ok": True}
+
+
+@app.post("/v1/chats/{chat_id}/room", response_model=ChatSummaryOut)
+async def post_bind_group_room(
+    request: Request,
+    body: ChatRoomBindRequest,
+    chat_id: int = Path(ge=1),
+    uid: int = Depends(require_uid),
+) -> ChatSummaryOut:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    summary, msg_out, recipients = await bind_group_room(
+        request.app.state.pool,
+        uid,
+        chat_id,
+        body.room_code,
+        _get_sync_hub(request.app),
+        _get_rooms(request.app),
+    )
+    if recipients:
+        await _get_sync_hub(request.app).notify_uids(
+            recipients,
+            {
+                "type": "friend_event",
+                "event": "chat_message" if msg_out is not None else "chat_updated",
+                "uid": uid,
+                "chat_id": chat_id,
+                "message_id": msg_out.id if msg_out is not None else 0,
+                "from_name": msg_out.sender_name if msg_out is not None else "",
+                "room_code": body.room_code or "",
+                "preview": f"Комната {body.room_code}" if body.room_code else "",
+            },
+        )
+        if body.room_code and msg_out is not None:
+            _schedule_fcm(
+                request.app.state.pool,
+                recipients,
+                title=summary.title,
+                body=f"{msg_out.sender_name} запустил(а) комнату {body.room_code}",
+                channel_id="platter_chat",
+                data={"deep_link": f"platter://chat/{chat_id}", "kind": "room_invite"},
+            )
+    return summary
 
 
 @app.post("/v1/chats/{chat_id}/read")

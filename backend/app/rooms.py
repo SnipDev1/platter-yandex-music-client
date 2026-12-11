@@ -269,6 +269,13 @@ class RoomManager:
     def active_room_count(self) -> int:
         return len(self._rooms)
 
+    def is_uid_online(self, uid: int) -> bool:
+        return any(
+            p.uid == uid and p.is_online
+            for room in self._rooms.values()
+            for p in room.participants.values()
+        )
+
     def get_room(self, code: str) -> Room | None:
         return self._rooms.get(normalize_room_code(code))
 

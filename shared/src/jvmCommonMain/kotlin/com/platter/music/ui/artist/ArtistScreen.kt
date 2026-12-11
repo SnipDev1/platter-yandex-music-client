@@ -405,7 +405,7 @@ fun ArtistScreen(
                     val isLiked = likedTrackIds.contains(track.id)
                     val isOffline = offlineTrackIds.contains(track.id)
                     val isPersonalTop = personalTopTrackIds.contains(track.id)
-                    val allTimePlays = listeningStats.countFor(track.id, PlayStatsPeriod.ALL_TIME, track.playCount)
+                    val allTimePlays = listeningStats.countFor(track.id, PlayStatsPeriod.ALL_TIME, 0)
                     val marqueeActive = animationsActive && !isListScrolling
                     val rowShape = when {
                         tracks.size == 1 -> RoundedCornerShape(22.dp)

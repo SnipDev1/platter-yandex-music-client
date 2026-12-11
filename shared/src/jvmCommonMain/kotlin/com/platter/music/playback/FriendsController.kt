@@ -3,6 +3,7 @@ package com.platter.music.playback
 import com.platter.music.data.api.ChatAttachmentDto
 import com.platter.music.data.api.ChatMessageDto
 import com.platter.music.data.api.ChatMessagesPageDto
+import com.platter.music.data.api.ChatReactionDto
 import com.platter.music.data.api.ChatSummaryDto
 import com.platter.music.data.api.CloudPlaybackSyncClient
 import com.platter.music.data.api.FriendDetailProfileDto
@@ -17,6 +18,7 @@ import com.platter.music.data.api.FriendsApi
 import com.platter.music.data.api.FriendsApiException
 import com.platter.music.data.api.SyncedPlaylistDto
 import com.platter.music.data.api.YandexMusicApi
+import com.platter.music.data.local.AppPreferences
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.Track
@@ -76,6 +78,7 @@ data class FriendsUiState(
 data class FriendLoadedProfile(
     val profile: FriendDetailProfileDto,
     val hydratedTopTracks: List<Track> = emptyList(),
+    val friendTrackPlays: Map<String, Int> = emptyMap(),
     val supplementalPlaylists: List<Crate> = emptyList(),
 )
 
@@ -84,6 +87,7 @@ class FriendsController(
     private val yandexApi: YandexMusicApi,
     cloudSyncClient: CloudPlaybackSyncClient,
     private val uiActions: PlatformUiActions? = null,
+    private val prefs: AppPreferences? = null,
     private val deviceIdProvider: () -> String = { "" },
     private val isAppInForeground: () -> Boolean = { true },
     private val stringsProvider: () -> PlatterStrings = { RussianStrings },
@@ -178,14 +182,39 @@ class FriendsController(
                             )
                         }
                     }
+                    "presence" -> {
+                        val nextOnline = ev.online == true
+                        _state.update { cur ->
+                            val nextFriends = cur.friends.map { f ->
+                                if (f.uid == ev.uid) f.copy(isOnline = nextOnline, nowPlaying = if (nextOnline) f.nowPlaying else null) else f
+                            }
+                            val nextChats = cur.chats.map { c ->
+                                if (c.otherUid == ev.uid) c.copy(isOnline = nextOnline) else c
+                            }
+                            val nextPage = cur.activeChatPage?.let { page ->
+                                val nextMembers = page.members.map { m ->
+                                    if (m.uid == ev.uid) m.copy(isOnline = nextOnline) else m
+                                }
+                                val nextChatSummary = if (page.chat.otherUid == ev.uid) {
+                                    page.chat.copy(isOnline = nextOnline)
+                                } else {
+                                    page.chat.copy(isOnline = nextMembers.any { it.uid != cur.me?.uid && it.isOnline })
+                                }
+                                page.copy(chat = nextChatSummary, members = nextMembers)
+                            }
+                            cur.copy(friends = nextFriends, chats = nextChats, activeChatPage = nextPage)
+                        }
+                    }
                 }
-                refreshDebounceJob?.cancel()
-                refreshDebounceJob = scope.launch {
-                    delay(220L)
-                    refreshAll(silent = true)
-                    val openChat = _state.value.activeChatId
-                    if (openChat != null && (ev.event == "chat_message" || ev.chatId == openChat)) {
-                        loadChat(openChat, silent = true)
+                if (ev.event != "presence") {
+                    refreshDebounceJob?.cancel()
+                    refreshDebounceJob = scope.launch {
+                        delay(220L)
+                        refreshAll(silent = true)
+                        val openChat = _state.value.activeChatId
+                        if (openChat != null && (ev.chatId == openChat || ev.event == "chat_message" || ev.event == "chat_message_deleted" || ev.event == "chat_reaction" || ev.event == "chat_updated")) {
+                            loadChat(openChat, silent = true)
+                        }
                     }
                 }
             }
@@ -444,10 +473,12 @@ class FriendsController(
         } else {
             emptyMap()
         }
+        val friendPlaysById = LinkedHashMap<String, Int>(profile.topTracks.size)
         val resolvedTracks = profile.topTracks.mapNotNull { tt ->
+            friendPlaysById[tt.trackId] = tt.plays
             val fetched = hydratedById[tt.trackId]
             if (fetched != null) {
-                fetched.copy(playCount = tt.plays)
+                fetched.copy(playCount = 0)
             } else if (tt.title.isNotBlank()) {
                 Track(
                     id = tt.trackId,
@@ -456,7 +487,7 @@ class FriendsController(
                     artists = tt.artists,
                     durationMs = 0L,
                     coverUri = tt.coverUri,
-                    playCount = tt.plays,
+                    playCount = 0,
                 )
             } else {
                 null
@@ -465,6 +496,7 @@ class FriendsController(
         FriendLoadedProfile(
             profile = profile,
             hydratedTopTracks = resolvedTracks,
+            friendTrackPlays = friendPlaysById,
             supplementalPlaylists = emptyList(),
         )
     }
@@ -518,12 +550,45 @@ class FriendsController(
         _state.update { it.copy(activeChatId = null, activeChatPage = null, isLoadingChat = false) }
     }
 
+    fun getChatDraft(chatId: Long): String = prefs?.getChatDraft(chatId).orEmpty()
+
+    fun saveChatDraft(chatId: Long, text: String) {
+        prefs?.setChatDraft(chatId, text)
+    }
+
+    fun markTrackListenedLocally(trackId: String) {
+        val cleanId = trackId.trim()
+        if (cleanId.isEmpty()) return
+        val myUid = _state.value.me?.uid
+        _state.update { cur ->
+            val page = cur.activeChatPage ?: return@update cur
+            var changed = false
+            val updatedMsgs = page.messages.map { m ->
+                val att = m.attachment
+                if (att != null && att.type == "track" && att.id == cleanId && m.listened != true) {
+                    changed = true
+                    val nextUids = if (myUid != null && myUid !in m.listenedByUids) {
+                        m.listenedByUids + myUid
+                    } else {
+                        m.listenedByUids
+                    }
+                    m.copy(listened = true, listenedByUids = nextUids)
+                } else {
+                    m
+                }
+            }
+            if (!changed) cur else cur.copy(activeChatPage = page.copy(messages = updatedMsgs))
+        }
+    }
+
     suspend fun sendChatMessage(
         chatId: Long,
         text: String,
         attachment: ChatAttachmentDto? = null,
+        replyToMessageId: Long? = null,
     ): Result<ChatMessageDto> = runCatching {
-        val msg = friendsApi.sendChatMessage(chatId, text, attachment)
+        val msg = friendsApi.sendChatMessage(chatId, text, attachment, replyToMessageId)
+        prefs?.setChatDraft(chatId, "")
         uiActions?.triggerHaptic(PlatterHaptic.MESSAGE_SENT)
         _state.update { cur ->
             val nextPage = cur.activeChatPage?.let { page ->
@@ -543,6 +608,102 @@ class FriendsController(
             cur.copy(activeChatPage = nextPage, chats = nextChats)
         }
         msg
+    }
+
+    suspend fun deleteChatMessage(chatId: Long, messageId: Long): Result<Unit> = runCatching {
+        friendsApi.deleteChatMessage(chatId, messageId)
+        _state.update { cur ->
+            val nextPage = cur.activeChatPage?.let { page ->
+                if (page.chat.id == chatId) {
+                    val remaining = page.messages.filterNot { it.id == messageId }
+                    page.copy(
+                        chat = page.chat.copy(lastMessage = remaining.firstOrNull()),
+                        messages = remaining,
+                    )
+                } else {
+                    page
+                }
+            }
+            val nextChats = cur.chats.map { c ->
+                if (c.id == chatId && c.lastMessage?.id == messageId) {
+                    c.copy(lastMessage = nextPage?.messages?.firstOrNull())
+                } else {
+                    c
+                }
+            }
+            cur.copy(activeChatPage = nextPage, chats = nextChats)
+        }
+        uiActions?.triggerHaptic(PlatterHaptic.LIGHT_TAP)
+    }
+
+    suspend fun toggleChatMessageReaction(
+        chatId: Long,
+        messageId: Long,
+        emoji: String,
+    ): Result<List<ChatReactionDto>> = runCatching {
+        val reactions = friendsApi.toggleChatMessageReaction(chatId, messageId, emoji)
+        _state.update { cur ->
+            val nextPage = cur.activeChatPage?.let { page ->
+                if (page.chat.id == chatId) {
+                    page.copy(
+                        messages = page.messages.map { m ->
+                            if (m.id == messageId) m.copy(reactions = reactions) else m
+                        },
+                    )
+                } else {
+                    page
+                }
+            }
+            cur.copy(activeChatPage = nextPage)
+        }
+        uiActions?.triggerHaptic(PlatterHaptic.LIGHT_TAP)
+        reactions
+    }
+
+    suspend fun uploadChatAvatar(chatId: Long, jpegBytes: ByteArray): Result<ChatSummaryDto> = runCatching {
+        val updated = friendsApi.uploadChatAvatar(chatId, jpegBytes)
+        applyUpdatedChatSummary(updated)
+        updated
+    }
+
+    suspend fun updateGroupChat(chatId: Long, title: String): Result<ChatSummaryDto> = runCatching {
+        val updated = friendsApi.updateGroupChat(chatId, title)
+        applyUpdatedChatSummary(updated)
+        updated
+    }
+
+    suspend fun addGroupMembers(chatId: Long, memberUids: List<Long>): Result<ChatSummaryDto> = runCatching {
+        val updated = friendsApi.addGroupMembers(chatId, memberUids)
+        applyUpdatedChatSummary(updated)
+        loadChat(chatId, silent = true)
+        updated
+    }
+
+    suspend fun updateGroupMemberRole(chatId: Long, targetUid: Long, role: String): Result<Unit> = runCatching {
+        friendsApi.updateGroupMemberRole(chatId, targetUid, role)
+        loadChat(chatId, silent = true)
+    }
+
+    suspend fun kickGroupMember(chatId: Long, targetUid: Long): Result<Unit> = runCatching {
+        friendsApi.kickGroupMember(chatId, targetUid)
+        loadChat(chatId, silent = true)
+    }
+
+    suspend fun bindGroupRoom(chatId: Long, roomCode: String?): Result<ChatSummaryDto> = runCatching {
+        val updated = friendsApi.bindGroupRoom(chatId, roomCode)
+        applyUpdatedChatSummary(updated)
+        loadChat(chatId, silent = true)
+        updated
+    }
+
+    private fun applyUpdatedChatSummary(updated: ChatSummaryDto) {
+        _state.update { cur ->
+            val nextChats = cur.chats.map { c -> if (c.id == updated.id) updated else c }
+            val nextPage = cur.activeChatPage?.let { page ->
+                if (page.chat.id == updated.id) page.copy(chat = updated) else page
+            }
+            cur.copy(chats = nextChats, activeChatPage = nextPage)
+        }
     }
 
     suspend fun shareAttachmentToTarget(

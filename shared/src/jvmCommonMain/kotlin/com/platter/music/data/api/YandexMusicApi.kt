@@ -143,6 +143,12 @@ class YandexMusicApi(
             .build()
     }
 
+    private val mutationClient: OkHttpClient by lazy {
+        httpClient.newBuilder()
+            .retryOnConnectionFailure(false)
+            .build()
+    }
+
     suspend fun fetchYandexPassportAvatarUrl(): String? = withContext(Dispatchers.IO) {
         val tok = tokenProvider()?.trim()?.takeIf { it.isNotEmpty() } ?: return@withContext null
         val req = Request.Builder()
@@ -546,7 +552,7 @@ class YandexMusicApi(
             .add("title", title.trim())
             .add("visibility", "private")
             .build()
-        val dto = postFormJson<PlaylistDto>("/users/$uid/playlists/create", form)
+        val dto = postFormJson<PlaylistDto>("/users/$uid/playlists/create", form, noRetry = true)
         dto.toCrate(CrateType.USER_PLAYLIST)
     }
 
@@ -554,13 +560,13 @@ class YandexMusicApi(
         val form = FormBody.Builder()
             .add("value", newTitle.trim())
             .build()
-        val dto = postFormJson<PlaylistDto>("/users/$uid/playlists/$kind/name", form)
+        val dto = postFormJson<PlaylistDto>("/users/$uid/playlists/$kind/name", form, noRetry = true)
         dto.toCrate(CrateType.USER_PLAYLIST)
     }
 
     suspend fun deletePlaylist(uid: Long, kind: Int): Unit = withContext(Dispatchers.IO) {
         val form = FormBody.Builder().build()
-        postFormRaw("/users/$uid/playlists/$kind/delete", form)
+        postFormRaw("/users/$uid/playlists/$kind/delete", form, noRetry = true)
     }
 
     suspend fun insertTrackToPlaylist(
@@ -585,7 +591,7 @@ class YandexMusicApi(
             .add("revision", revision.toString())
             .add("diff", diffJson)
             .build()
-        val dto = postFormJson<PlaylistDto>("/users/$uid/playlists/$kind/change", form)
+        val dto = postFormJson<PlaylistDto>("/users/$uid/playlists/$kind/change", form, noRetry = true)
         dto.toCrate(CrateType.USER_PLAYLIST)
     }
 
@@ -603,7 +609,7 @@ class YandexMusicApi(
             .add("revision", revision.toString())
             .add("diff", diffJson)
             .build()
-        val dto = postFormJson<PlaylistDto>("/users/$uid/playlists/$kind/change", form)
+        val dto = postFormJson<PlaylistDto>("/users/$uid/playlists/$kind/change", form, noRetry = true)
         dto.toCrate(CrateType.USER_PLAYLIST)
     }
 
@@ -640,7 +646,7 @@ class YandexMusicApi(
             .add("revision", revision.toString())
             .add("diff", diffJson)
             .build()
-        val dto = postFormJson<PlaylistDto>("/users/$uid/playlists/$kind/change", form)
+        val dto = postFormJson<PlaylistDto>("/users/$uid/playlists/$kind/change", form, noRetry = true)
         dto.toCrate(CrateType.USER_PLAYLIST)
     }
 
@@ -1391,24 +1397,26 @@ class YandexMusicApi(
         path: String,
         form: FormBody,
         extraHeaders: Map<String, String> = emptyMap(),
+        noRetry: Boolean = false,
     ): T {
         val requestBuilder = Request.Builder()
             .url(normalizedBaseUrl + path)
             .post(form)
         applyStandardHeaders(requestBuilder, extraHeaders)
-        return executeAndDecode(requestBuilder.build())
+        return executeAndDecode(requestBuilder.build(), noRetry = noRetry)
     }
 
     private suspend fun postFormRaw(
         path: String,
         form: FormBody,
         extraHeaders: Map<String, String> = emptyMap(),
+        noRetry: Boolean = false,
     ) {
         val requestBuilder = Request.Builder()
             .url(normalizedBaseUrl + path)
             .post(form)
         applyStandardHeaders(requestBuilder, extraHeaders)
-        executeRaw(requestBuilder.build())
+        executeRaw(requestBuilder.build(), noRetry = noRetry)
     }
 
     private suspend inline fun <reified T> postJsonBody(
@@ -1450,8 +1458,9 @@ class YandexMusicApi(
         extraHeaders.forEach { (k, v) -> builder.header(k, v) }
     }
 
-    private suspend fun executeRaw(request: Request): String {
-        httpClient.newCall(request).await().use { response ->
+    private suspend fun executeRaw(request: Request, noRetry: Boolean = false): String {
+        val clientToUse = if (noRetry) mutationClient else httpClient
+        clientToUse.newCall(request).await().use { response ->
             val raw = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 if (response.code == 401 && request.header("Authorization") != null) {
@@ -1463,8 +1472,8 @@ class YandexMusicApi(
         }
     }
 
-    private suspend inline fun <reified T> executeAndDecode(request: Request): T {
-        val raw = executeRaw(request)
+    private suspend inline fun <reified T> executeAndDecode(request: Request, noRetry: Boolean = false): T {
+        val raw = executeRaw(request, noRetry = noRetry)
         val envelope = json.decodeFromString<ApiEnvelope<T>>(raw)
         if (envelope.error != null) {
             throw YandexApiException(400, envelope.error.message ?: envelope.error.name ?: "API error")

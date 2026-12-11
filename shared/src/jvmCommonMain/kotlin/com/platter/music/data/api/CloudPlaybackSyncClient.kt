@@ -42,6 +42,7 @@ data class FriendRealtimeEvent(
     val trackTitle: String = "",
     val preview: String = "",
     val roomCode: String = "",
+    val online: Boolean? = null,
 )
 
 data class CloudRemotePlaybackState(
@@ -98,6 +99,7 @@ private data class CloudSyncIncomingFrameWire(
     @SerialName("track_title") val trackTitle: String = "",
     val preview: String = "",
     @SerialName("room_code") val roomCode: String = "",
+    val online: Boolean? = null,
 )
 
 /**
@@ -325,6 +327,7 @@ class CloudPlaybackSyncClient(
             trackTitle = frame.trackTitle,
             preview = frame.preview,
             roomCode = frame.roomCode,
+            online = frame.online,
         )
     }.getOrNull()
 

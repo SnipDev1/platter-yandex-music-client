@@ -180,6 +180,27 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 
 CREATE INDEX IF NOT EXISTS idx_chat_messages_chat_id_id ON chat_messages (chat_id, id DESC);
 
+ALTER TABLE chats ADD COLUMN IF NOT EXISTS avatar_url TEXT;
+ALTER TABLE chats ADD COLUMN IF NOT EXISTS active_room_code TEXT;
+ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS reply_to_message_id BIGINT;
+
+CREATE TABLE IF NOT EXISTS chat_message_reactions (
+    message_id BIGINT NOT NULL REFERENCES chat_messages(id) ON DELETE CASCADE,
+    uid BIGINT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+    emoji TEXT NOT NULL,
+    created_at_ms BIGINT NOT NULL,
+    PRIMARY KEY (message_id, uid, emoji)
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_msg_reactions_msg ON chat_message_reactions (message_id);
+
+CREATE TABLE IF NOT EXISTS chat_avatars (
+    chat_id BIGINT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
+    content_type TEXT NOT NULL,
+    data BYTEA NOT NULL,
+    updated_at_ms BIGINT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS play_events (
     id BIGSERIAL PRIMARY KEY,
     uid BIGINT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,

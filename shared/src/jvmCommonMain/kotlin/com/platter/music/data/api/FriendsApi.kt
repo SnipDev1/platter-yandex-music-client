@@ -260,6 +260,23 @@ data class ChatMemberDto(
 )
 
 @Serializable
+data class ChatReplyPreviewDto(
+    val id: Long,
+    @SerialName("sender_uid") val senderUid: Long,
+    @SerialName("sender_name") val senderName: String = "",
+    val text: String = "",
+    @SerialName("attachment_title") val attachmentTitle: String? = null,
+)
+
+@Serializable
+data class ChatReactionDto(
+    val emoji: String,
+    val count: Int = 1,
+    @SerialName("reacted_by_me") val reactedByMe: Boolean = false,
+    val uids: List<Long> = emptyList(),
+)
+
+@Serializable
 data class ChatMessageDto(
     val id: Long,
     @SerialName("chat_id") val chatId: Long,
@@ -269,6 +286,10 @@ data class ChatMessageDto(
     val kind: String = "text",
     val text: String = "",
     val attachment: ChatAttachmentDto? = null,
+    @SerialName("reply_to") val replyTo: ChatReplyPreviewDto? = null,
+    val reactions: List<ChatReactionDto> = emptyList(),
+    val listened: Boolean? = null,
+    @SerialName("listened_by_uids") val listenedByUids: List<Long> = emptyList(),
     @SerialName("created_at_ms") val createdAtMs: Long = 0L,
 )
 
@@ -282,6 +303,8 @@ data class ChatSummaryDto(
     @SerialName("is_online") val isOnline: Boolean = false,
     @SerialName("members_count") val membersCount: Int = 2,
     @SerialName("unread_count") val unreadCount: Int = 0,
+    @SerialName("active_room_code") val activeRoomCode: String? = null,
+    @SerialName("my_role") val myRole: String = "member",
     @SerialName("last_message") val lastMessage: ChatMessageDto? = null,
     @SerialName("updated_at_ms") val updatedAtMs: Long = 0L,
 )
@@ -308,6 +331,32 @@ private data class ChatCreateGroupBody(
 private data class ChatSendMessageBody(
     val text: String = "",
     val attachment: ChatAttachmentDto? = null,
+    @SerialName("reply_to_message_id") val replyToMessageId: Long? = null,
+)
+
+@Serializable
+private data class ChatMessageReactBody(
+    val emoji: String,
+)
+
+@Serializable
+private data class ChatUpdateGroupBody(
+    val title: String,
+)
+
+@Serializable
+private data class ChatAddMembersBody(
+    @SerialName("member_uids") val memberUids: List<Long>,
+)
+
+@Serializable
+private data class ChatMemberRoleBody(
+    val role: String,
+)
+
+@Serializable
+private data class ChatRoomBindBody(
+    @SerialName("room_code") val roomCode: String? = null,
 )
 
 @Serializable
@@ -471,10 +520,66 @@ class FriendsApi(
         chatId: Long,
         text: String,
         attachment: ChatAttachmentDto? = null,
+        replyToMessageId: Long? = null,
     ): ChatMessageDto = requestJson(
         "POST",
         "$normalizedBaseUrl/v1/chats/$chatId/messages",
-        json.encodeToString(ChatSendMessageBody(text = text.trim(), attachment = attachment)),
+        json.encodeToString(
+            ChatSendMessageBody(
+                text = text.trim(),
+                attachment = attachment,
+                replyToMessageId = replyToMessageId,
+            ),
+        ),
+    )
+
+    suspend fun deleteChatMessage(chatId: Long, messageId: Long) {
+        requestUnit("DELETE", "$normalizedBaseUrl/v1/chats/$chatId/messages/$messageId")
+    }
+
+    suspend fun toggleChatMessageReaction(
+        chatId: Long,
+        messageId: Long,
+        emoji: String,
+    ): List<ChatReactionDto> = requestJson(
+        "POST",
+        "$normalizedBaseUrl/v1/chats/$chatId/messages/$messageId/react",
+        json.encodeToString(ChatMessageReactBody(emoji = emoji.trim())),
+    )
+
+    suspend fun uploadChatAvatar(chatId: Long, jpegBytes: ByteArray): ChatSummaryDto = withContext(Dispatchers.IO) {
+        val raw = executeBinaryWithAuthRetry("POST", "$normalizedBaseUrl/v1/chats/$chatId/avatar", jpegBytes, JPEG_MEDIA_TYPE)
+        json.decodeFromString<ChatSummaryDto>(raw)
+    }
+
+    suspend fun updateGroupChat(chatId: Long, title: String): ChatSummaryDto = requestJson(
+        "PATCH",
+        "$normalizedBaseUrl/v1/chats/$chatId",
+        json.encodeToString(ChatUpdateGroupBody(title = title.trim())),
+    )
+
+    suspend fun addGroupMembers(chatId: Long, memberUids: List<Long>): ChatSummaryDto = requestJson(
+        "POST",
+        "$normalizedBaseUrl/v1/chats/$chatId/members",
+        json.encodeToString(ChatAddMembersBody(memberUids = memberUids)),
+    )
+
+    suspend fun updateGroupMemberRole(chatId: Long, targetUid: Long, role: String) {
+        requestUnit(
+            "PATCH",
+            "$normalizedBaseUrl/v1/chats/$chatId/members/$targetUid/role",
+            json.encodeToString(ChatMemberRoleBody(role = role)),
+        )
+    }
+
+    suspend fun kickGroupMember(chatId: Long, targetUid: Long) {
+        requestUnit("DELETE", "$normalizedBaseUrl/v1/chats/$chatId/members/$targetUid")
+    }
+
+    suspend fun bindGroupRoom(chatId: Long, roomCode: String?): ChatSummaryDto = requestJson(
+        "POST",
+        "$normalizedBaseUrl/v1/chats/$chatId/room",
+        json.encodeToString(ChatRoomBindBody(roomCode = roomCode?.trim()?.uppercase()?.takeIf { it.isNotEmpty() })),
     )
 
     suspend fun markChatRead(chatId: Long, lastReadMessageId: Long) {

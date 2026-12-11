@@ -59,6 +59,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.AddToQueue
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -680,6 +681,20 @@ fun RecordCrateSheet(
                                                 )
                                             }
                                         }
+                                        if (onEnqueueTracks != null && tracks.isNotEmpty()) {
+                                            IconButton(
+                                                onClick = { onEnqueueTracks(tracks) },
+                                                enabled = !playbackLocked,
+                                                modifier = Modifier.size(38.dp),
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.AddToQueue,
+                                                    contentDescription = strings.addToQueueAction,
+                                                    tint = if (deckColors.isDark) Color.White else colorScheme.onBackground,
+                                                    modifier = Modifier.size(20.dp),
+                                                )
+                                            }
+                                        }
                                         if (onShareCrateToChat != null && crate.toChatAttachment() != null) {
                                             IconButton(
                                                 onClick = { onShareCrateToChat(crate) },
@@ -1172,7 +1187,7 @@ private fun TrackCardsList(
                 isPersonalTop = personalTopTrackIds.contains(overlayTrack.id),
                 isQueueMode = isQueueMode,
                 isDragging = true,
-                allTimePlays = listeningStats.countFor(overlayTrack.id, PlayStatsPeriod.ALL_TIME, overlayTrack.playCount),
+                allTimePlays = listeningStats.countFor(overlayTrack.id, PlayStatsPeriod.ALL_TIME, 0),
                 hapticsEnabled = hapticsEnabled,
                 showReorderHandle = true,
                 dragInteractionActive = true,
@@ -1248,7 +1263,7 @@ private fun TrackCardsList(
                             isPersonalTop = personalTopTrackIds.contains(track.id),
                             isQueueMode = isQueueMode,
                             isDragging = false,
-                            allTimePlays = listeningStats.countFor(track.id, PlayStatsPeriod.ALL_TIME, track.playCount),
+                            allTimePlays = listeningStats.countFor(track.id, PlayStatsPeriod.ALL_TIME, 0),
                             hapticsEnabled = hapticsEnabled,
                             showReorderHandle = onMove != null,
                             dragInteractionActive = draggedKey != null,

@@ -3,10 +3,16 @@ package com.platter.music.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -14,6 +20,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,42 +30,61 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ExitToApp
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddToQueue
+import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.HeadsetOff
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Reply
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -66,6 +93,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -73,25 +101,43 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import com.platter.music.data.api.ChatAttachmentDto
+import com.platter.music.data.api.ChatMemberDto
+import com.platter.music.data.api.ChatMessageDto
+import com.platter.music.data.api.ChatMessagesPageDto
+import com.platter.music.data.api.ChatReactionDto
 import com.platter.music.data.api.ChatSummaryDto
 import com.platter.music.data.api.FriendNowPlayingDto
+import com.platter.music.data.api.FriendPrivacySettings
 import com.platter.music.data.api.FriendRequestItemDto
 import com.platter.music.data.api.FriendSearchResultDto
 import com.platter.music.data.api.FriendSelfProfileDto
 import com.platter.music.data.api.FriendSummaryDto
 import com.platter.music.data.api.FriendsLinkRules
+import com.platter.music.domain.model.Crate
+import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.Track
+import com.platter.music.domain.model.formatYandexCoverUrl
+import com.platter.music.playback.FriendLoadedProfile
 import com.platter.music.playback.FriendsUiState
 import com.platter.music.playback.ListeningRoomState
 import com.platter.music.playback.ParticipantPermissionOverrides
@@ -103,33 +149,71 @@ import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.glassSheetScrimColor
 import com.platter.music.ui.theme.liquidGlass
+import com.platter.music.ui.theme.modalGlassContainerColor
 import kotlinx.coroutines.launch
+
+sealed interface SocialDrawerRoute {
+    data object Home : SocialDrawerRoute
+    data class Chat(val chatId: Long) : SocialDrawerRoute
+    data class GroupSettings(val chatId: Long) : SocialDrawerRoute
+    data object CreateGroup : SocialDrawerRoute
+    data object AddFriend : SocialDrawerRoute
+    data class FriendProfile(
+        val friendUid: Long,
+        val fallbackName: String,
+        val fallbackHandle: String? = null,
+    ) : SocialDrawerRoute
+    data object EditProfile : SocialDrawerRoute
+    data object Privacy : SocialDrawerRoute
+}
 
 @Composable
 fun SocialHubSheet(
-    initialTab: Int = 0, // 0 = Chats, 1 = Friends, 2 = Room
+    initialTab: Int = 0, // 0 = Friends+Chats, 1 = Room
+    initialRoute: SocialDrawerRoute = SocialDrawerRoute.Home,
     friendsState: FriendsUiState,
     prefilledFriendCode: String? = null,
     roomState: ListeningRoomState,
     prefilledRoomJoinCode: String? = null,
+    currentTrack: Track? = null,
+    queueTracks: List<Track> = emptyList(),
+    userCrates: List<Crate> = emptyList(),
+    accountUid: Long? = null,
     glassTint: Color = Color.Transparent,
     onRefreshFriends: () -> Unit,
     onSearchFriends: (String) -> Unit,
     onSendFriendRequest: suspend (targetUid: Long?, query: String?) -> Result<Any>,
     onAcceptFriendRequest: suspend (uid: Long) -> Result<Any>,
     onDeclineFriendRequest: suspend (uid: Long) -> Result<Any>,
+    onRemoveFriend: suspend (uid: Long) -> Result<Any>,
     onUpdateMyProfile: suspend (displayName: String?, handle: String?) -> Result<Any>,
     onUploadAvatar: suspend (ByteArray) -> Result<FriendSelfProfileDto>,
     onResetAvatar: suspend () -> Result<FriendSelfProfileDto>,
-    onMarkInboxRead: () -> Unit,
-    onOpenFriendProfile: (FriendSummaryDto) -> Unit,
-    onOpenFriendPrivacy: () -> Unit,
+    onUpdatePrivacy: suspend (FriendPrivacySettings) -> Unit,
+    onToggleHiddenPlaylist: suspend (Int) -> Unit,
+    onLoadFriendProfile: suspend (Long) -> Result<FriendLoadedProfile>,
     onOpenChat: (Long) -> Unit,
     onStartDmChat: suspend (Long) -> Result<ChatSummaryDto>,
     onCreateGroupChat: suspend (title: String, memberUids: List<Long>) -> Result<ChatSummaryDto>,
+    onUploadChatAvatar: suspend (chatId: Long, jpegBytes: ByteArray) -> Result<ChatSummaryDto>,
+    onUpdateGroupChat: suspend (chatId: Long, title: String) -> Result<ChatSummaryDto>,
+    onAddGroupMembers: suspend (chatId: Long, memberUids: List<Long>) -> Result<ChatSummaryDto>,
+    onUpdateGroupMemberRole: suspend (chatId: Long, targetUid: Long, role: String) -> Result<Unit>,
+    onKickGroupMember: suspend (chatId: Long, targetUid: Long) -> Result<Unit>,
+    onBindGroupRoom: suspend (chatId: Long, roomCode: String?) -> Result<ChatSummaryDto>,
+    onLeaveChat: suspend (chatId: Long) -> Result<Unit>,
+    onGetChatDraft: (chatId: Long) -> String,
+    onSaveChatDraft: (chatId: Long, text: String) -> Unit,
+    onSendChatMessage: suspend (chatId: Long, text: String, attachment: ChatAttachmentDto?, replyToMessageId: Long?) -> Result<ChatMessageDto>,
+    onDeleteChatMessage: suspend (chatId: Long, messageId: Long) -> Result<Unit>,
+    onToggleChatReaction: suspend (chatId: Long, messageId: Long, emoji: String) -> Result<List<ChatReactionDto>>,
     onPlayTrack: (Track, List<Track>) -> Unit,
     onEnqueueTrack: (Track) -> Unit,
-    onSendReaction: suspend (friendUid: Long, emoji: String, trackId: String?, trackTitle: String) -> Result<Unit>,
+    onPlayFriendWave: (seeds: List<String>, title: String) -> Unit,
+    onOpenArtist: (artistId: Long, name: String) -> Unit,
+    onOpenCrate: (Crate) -> Unit,
+    onSendReaction: suspend (friendUid: Long, emoji: String, trackId: String?, trackTitle: String) -> Result<Any>,
+    onInviteFriendToRoom: suspend (friendUid: Long, roomCode: String) -> Result<Any>,
     onCreateRoom: suspend (guestPermissions: RoomPermissions) -> Result<ListeningRoomState>,
     onJoinRoom: suspend (codeOrLink: String) -> Result<ListeningRoomState>,
     onLeaveOrCloseRoom: () -> Unit,
@@ -144,24 +228,62 @@ fun SocialHubSheet(
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     val uiActions = LocalPlatformUiActions.current
-    val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
 
-    var activeTab by remember(initialTab, prefilledRoomJoinCode, prefilledFriendCode) {
+    var activeTab by remember(initialTab, prefilledRoomJoinCode) {
         mutableIntStateOf(
             when {
-                !prefilledRoomJoinCode.isNullOrBlank() -> 2
-                !prefilledFriendCode.isNullOrBlank() -> 1
-                else -> initialTab.coerceIn(0, 2)
+                !prefilledRoomJoinCode.isNullOrBlank() -> 1
+                else -> initialTab.coerceIn(0, 1)
             },
         )
     }
 
-    var searchQuery by remember(prefilledFriendCode) { mutableStateOf(prefilledFriendCode.orEmpty()) }
-    var showEditProfileDialog by remember { mutableStateOf(false) }
-    var showCreateGroupDialog by remember { mutableStateOf(false) }
+    val routeStack = remember {
+        mutableStateListOf<SocialDrawerRoute>().apply {
+            add(SocialDrawerRoute.Home)
+            if (initialRoute != SocialDrawerRoute.Home) add(initialRoute)
+        }
+    }
+    val currentRoute = routeStack.lastOrNull() ?: SocialDrawerRoute.Home
+
+    fun pushRoute(route: SocialDrawerRoute) {
+        if (currentRoute == route) return
+        if (route is SocialDrawerRoute.Chat) {
+            onOpenChat(route.chatId)
+        }
+        routeStack.add(route)
+    }
+
+    fun popRouteOrClose(closeFn: () -> Unit) {
+        if (routeStack.size > 1) {
+            val popped = routeStack.removeAt(routeStack.lastIndex)
+            if (popped is SocialDrawerRoute.Chat && routeStack.lastOrNull() !is SocialDrawerRoute.Chat) {
+                // Keep activeChatId cleaned when exiting chat thread
+            }
+        } else {
+            closeFn()
+        }
+    }
+
+    LaunchedEffect(initialRoute) {
+        if (initialRoute != SocialDrawerRoute.Home && routeStack.lastOrNull() != initialRoute) {
+            if (initialRoute is SocialDrawerRoute.Chat) {
+                onOpenChat(initialRoute.chatId)
+            }
+            routeStack.add(initialRoute)
+        }
+    }
+
+    LaunchedEffect(prefilledFriendCode) {
+        if (!prefilledFriendCode.isNullOrBlank() && currentRoute == SocialDrawerRoute.Home) {
+            routeStack.add(SocialDrawerRoute.AddFriend)
+        }
+    }
+
+    var showMoreMenu by remember { mutableStateOf(false) }
     var showMyQrDialog by remember { mutableStateOf(false) }
-    var showFriendQrScanner by remember { mutableStateOf(false) }
     var noticeBanner by remember { mutableStateOf<String?>(null) }
 
     val openAnim = remember { Animatable(0f) }
@@ -175,27 +297,30 @@ fun SocialHubSheet(
         openAnim.animateTo(1f, spring(dampingRatio = 0.88f, stiffness = 360f))
     }
 
-    LaunchedEffect(activeTab, friendsState.unreadInboxCount) {
-        if (activeTab == 0 && friendsState.unreadInboxCount > 0) {
-            onMarkInboxRead()
-        }
-    }
-
     val closeDrawer: () -> Unit = {
         if (!isClosing) {
             isClosing = true
             scope.launch {
-                openAnim.animateTo(0f, tween(200, easing = FastOutSlowInEasing))
+                openAnim.animateTo(0f, tween(210, easing = FastOutSlowInEasing))
                 onDismiss()
             }
         }
     }
 
-    PlatformBackHandler(onBack = closeDrawer)
+    PlatformBackHandler(
+        onBack = {
+            when {
+                showMoreMenu -> showMoreMenu = false
+                routeStack.size > 1 -> popRouteOrClose(closeDrawer)
+                else -> closeDrawer()
+            }
+        },
+    )
 
     val effectiveTint = if (glassTint != Color.Transparent) glassTint else colorScheme.surface
-    val cardBg = if (deckColors.isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.56f)
-    val cardBorder = if (deckColors.isDark) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.65f)
+    val cardBg = if (deckColors.isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.54f)
+    val cardBorder = Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.62f)
+    val extraFrostColor = if (deckColors.isDark) Color(0xFF0A0D16) else Color(0xFFF6F8FC)
     val drawerShape = remember { RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp) }
 
     val dragFraction = (-dragOffsetX / panelWidthPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
@@ -204,7 +329,7 @@ fun SocialHubSheet(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(glassSheetScrimColor(deckColors.isDark).copy(alpha = 0.52f * scrimFraction))
+            .background(glassSheetScrimColor(deckColors.isDark).copy(alpha = 0.50f * scrimFraction))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -213,13 +338,16 @@ fun SocialHubSheet(
         contentAlignment = Alignment.CenterStart,
     ) {
         val drawerMaxWidth = (maxWidth * 0.90f).coerceAtMost(420.dp)
+        val translationXProvider: () -> Float = {
+            -(1f - openAnim.value.coerceIn(0f, 1f)) * panelWidthPx + dragOffsetX.coerceAtMost(0f)
+        }
 
         Box(
             modifier = Modifier
                 .width(drawerMaxWidth)
                 .fillMaxHeight()
                 .onSizeChanged { if (it.width > 0) panelWidthPx = it.width.toFloat() }
-                .pointerInput(Unit) {
+                .pointerInput(currentRoute) {
                     val velocityTracker = VelocityTracker()
                     detectHorizontalDragGestures(
                         onDragStart = {
@@ -234,7 +362,7 @@ fun SocialHubSheet(
                         onDragEnd = {
                             isDragging = false
                             val vx = velocityTracker.calculateVelocity().x
-                            if (dragOffsetX < -panelWidthPx * 0.30f || vx < -650f) {
+                            if (dragOffsetX < -panelWidthPx * 0.28f || vx < -650f) {
                                 closeDrawer()
                             } else {
                                 dragOffsetX = 0f
@@ -245,6 +373,10 @@ fun SocialHubSheet(
                             dragOffsetX = 0f
                         },
                     )
+                }
+                .graphicsLayer {
+                    translationX = translationXProvider()
+                    alpha = (openAnim.value * 4f).coerceIn(0f, 1f)
                 }
                 .liquidGlass(
                     cornerRadius = 28.dp,
@@ -258,12 +390,16 @@ fun SocialHubSheet(
                     glareFactor = 0.16f,
                     fresnelFactor = 0.08f,
                     shapeOverride = drawerShape,
-                    translationOffsetProvider = {
-                        val f = openAnim.value.coerceIn(0f, 1f)
-                        Offset(-(1f - f) * panelWidthPx + dragOffsetX, 0f)
-                    },
+                    translationOffsetProvider = { Offset(translationXProvider(), 0f) },
+                    restingRootPositionProvider = { Offset.Zero },
                     backdropMinIntervalMs = if (isDragging) 16L else 48L,
                 )
+                .drawBehind {
+                    val extraAlpha = openAnim.value.coerceIn(0f, 1f) * (1f - dragFraction) * 0.18f
+                    if (extraAlpha > 0.002f) {
+                        drawRect(extraFrostColor.copy(alpha = extraAlpha))
+                    }
+                }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -277,357 +413,593 @@ fun SocialHubSheet(
                     .displayCutoutPadding()
                     .navigationBarsPadding()
                     .imePadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
             ) {
-                // Header: profile avatar + actions + close
-                SocialDrawerHeader(
-                    me = friendsState.me,
-                    hasFriends = friendsState.friends.isNotEmpty(),
-                    onOpenEditProfile = {
-                        uiActions.triggerHaptic(PlatterHaptic.LIGHT_TAP)
-                        showEditProfileDialog = true
-                    },
-                    onCopyInvite = {
-                        val url = friendsState.me?.shareUrl?.takeIf { it.isNotBlank() } ?: return@SocialDrawerHeader
-                        uiActions.triggerHaptic(PlatterHaptic.LIGHT_TAP)
-                        uiActions.copyToClipboard("Platter", url)
-                        noticeBanner = strings.friendsInviteLinkCopiedMsg
-                    },
-                    onShowQr = {
-                        uiActions.triggerHaptic(PlatterHaptic.LIGHT_TAP)
-                        showMyQrDialog = true
-                    },
-                    onNewGroup = {
-                        uiActions.triggerHaptic(PlatterHaptic.LIGHT_TAP)
-                        showCreateGroupDialog = true
-                    },
-                    onOpenPrivacy = {
-                        uiActions.triggerHaptic(PlatterHaptic.LIGHT_TAP)
-                        onOpenFriendPrivacy()
-                    },
-                    onClose = closeDrawer,
-                )
-
-                Spacer(Modifier.height(10.dp))
-
-                // 3-Tab Switcher: Чаты | Друзья | Комната
-                SocialTabsBar(
-                    activeTab = activeTab,
-                    unreadChatsCount = friendsState.unreadChatsCount,
-                    incomingRequestsCount = friendsState.incoming.size,
-                    roomActive = roomState.isActive,
-                    cardBg = cardBg,
-                    cardBorder = cardBorder,
-                    onSelectTab = { tab ->
-                        uiActions.triggerHaptic(PlatterHaptic.LIGHT_TAP)
-                        activeTab = tab
-                    },
-                )
-
-                AnimatedVisibility(visible = !noticeBanner.isNullOrBlank()) {
-                    noticeBanner?.let { msg ->
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = colorScheme.primary.copy(alpha = 0.16f),
-                            border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.4f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 8.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    text = msg,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = colorScheme.onSurface,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = strings.close,
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .clickable { noticeBanner = null },
-                                    tint = colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
+                noticeBanner?.let { banner ->
+                    LaunchedEffect(banner) {
+                        kotlinx.coroutines.delay(2_200L)
+                        if (noticeBanner == banner) noticeBanner = null
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = colorScheme.primary.copy(alpha = 0.18f),
+                        border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp),
+                    ) {
+                        Text(
+                            text = banner,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colorScheme.primary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
                     }
                 }
 
-                Spacer(Modifier.height(10.dp))
-
-                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    when (activeTab) {
-                        0 -> ChatsTabBody(
-                            chats = friendsState.chats,
-                            friendsCount = friendsState.friends.size,
-                            isLoading = friendsState.isLoading,
+                when (val route = currentRoute) {
+                    SocialDrawerRoute.Home -> {
+                        SocialHomeHeader(
+                            me = friendsState.me,
+                            activeTab = activeTab,
+                            unreadBadge = friendsState.badgeCount,
+                            roomIsActive = roomState.isActive,
                             cardBg = cardBg,
                             cardBorder = cardBorder,
-                            onOpenChat = { chatId ->
+                            onSelectTab = { tab ->
                                 uiActions.triggerHaptic(PlatterHaptic.LIGHT_TAP)
-                                onOpenChat(chatId)
+                                activeTab = tab
                             },
-                            onCreateGroup = { showCreateGroupDialog = true },
-                            onGoToFriends = { activeTab = 1 },
+                            onOpenEditProfile = {
+                                uiActions.triggerHaptic(PlatterHaptic.LIGHT_TAP)
+                                pushRoute(SocialDrawerRoute.EditProfile)
+                            },
+                            onOpenAddFriend = {
+                                uiActions.triggerHaptic(PlatterHaptic.LIGHT_TAP)
+                                pushRoute(SocialDrawerRoute.AddFriend)
+                            },
+                            onOpenMenu = {
+                                uiActions.triggerHaptic(PlatterHaptic.LIGHT_TAP)
+                                showMoreMenu = true
+                            },
                         )
 
-                        1 -> FriendsTabBody(
+                        Spacer(Modifier.height(10.dp))
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                        ) {
+                            if (activeTab == 0) {
+                                UnifiedFriendsChatsTab(
+                                    friendsState = friendsState,
+                                    cardBg = cardBg,
+                                    cardBorder = cardBorder,
+                                    onGetChatDraft = onGetChatDraft,
+                                    onAcceptRequest = { uid ->
+                                        scope.launch {
+                                            val r = onAcceptFriendRequest(uid)
+                                            if (r.isSuccess) {
+                                                uiActions.triggerHaptic(PlatterHaptic.SUCCESS)
+                                            }
+                                        }
+                                    },
+                                    onDeclineRequest = { uid -> scope.launch { onDeclineFriendRequest(uid) } },
+                                    onOpenChat = { chatId -> pushRoute(SocialDrawerRoute.Chat(chatId)) },
+                                    onOpenOrCreateDm = { friend ->
+                                        scope.launch {
+                                            val existing = friendsState.chats.firstOrNull {
+                                                it.kind == "dm" && it.otherUid == friend.uid
+                                            }
+                                            if (existing != null) {
+                                                pushRoute(SocialDrawerRoute.Chat(existing.id))
+                                            } else {
+                                                onStartDmChat(friend.uid).onSuccess { summary ->
+                                                    pushRoute(SocialDrawerRoute.Chat(summary.id))
+                                                }.onFailure { err ->
+                                                    noticeBanner = err.localizedMessage
+                                                }
+                                            }
+                                        }
+                                    },
+                                    onOpenFriendProfile = { friend ->
+                                        pushRoute(
+                                            SocialDrawerRoute.FriendProfile(
+                                                friendUid = friend.uid,
+                                                fallbackName = friend.displayName,
+                                                fallbackHandle = friend.handle,
+                                            ),
+                                        )
+                                    },
+                                    onOpenGroupSettings = { chatId ->
+                                        pushRoute(SocialDrawerRoute.GroupSettings(chatId))
+                                    },
+                                    onPlayFriendNowPlaying = { np ->
+                                        val tr = np.toPlayableTrack()
+                                        onPlayTrack(tr, listOf(tr))
+                                        closeDrawer()
+                                    },
+                                    onOpenAddFriend = { pushRoute(SocialDrawerRoute.AddFriend) },
+                                )
+                            } else {
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    ListeningRoomSheetBody(
+                                        roomState = roomState,
+                                        prefilledJoinCode = prefilledRoomJoinCode,
+                                        cardBg = cardBg,
+                                        cardBorder = cardBorder,
+                                        onCreateRoom = onCreateRoom,
+                                        onJoinRoom = onJoinRoom,
+                                        onLeaveOrCloseRoom = onLeaveOrCloseRoom,
+                                        onTransferHost = onTransferHost,
+                                        onUpdateGuestPermissions = onUpdateGuestPermissions,
+                                        onUpdateParticipantPermissions = onUpdateParticipantPermissions,
+                                        onUpdateNickname = onUpdateNickname,
+                                        onDismiss = closeDrawer,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    is SocialDrawerRoute.Chat -> {
+                        InPlaceChatScreen(
+                            chatId = route.chatId,
+                            myUid = friendsState.me?.uid ?: accountUid ?: 0L,
                             friendsState = friendsState,
-                            searchQuery = searchQuery,
+                            roomState = roomState,
+                            currentTrack = currentTrack,
+                            queueTracks = queueTracks,
+                            userCrates = userCrates,
                             cardBg = cardBg,
                             cardBorder = cardBorder,
-                            onQueryChange = { q ->
-                                searchQuery = q
-                                if (q.trim().length >= 2) {
-                                    onSearchFriends(q.trim())
-                                }
+                            onBack = { popRouteOrClose(closeDrawer) },
+                            onGetChatDraft = onGetChatDraft,
+                            onSaveChatDraft = onSaveChatDraft,
+                            onSendMessage = { text, att, replyId ->
+                                onSendChatMessage(route.chatId, text, att, replyId)
                             },
-                            onSubmitAddOrSearch = {
-                                val raw = searchQuery.trim()
-                                if (raw.isEmpty()) return@FriendsTabBody
-                                scope.launch {
-                                    val code = FriendsLinkRules.parseFriendCodeInput(raw)
-                                    if (code != null) {
-                                        val res = onSendFriendRequest(null, code)
-                                        if (res.isSuccess) {
-                                            uiActions.triggerHaptic(PlatterHaptic.SUCCESS)
-                                            searchQuery = ""
-                                            noticeBanner = strings.friendsRequestedStatus
-                                        } else {
-                                            uiActions.triggerHaptic(PlatterHaptic.ERROR)
-                                            noticeBanner = strings.friendUserNotFoundMsg
-                                        }
-                                    } else {
-                                        onSearchFriends(raw)
-                                    }
-                                }
+                            onDeleteMessage = { msgId -> onDeleteChatMessage(route.chatId, msgId) },
+                            onToggleReaction = { msgId, emoji ->
+                                onToggleChatReaction(route.chatId, msgId, emoji)
                             },
-                            onScanQr = { showFriendQrScanner = true },
-                            onSendRequest = { uid, query ->
-                                scope.launch {
-                                    val res = onSendFriendRequest(uid, query)
-                                    if (res.isSuccess) {
-                                        uiActions.triggerHaptic(PlatterHaptic.SUCCESS)
-                                        noticeBanner = strings.friendsRequestedStatus
-                                    } else {
-                                        uiActions.triggerHaptic(PlatterHaptic.ERROR)
-                                    }
-                                }
-                            },
-                            onAcceptRequest = { uid ->
-                                scope.launch {
-                                    val res = onAcceptFriendRequest(uid)
-                                    if (res.isSuccess) uiActions.triggerHaptic(PlatterHaptic.SUCCESS)
-                                }
-                            },
-                            onDeclineRequest = { uid ->
-                                scope.launch {
-                                    onDeclineFriendRequest(uid)
-                                    uiActions.triggerHaptic(PlatterHaptic.LIGHT_TAP)
-                                }
-                            },
-                            onOpenFriendProfile = onOpenFriendProfile,
-                            onOpenDmChat = { fUid ->
-                                scope.launch {
-                                    uiActions.triggerHaptic(PlatterHaptic.LIGHT_TAP)
-                                    val res = onStartDmChat(fUid)
-                                    res.getOrNull()?.let { chat ->
-                                        onOpenChat(chat.id)
-                                    }
-                                }
-                            },
-                            onPlayFriendTrack = { np ->
-                                val tr = np.toPlayableTrack()
+                            onPlayTrack = { tr ->
                                 onPlayTrack(tr, listOf(tr))
+                                closeDrawer()
+                            },
+                            onEnqueueTrack = onEnqueueTrack,
+                            onOpenCrate = { crate ->
+                                closeDrawer()
+                                onOpenCrate(crate)
                             },
                             onJoinRoom = { code ->
                                 scope.launch {
-                                    val res = onJoinRoom(code)
-                                    if (res.isSuccess) {
-                                        uiActions.triggerHaptic(PlatterHaptic.SUCCESS)
-                                        activeTab = 2
+                                    onJoinRoom(code).onSuccess {
+                                        activeTab = 1
+                                        routeStack.clear()
+                                        routeStack.add(SocialDrawerRoute.Home)
+                                    }.onFailure { err ->
+                                        noticeBanner = err.localizedMessage
                                     }
                                 }
                             },
-                            onSendReaction = { fUid, emoji, trackId, title ->
+                            onStartGroupRoom = {
                                 scope.launch {
-                                    val res = onSendReaction(fUid, emoji, trackId, title)
-                                    if (res.isSuccess) {
-                                        uiActions.triggerHaptic(PlatterHaptic.MESSAGE_SENT)
+                                    val targetCode = if (roomState.isActive && roomState.code.isNotBlank()) {
+                                        roomState.code
+                                    } else {
+                                        onCreateRoom(RoomPermissions()).getOrNull()?.code
+                                    }
+                                    if (!targetCode.isNullOrBlank()) {
+                                        onBindGroupRoom(route.chatId, targetCode).onFailure {
+                                            noticeBanner = it.localizedMessage
+                                        }
+                                    }
+                                }
+                            },
+                            onInviteFriendToRoom = { friendUid ->
+                                scope.launch {
+                                    val targetCode = if (roomState.isActive && roomState.code.isNotBlank()) {
+                                        roomState.code
+                                    } else {
+                                        onCreateRoom(RoomPermissions()).getOrNull()?.code
+                                    }
+                                    if (!targetCode.isNullOrBlank()) {
+                                        onInviteFriendToRoom(friendUid, targetCode).onSuccess {
+                                            noticeBanner = strings.roomCopyCodeAction
+                                        }.onFailure { err ->
+                                            noticeBanner = err.localizedMessage
+                                        }
+                                    }
+                                }
+                            },
+                            onOpenFriendProfile = { uid, name, handle ->
+                                pushRoute(SocialDrawerRoute.FriendProfile(uid, name, handle))
+                            },
+                            onOpenGroupSettings = {
+                                pushRoute(SocialDrawerRoute.GroupSettings(route.chatId))
+                            },
+                        )
+                    }
+
+                    is SocialDrawerRoute.GroupSettings -> {
+                        InPlaceGroupSettingsScreen(
+                            chatId = route.chatId,
+                            myUid = friendsState.me?.uid ?: accountUid ?: 0L,
+                            friendsState = friendsState,
+                            roomState = roomState,
+                            cardBg = cardBg,
+                            cardBorder = cardBorder,
+                            onBack = { popRouteOrClose(closeDrawer) },
+                            onUploadChatAvatar = { bytes -> onUploadChatAvatar(route.chatId, bytes) },
+                            onUpdateGroupTitle = { title -> onUpdateGroupChat(route.chatId, title) },
+                            onAddMembers = { uids -> onAddGroupMembers(route.chatId, uids) },
+                            onUpdateMemberRole = { targetUid, role ->
+                                onUpdateGroupMemberRole(route.chatId, targetUid, role)
+                            },
+                            onKickMember = { targetUid -> onKickGroupMember(route.chatId, targetUid) },
+                            onBindGroupRoom = { code -> onBindGroupRoom(route.chatId, code) },
+                            onCreateRoom = onCreateRoom,
+                            onJoinRoom = { code ->
+                                scope.launch {
+                                    onJoinRoom(code).onSuccess {
+                                        activeTab = 1
+                                        routeStack.clear()
+                                        routeStack.add(SocialDrawerRoute.Home)
+                                    }
+                                }
+                            },
+                            onLeaveGroup = {
+                                scope.launch {
+                                    onLeaveChat(route.chatId).onSuccess {
+                                        routeStack.clear()
+                                        routeStack.add(SocialDrawerRoute.Home)
+                                    }
+                                }
+                            },
+                            onNotice = { noticeBanner = it },
+                        )
+                    }
+
+                    SocialDrawerRoute.CreateGroup -> {
+                        InPlaceCreateGroupScreen(
+                            friends = friendsState.friends,
+                            cardBg = cardBg,
+                            cardBorder = cardBorder,
+                            onBack = { popRouteOrClose(closeDrawer) },
+                            onCreateGroup = { title, memberUids, avatarBytes ->
+                                scope.launch {
+                                    onCreateGroupChat(title, memberUids).onSuccess { summary ->
+                                        if (avatarBytes != null) {
+                                            onUploadChatAvatar(summary.id, avatarBytes)
+                                        }
+                                        routeStack.removeAt(routeStack.lastIndex)
+                                        pushRoute(SocialDrawerRoute.Chat(summary.id))
+                                    }.onFailure { err ->
+                                        noticeBanner = err.localizedMessage
+                                    }
+                                }
+                            },
+                        )
+                    }
+
+                    SocialDrawerRoute.AddFriend -> {
+                        InPlaceAddFriendScreen(
+                            friendsState = friendsState,
+                            initialQuery = prefilledFriendCode.orEmpty(),
+                            cardBg = cardBg,
+                            cardBorder = cardBorder,
+                            onBack = { popRouteOrClose(closeDrawer) },
+                            onSearchFriends = onSearchFriends,
+                            onSendRequest = { uid, q ->
+                                scope.launch {
+                                    onSendFriendRequest(uid, q).onSuccess {
+                                        uiActions.triggerHaptic(PlatterHaptic.SUCCESS)
+                                        noticeBanner = strings.friendsRequestedStatus
+                                    }.onFailure { err ->
+                                        noticeBanner = err.localizedMessage
+                                    }
+                                }
+                            },
+                            onCopyInvite = {
+                                val url = friendsState.me?.shareUrl?.takeIf { it.isNotBlank() }
+                                if (url != null) {
+                                    uiActions.copyToClipboard("Platter", url)
+                                    noticeBanner = strings.friendsInviteLinkCopiedMsg
+                                }
+                            },
+                            onShowMyQr = { showMyQrDialog = true },
+                        )
+                    }
+
+                    is SocialDrawerRoute.FriendProfile -> {
+                        InPlaceFriendProfileScreen(
+                            friendUid = route.friendUid,
+                            fallbackName = route.fallbackName,
+                            fallbackHandle = route.fallbackHandle,
+                            friendsState = friendsState,
+                            roomState = roomState,
+                            cardBg = cardBg,
+                            cardBorder = cardBorder,
+                            onBack = { popRouteOrClose(closeDrawer) },
+                            onLoadProfile = onLoadFriendProfile,
+                            onOpenChat = {
+                                scope.launch {
+                                    val existing = friendsState.chats.firstOrNull {
+                                        it.kind == "dm" && it.otherUid == route.friendUid
+                                    }
+                                    if (existing != null) {
+                                        pushRoute(SocialDrawerRoute.Chat(existing.id))
+                                    } else {
+                                        onStartDmChat(route.friendUid).onSuccess { summary ->
+                                            pushRoute(SocialDrawerRoute.Chat(summary.id))
+                                        }.onFailure { err ->
+                                            noticeBanner = err.localizedMessage
+                                        }
+                                    }
+                                }
+                            },
+                            onInviteToRoom = {
+                                scope.launch {
+                                    val code = if (roomState.isActive && roomState.code.isNotBlank()) {
+                                        roomState.code
+                                    } else {
+                                        onCreateRoom(RoomPermissions()).getOrNull()?.code
+                                    }
+                                    if (!code.isNullOrBlank()) {
+                                        onInviteFriendToRoom(route.friendUid, code).onSuccess {
+                                            uiActions.triggerHaptic(PlatterHaptic.SUCCESS)
+                                            noticeBanner = strings.roomCopyCodeAction
+                                        }
+                                    }
+                                }
+                            },
+                            onRemoveFriend = {
+                                scope.launch {
+                                    onRemoveFriend(route.friendUid).onSuccess {
+                                        popRouteOrClose(closeDrawer)
+                                    }
+                                }
+                            },
+                            onPlayTrack = { tr, list ->
+                                onPlayTrack(tr, list)
+                                closeDrawer()
+                            },
+                            onPlayFriendWave = { seeds, title ->
+                                closeDrawer()
+                                onPlayFriendWave(seeds, title)
+                            },
+                            onOpenArtist = { aid, name ->
+                                closeDrawer()
+                                onOpenArtist(aid, name)
+                            },
+                            onOpenCrate = { pl ->
+                                closeDrawer()
+                                onOpenCrate(pl)
+                            },
+                            onJoinRoom = { code ->
+                                scope.launch {
+                                    onJoinRoom(code).onSuccess {
+                                        activeTab = 1
+                                        routeStack.clear()
+                                        routeStack.add(SocialDrawerRoute.Home)
+                                    }
+                                }
+                            },
+                            onSendReaction = { emoji, tid, title ->
+                                scope.launch {
+                                    onSendReaction(route.friendUid, emoji, tid, title).onSuccess {
+                                        uiActions.triggerHaptic(PlatterHaptic.SUCCESS)
                                         noticeBanner = strings.reactionSentMsg(emoji)
                                     }
                                 }
                             },
                         )
+                    }
 
-                        else -> ListeningRoomSheetBody(
-                            roomState = roomState,
-                            prefilledJoinCode = prefilledRoomJoinCode,
-                            scrollState = rememberScrollState(),
+                    SocialDrawerRoute.EditProfile -> {
+                        InPlaceEditProfileScreen(
+                            me = friendsState.me,
+                            isUpdating = friendsState.isUpdatingProfile,
                             cardBg = cardBg,
                             cardBorder = cardBorder,
-                            onCreateRoom = onCreateRoom,
-                            onJoinRoom = onJoinRoom,
-                            onLeaveOrCloseRoom = onLeaveOrCloseRoom,
-                            onTransferHost = onTransferHost,
-                            onUpdateGuestPermissions = onUpdateGuestPermissions,
-                            onUpdateParticipantPermissions = onUpdateParticipantPermissions,
-                            onUpdateNickname = onUpdateNickname,
-                            onDismiss = closeDrawer,
-                            modifier = Modifier.fillMaxSize(),
+                            onBack = { popRouteOrClose(closeDrawer) },
+                            onPickAndUploadAvatar = {
+                                uiActions.pickPlaylistCoverImage { pickResult ->
+                                    val bytes = pickResult?.getOrNull() ?: return@pickPlaylistCoverImage
+                                    scope.launch {
+                                        onUploadAvatar(bytes).onSuccess {
+                                            uiActions.triggerHaptic(PlatterHaptic.SUCCESS)
+                                            noticeBanner = strings.avatarUpdatedMsg
+                                        }.onFailure { err ->
+                                            uiActions.triggerHaptic(PlatterHaptic.ERROR)
+                                            noticeBanner = err.localizedMessage
+                                        }
+                                    }
+                                }
+                            },
+                            onResetAvatar = {
+                                scope.launch {
+                                    onResetAvatar().onSuccess {
+                                        noticeBanner = strings.avatarUpdatedMsg
+                                    }
+                                }
+                            },
+                            onSave = { name, handle ->
+                                scope.launch {
+                                    onUpdateMyProfile(name, handle).onSuccess {
+                                        popRouteOrClose(closeDrawer)
+                                    }.onFailure { err ->
+                                        noticeBanner = err.localizedMessage
+                                    }
+                                }
+                            },
                         )
                     }
+
+                    SocialDrawerRoute.Privacy -> {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            DrawerTopSubHeader(
+                                title = strings.friendsPrivacyTitle,
+                                cardBg = cardBg,
+                                cardBorder = cardBorder,
+                                onBack = { popRouteOrClose(closeDrawer) },
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                                    .verticalScroll(rememberScrollState()),
+                            ) {
+                                FriendPrivacySettingsContent(
+                                    privacy = friendsState.me?.privacy ?: FriendPrivacySettings(),
+                                    userCrates = userCrates,
+                                    accountUid = accountUid,
+                                    onUpdatePrivacy = { next -> scope.launch { onUpdatePrivacy(next) } },
+                                    onToggleHiddenPlaylist = { kind -> scope.launch { onToggleHiddenPlaylist(kind) } },
+                                )
+                            }
+                        }
+                    }
                 }
+            }
+
+            // 1-tap Liquid Glass 3-dot popup menu (styled like RepeatHoldMenuCard)
+            if (showMoreMenu) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { showMoreMenu = false },
+                        ),
+                )
+            }
+            AnimatedVisibility(
+                visible = showMoreMenu,
+                enter = fadeIn(tween(150)) + scaleIn(
+                    initialScale = 0.88f,
+                    transformOrigin = TransformOrigin(1f, 0f),
+                    animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium),
+                ),
+                exit = fadeOut(tween(120)) + scaleOut(
+                    targetScale = 0.90f,
+                    transformOrigin = TransformOrigin(1f, 0f),
+                    animationSpec = tween(120),
+                ),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(top = 56.dp, end = 14.dp),
+            ) {
+                SocialThreeDotMenuCard(
+                    onCreateGroup = {
+                        showMoreMenu = false
+                        pushRoute(SocialDrawerRoute.CreateGroup)
+                    },
+                    onAddFriend = {
+                        showMoreMenu = false
+                        pushRoute(SocialDrawerRoute.AddFriend)
+                    },
+                    onCopyInvite = {
+                        showMoreMenu = false
+                        val url = friendsState.me?.shareUrl?.takeIf { it.isNotBlank() }
+                        if (url != null) {
+                            uiActions.copyToClipboard("Platter", url)
+                            noticeBanner = strings.friendsInviteLinkCopiedMsg
+                        }
+                    },
+                    onMyQr = {
+                        showMoreMenu = false
+                        showMyQrDialog = true
+                    },
+                    onOpenPrivacy = {
+                        showMoreMenu = false
+                        pushRoute(SocialDrawerRoute.Privacy)
+                    },
+                    onEditProfile = {
+                        showMoreMenu = false
+                        pushRoute(SocialDrawerRoute.EditProfile)
+                    },
+                )
             }
         }
     }
 
-    if (showCreateGroupDialog) {
-        CreateGroupChatDialog(
-            friends = friendsState.friends,
-            onCreate = { title, memberUids ->
-                onCreateGroupChat(title, memberUids).also { res ->
-                    res.getOrNull()?.let { created ->
-                        uiActions.triggerHaptic(PlatterHaptic.SUCCESS)
-                        onOpenChat(created.id)
-                    }
-                }
-            },
-            onDismiss = { showCreateGroupDialog = false },
-        )
-    }
-
-    if (showEditProfileDialog) {
-        EditSelfProfileDialog(
-            me = friendsState.me,
-            isUpdating = friendsState.isUpdatingProfile,
-            onPickAndUploadAvatar = {
-                uiActions.pickPlaylistCoverImage { pickResult ->
-                    val bytes = pickResult?.getOrNull() ?: return@pickPlaylistCoverImage
-                    scope.launch {
-                        val res = onUploadAvatar(bytes)
-                        if (res.isSuccess) {
-                            uiActions.triggerHaptic(PlatterHaptic.SUCCESS)
-                            noticeBanner = strings.avatarUpdatedMsg
-                        } else {
-                            uiActions.triggerHaptic(PlatterHaptic.ERROR)
-                            noticeBanner = res.exceptionOrNull()?.message
-                        }
-                    }
-                }
-            },
-            onResetAvatar = {
-                scope.launch {
-                    val res = onResetAvatar()
-                    if (res.isSuccess) {
-                        uiActions.triggerHaptic(PlatterHaptic.LIGHT_TAP)
-                        noticeBanner = strings.avatarUpdatedMsg
-                    }
-                }
-            },
-            onSave = { name, handle ->
-                scope.launch {
-                    val res = onUpdateMyProfile(name, handle)
-                    if (res.isSuccess) {
-                        uiActions.triggerHaptic(PlatterHaptic.SUCCESS)
-                        showEditProfileDialog = false
-                    } else {
-                        uiActions.triggerHaptic(PlatterHaptic.ERROR)
-                        val msg = res.exceptionOrNull()?.message.orEmpty()
-                        noticeBanner = if (msg.contains("handle", ignoreCase = true) || msg.contains("taken", ignoreCase = true)) {
-                            strings.friendsHandleTakenMsg
-                        } else {
-                            msg.ifBlank { strings.syncFailedMsg }
-                        }
-                    }
-                }
-            },
-            onDismiss = { showEditProfileDialog = false },
-        )
-    }
-
     if (showMyQrDialog) {
         val me = friendsState.me
-        val shareContent = me?.shareUrl?.takeIf { it.isNotBlank() } ?: me?.deepLink.orEmpty()
+        val qrContent = me?.shareUrl?.ifBlank { null }
+            ?: me?.friendCode?.let { "platter://friend/$it" }
+            ?: "platter://open"
         AlertDialog(
             onDismissRequest = { showMyQrDialog = false },
-            title = { Text(me?.displayName?.ifBlank { "Platter" } ?: "Platter", fontWeight = FontWeight.Bold) },
+            containerColor = modalGlassContainerColor(deckColors.isDark, false),
+            title = { Text(me?.displayName ?: strings.socialHubFriendsTab, fontWeight = FontWeight.Bold) },
             text = {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    if (shareContent.isNotBlank()) {
-                        RoomQrCodeCanvas(
-                            content = shareContent,
-                            modifier = Modifier.size(200.dp),
+                    RoomQrCodeCanvas(
+                        content = qrContent,
+                        modifier = Modifier.size(210.dp),
+                    )
+                    me?.friendCode?.takeIf { it.isNotBlank() }?.let { code ->
+                        Text(
+                            text = code,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                            color = colorScheme.primary,
                         )
                     }
                     me?.handle?.takeIf { it.isNotBlank() }?.let { h ->
-                        Text("@$h", style = MaterialTheme.typography.titleSmall, color = colorScheme.primary)
-                    }
-                    me?.friendCode?.takeIf { it.isNotBlank() }?.let { c ->
-                        Text(c, style = MaterialTheme.typography.bodySmall, color = colorScheme.onSurfaceVariant)
+                        Text(
+                            text = "@$h",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        if (shareContent.isNotBlank()) {
-                            uiActions.shareText("Platter", shareContent)
-                        }
+                        uiActions.copyToClipboard("Platter", qrContent)
+                        showMyQrDialog = false
+                        noticeBanner = strings.friendsInviteLinkCopiedMsg
                     },
-                ) { Text(strings.roomShareInviteAction) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showMyQrDialog = false }) { Text(strings.close) }
-            },
-        )
-    }
-
-    if (showFriendQrScanner) {
-        RoomQrScanDialog(
-            onDecoded = { raw ->
-                showFriendQrScanner = false
-                val code = FriendsLinkRules.parseFriendCodeInput(raw) ?: raw.trim()
-                if (code.isNotBlank()) {
-                    searchQuery = code
-                    activeTab = 1
-                    scope.launch {
-                        val res = onSendFriendRequest(null, code)
-                        if (res.isSuccess) {
-                            uiActions.triggerHaptic(PlatterHaptic.SUCCESS)
-                            searchQuery = ""
-                            noticeBanner = strings.friendsRequestedStatus
-                        } else {
-                            uiActions.triggerHaptic(PlatterHaptic.ERROR)
-                            noticeBanner = strings.friendUserNotFoundMsg
-                        }
-                    }
+                ) {
+                    Text(strings.socialCopyInviteAction, color = colorScheme.primary)
                 }
             },
-            onDismiss = { showFriendQrScanner = false },
+            dismissButton = {
+                TextButton(onClick = { showMyQrDialog = false }) {
+                    Text(strings.close)
+                }
+            },
         )
     }
 }
 
 @Composable
-private fun SocialDrawerHeader(
+private fun SocialHomeHeader(
     me: FriendSelfProfileDto?,
-    hasFriends: Boolean,
+    activeTab: Int,
+    unreadBadge: Int,
+    roomIsActive: Boolean,
+    cardBg: Color,
+    cardBorder: Color,
+    onSelectTab: (Int) -> Unit,
     onOpenEditProfile: () -> Unit,
-    onCopyInvite: () -> Unit,
-    onShowQr: () -> Unit,
-    onNewGroup: () -> Unit,
-    onOpenPrivacy: () -> Unit,
-    onClose: () -> Unit,
+    onOpenAddFriend: () -> Unit,
+    onOpenMenu: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val strings = LocalPlatterStrings.current
@@ -635,7 +1007,7 @@ private fun SocialDrawerHeader(
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Box(
             modifier = Modifier
@@ -643,309 +1015,59 @@ private fun SocialDrawerHeader(
                 .clickable(onClick = onOpenEditProfile),
         ) {
             FriendInitialsAvatar(
-                displayName = me?.displayName?.ifBlank { "Me" } ?: "Me",
+                displayName = me?.displayName?.ifBlank { "?" } ?: "?",
                 avatarUrl = me?.avatarUrl,
                 isOnline = true,
-                sizeDp = 44,
+                sizeDp = 36,
             )
         }
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(10.dp))
-                .clickable(onClick = onOpenEditProfile)
-                .padding(horizontal = 4.dp, vertical = 2.dp),
+
+        Surface(
+            shape = CircleShape,
+            color = cardBg,
+            border = BorderStroke(1.dp, cardBorder),
+            modifier = Modifier.weight(1f),
         ) {
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text(
-                    text = me?.displayName?.ifBlank { "Platter" } ?: "Platter",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                Icon(
-                    imageVector = Icons.Rounded.Edit,
-                    contentDescription = strings.friendsEditProfileTitle,
-                    tint = colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(14.dp),
-                )
-            }
-            val sub = buildString {
-                me?.handle?.takeIf { it.isNotBlank() }?.let { append("@$it · ") }
-                me?.friendCode?.takeIf { it.isNotBlank() }?.let { append(it) }
-            }.ifBlank { strings.friendsOnlineLabel }
-            Text(
-                text = sub,
-                style = MaterialTheme.typography.labelSmall,
-                color = colorScheme.primary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (hasFriends) {
-            IconButton(onClick = onNewGroup, modifier = Modifier.size(34.dp)) {
-                Icon(Icons.Rounded.Groups, contentDescription = strings.newGroupChatAction, modifier = Modifier.size(19.dp))
-            }
-        }
-        IconButton(onClick = onShowQr, modifier = Modifier.size(34.dp)) {
-            Icon(Icons.Rounded.QrCode2, contentDescription = strings.roomShowQrAction, modifier = Modifier.size(19.dp))
-        }
-        IconButton(onClick = onCopyInvite, modifier = Modifier.size(34.dp)) {
-            Icon(Icons.Rounded.ContentCopy, contentDescription = strings.roomCopyCodeDesc, modifier = Modifier.size(18.dp))
-        }
-        IconButton(onClick = onOpenPrivacy, modifier = Modifier.size(34.dp)) {
-            Icon(Icons.Rounded.Lock, contentDescription = strings.friendsPrivacyTitle, modifier = Modifier.size(18.dp))
-        }
-        IconButton(onClick = onClose, modifier = Modifier.size(34.dp)) {
-            Icon(Icons.Rounded.Close, contentDescription = strings.close, modifier = Modifier.size(20.dp))
-        }
-    }
-}
-
-@Composable
-private fun SocialTabsBar(
-    activeTab: Int,
-    unreadChatsCount: Int,
-    incomingRequestsCount: Int,
-    roomActive: Boolean,
-    cardBg: Color,
-    cardBorder: Color,
-    onSelectTab: (Int) -> Unit,
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    val strings = LocalPlatterStrings.current
-    val tabs = listOf(
-        Triple(0, strings.chatsTabTitle, unreadChatsCount),
-        Triple(1, strings.socialHubFriendsTab, incomingRequestsCount),
-        Triple(2, strings.socialHubRoomTab, 0),
-    )
-
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = cardBg,
-        border = BorderStroke(1.dp, cardBorder),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            tabs.forEach { (idx, label, badge) ->
-                val selected = activeTab == idx
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (selected) colorScheme.primary else Color.Transparent,
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable { onSelectTab(idx) },
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically,
+                listOf(
+                    Triple(0, strings.socialHubFriendsTab, unreadBadge > 0),
+                    Triple(1, strings.socialHubRoomTab, roomIsActive),
+                ).forEach { (tabIdx, label, showDot) ->
+                    val selected = activeTab == tabIdx
+                    Surface(
+                        shape = CircleShape,
+                        color = if (selected) colorScheme.primary.copy(alpha = 0.22f) else Color.Transparent,
+                        border = if (selected) BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.45f)) else null,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(CircleShape)
+                            .clickable { onSelectTab(tabIdx) },
                     ) {
-                        Text(
-                            text = label,
-                            fontSize = 12.5.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selected) colorScheme.onPrimary else colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (badge > 0) {
-                            Spacer(Modifier.width(5.dp))
-                            Surface(
-                                shape = CircleShape,
-                                color = if (selected) colorScheme.onPrimary else colorScheme.primary,
-                            ) {
-                                Text(
-                                    text = if (badge > 99) "99+" else badge.toString(),
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (selected) colorScheme.primary else colorScheme.onPrimary,
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-                                )
-                            }
-                        } else if (idx == 2 && roomActive) {
-                            Spacer(Modifier.width(5.dp))
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(if (selected) colorScheme.onPrimary else colorScheme.primary),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ChatsTabBody(
-    chats: List<ChatSummaryDto>,
-    friendsCount: Int,
-    isLoading: Boolean,
-    cardBg: Color,
-    cardBorder: Color,
-    onOpenChat: (Long) -> Unit,
-    onCreateGroup: () -> Unit,
-    onGoToFriends: () -> Unit,
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    val strings = LocalPlatterStrings.current
-    val scrollState = rememberScrollState()
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(scrollState),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        if (friendsCount > 0) {
-            OutlinedButton(
-                onClick = onCreateGroup,
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Icon(Icons.Rounded.Groups, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(strings.newGroupChatAction, fontWeight = FontWeight.SemiBold)
-            }
-        }
-
-        if (chats.isEmpty()) {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = cardBg,
-                border = BorderStroke(1.dp, cardBorder),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    if (isLoading) {
-                        CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.ChatBubbleOutline,
-                            contentDescription = null,
-                            tint = colorScheme.primary,
-                            modifier = Modifier.size(30.dp),
-                        )
-                        Text(
-                            text = strings.chatsEmptyHint,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colorScheme.onSurfaceVariant,
-                        )
-                        Button(
-                            onClick = onGoToFriends,
-                            shape = CircleShape,
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
                         ) {
-                            Text(strings.socialHubFriendsTab)
-                        }
-                    }
-                }
-            }
-        } else {
-            chats.forEach { chat ->
-                val isGroup = chat.kind == "group"
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = cardBg,
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = if (chat.unreadCount > 0) colorScheme.primary.copy(alpha = 0.5f) else cardBorder,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .clickable { onOpenChat(chat.id) },
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        if (isGroup) {
-                            Box(
-                                modifier = Modifier
-                                    .size(46.dp)
-                                    .clip(CircleShape)
-                                    .background(colorScheme.primary.copy(alpha = 0.18f)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(Icons.Rounded.Groups, contentDescription = null, tint = colorScheme.primary)
-                            }
-                        } else {
-                            FriendInitialsAvatar(
-                                displayName = chat.title.ifBlank { "?" },
-                                avatarUrl = chat.avatarUrl,
-                                isOnline = chat.isOnline,
-                                sizeDp = 46,
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Text(
-                                    text = chat.title.ifBlank { "Chat #${chat.id}" },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false),
-                                )
-                                if (isGroup) {
-                                    Text(
-                                        text = strings.chatMembersCountLabel(chat.membersCount),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                            val last = chat.lastMessage
-                            val previewText = when {
-                                last?.attachment != null && last.text.isNotBlank() -> "${last.attachment.title} · ${last.text}"
-                                last?.attachment != null -> "♪ ${last.attachment.title}"
-                                !last?.text.isNullOrBlank() -> last!!.text
-                                chat.isOnline -> strings.friendsOnlineLabel
-                                else -> strings.friendsOfflineLabel
-                            }
                             Text(
-                                text = previewText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (last == null && chat.isOnline) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) colorScheme.primary else colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                        }
-                        if (chat.unreadCount > 0) {
-                            Surface(
-                                shape = CircleShape,
-                                color = colorScheme.primary,
-                            ) {
-                                Text(
-                                    text = if (chat.unreadCount > 99) "99+" else chat.unreadCount.toString(),
-                                    color = colorScheme.onPrimary,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            if (showDot) {
+                                Spacer(Modifier.width(5.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(colorScheme.primary),
                                 )
                             }
                         }
@@ -953,85 +1075,242 @@ private fun ChatsTabBody(
                 }
             }
         }
+
+        GlassIconCircle(
+            icon = Icons.Rounded.PersonAdd,
+            contentDescription = strings.socialAddFriendAction,
+            cardBg = cardBg,
+            cardBorder = cardBorder,
+            tint = colorScheme.primary,
+            onClick = onOpenAddFriend,
+        )
+
+        GlassIconCircle(
+            icon = Icons.Rounded.MoreVert,
+            contentDescription = strings.socialMoreMenuDesc,
+            cardBg = cardBg,
+            cardBorder = cardBorder,
+            tint = colorScheme.onSurface,
+            onClick = onOpenMenu,
+        )
     }
 }
 
 @Composable
-private fun FriendsTabBody(
+private fun SocialThreeDotMenuCard(
+    onCreateGroup: () -> Unit,
+    onAddFriend: () -> Unit,
+    onCopyInvite: () -> Unit,
+    onMyQr: () -> Unit,
+    onOpenPrivacy: () -> Unit,
+    onEditProfile: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
+    val strings = LocalPlatterStrings.current
+    val menuShape = RoundedCornerShape(22.dp)
+
+    Surface(
+        shape = menuShape,
+        color = Color.Transparent,
+        border = BorderStroke(
+            width = 0.9.dp,
+            color = Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.58f),
+        ),
+        shadowElevation = 0.dp,
+        modifier = Modifier
+            .widthIn(min = 210.dp, max = 270.dp)
+            .liquidGlass(
+                cornerRadius = 22.dp,
+                isDark = deckColors.isDark,
+                tint = colorScheme.primary.copy(alpha = 0.22f),
+                strong = true,
+                useContentBackdrop = true,
+                blurRadius = 18.dp,
+                refractionThickness = 18.dp,
+                dispersion = 4.4f,
+                glareFactor = 0.22f,
+                fresnelFactor = 0.08f,
+                shapeOverride = menuShape,
+            ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(6.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            SocialMenuPopupItem(Icons.Rounded.Groups, strings.socialCreateGroupAction, onCreateGroup)
+            SocialMenuPopupItem(Icons.Rounded.PersonAdd, strings.socialAddFriendAction, onAddFriend)
+            SocialMenuPopupItem(Icons.Rounded.ContentCopy, strings.socialCopyInviteAction, onCopyInvite)
+            SocialMenuPopupItem(Icons.Rounded.QrCode2, strings.socialMyQrAction, onMyQr)
+            SocialMenuPopupItem(Icons.Rounded.Lock, strings.friendsPrivacyTitle, onOpenPrivacy)
+            SocialMenuPopupItem(Icons.Rounded.Edit, strings.friendsEditProfileTitle, onEditProfile)
+        }
+    }
+}
+
+@Composable
+private fun SocialMenuPopupItem(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = colorScheme.primary,
+            modifier = Modifier.size(18.dp),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+private sealed interface UnifiedSocialEntry {
+    val key: String
+    val sortUnread: Int
+    val sortOnline: Boolean
+    val sortTsMs: Long
+    val sortName: String
+
+    data class GroupChatEntry(val chat: ChatSummaryDto, val draft: String) : UnifiedSocialEntry {
+        override val key: String get() = "grp_${chat.id}"
+        override val sortUnread: Int get() = chat.unreadCount
+        override val sortOnline: Boolean get() = chat.isOnline
+        override val sortTsMs: Long get() = chat.updatedAtMs
+        override val sortName: String get() = chat.title
+    }
+
+    data class FriendEntry(
+        val friend: FriendSummaryDto,
+        val dmChat: ChatSummaryDto?,
+        val draft: String,
+    ) : UnifiedSocialEntry {
+        override val key: String get() = "fr_${friend.uid}"
+        override val sortUnread: Int get() = dmChat?.unreadCount ?: 0
+        override val sortOnline: Boolean get() = friend.isOnline
+        override val sortTsMs: Long get() = dmChat?.updatedAtMs ?: friend.nowPlaying?.updatedAtMs ?: 0L
+        override val sortName: String get() = friend.displayName
+    }
+
+    data class ExtraDmEntry(val chat: ChatSummaryDto, val draft: String) : UnifiedSocialEntry {
+        override val key: String get() = "dm_${chat.id}"
+        override val sortUnread: Int get() = chat.unreadCount
+        override val sortOnline: Boolean get() = chat.isOnline
+        override val sortTsMs: Long get() = chat.updatedAtMs
+        override val sortName: String get() = chat.title
+    }
+}
+
+@Composable
+private fun UnifiedFriendsChatsTab(
     friendsState: FriendsUiState,
-    searchQuery: String,
     cardBg: Color,
     cardBorder: Color,
-    onQueryChange: (String) -> Unit,
-    onSubmitAddOrSearch: () -> Unit,
-    onScanQr: () -> Unit,
-    onSendRequest: (uid: Long?, query: String?) -> Unit,
+    onGetChatDraft: (Long) -> String,
     onAcceptRequest: (Long) -> Unit,
     onDeclineRequest: (Long) -> Unit,
+    onOpenChat: (Long) -> Unit,
+    onOpenOrCreateDm: (FriendSummaryDto) -> Unit,
     onOpenFriendProfile: (FriendSummaryDto) -> Unit,
-    onOpenDmChat: (Long) -> Unit,
-    onPlayFriendTrack: (FriendNowPlayingDto) -> Unit,
-    onJoinRoom: (String) -> Unit,
-    onSendReaction: (friendUid: Long, emoji: String, trackId: String?, trackTitle: String) -> Unit,
+    onOpenGroupSettings: (Long) -> Unit,
+    onPlayFriendNowPlaying: (FriendNowPlayingDto) -> Unit,
+    onOpenAddFriend: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val strings = LocalPlatterStrings.current
-    val scrollState = rememberScrollState()
+    var filterQuery by remember { mutableStateOf("") }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(scrollState),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        // Add / Search row
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = onQueryChange,
-                placeholder = { Text(strings.friendsAddPlaceholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { onSubmitAddOrSearch() }),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.weight(1f).trackTextInputFocus(),
-            )
-            IconButton(onClick = onSubmitAddOrSearch) {
-                Icon(Icons.Rounded.Add, contentDescription = strings.friendsAddAction, tint = colorScheme.primary)
+    val dmByFriendUid = remember(friendsState.chats) {
+        friendsState.chats.filter { it.kind == "dm" && it.otherUid != null }.associateBy { it.otherUid!! }
+    }
+    val friendUids = remember(friendsState.friends) {
+        friendsState.friends.map { it.uid }.toSet()
+    }
+
+    val entries = remember(friendsState.friends, friendsState.chats, filterQuery) {
+        val q = filterQuery.trim().lowercase()
+        val combined = buildList {
+            friendsState.chats.filter { it.kind == "group" }.forEach { chat ->
+                add(UnifiedSocialEntry.GroupChatEntry(chat, onGetChatDraft(chat.id)))
             }
-            IconButton(onClick = onScanQr) {
-                Icon(Icons.Rounded.QrCodeScanner, contentDescription = strings.roomScanQrAction)
+            friendsState.friends.forEach { friend ->
+                val dm = dmByFriendUid[friend.uid]
+                add(UnifiedSocialEntry.FriendEntry(friend, dm, dm?.let { onGetChatDraft(it.id) }.orEmpty()))
+            }
+            friendsState.chats
+                .filter { it.kind == "dm" && (it.otherUid == null || it.otherUid !in friendUids) }
+                .forEach { dm ->
+                    add(UnifiedSocialEntry.ExtraDmEntry(dm, onGetChatDraft(dm.id)))
+                }
+        }
+        val filtered = if (q.isEmpty()) {
+            combined
+        } else {
+            combined.filter { entry ->
+                when (entry) {
+                    is UnifiedSocialEntry.GroupChatEntry -> entry.chat.title.lowercase().contains(q)
+                    is UnifiedSocialEntry.FriendEntry ->
+                        entry.friend.displayName.lowercase().contains(q) ||
+                            (entry.friend.handle?.lowercase()?.contains(q) == true) ||
+                            (entry.friend.nowPlaying?.title?.lowercase()?.contains(q) == true)
+                    is UnifiedSocialEntry.ExtraDmEntry -> entry.chat.title.lowercase().contains(q)
+                }
             }
         }
+        filtered.sortedWith(
+            compareByDescending<UnifiedSocialEntry> { it.sortUnread > 0 }
+                .thenByDescending { it.sortUnread }
+                .thenByDescending { it.sortOnline }
+                .thenByDescending { it.sortTsMs }
+                .thenBy { it.sortName.lowercase() },
+        )
+    }
 
-        // Search results
-        if (searchQuery.trim().length >= 2 && friendsState.searchResults.isNotEmpty()) {
-            friendsState.searchResults.forEach { res ->
-                SearchResultCard(
-                    item = res,
-                    cardBg = cardBg,
-                    cardBorder = cardBorder,
-                    onSendRequest = { onSendRequest(res.uid, null) },
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(bottom = 14.dp),
+    ) {
+        item(key = "search_bar") {
+            GlassSearchBar(
+                query = filterQuery,
+                placeholder = strings.socialSearchFriendsHint,
+                cardBg = cardBg,
+                cardBorder = cardBorder,
+                onQueryChange = { filterQuery = it },
+            )
+        }
+
+        if (friendsState.incoming.isNotEmpty()) {
+            item(key = "incoming_header") {
+                Text(
+                    text = strings.friendsRequestsIncomingTitle,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colorScheme.primary,
+                    modifier = Modifier.padding(top = 2.dp),
                 )
             }
-        }
-
-        // Incoming requests
-        if (friendsState.incoming.isNotEmpty()) {
-            Text(
-                text = strings.friendsRequestsIncomingTitle,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                color = colorScheme.primary,
-            )
-            friendsState.incoming.forEach { req ->
-                FriendRequestCard(
-                    req = req,
-                    isIncoming = true,
+            items(friendsState.incoming, key = { "req_${it.uid}" }) { req ->
+                IncomingRequestCompactRow(
+                    item = req,
                     cardBg = cardBg,
                     cardBorder = cardBorder,
                     onAccept = { onAcceptRequest(req.uid) },
@@ -1040,119 +1319,255 @@ private fun FriendsTabBody(
             }
         }
 
-        // Friends list (online first)
-        val sortedFriends = remember(friendsState.friends) {
-            friendsState.friends.sortedWith(
-                compareByDescending<FriendSummaryDto> { it.isOnline }
-                    .thenByDescending { it.nowPlaying != null }
-                    .thenBy { it.displayName.lowercase() },
-            )
-        }
-
-        if (sortedFriends.isEmpty() && friendsState.incoming.isEmpty() && friendsState.outgoing.isEmpty()) {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = cardBg,
-                border = BorderStroke(1.dp, cardBorder),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(
-                    text = strings.friendsEmptyHint,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(16.dp),
-                )
+        if (friendsState.isLoading && entries.isEmpty()) {
+            item(key = "loading") {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(color = colorScheme.primary, modifier = Modifier.size(26.dp))
+                }
+            }
+        } else if (entries.isEmpty()) {
+            item(key = "empty") {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = cardBg,
+                    border = BorderStroke(1.dp, cardBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable(onClick = onOpenAddFriend),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PersonAdd,
+                            contentDescription = null,
+                            tint = colorScheme.primary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Text(
+                            text = strings.friendsEmptyHint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
         } else {
-            sortedFriends.forEach { friend ->
-                FriendDrawerCard(
-                    friend = friend,
-                    cardBg = cardBg,
-                    cardBorder = cardBorder,
-                    onOpenProfile = { onOpenFriendProfile(friend) },
-                    onOpenDmChat = { onOpenDmChat(friend.uid) },
-                    onPlayNowPlaying = { np -> onPlayFriendTrack(np) },
-                    onJoinRoom = { code -> onJoinRoom(code) },
-                    onReact = { emoji ->
-                        val np = friend.nowPlaying
-                        onSendReaction(friend.uid, emoji, np?.trackId, np?.title.orEmpty())
-                    },
-                )
-            }
-        }
+            items(entries, key = { it.key }) { entry ->
+                when (entry) {
+                    is UnifiedSocialEntry.GroupChatEntry -> {
+                        val chat = entry.chat
+                        val subtitle = when {
+                            entry.draft.isNotBlank() -> "${strings.chatDraftPrefix}${entry.draft}"
+                            chat.activeRoomCode != null -> strings.groupRoomActiveBanner(chat.activeRoomCode)
+                            chat.lastMessage != null -> {
+                                val lm = chat.lastMessage
+                                val preview = lm.text.ifBlank { lm.attachment?.title.orEmpty() }
+                                if (lm.senderName.isNotBlank()) "${lm.senderName}: $preview" else preview
+                            }
+                            else -> strings.chatMembersCountLabel(chat.membersCount)
+                        }
+                        val accentSub = entry.draft.isNotBlank() || chat.activeRoomCode != null
+                        UnifiedSocialRow(
+                            title = chat.title,
+                            subtitle = subtitle,
+                            avatarUrl = chat.avatarUrl,
+                            isOnline = chat.isOnline,
+                            unreadCount = chat.unreadCount,
+                            accentSubtitle = accentSub,
+                            cardBg = cardBg,
+                            cardBorder = cardBorder,
+                            onRowClick = { onOpenChat(chat.id) },
+                            onAvatarClick = { onOpenGroupSettings(chat.id) },
+                            trailingAction = {
+                                if (chat.activeRoomCode != null) {
+                                    GlassIconCircle(
+                                        icon = Icons.Rounded.Groups,
+                                        contentDescription = strings.groupJoinActiveRoomAction,
+                                        cardBg = colorScheme.primary.copy(alpha = 0.16f),
+                                        cardBorder = colorScheme.primary.copy(alpha = 0.40f),
+                                        tint = colorScheme.primary,
+                                        sizeDp = 32,
+                                        iconSizeDp = 17,
+                                        onClick = { onOpenChat(chat.id) },
+                                    )
+                                }
+                            },
+                        )
+                    }
 
-        // Outgoing requests
-        if (friendsState.outgoing.isNotEmpty()) {
-            Text(
-                text = strings.friendsRequestsOutgoingTitle,
-                style = MaterialTheme.typography.labelLarge,
-                color = colorScheme.onSurfaceVariant,
-            )
-            friendsState.outgoing.forEach { req ->
-                FriendRequestCard(
-                    req = req,
-                    isIncoming = false,
-                    cardBg = cardBg,
-                    cardBorder = cardBorder,
-                    onAccept = {},
-                    onDecline = { onDeclineRequest(req.uid) },
-                )
+                    is UnifiedSocialEntry.FriendEntry -> {
+                        val friend = entry.friend
+                        val np = friend.nowPlaying
+                        val lastMsg = entry.dmChat?.lastMessage
+                        val subtitle = when {
+                            entry.draft.isNotBlank() -> "${strings.chatDraftPrefix}${entry.draft}"
+                            np != null -> if (np.artists.isNotBlank()) "${np.artists} — ${np.title}" else np.title
+                            lastMsg != null -> lastMsg.text.ifBlank { lastMsg.attachment?.title.orEmpty() }
+                            friend.handle != null -> "@${friend.handle}"
+                            friend.isOnline -> strings.friendsOnlineLabel
+                            else -> strings.friendsOfflineLabel
+                        }
+                        val accentSub = entry.draft.isNotBlank() || (np != null && !np.paused)
+                        UnifiedSocialRow(
+                            title = friend.displayName,
+                            subtitle = subtitle,
+                            avatarUrl = friend.avatarUrl,
+                            isOnline = friend.isOnline,
+                            unreadCount = entry.dmChat?.unreadCount ?: 0,
+                            accentSubtitle = accentSub,
+                            cardBg = cardBg,
+                            cardBorder = cardBorder,
+                            onRowClick = { onOpenOrCreateDm(friend) },
+                            onAvatarClick = { onOpenFriendProfile(friend) },
+                            trailingAction = {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (np != null) {
+                                        GlassIconCircle(
+                                            icon = Icons.Rounded.PlayArrow,
+                                            contentDescription = strings.recapPlayCta,
+                                            cardBg = colorScheme.primary.copy(alpha = 0.16f),
+                                            cardBorder = colorScheme.primary.copy(alpha = 0.40f),
+                                            tint = colorScheme.primary,
+                                            sizeDp = 32,
+                                            iconSizeDp = 17,
+                                            onClick = { onPlayFriendNowPlaying(np) },
+                                        )
+                                    }
+                                    GlassIconCircle(
+                                        icon = Icons.Rounded.Person,
+                                        contentDescription = friend.displayName,
+                                        cardBg = cardBg,
+                                        cardBorder = cardBorder,
+                                        tint = colorScheme.onSurfaceVariant,
+                                        sizeDp = 32,
+                                        iconSizeDp = 16,
+                                        onClick = { onOpenFriendProfile(friend) },
+                                    )
+                                }
+                            },
+                        )
+                    }
+
+                    is UnifiedSocialEntry.ExtraDmEntry -> {
+                        val chat = entry.chat
+                        val subtitle = when {
+                            entry.draft.isNotBlank() -> "${strings.chatDraftPrefix}${entry.draft}"
+                            chat.lastMessage != null -> chat.lastMessage.text.ifBlank { chat.lastMessage.attachment?.title.orEmpty() }
+                            chat.isOnline -> strings.friendsOnlineLabel
+                            else -> strings.friendsOfflineLabel
+                        }
+                        UnifiedSocialRow(
+                            title = chat.title,
+                            subtitle = subtitle,
+                            avatarUrl = chat.avatarUrl,
+                            isOnline = chat.isOnline,
+                            unreadCount = chat.unreadCount,
+                            accentSubtitle = entry.draft.isNotBlank(),
+                            cardBg = cardBg,
+                            cardBorder = cardBorder,
+                            onRowClick = { onOpenChat(chat.id) },
+                            onAvatarClick = { onOpenChat(chat.id) },
+                        )
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun SearchResultCard(
-    item: FriendSearchResultDto,
+private fun UnifiedSocialRow(
+    title: String,
+    subtitle: String,
+    avatarUrl: String?,
+    isOnline: Boolean,
+    unreadCount: Int,
+    accentSubtitle: Boolean,
     cardBg: Color,
     cardBorder: Color,
-    onSendRequest: () -> Unit,
+    onRowClick: () -> Unit,
+    onAvatarClick: () -> Unit,
+    trailingAction: (@Composable () -> Unit)? = null,
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val strings = LocalPlatterStrings.current
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         color = cardBg,
-        border = BorderStroke(1.dp, cardBorder),
-        modifier = Modifier.fillMaxWidth(),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (unreadCount > 0 || isOnline) colorScheme.primary.copy(alpha = 0.34f) else cardBorder,
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onRowClick),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 11.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            FriendInitialsAvatar(
-                displayName = item.displayName,
-                avatarUrl = item.avatarUrl,
-                isOnline = false,
-                sizeDp = 38,
-            )
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(onClick = onAvatarClick),
+            ) {
+                FriendInitialsAvatar(
+                    displayName = title,
+                    avatarUrl = avatarUrl,
+                    isOnline = isOnline,
+                    sizeDp = 42,
+                )
+            }
             Column(modifier = Modifier.weight(1f)) {
-                Text(item.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                item.handle?.takeIf { it.isNotBlank() }?.let { h ->
-                    Text("@$h", style = MaterialTheme.typography.labelSmall, color = colorScheme.onSurfaceVariant)
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (subtitle.isNotBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (accentSubtitle) colorScheme.primary else colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
-            when (item.relation) {
-                "friend" -> Text(strings.friendsAcceptedStatus, style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
-                "outgoing" -> Text(strings.friendsRequestedStatus, style = MaterialTheme.typography.labelSmall, color = colorScheme.onSurfaceVariant)
-                else -> Button(
-                    onClick = onSendRequest,
+            if (unreadCount > 0) {
+                Surface(
                     shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    color = colorScheme.primary,
                 ) {
-                    Text(strings.friendsAddAction, fontSize = 12.sp)
+                    Text(
+                        text = unreadCount.coerceAtMost(99).toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = colorScheme.onPrimary,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                    )
                 }
             }
+            trailingAction?.invoke()
         }
     }
 }
 
 @Composable
-private fun FriendRequestCard(
-    req: FriendRequestItemDto,
-    isIncoming: Boolean,
+private fun IncomingRequestCompactRow(
+    item: FriendRequestItemDto,
     cardBg: Color,
     cardBorder: Color,
     onAccept: () -> Unit,
@@ -1163,102 +1578,605 @@ private fun FriendRequestCard(
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = cardBg,
-        border = BorderStroke(1.dp, if (isIncoming) colorScheme.primary.copy(alpha = 0.45f) else cardBorder),
+        border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.35f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             FriendInitialsAvatar(
-                displayName = req.displayName,
-                avatarUrl = req.avatarUrl,
+                displayName = item.displayName,
+                avatarUrl = item.avatarUrl,
                 isOnline = false,
-                sizeDp = 38,
+                sizeDp = 36,
             )
             Column(modifier = Modifier.weight(1f)) {
-                Text(req.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                req.handle?.takeIf { it.isNotBlank() }?.let { h ->
-                    Text("@$h", style = MaterialTheme.typography.labelSmall, color = colorScheme.onSurfaceVariant)
+                Text(
+                    text = item.displayName,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                item.handle?.let {
+                    Text(
+                        text = "@$it",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
                 }
             }
-            if (isIncoming) {
-                Button(
-                    onClick = onAccept,
-                    colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary),
-                    shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+            GlassIconCircle(
+                icon = Icons.Rounded.Check,
+                contentDescription = strings.friendsAcceptAction,
+                cardBg = colorScheme.primary.copy(alpha = 0.20f),
+                cardBorder = colorScheme.primary.copy(alpha = 0.45f),
+                tint = colorScheme.primary,
+                sizeDp = 32,
+                iconSizeDp = 17,
+                onClick = onAccept,
+            )
+            GlassIconCircle(
+                icon = Icons.Rounded.Close,
+                contentDescription = strings.cancel,
+                cardBg = cardBg,
+                cardBorder = cardBorder,
+                tint = colorScheme.onSurfaceVariant,
+                sizeDp = 32,
+                iconSizeDp = 17,
+                onClick = onDecline,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun InPlaceChatScreen(
+    chatId: Long,
+    myUid: Long,
+    friendsState: FriendsUiState,
+    roomState: ListeningRoomState,
+    currentTrack: Track?,
+    queueTracks: List<Track>,
+    userCrates: List<Crate>,
+    cardBg: Color,
+    cardBorder: Color,
+    onBack: () -> Unit,
+    onGetChatDraft: (Long) -> String,
+    onSaveChatDraft: (Long, String) -> Unit,
+    onSendMessage: suspend (text: String, attachment: ChatAttachmentDto?, replyToMessageId: Long?) -> Result<ChatMessageDto>,
+    onDeleteMessage: suspend (messageId: Long) -> Result<Unit>,
+    onToggleReaction: suspend (messageId: Long, emoji: String) -> Result<List<ChatReactionDto>>,
+    onPlayTrack: (Track) -> Unit,
+    onEnqueueTrack: (Track) -> Unit,
+    onOpenCrate: (Crate) -> Unit,
+    onJoinRoom: (String) -> Unit,
+    onStartGroupRoom: () -> Unit,
+    onInviteFriendToRoom: (Long) -> Unit,
+    onOpenFriendProfile: (uid: Long, name: String, handle: String?) -> Unit,
+    onOpenGroupSettings: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
+    val strings = LocalPlatterStrings.current
+    val uiActions = LocalPlatformUiActions.current
+    val scope = rememberCoroutineScope()
+
+    val page: ChatMessagesPageDto? = friendsState.activeChatPage?.takeIf { it.chat.id == chatId }
+    val summary = page?.chat ?: friendsState.chats.firstOrNull { it.id == chatId }
+    val isGroup = summary?.kind == "group"
+    val otherUid = summary?.otherUid
+    val liveFriend = if (otherUid != null) friendsState.friends.firstOrNull { it.uid == otherUid } else null
+    val isOnline = liveFriend?.isOnline ?: summary?.isOnline ?: false
+
+    var draft by remember(chatId) { mutableStateOf(onGetChatDraft(chatId)) }
+    var isSending by remember { mutableStateOf(false) }
+    var showAttachBar by remember { mutableStateOf(false) }
+    var replyTarget by remember(chatId) { mutableStateOf<ChatMessageDto?>(null) }
+    var selectedMessageId by remember(chatId) { mutableStateOf<Long?>(null) }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Compact Top Bar
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            GlassIconCircle(
+                icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = strings.back,
+                cardBg = cardBg,
+                cardBorder = cardBorder,
+                tint = colorScheme.onSurface,
+                onClick = onBack,
+            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable {
+                        if (isGroup) {
+                            onOpenGroupSettings()
+                        } else if (otherUid != null) {
+                            onOpenFriendProfile(otherUid, summary?.title.orEmpty(), liveFriend?.handle)
+                        }
+                    }
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(Icons.Rounded.Check, contentDescription = strings.friendsAcceptAction, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(strings.friendsAcceptAction, fontSize = 12.sp)
+                    FriendInitialsAvatar(
+                        displayName = summary?.title ?: "?",
+                        avatarUrl = summary?.avatarUrl ?: liveFriend?.avatarUrl,
+                        isOnline = isOnline,
+                        sizeDp = 36,
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = summary?.title.orEmpty(),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val sub = when {
+                            isGroup && summary?.activeRoomCode != null -> strings.groupRoomActiveBanner(summary.activeRoomCode)
+                            isGroup -> strings.chatMembersCountLabel(summary?.membersCount ?: 0)
+                            isOnline -> liveFriend?.nowPlaying?.title ?: strings.friendsOnlineLabel
+                            else -> strings.friendsOfflineLabel
+                        }
+                        Text(
+                            text = sub,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isOnline || summary?.activeRoomCode != null) colorScheme.primary else colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
-            IconButton(onClick = onDecline, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Rounded.Close, contentDescription = strings.cancel, modifier = Modifier.size(18.dp))
+            if (isGroup) {
+                GlassIconCircle(
+                    icon = Icons.Rounded.Groups,
+                    contentDescription = if (summary?.activeRoomCode != null) strings.groupJoinActiveRoomAction else strings.groupStartRoomAction,
+                    cardBg = if (summary?.activeRoomCode != null) colorScheme.primary.copy(alpha = 0.20f) else cardBg,
+                    cardBorder = if (summary?.activeRoomCode != null) colorScheme.primary.copy(alpha = 0.45f) else cardBorder,
+                    tint = colorScheme.primary,
+                    onClick = {
+                        val activeCode = summary?.activeRoomCode
+                        if (!activeCode.isNullOrBlank()) {
+                            onJoinRoom(activeCode)
+                        } else {
+                            onStartGroupRoom()
+                        }
+                    },
+                )
+                GlassIconCircle(
+                    icon = Icons.Rounded.MoreVert,
+                    contentDescription = strings.groupSettingsTitle,
+                    cardBg = cardBg,
+                    cardBorder = cardBorder,
+                    tint = colorScheme.onSurface,
+                    onClick = onOpenGroupSettings,
+                )
+            } else if (otherUid != null) {
+                GlassIconCircle(
+                    icon = Icons.Rounded.Groups,
+                    contentDescription = strings.friendsInviteRoomCta,
+                    cardBg = cardBg,
+                    cardBorder = cardBorder,
+                    tint = colorScheme.primary,
+                    onClick = { onInviteFriendToRoom(otherUid) },
+                )
+            }
+        }
+
+        // Active Group Room Banner
+        val activeRoomCode = if (isGroup) summary?.activeRoomCode else null
+        if (!activeRoomCode.isNullOrBlank()) {
+            Spacer(Modifier.height(8.dp))
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.18f else 0.14f),
+                border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.42f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { onJoinRoom(activeRoomCode) },
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.GraphicEq,
+                            contentDescription = null,
+                            tint = colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = strings.groupRoomActiveBanner(activeRoomCode),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colorScheme.primary,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = strings.groupJoinActiveRoomAction,
+                        tint = colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        // Messages list
+        Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+            val msgs = page?.messages.orEmpty()
+            if (friendsState.isLoadingChat && msgs.isEmpty()) {
+                CircularProgressIndicator(
+                    color = colorScheme.primary,
+                    modifier = Modifier.align(Alignment.Center).size(26.dp),
+                )
+            } else {
+                LazyColumn(
+                    reverseLayout = true,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(vertical = 6.dp),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    items(msgs, key = { it.id }) { msg ->
+                        val isMine = msg.senderUid == myUid
+                        val canDelete = isMine || (isGroup && summary?.myRole in setOf("owner", "admin"))
+                        val isSelected = selectedMessageId == msg.id
+                        InPlaceChatMessageBubble(
+                            msg = msg,
+                            isMine = isMine,
+                            isGroup = isGroup,
+                            canDelete = canDelete,
+                            showActions = isSelected,
+                            cardBg = cardBg,
+                            cardBorder = cardBorder,
+                            onSelect = {
+                                selectedMessageId = if (isSelected) null else msg.id
+                            },
+                            onReply = {
+                                selectedMessageId = null
+                                replyTarget = msg
+                            },
+                            onDelete = {
+                                selectedMessageId = null
+                                scope.launch { onDeleteMessage(msg.id) }
+                            },
+                            onToggleReaction = { emoji ->
+                                selectedMessageId = null
+                                scope.launch { onToggleReaction(msg.id, emoji) }
+                            },
+                            onPlayTrack = onPlayTrack,
+                            onEnqueueTrack = onEnqueueTrack,
+                            onOpenCrate = onOpenCrate,
+                            onJoinRoom = onJoinRoom,
+                            onOpenSenderProfile = {
+                                onOpenFriendProfile(msg.senderUid, msg.senderName, null)
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        // Music Attach Shelf
+        AnimatedVisibility(visible = showAttachBar) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = cardBg,
+                border = BorderStroke(1.dp, cardBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        currentTrack?.let { tr ->
+                            item(key = "cur_${tr.id}") {
+                                AttachChip(
+                                    icon = Icons.Rounded.MusicNote,
+                                    label = "${strings.attachCurrentTrackLabel}: ${tr.title}",
+                                    accent = true,
+                                    onClick = {
+                                        showAttachBar = false
+                                        val txt = draft.trim()
+                                        draft = ""
+                                        onSaveChatDraft(chatId, "")
+                                        scope.launch {
+                                            onSendMessage(txt, tr.toChatAttachment(), replyTarget?.id)
+                                            replyTarget = null
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                        items(queueTracks.take(6), key = { "q_${it.id}" }) { tr ->
+                            AttachChip(
+                                icon = Icons.Rounded.MusicNote,
+                                label = tr.title,
+                                accent = false,
+                                onClick = {
+                                    showAttachBar = false
+                                    val txt = draft.trim()
+                                    draft = ""
+                                    onSaveChatDraft(chatId, "")
+                                    scope.launch {
+                                        onSendMessage(txt, tr.toChatAttachment(), replyTarget?.id)
+                                        replyTarget = null
+                                    }
+                                },
+                            )
+                        }
+                        items(
+                            userCrates.filter { it.toChatAttachment() != null }.take(8),
+                            key = { "cr_${it.id}" },
+                        ) { crate ->
+                            AttachChip(
+                                icon = if (crate.type == CrateType.ALBUM) Icons.Rounded.Album else Icons.Rounded.LibraryMusic,
+                                label = crate.title,
+                                accent = false,
+                                onClick = {
+                                    val att = crate.toChatAttachment() ?: return@AttachChip
+                                    showAttachBar = false
+                                    val txt = draft.trim()
+                                    draft = ""
+                                    onSaveChatDraft(chatId, "")
+                                    scope.launch {
+                                        onSendMessage(txt, att, replyTarget?.id)
+                                        replyTarget = null
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Reply Banner above Composer
+        replyTarget?.let { rep ->
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = colorScheme.primary.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Reply,
+                        contentDescription = null,
+                        tint = colorScheme.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = rep.senderName,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = colorScheme.primary,
+                        )
+                        Text(
+                            text = rep.text.ifBlank { rep.attachment?.title.orEmpty() },
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = strings.close,
+                        tint = colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clip(CircleShape)
+                            .clickable { replyTarget = null },
+                    )
+                }
+            }
+        }
+
+        // Compact Glass Composer
+        Spacer(Modifier.height(6.dp))
+        Surface(
+            shape = CircleShape,
+            color = cardBg,
+            border = BorderStroke(1.dp, cardBorder),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                GlassIconCircle(
+                    icon = Icons.Rounded.MusicNote,
+                    contentDescription = strings.attachCurrentTrackLabel,
+                    cardBg = if (showAttachBar) colorScheme.primary.copy(alpha = 0.22f) else Color.Transparent,
+                    cardBorder = Color.Transparent,
+                    tint = if (showAttachBar) colorScheme.primary else colorScheme.onSurfaceVariant,
+                    sizeDp = 34,
+                    iconSizeDp = 18,
+                    onClick = { showAttachBar = !showAttachBar },
+                )
+                Box(modifier = Modifier.weight(1f).padding(horizontal = 2.dp)) {
+                    if (draft.isEmpty()) {
+                        Text(
+                            text = strings.chatMessageHint,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                        )
+                    }
+                    BasicTextField(
+                        value = draft,
+                        onValueChange = {
+                            val clipped = it.take(1500)
+                            draft = clipped
+                            onSaveChatDraft(chatId, clipped)
+                        },
+                        maxLines = 4,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = colorScheme.onSurface),
+                        cursorBrush = SolidColor(colorScheme.primary),
+                        modifier = Modifier.fillMaxWidth().trackTextInputFocus(),
+                    )
+                }
+                val canSend = !isSending && draft.isNotBlank()
+                GlassIconCircle(
+                    icon = Icons.AutoMirrored.Rounded.Send,
+                    contentDescription = strings.sendToChatAction,
+                    cardBg = if (canSend) colorScheme.primary else Color.Transparent,
+                    cardBorder = Color.Transparent,
+                    tint = if (canSend) colorScheme.onPrimary else colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                    sizeDp = 34,
+                    iconSizeDp = 18,
+                    onClick = {
+                        if (!canSend) return@GlassIconCircle
+                        val txt = draft.trim()
+                        val repId = replyTarget?.id
+                        draft = ""
+                        replyTarget = null
+                        onSaveChatDraft(chatId, "")
+                        isSending = true
+                        scope.launch {
+                            onSendMessage(txt, null, repId).onFailure {
+                                draft = txt
+                                onSaveChatDraft(chatId, txt)
+                            }
+                            isSending = false
+                        }
+                    },
+                )
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FriendDrawerCard(
-    friend: FriendSummaryDto,
+private fun InPlaceChatMessageBubble(
+    msg: ChatMessageDto,
+    isMine: Boolean,
+    isGroup: Boolean,
+    canDelete: Boolean,
+    showActions: Boolean,
     cardBg: Color,
     cardBorder: Color,
-    onOpenProfile: () -> Unit,
-    onOpenDmChat: () -> Unit,
-    onPlayNowPlaying: (FriendNowPlayingDto) -> Unit,
+    onSelect: () -> Unit,
+    onReply: () -> Unit,
+    onDelete: () -> Unit,
+    onToggleReaction: (String) -> Unit,
+    onPlayTrack: (Track) -> Unit,
+    onEnqueueTrack: (Track) -> Unit,
+    onOpenCrate: (Crate) -> Unit,
     onJoinRoom: (String) -> Unit,
-    onReact: (String) -> Unit,
+    onOpenSenderProfile: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
-    val np = friend.nowPlaying
+    val bubbleBg = if (isMine) {
+        colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.24f else 0.16f)
+    } else {
+        cardBg
+    }
+    val bubbleBorder = if (isMine) {
+        colorScheme.primary.copy(alpha = 0.40f)
+    } else {
+        cardBorder
+    }
 
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = cardBg,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (friend.isOnline) colorScheme.primary.copy(alpha = 0.42f) else cardBorder,
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onOpenProfile),
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = if (isMine) Alignment.End else Alignment.Start,
     ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        if (isGroup && !isMine) {
+            Text(
+                text = msg.senderName,
+                style = MaterialTheme.typography.labelSmall,
+                color = colorScheme.primary,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onOpenSenderProfile)
+                    .padding(horizontal = 4.dp, vertical = 1.dp),
+            )
+        }
+
+        Surface(
+            shape = RoundedCornerShape(
+                topStart = 16.dp,
+                topEnd = 16.dp,
+                bottomStart = if (isMine) 16.dp else 4.dp,
+                bottomEnd = if (isMine) 4.dp else 16.dp,
+            ),
+            color = bubbleBg,
+            border = BorderStroke(1.dp, bubbleBorder),
+            modifier = Modifier
+                .widthIn(max = 310.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .clickable(onClick = onSelect),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            Column(
+                modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                FriendInitialsAvatar(
-                    displayName = friend.displayName,
-                    avatarUrl = friend.avatarUrl,
-                    isOnline = friend.isOnline,
-                    sizeDp = 44,
-                )
-                Column(modifier = Modifier.weight(1f)) {
+                msg.replyTo?.let { rep ->
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(colorScheme.primary.copy(alpha = 0.10f))
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = friend.displayName,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
+                        Box(
+                            modifier = Modifier
+                                .width(2.5.dp)
+                                .height(22.dp)
+                                .clip(CircleShape)
+                                .background(colorScheme.primary),
                         )
-                        friend.handle?.takeIf { it.isNotBlank() }?.let { h ->
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "@$h",
+                                text = rep.senderName,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = colorScheme.primary,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = rep.text.ifBlank { rep.attachmentTitle.orEmpty() },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -1266,77 +2184,725 @@ private fun FriendDrawerCard(
                             )
                         }
                     }
-                    val statusLine = when {
-                        np != null && friend.isOnline && !np.paused -> "${strings.friendsLiveNowPrefix}${np.title} — ${np.artists}"
-                        np != null -> "${strings.friendsLastTrackPrefix}${np.title} — ${np.artists}"
-                        friend.isOnline -> strings.friendsOnlineLabel
-                        else -> strings.friendsOfflineLabel
-                    }
-                    Text(
-                        text = statusLine,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (friend.isOnline) colorScheme.primary else colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
                 }
-                if (np != null) {
-                    IconButton(
-                        onClick = { onPlayNowPlaying(np) },
-                        modifier = Modifier.size(34.dp),
-                    ) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = strings.playPlaylistAction, tint = colorScheme.primary)
-                    }
-                }
-                IconButton(
-                    onClick = onOpenDmChat,
-                    modifier = Modifier.size(34.dp),
-                ) {
-                    Icon(Icons.Rounded.ChatBubbleOutline, contentDescription = strings.writeMessageAction, tint = colorScheme.primary)
-                }
-            }
 
-            if (np != null || !friend.activeRoomCode.isNullOrBlank()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    if (np != null) {
-                        listOf("🔥", "❤️", "🎧", "✨").forEach { emoji ->
-                            Surface(
-                                shape = CircleShape,
-                                color = Color.Transparent,
-                                border = BorderStroke(1.dp, cardBorder),
+                msg.attachment?.let { att ->
+                    val cov = formatYandexCoverUrl(att.coverUri, 150)
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (deckColors.isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.55f),
+                        border = BorderStroke(0.8.dp, cardBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                when (att.type) {
+                                    "track" -> onPlayTrack(att.toTrack())
+                                    "room_invite" -> att.roomCode?.let(onJoinRoom)
+                                    else -> onOpenCrate(att.toCrate())
+                                }
+                            },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
                                 modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable { onReact(emoji) },
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(colorScheme.surfaceVariant),
+                                contentAlignment = Alignment.Center,
                             ) {
+                                if (cov != null) {
+                                    AsyncImage(
+                                        model = cov,
+                                        contentDescription = att.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = when (att.type) {
+                                            "room_invite" -> Icons.Rounded.Groups
+                                            "album" -> Icons.Rounded.Album
+                                            "playlist" -> Icons.Rounded.LibraryMusic
+                                            else -> Icons.Rounded.MusicNote
+                                        },
+                                        contentDescription = null,
+                                        tint = colorScheme.primary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = emoji,
-                                    fontSize = 13.sp,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    text = att.title,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (att.subtitle.isNotBlank()) {
+                                    Text(
+                                        text = att.subtitle,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            if (att.type == "track") {
+                                val listened = msg.listened == true
+                                Icon(
+                                    imageVector = if (listened) Icons.Rounded.Headphones else Icons.Rounded.HeadsetOff,
+                                    contentDescription = if (listened) strings.chatListenedDesc else strings.chatNotListenedDesc,
+                                    tint = if (listened) colorScheme.primary else colorScheme.onSurfaceVariant.copy(alpha = 0.62f),
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.AddToQueue,
+                                    contentDescription = strings.addToQueueAction,
+                                    tint = colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clip(CircleShape)
+                                        .clickable { onEnqueueTrack(att.toTrack()) },
                                 )
                             }
                         }
                     }
-                    Spacer(Modifier.weight(1f))
-                    friend.activeRoomCode?.takeIf { it.isNotBlank() && friend.allowRoomInvites }?.let { code ->
-                        Surface(
-                            shape = CircleShape,
-                            color = colorScheme.primary.copy(alpha = 0.16f),
-                            border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.45f)),
+                }
+
+                if (msg.text.isNotBlank()) {
+                    Text(
+                        text = msg.text,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colorScheme.onSurface,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    Text(
+                        text = formatChatTimestamp(msg.createdAtMs),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 10.sp,
+                        color = colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                    )
+                }
+            }
+        }
+
+        if (msg.reactions.isNotEmpty()) {
+            Spacer(Modifier.height(3.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                msg.reactions.forEach { r ->
+                    Surface(
+                        shape = CircleShape,
+                        color = if (r.reactedByMe) colorScheme.primary.copy(alpha = 0.22f) else cardBg,
+                        border = BorderStroke(
+                            1.dp,
+                            if (r.reactedByMe) colorScheme.primary.copy(alpha = 0.50f) else cardBorder,
+                        ),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { onToggleReaction(r.emoji) },
+                    ) {
+                        Text(
+                            text = if (r.count > 1) "${r.emoji} ${r.count}" else r.emoji,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (r.reactedByMe) colorScheme.primary else colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        AnimatedVisibility(visible = showActions) {
+            Surface(
+                shape = CircleShape,
+                color = cardBg,
+                border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.35f)),
+                modifier = Modifier.padding(top = 4.dp),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf("🔥", "❤️", "😂", "👍", "😮").forEach { emoji ->
+                        Text(
+                            text = emoji,
+                            fontSize = 15.sp,
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .clickable { onJoinRoom(code) },
+                                .clickable { onToggleReaction(emoji) }
+                                .padding(horizontal = 3.dp, vertical = 2.dp),
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Reply,
+                        contentDescription = strings.chatReplyAction,
+                        tint = colorScheme.primary,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onReply),
+                    )
+                    if (canDelete) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = strings.chatDeleteMessageAction,
+                            tint = colorScheme.error,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = onDelete),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InPlaceGroupSettingsScreen(
+    chatId: Long,
+    myUid: Long,
+    friendsState: FriendsUiState,
+    roomState: ListeningRoomState,
+    cardBg: Color,
+    cardBorder: Color,
+    onBack: () -> Unit,
+    onUploadChatAvatar: suspend (ByteArray) -> Result<ChatSummaryDto>,
+    onUpdateGroupTitle: suspend (String) -> Result<ChatSummaryDto>,
+    onAddMembers: suspend (List<Long>) -> Result<ChatSummaryDto>,
+    onUpdateMemberRole: suspend (targetUid: Long, role: String) -> Result<Unit>,
+    onKickMember: suspend (targetUid: Long) -> Result<Unit>,
+    onBindGroupRoom: suspend (roomCode: String?) -> Result<ChatSummaryDto>,
+    onCreateRoom: suspend (guestPermissions: RoomPermissions) -> Result<ListeningRoomState>,
+    onJoinRoom: (String) -> Unit,
+    onLeaveGroup: () -> Unit,
+    onNotice: (String?) -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
+    val uiActions = LocalPlatformUiActions.current
+    val scope = rememberCoroutineScope()
+
+    val page = friendsState.activeChatPage?.takeIf { it.chat.id == chatId }
+    val summary = page?.chat ?: friendsState.chats.firstOrNull { it.id == chatId }
+    val members = page?.members.orEmpty()
+    val myRole = summary?.myRole ?: members.firstOrNull { it.uid == myUid }?.role ?: "member"
+    val isOwner = myRole == "owner"
+    val isAdmin = isOwner || myRole == "admin"
+
+    var titleDraft by remember(summary?.title) { mutableStateOf(summary?.title.orEmpty()) }
+    var showAddMembers by remember { mutableStateOf(false) }
+
+    val memberUids = remember(members) { members.map { it.uid }.toSet() }
+    val addableFriends = remember(friendsState.friends, memberUids) {
+        friendsState.friends.filter { it.uid !in memberUids }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        DrawerTopSubHeader(
+            title = strings.groupSettingsTitle,
+            cardBg = cardBg,
+            cardBorder = cardBorder,
+            onBack = onBack,
+        )
+        Spacer(Modifier.height(10.dp))
+
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(bottom = 16.dp),
+        ) {
+            item(key = "header_avatar_title") {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = cardBg,
+                    border = BorderStroke(1.dp, cardBorder),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .then(
+                                    if (isAdmin) {
+                                        Modifier.clickable {
+                                            uiActions.pickPlaylistCoverImage { res ->
+                                                val bytes = res?.getOrNull() ?: return@pickPlaylistCoverImage
+                                                scope.launch {
+                                                    onUploadChatAvatar(bytes).onSuccess {
+                                                        onNotice(strings.avatarUpdatedMsg)
+                                                    }.onFailure { err ->
+                                                        onNotice(err.localizedMessage)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
                         ) {
-                            Text(
-                                text = strings.friendsJoinRoomCta,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            FriendInitialsAvatar(
+                                displayName = summary?.title ?: "?",
+                                avatarUrl = summary?.avatarUrl,
+                                isOnline = false,
+                                sizeDp = 64,
                             )
+                            if (isAdmin) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = colorScheme.primary,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .size(22.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PhotoLibrary,
+                                            contentDescription = strings.changeAvatarAction,
+                                            tint = colorScheme.onPrimary,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color.White.copy(alpha = 0.06f),
+                                border = BorderStroke(1.dp, cardBorder),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                    BasicTextField(
+                                        value = titleDraft,
+                                        onValueChange = { if (isAdmin) titleDraft = it.take(60) },
+                                        readOnly = !isAdmin,
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                            color = colorScheme.onSurface,
+                                            fontWeight = FontWeight.SemiBold,
+                                        ),
+                                        cursorBrush = SolidColor(colorScheme.primary),
+                                        modifier = Modifier.fillMaxWidth().trackTextInputFocus(),
+                                    )
+                                }
+                            }
+                            if (isAdmin && titleDraft.trim().isNotEmpty() && titleDraft.trim() != summary?.title) {
+                                GlassIconCircle(
+                                    icon = Icons.Rounded.Check,
+                                    contentDescription = strings.apply,
+                                    cardBg = colorScheme.primary.copy(alpha = 0.20f),
+                                    cardBorder = colorScheme.primary.copy(alpha = 0.45f),
+                                    tint = colorScheme.primary,
+                                    onClick = {
+                                        scope.launch { onUpdateGroupTitle(titleDraft.trim()) }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            item(key = "group_room_card") {
+                val activeCode = summary?.activeRoomCode
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = cardBg,
+                    border = BorderStroke(1.dp, if (activeCode != null) colorScheme.primary.copy(alpha = 0.42f) else cardBorder),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Groups,
+                            contentDescription = null,
+                            tint = colorScheme.primary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (!activeCode.isNullOrBlank()) strings.groupRoomActiveBanner(activeCode) else strings.groupStartRoomAction,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (!activeCode.isNullOrBlank()) colorScheme.primary else colorScheme.onSurface,
+                            )
+                        }
+                        if (!activeCode.isNullOrBlank()) {
+                            GlassIconCircle(
+                                icon = Icons.Rounded.PlayArrow,
+                                contentDescription = strings.groupJoinActiveRoomAction,
+                                cardBg = colorScheme.primary.copy(alpha = 0.20f),
+                                cardBorder = colorScheme.primary.copy(alpha = 0.45f),
+                                tint = colorScheme.primary,
+                                sizeDp = 34,
+                                onClick = { onJoinRoom(activeCode) },
+                            )
+                            if (isAdmin) {
+                                GlassIconCircle(
+                                    icon = Icons.Rounded.Close,
+                                    contentDescription = strings.groupClearRoomAction,
+                                    cardBg = cardBg,
+                                    cardBorder = cardBorder,
+                                    tint = colorScheme.onSurfaceVariant,
+                                    sizeDp = 34,
+                                    onClick = { scope.launch { onBindGroupRoom(null) } },
+                                )
+                            }
+                        } else {
+                            GlassIconCircle(
+                                icon = Icons.Rounded.GraphicEq,
+                                contentDescription = strings.groupStartRoomAction,
+                                cardBg = colorScheme.primary.copy(alpha = 0.20f),
+                                cardBorder = colorScheme.primary.copy(alpha = 0.45f),
+                                tint = colorScheme.primary,
+                                sizeDp = 34,
+                                onClick = {
+                                    scope.launch {
+                                        val code = if (roomState.isActive && roomState.code.isNotBlank()) {
+                                            roomState.code
+                                        } else {
+                                            onCreateRoom(RoomPermissions()).getOrNull()?.code
+                                        }
+                                        if (!code.isNullOrBlank()) {
+                                            onBindGroupRoom(code)
+                                        }
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (isAdmin && addableFriends.isNotEmpty()) {
+                item(key = "add_members_toggle") {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = cardBg,
+                        border = BorderStroke(1.dp, cardBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { showAddMembers = !showAddMembers },
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(Icons.Rounded.PersonAdd, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(18.dp))
+                                    Text(strings.groupAddMembersTitle, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                }
+                                Icon(if (showAddMembers) Icons.Rounded.Close else Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            }
+                            if (showAddMembers) {
+                                addableFriends.forEach { fr ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                scope.launch {
+                                                    onAddMembers(listOf(fr.uid)).onSuccess { showAddMembers = false }
+                                                }
+                                            }
+                                            .padding(vertical = 5.dp, horizontal = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        FriendInitialsAvatar(fr.displayName, fr.avatarUrl, fr.isOnline, sizeDp = 30)
+                                        Text(fr.displayName, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Icon(Icons.Rounded.Add, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            items(members, key = { "mem_${it.uid}" }) { member ->
+                val roleLabel = when (member.role) {
+                    "owner" -> strings.groupRoleOwner
+                    "admin" -> strings.groupRoleAdmin
+                    else -> strings.groupRoleMember
+                }
+                val canKick = member.uid != myUid && (isOwner || (myRole == "admin" && member.role == "member"))
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = cardBg,
+                    border = BorderStroke(1.dp, cardBorder),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        FriendInitialsAvatar(
+                            displayName = member.displayName,
+                            avatarUrl = member.avatarUrl,
+                            isOnline = member.isOnline,
+                            sizeDp = 36,
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = member.displayName,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = roleLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (member.role != "member") colorScheme.primary else colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (isOwner && member.uid != myUid && member.role != "owner") {
+                            val nextRole = if (member.role == "admin") "member" else "admin"
+                            GlassIconCircle(
+                                icon = Icons.Rounded.Star,
+                                contentDescription = if (member.role == "admin") strings.groupDemoteAdminAction else strings.groupPromoteAdminAction,
+                                cardBg = if (member.role == "admin") colorScheme.primary.copy(alpha = 0.20f) else cardBg,
+                                cardBorder = if (member.role == "admin") colorScheme.primary.copy(alpha = 0.45f) else cardBorder,
+                                tint = if (member.role == "admin") colorScheme.primary else colorScheme.onSurfaceVariant,
+                                sizeDp = 32,
+                                iconSizeDp = 16,
+                                onClick = { scope.launch { onUpdateMemberRole(member.uid, nextRole) } },
+                            )
+                        }
+                        if (canKick) {
+                            GlassIconCircle(
+                                icon = Icons.Rounded.DeleteOutline,
+                                contentDescription = strings.groupKickMemberAction,
+                                cardBg = cardBg,
+                                cardBorder = cardBorder,
+                                tint = colorScheme.error,
+                                sizeDp = 32,
+                                iconSizeDp = 16,
+                                onClick = { scope.launch { onKickMember(member.uid) } },
+                            )
+                        }
+                    }
+                }
+            }
+
+            item(key = "leave_group") {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = colorScheme.error.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, colorScheme.error.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable(onClick = onLeaveGroup),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ExitToApp,
+                            contentDescription = null,
+                            tint = colorScheme.error,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = strings.chatLeaveGroupAction,
+                            color = colorScheme.error,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InPlaceCreateGroupScreen(
+    friends: List<FriendSummaryDto>,
+    cardBg: Color,
+    cardBorder: Color,
+    onBack: () -> Unit,
+    onCreateGroup: (title: String, memberUids: List<Long>, avatarBytes: ByteArray?) -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
+    val uiActions = LocalPlatformUiActions.current
+
+    var title by remember { mutableStateOf("") }
+    var search by remember { mutableStateOf("") }
+    var selectedUids by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var pendingAvatarBytes by remember { mutableStateOf<ByteArray?>(null) }
+
+    val filteredFriends = remember(friends, search) {
+        val q = search.trim().lowercase()
+        if (q.isEmpty()) friends else friends.filter { it.displayName.lowercase().contains(q) }
+    }
+    val canCreate = title.trim().isNotEmpty() && selectedUids.isNotEmpty()
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        DrawerTopSubHeader(
+            title = strings.newGroupChatAction,
+            cardBg = cardBg,
+            cardBorder = cardBorder,
+            onBack = onBack,
+            trailing = {
+                GlassIconCircle(
+                    icon = Icons.Rounded.Check,
+                    contentDescription = strings.apply,
+                    cardBg = if (canCreate) colorScheme.primary.copy(alpha = 0.22f) else cardBg,
+                    cardBorder = if (canCreate) colorScheme.primary.copy(alpha = 0.45f) else cardBorder,
+                    tint = if (canCreate) colorScheme.primary else colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                    onClick = {
+                        if (canCreate) {
+                            onCreateGroup(title.trim(), selectedUids.toList(), pendingAvatarBytes)
+                        }
+                    },
+                )
+            },
+        )
+        Spacer(Modifier.height(10.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = if (pendingAvatarBytes != null) colorScheme.primary.copy(alpha = 0.22f) else cardBg,
+                border = BorderStroke(1.dp, if (pendingAvatarBytes != null) colorScheme.primary else cardBorder),
+                modifier = Modifier
+                    .size(52.dp)
+                    .clip(CircleShape)
+                    .clickable {
+                        uiActions.pickPlaylistCoverImage { res ->
+                            val bytes = res?.getOrNull() ?: return@pickPlaylistCoverImage
+                            pendingAvatarBytes = bytes
+                        }
+                    },
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (pendingAvatarBytes != null) Icons.Rounded.Check else Icons.Rounded.PhotoLibrary,
+                        contentDescription = strings.changeAvatarAction,
+                        tint = colorScheme.primary,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = cardBg,
+                border = BorderStroke(1.dp, cardBorder),
+                modifier = Modifier.weight(1f),
+            ) {
+                Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)) {
+                    if (title.isEmpty()) {
+                        Text(
+                            text = strings.groupChatTitleHint,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                        )
+                    }
+                    BasicTextField(
+                        value = title,
+                        onValueChange = { title = it.take(60) },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            color = colorScheme.onSurface,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        cursorBrush = SolidColor(colorScheme.primary),
+                        modifier = Modifier.fillMaxWidth().trackTextInputFocus(),
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        GlassSearchBar(
+            query = search,
+            placeholder = strings.socialSearchFriendsHint,
+            cardBg = cardBg,
+            cardBorder = cardBorder,
+            onQueryChange = { search = it },
+        )
+        Spacer(Modifier.height(8.dp))
+
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(bottom = 14.dp),
+        ) {
+            items(filteredFriends, key = { it.uid }) { friend ->
+                val checked = selectedUids.contains(friend.uid)
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (checked) colorScheme.primary.copy(alpha = 0.16f) else cardBg,
+                    border = BorderStroke(1.dp, if (checked) colorScheme.primary.copy(alpha = 0.45f) else cardBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable {
+                            selectedUids = if (checked) selectedUids - friend.uid else selectedUids + friend.uid
+                        },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        FriendInitialsAvatar(friend.displayName, friend.avatarUrl, friend.isOnline, sizeDp = 36)
+                        Text(
+                            text = friend.displayName,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (checked) {
+                            Icon(Icons.Rounded.Check, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(20.dp))
                         }
                     }
                 }
@@ -1346,92 +2912,793 @@ private fun FriendDrawerCard(
 }
 
 @Composable
-private fun EditSelfProfileDialog(
+private fun InPlaceAddFriendScreen(
+    friendsState: FriendsUiState,
+    initialQuery: String,
+    cardBg: Color,
+    cardBorder: Color,
+    onBack: () -> Unit,
+    onSearchFriends: (String) -> Unit,
+    onSendRequest: (targetUid: Long?, query: String?) -> Unit,
+    onCopyInvite: () -> Unit,
+    onShowMyQr: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
+    var query by remember(initialQuery) { mutableStateOf(initialQuery) }
+    var showQrScanner by remember { mutableStateOf(false) }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        DrawerTopSubHeader(
+            title = strings.socialAddFriendAction,
+            cardBg = cardBg,
+            cardBorder = cardBorder,
+            onBack = onBack,
+            trailing = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    GlassIconCircle(
+                        icon = Icons.Rounded.QrCodeScanner,
+                        contentDescription = strings.roomScanQrAction,
+                        cardBg = cardBg,
+                        cardBorder = cardBorder,
+                        tint = colorScheme.primary,
+                        onClick = { showQrScanner = true },
+                    )
+                    GlassIconCircle(
+                        icon = Icons.Rounded.QrCode2,
+                        contentDescription = strings.socialMyQrAction,
+                        cardBg = cardBg,
+                        cardBorder = cardBorder,
+                        tint = colorScheme.onSurface,
+                        onClick = onShowMyQr,
+                    )
+                    GlassIconCircle(
+                        icon = Icons.Rounded.ContentCopy,
+                        contentDescription = strings.socialCopyInviteAction,
+                        cardBg = cardBg,
+                        cardBorder = cardBorder,
+                        tint = colorScheme.onSurface,
+                        onClick = onCopyInvite,
+                    )
+                }
+            },
+        )
+        Spacer(Modifier.height(10.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(modifier = Modifier.weight(1f)) {
+                GlassSearchBar(
+                    query = query,
+                    placeholder = strings.friendsAddPlaceholder,
+                    cardBg = cardBg,
+                    cardBorder = cardBorder,
+                    onQueryChange = {
+                        query = it
+                        if (it.trim().length >= 2) {
+                            onSearchFriends(it)
+                        }
+                    },
+                )
+            }
+            if (query.trim().isNotEmpty()) {
+                GlassIconCircle(
+                    icon = Icons.Rounded.PersonAdd,
+                    contentDescription = strings.friendsAddAction,
+                    cardBg = colorScheme.primary.copy(alpha = 0.20f),
+                    cardBorder = colorScheme.primary.copy(alpha = 0.45f),
+                    tint = colorScheme.primary,
+                    sizeDp = 42,
+                    onClick = {
+                        val parsed = FriendsLinkRules.parseFriendCodeInput(query)
+                        onSendRequest(null, parsed ?: query.trim())
+                    },
+                )
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(bottom = 14.dp),
+        ) {
+            if (friendsState.isSearching) {
+                item(key = "searching") {
+                    Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(modifier = Modifier.size(22.dp), color = colorScheme.primary)
+                    }
+                }
+            }
+            items(friendsState.searchResults, key = { "sr_${it.uid}" }) { item ->
+                FriendSearchCompactRow(
+                    item = item,
+                    cardBg = cardBg,
+                    cardBorder = cardBorder,
+                    onAdd = { onSendRequest(item.uid, null) },
+                )
+            }
+            if (friendsState.outgoing.isNotEmpty()) {
+                item(key = "out_hdr") {
+                    Text(
+                        text = strings.friendsRequestsOutgoingTitle,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+                items(friendsState.outgoing, key = { "out_${it.uid}" }) { req ->
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = cardBg,
+                        border = BorderStroke(1.dp, cardBorder),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            FriendInitialsAvatar(req.displayName, req.avatarUrl, false, sizeDp = 34)
+                            Text(
+                                text = req.displayName,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = strings.friendsRequestedStatus,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showQrScanner) {
+        RoomQrScanDialog(
+            onDecoded = { decoded ->
+                showQrScanner = false
+                val code = FriendsLinkRules.parseFriendCodeInput(decoded) ?: decoded.trim()
+                query = code
+                onSendRequest(null, code)
+            },
+            onDismiss = { showQrScanner = false },
+        )
+    }
+}
+
+@Composable
+private fun FriendSearchCompactRow(
+    item: FriendSearchResultDto,
+    cardBg: Color,
+    cardBorder: Color,
+    onAdd: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = cardBg,
+        border = BorderStroke(1.dp, cardBorder),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            FriendInitialsAvatar(item.displayName, item.avatarUrl, false, sizeDp = 36)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(item.displayName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                item.handle?.let { Text("@$it", style = MaterialTheme.typography.labelSmall, color = colorScheme.onSurfaceVariant) }
+            }
+            if (item.relation == "none" || item.relation == "incoming_pending") {
+                GlassIconCircle(
+                    icon = Icons.Rounded.PersonAdd,
+                    contentDescription = strings.friendsAddAction,
+                    cardBg = colorScheme.primary.copy(alpha = 0.20f),
+                    cardBorder = colorScheme.primary.copy(alpha = 0.45f),
+                    tint = colorScheme.primary,
+                    sizeDp = 32,
+                    iconSizeDp = 17,
+                    onClick = onAdd,
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun InPlaceFriendProfileScreen(
+    friendUid: Long,
+    fallbackName: String,
+    fallbackHandle: String?,
+    friendsState: FriendsUiState,
+    roomState: ListeningRoomState,
+    cardBg: Color,
+    cardBorder: Color,
+    onBack: () -> Unit,
+    onLoadProfile: suspend (Long) -> Result<FriendLoadedProfile>,
+    onOpenChat: () -> Unit,
+    onInviteToRoom: () -> Unit,
+    onRemoveFriend: () -> Unit,
+    onPlayTrack: (Track, List<Track>) -> Unit,
+    onPlayFriendWave: (seeds: List<String>, title: String) -> Unit,
+    onOpenArtist: (Long, String) -> Unit,
+    onOpenCrate: (Crate) -> Unit,
+    onJoinRoom: (String) -> Unit,
+    onSendReaction: (emoji: String, trackId: String?, trackTitle: String) -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
+    var loaded by remember(friendUid) { mutableStateOf<FriendLoadedProfile?>(null) }
+    var isLoading by remember(friendUid) { mutableStateOf(true) }
+    var confirmRemove by remember { mutableStateOf(false) }
+
+    LaunchedEffect(friendUid) {
+        isLoading = true
+        loaded = onLoadProfile(friendUid).getOrNull()
+        isLoading = false
+    }
+
+    val liveFriend = friendsState.friends.firstOrNull { it.uid == friendUid }
+    val profile = loaded?.profile
+    val displayName = profile?.displayName ?: liveFriend?.displayName ?: fallbackName
+    val handle = profile?.handle ?: liveFriend?.handle ?: fallbackHandle
+    val isOnline = liveFriend?.isOnline ?: profile?.isOnline ?: false
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        DrawerTopSubHeader(
+            title = displayName,
+            cardBg = cardBg,
+            cardBorder = cardBorder,
+            onBack = onBack,
+            trailing = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    GlassIconCircle(
+                        icon = Icons.Rounded.ChatBubbleOutline,
+                        contentDescription = strings.writeMessageAction,
+                        cardBg = colorScheme.primary.copy(alpha = 0.18f),
+                        cardBorder = colorScheme.primary.copy(alpha = 0.42f),
+                        tint = colorScheme.primary,
+                        onClick = onOpenChat,
+                    )
+                    GlassIconCircle(
+                        icon = Icons.Rounded.Groups,
+                        contentDescription = strings.friendsInviteRoomCta,
+                        cardBg = cardBg,
+                        cardBorder = cardBorder,
+                        tint = colorScheme.onSurface,
+                        onClick = onInviteToRoom,
+                    )
+                    GlassIconCircle(
+                        icon = Icons.Rounded.DeleteOutline,
+                        contentDescription = strings.friendsRemoveCta,
+                        cardBg = cardBg,
+                        cardBorder = cardBorder,
+                        tint = colorScheme.error,
+                        onClick = { confirmRemove = true },
+                    )
+                }
+            },
+        )
+        Spacer(Modifier.height(10.dp))
+
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(bottom = 16.dp),
+        ) {
+            item(key = "hero") {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = cardBg,
+                    border = BorderStroke(1.dp, cardBorder),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        FriendInitialsAvatar(
+                            displayName = displayName,
+                            avatarUrl = profile?.avatarUrl ?: liveFriend?.avatarUrl,
+                            isOnline = isOnline,
+                            sizeDp = 52,
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            val meta = buildList {
+                                if (!handle.isNullOrBlank()) add("@$handle")
+                                add(if (isOnline) strings.friendsOnlineLabel else strings.friendsOfflineLabel)
+                            }
+                            Text(
+                                text = meta.joinToString(" · "),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isOnline) colorScheme.primary else colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (isLoading && profile == null) {
+                item(key = "loading") {
+                    Box(Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = colorScheme.primary)
+                    }
+                }
+            } else if (profile != null) {
+                profile.nowPlaying?.let { np ->
+                    item(key = "now_playing") {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = cardBg,
+                            border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.36f)),
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            val tr = np.toPlayableTrack()
+                                            onPlayTrack(tr, listOf(tr))
+                                        },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    val npCov = formatYandexCoverUrl(np.coverUri, 120)
+                                    Box(
+                                        modifier = Modifier.size(42.dp).clip(RoundedCornerShape(8.dp)).background(colorScheme.surfaceVariant),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (npCov != null) {
+                                            AsyncImage(model = npCov, contentDescription = np.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                        } else {
+                                            Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = colorScheme.primary)
+                                        }
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(np.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        if (np.artists.isNotBlank()) {
+                                            Text(np.artists, style = MaterialTheme.typography.bodySmall, color = colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                    Icon(Icons.Rounded.PlayArrow, contentDescription = strings.recapPlayCta, tint = colorScheme.primary)
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf("🔥", "❤️", "🤯", "🎧", "⚡").forEach { emoji ->
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = colorScheme.primary.copy(alpha = 0.14f),
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .clickable { onSendReaction(emoji, np.trackId, np.title) },
+                                        ) {
+                                            Text(emoji, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (profile.canPlayWave && profile.waveSeeds.isNotEmpty()) {
+                    item(key = "friend_wave") {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = colorScheme.primary.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.42f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable { onPlayFriendWave(profile.waveSeeds, "${strings.friendWavePrefix}$displayName") },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(strings.friendsWaveCta, fontWeight = FontWeight.SemiBold, color = colorScheme.primary)
+                            }
+                        }
+                    }
+                }
+
+                if (profile.canSeeStats) {
+                    val topTracks = loaded?.hydratedTopTracks.orEmpty()
+                    if (topTracks.isNotEmpty()) {
+                        item(key = "top_tracks_hdr") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(strings.friendsTopTracksSection, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                profile.tasteMatchPercent?.let { pct ->
+                                    Text(strings.friendsTasteMatchLabel(pct), style = MaterialTheme.typography.labelMedium, color = colorScheme.primary, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                        items(topTracks.take(15), key = { "ft_${it.id}" }) { tr ->
+                            val friendPlays = loaded?.friendTrackPlays?.get(tr.id) ?: 0
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = cardBg,
+                                border = BorderStroke(1.dp, cardBorder),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { onPlayTrack(tr, topTracks) },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Text(tr.title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if (friendPlays > 0) {
+                                        Text("$friendPlays ♪", style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (profile.canSeePlaylists && profile.playlists.isNotEmpty()) {
+                    item(key = "playlists_hdr") {
+                        Text(strings.friendsPlaylistsSection, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    }
+                    item(key = "playlists_row") {
+                        val cratesList = remember(profile.playlists) {
+                            profile.playlists.map { pl ->
+                                Crate(
+                                    id = if (pl.isLikes || pl.kind == 3) "friend_likes_${pl.ownerUid}" else "friend_pl_${pl.ownerUid}_${pl.kind}",
+                                    type = CrateType.USER_PLAYLIST,
+                                    title = pl.title,
+                                    coverUri = pl.coverUri,
+                                    trackCount = pl.trackCount,
+                                    ownerUid = pl.ownerUid,
+                                    kind = pl.kind,
+                                )
+                            }
+                        }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(cratesList, key = { it.id }) { pl ->
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = cardBg,
+                                    border = BorderStroke(1.dp, cardBorder),
+                                    modifier = Modifier
+                                        .width(136.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { onOpenCrate(pl) },
+                                ) {
+                                    Column(modifier = Modifier.padding(10.dp)) {
+                                        Text(pl.title, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("${pl.trackCount}", style = MaterialTheme.typography.labelSmall, color = colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (confirmRemove) {
+        AlertDialog(
+            onDismissRequest = { confirmRemove = false },
+            title = { Text(strings.friendsRemoveConfirmTitle(displayName)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmRemove = false
+                        onRemoveFriend()
+                    },
+                ) {
+                    Text(strings.friendsRemoveCta, color = colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRemove = false }) { Text(strings.cancel) }
+            },
+        )
+    }
+}
+
+@Composable
+private fun InPlaceEditProfileScreen(
     me: FriendSelfProfileDto?,
     isUpdating: Boolean,
+    cardBg: Color,
+    cardBorder: Color,
+    onBack: () -> Unit,
     onPickAndUploadAvatar: () -> Unit,
     onResetAvatar: () -> Unit,
     onSave: (displayName: String?, handle: String?) -> Unit,
-    onDismiss: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val strings = LocalPlatterStrings.current
     var nameDraft by remember(me?.displayName) { mutableStateOf(me?.displayName.orEmpty()) }
     var handleDraft by remember(me?.handle) { mutableStateOf(me?.handle.orEmpty()) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(strings.friendsEditProfileTitle, fontWeight = FontWeight.Bold) },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                FriendInitialsAvatar(
-                    displayName = nameDraft.ifBlank { me?.displayName.orEmpty() },
-                    avatarUrl = me?.avatarUrl,
-                    isOnline = true,
-                    sizeDp = 72,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = onPickAndUploadAvatar,
-                        enabled = !isUpdating,
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    ) {
-                        Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(strings.changeAvatarAction, fontSize = 12.sp)
-                    }
-                    if (!me?.avatarUrl.isNullOrBlank()) {
-                        TextButton(
-                            onClick = onResetAvatar,
-                            enabled = !isUpdating,
-                        ) {
-                            Text(strings.resetAvatarAction, fontSize = 12.sp, color = colorScheme.onSurfaceVariant)
+    Column(modifier = Modifier.fillMaxSize()) {
+        DrawerTopSubHeader(
+            title = strings.friendsEditProfileTitle,
+            cardBg = cardBg,
+            cardBorder = cardBorder,
+            onBack = onBack,
+            trailing = {
+                GlassIconCircle(
+                    icon = Icons.Rounded.Check,
+                    contentDescription = strings.apply,
+                    cardBg = colorScheme.primary.copy(alpha = 0.20f),
+                    cardBorder = colorScheme.primary.copy(alpha = 0.45f),
+                    tint = colorScheme.primary,
+                    onClick = {
+                        if (!isUpdating) {
+                            onSave(
+                                nameDraft.trim().takeIf { it.isNotEmpty() },
+                                handleDraft.trim().takeIf { it.isNotEmpty() },
+                            )
                         }
-                    }
-                }
-                OutlinedTextField(
-                    value = nameDraft,
-                    onValueChange = { nameDraft = it.take(40) },
-                    label = { Text(strings.friendsDisplayNameLabel) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().trackTextInputFocus(),
+                    },
                 )
-                OutlinedTextField(
-                    value = handleDraft,
-                    onValueChange = { handleDraft = it.lowercase().filter { ch -> ch.isLetterOrDigit() || ch == '_' }.take(24) },
-                    label = { Text(strings.friendsHandleLabel) },
-                    supportingText = { Text(strings.friendsHandleHint) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().trackTextInputFocus(),
+            },
+        )
+        Spacer(Modifier.height(14.dp))
+
+        Column(
+            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            FriendInitialsAvatar(
+                displayName = nameDraft.ifBlank { me?.displayName.orEmpty() },
+                avatarUrl = me?.avatarUrl,
+                isOnline = true,
+                sizeDp = 76,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GlassIconCircle(
+                    icon = Icons.Rounded.PhotoLibrary,
+                    contentDescription = strings.changeAvatarAction,
+                    cardBg = colorScheme.primary.copy(alpha = 0.16f),
+                    cardBorder = colorScheme.primary.copy(alpha = 0.40f),
+                    tint = colorScheme.primary,
+                    onClick = onPickAndUploadAvatar,
                 )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = !isUpdating,
-                onClick = {
-                    onSave(
-                        nameDraft.trim().takeIf { it.isNotEmpty() },
-                        handleDraft.trim().takeIf { it.isNotEmpty() },
+                if (!me?.avatarUrl.isNullOrBlank()) {
+                    GlassIconCircle(
+                        icon = Icons.Rounded.DeleteOutline,
+                        contentDescription = strings.resetAvatarAction,
+                        cardBg = cardBg,
+                        cardBorder = cardBorder,
+                        tint = colorScheme.error,
+                        onClick = onResetAvatar,
                     )
-                },
-            ) {
-                if (isUpdating) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                } else {
-                    Text(strings.apply, color = colorScheme.primary)
                 }
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(strings.cancel) }
-        },
-    )
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = cardBg,
+                border = BorderStroke(1.dp, cardBorder),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(strings.friendsDisplayNameLabel, style = MaterialTheme.typography.labelSmall, color = colorScheme.onSurfaceVariant)
+                    BasicTextField(
+                        value = nameDraft,
+                        onValueChange = { nameDraft = it.take(40) },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = colorScheme.onSurface, fontWeight = FontWeight.Medium),
+                        cursorBrush = SolidColor(colorScheme.primary),
+                        modifier = Modifier.fillMaxWidth().trackTextInputFocus(),
+                    )
+                    HorizontalDivider(color = cardBorder)
+                    Text(strings.friendsHandleLabel, style = MaterialTheme.typography.labelSmall, color = colorScheme.onSurfaceVariant)
+                    BasicTextField(
+                        value = handleDraft,
+                        onValueChange = { handleDraft = it.lowercase().filter { ch -> ch.isLetterOrDigit() || ch == '_' }.take(24) },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = colorScheme.onSurface),
+                        cursorBrush = SolidColor(colorScheme.primary),
+                        modifier = Modifier.fillMaxWidth().trackTextInputFocus(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DrawerTopSubHeader(
+    title: String,
+    cardBg: Color,
+    cardBorder: Color,
+    onBack: () -> Unit,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        GlassIconCircle(
+            icon = Icons.AutoMirrored.Rounded.ArrowBack,
+            contentDescription = strings.back,
+            cardBg = cardBg,
+            cardBorder = cardBorder,
+            tint = colorScheme.onSurface,
+            onClick = onBack,
+        )
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        trailing?.invoke()
+    }
+}
+
+@Composable
+private fun GlassSearchBar(
+    query: String,
+    placeholder: String,
+    cardBg: Color,
+    cardBorder: Color,
+    onQueryChange: (String) -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
+    Surface(
+        shape = CircleShape,
+        color = cardBg,
+        border = BorderStroke(1.dp, cardBorder),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Search,
+                contentDescription = null,
+                tint = colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+            )
+            Box(modifier = Modifier.weight(1f)) {
+                if (query.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodySmall.copy(color = colorScheme.onSurface),
+                    cursorBrush = SolidColor(colorScheme.primary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    modifier = Modifier.fillMaxWidth().trackTextInputFocus(),
+                )
+            }
+            if (query.isNotEmpty()) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = strings.close,
+                    tint = colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .clickable { onQueryChange("") },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AttachChip(
+    icon: ImageVector,
+    label: String,
+    accent: Boolean,
+    onClick: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        shape = CircleShape,
+        color = if (accent) colorScheme.primary.copy(alpha = 0.20f) else colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        border = BorderStroke(1.dp, if (accent) colorScheme.primary.copy(alpha = 0.45f) else colorScheme.outline.copy(alpha = 0.35f)),
+        modifier = Modifier
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (accent) colorScheme.primary else colorScheme.onSurface,
+                modifier = Modifier.size(15.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 140.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun GlassIconCircle(
+    icon: ImageVector,
+    contentDescription: String,
+    cardBg: Color,
+    cardBorder: Color,
+    tint: Color,
+    sizeDp: Int = 36,
+    iconSizeDp: Int = 18,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = CircleShape,
+        color = cardBg,
+        border = BorderStroke(1.dp, cardBorder),
+        modifier = Modifier
+            .size(sizeDp.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = Modifier.size(iconSizeDp.dp),
+            )
+        }
+    }
 }
 
 private fun FriendNowPlayingDto.toPlayableTrack(): Track = Track(
