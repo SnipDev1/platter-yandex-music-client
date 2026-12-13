@@ -113,6 +113,8 @@ class AudioRhythmAnalyzer {
     private val fftRe = FloatArray(FFT_SIZE)
     private val fftIm = FloatArray(FFT_SIZE)
     private val bandLevels = FloatArray(SPECTRUM_BAND_COUNT)
+    private val spectrumPool = Array(4) { FloatArray(SPECTRUM_BAND_COUNT) }
+    private var spectrumPoolIdx: Int = 0
     private val bandStartBins = IntArray(SPECTRUM_BAND_COUNT)
     private val bandEndBins = IntArray(SPECTRUM_BAND_COUNT)
 
@@ -154,9 +156,14 @@ class AudioRhythmAnalyzer {
         bandLevels.fill(0f)
     }
 
-    fun analyzePcm16(mono: ShortArray, count: Int, sampleRate: Int): AudioRhythmSnapshot {
+    fun analyzePcm16(
+        mono: ShortArray,
+        count: Int,
+        sampleRate: Int,
+        fullSpectrumAndTempo: Boolean = true,
+    ): AudioRhythmSnapshot {
         val n = count.coerceIn(0, mono.size)
-        if (n == 0) return currentSnapshot()
+        if (n == 0) return currentSnapshot(includeSpectrum = fullSpectrumAndTempo)
         configureSampleRate(sampleRate)
         val aLow = alphaLow
         val aLowMid = alphaLowMid
@@ -164,8 +171,10 @@ class AudioRhythmAnalyzer {
         var lmp = lowMidLp
         for (i in 0 until n) {
             val x = mono[i].toFloat() * INV_32768
-            fftRing[fftWriteIdx] = x
-            fftWriteIdx = (fftWriteIdx + 1) and FFT_MASK
+            if (fullSpectrumAndTempo) {
+                fftRing[fftWriteIdx] = x
+                fftWriteIdx = (fftWriteIdx + 1) and FFT_MASK
+            }
             lp += aLow * (x - lp)
             lmp += aLowMid * (x - lmp)
             val mid = lmp - lp
@@ -175,17 +184,17 @@ class AudioRhythmAnalyzer {
             stepHighSq += (high * high).toDouble()
             stepCount++
             if (stepCount >= hopSamples) {
-                commitHop()
+                commitHop(fullSpectrumAndTempo = fullSpectrumAndTempo)
             }
         }
         lowLp = lp
         lowMidLp = lmp
-        return currentSnapshot()
+        return currentSnapshot(includeSpectrum = fullSpectrumAndTempo)
     }
 
     fun analyzeMono(mono: FloatArray, count: Int, sampleRate: Int): AudioRhythmSnapshot {
         val n = count.coerceIn(0, mono.size)
-        if (n == 0) return currentSnapshot()
+        if (n == 0) return currentSnapshot(includeSpectrum = true)
         configureSampleRate(sampleRate)
         val aLow = alphaLow
         val aLowMid = alphaLowMid
@@ -204,17 +213,25 @@ class AudioRhythmAnalyzer {
             stepHighSq += (high * high).toDouble()
             stepCount++
             if (stepCount >= hopSamples) {
-                commitHop()
+                commitHop(fullSpectrumAndTempo = true)
             }
         }
         lowLp = lp
         lowMidLp = lmp
-        return currentSnapshot()
+        return currentSnapshot(includeSpectrum = true)
     }
 
-    fun currentSnapshot(): AudioRhythmSnapshot {
+    fun currentSnapshot(includeSpectrum: Boolean = true): AudioRhythmSnapshot {
         val totalE = (bassEnergy * 0.50f + midEnergy * 0.35f + highEnergy * 0.15f).coerceIn(0f, 1f)
         val dyn = (totalE * 0.55f + onsetDensity * 0.45f).coerceIn(0f, 1f)
+        val spectrumOut = if (includeSpectrum) {
+            val slot = spectrumPool[spectrumPoolIdx]
+            spectrumPoolIdx = (spectrumPoolIdx + 1) and 3
+            bandLevels.copyInto(slot)
+            slot
+        } else {
+            AudioRhythmSnapshot.EMPTY_SPECTRUM
+        }
         return AudioRhythmSnapshot(
             energy = totalE,
             bassEnergy = bassEnergy,
@@ -226,7 +243,7 @@ class AudioRhythmAnalyzer {
             estimatedBpm = estimatedBpm,
             bpmConfidence = bpmConfidence,
             dynamism = dyn,
-            spectrum = bandLevels.copyOf(),
+            spectrum = spectrumOut,
         )
     }
 
@@ -256,7 +273,7 @@ class AudioRhythmAnalyzer {
         }
     }
 
-    private fun commitHop() {
+    private fun commitHop(fullSpectrumAndTempo: Boolean = true) {
         val invN = 1.0 / stepCount.coerceAtLeast(1)
         val bRms = sqrt(stepBassSq * invN).toFloat()
         val mRms = sqrt(stepMidSq * invN).toFloat()
@@ -319,11 +336,15 @@ class AudioRhythmAnalyzer {
         totalOnsetFrames++
         framesSinceTempoEval++
 
-        if (totalOnsetFrames >= MIN_TEMPO_FRAMES && framesSinceTempoEval >= TEMPO_EVAL_HOP) {
+        if (fullSpectrumAndTempo) {
+            if (totalOnsetFrames >= MIN_TEMPO_FRAMES && framesSinceTempoEval >= TEMPO_EVAL_HOP) {
+                framesSinceTempoEval = 0
+                evaluateTempo()
+            }
+            computeSpectrumBands()
+        } else {
             framesSinceTempoEval = 0
-            evaluateTempo()
         }
-        computeSpectrumBands()
     }
 
     private fun computeSpectrumBands() {

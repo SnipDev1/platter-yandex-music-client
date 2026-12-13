@@ -66,6 +66,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -88,6 +89,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.layout.positionInRoot
@@ -625,39 +627,37 @@ private fun ArtistOrbitalHeroAvatar(
             .height(150.dp),
         contentAlignment = Alignment.Center,
     ) {
-        @Composable
-        fun drawPlanetNodes(frontPass: Boolean) {
-            val count = orbiting.size
-            if (count == 0) return
-            orbiting.forEachIndexed { idx, art ->
-                val rad = (orbitPhaseDegState.floatValue + idx * (360f / count)) * PI.toFloat() / 180f
-                val sinA = sin(rad)
-                val isFront = sinA > 0f
-                if (isFront != frontPass) return@forEachIndexed
-                val cosA = cos(rad)
-                val depth = ((sinA + 1f) * 0.5f).coerceIn(0f, 1f)
-                val scale = 0.78f + 0.28f * depth
-                val planetAlpha = 0.58f + 0.42f * depth
-                val xPx = cosA * rxPx
-                val yPx = orbitCenterOffsetYPx + sinA * ryPx
-                val planetUrl = art.coverUrl(120)
+        val count = orbiting.size
+        orbiting.forEachIndexed { idx, art ->
+            key(art.id) {
+                val planetUrl = remember(art.coverUri) { art.coverUrl(120) }
+                val angleOffsetDeg = idx * (360f / count)
+                val borderColor = Color.White.copy(alpha = if (deckColors.isDark) 0.28f else 0.74f)
                 Box(
                     modifier = Modifier
                         .size(26.dp)
+                        .layout { measurable, constraints ->
+                            val placeable = measurable.measure(constraints)
+                            layout(placeable.width, placeable.height) {
+                                val rad = (orbitPhaseDegState.floatValue + angleOffsetDeg) * PI.toFloat() / 180f
+                                placeable.placeRelative(0, 0, zIndex = if (sin(rad) > 0f) 1f else -1f)
+                            }
+                        }
                         .graphicsLayer {
-                            translationX = xPx
-                            translationY = yPx
+                            val rad = (orbitPhaseDegState.floatValue + angleOffsetDeg) * PI.toFloat() / 180f
+                            val sinA = sin(rad)
+                            val cosA = cos(rad)
+                            val depth = ((sinA + 1f) * 0.5f).coerceIn(0f, 1f)
+                            val scale = 0.78f + 0.28f * depth
+                            translationX = cosA * rxPx
+                            translationY = orbitCenterOffsetYPx + sinA * ryPx
                             scaleX = scale
                             scaleY = scale
-                            alpha = if (hideHeroAvatar) 0f else planetAlpha
+                            alpha = if (hideHeroAvatar) 0f else (0.58f + 0.42f * depth)
                         }
                         .clip(CircleShape)
                         .background(colorScheme.surfaceVariant)
-                        .border(
-                            0.9.dp,
-                            Color.White.copy(alpha = if (deckColors.isDark) 0.28f else 0.74f),
-                            CircleShape,
-                        )
+                        .border(0.9.dp, borderColor, CircleShape)
                         .clickable(enabled = !hideHeroAvatar) { onOpenRoulette() },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -680,9 +680,6 @@ private fun ArtistOrbitalHeroAvatar(
             }
         }
 
-        // Back orbital pass behind hero portrait
-        drawPlanetNodes(frontPass = false)
-
         Surface(
             onClick = { if (!hideHeroAvatar) onOpenRoulette() },
             shape = CircleShape,
@@ -690,6 +687,7 @@ private fun ArtistOrbitalHeroAvatar(
             border = BorderStroke(1.3.dp, colorScheme.primary.copy(alpha = if (orbiting.isNotEmpty()) 0.62f else 0.45f)),
             shadowElevation = if (hideHeroAvatar) 0.dp else 6.dp,
             modifier = Modifier
+                .zIndex(0f)
                 .size(112.dp)
                 .onGloballyPositioned { coords ->
                     if (!hideHeroAvatar) {
@@ -718,9 +716,6 @@ private fun ArtistOrbitalHeroAvatar(
                 }
             }
         }
-
-        // Front lower-arc orbital pass grazing below hero face
-        drawPlanetNodes(frontPass = true)
     }
 }
 

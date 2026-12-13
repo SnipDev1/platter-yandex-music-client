@@ -485,6 +485,7 @@ internal fun CollectionMiniPlayerBar(
                             y = 0f,
                         )
                     },
+                    freezeBackdropProvider = { isDraggingSwipe || kotlin.math.abs(swipeAnim.value) > 0.5f },
                     backdropMinIntervalMs = 50L,
                 ),
             shape = islandShape,
@@ -1003,7 +1004,7 @@ private fun MiniPlayerSeekPreviewPill(
                 tint = colorScheme.primary.copy(alpha = 0.28f),
                 strong = false,
                 useContentBackdrop = true,
-                blurRadius = 10.dp,
+                blurRadius = 12.dp,
                 refractionThickness = 8.dp,
                 dispersion = 2.8f,
                 shapeOverride = CircleShape,

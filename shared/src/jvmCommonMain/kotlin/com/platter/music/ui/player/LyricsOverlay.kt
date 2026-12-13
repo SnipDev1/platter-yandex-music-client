@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -406,6 +407,11 @@ private fun LyricLineRow(
         }
     } else {
         val timeLabel = remember(line.timeMs) { formatDurationMs(line.timeMs) }
+        val lineScaleState = animateFloatAsState(
+            targetValue = if (isActive) 1.04f else 0.88f,
+            animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+            label = "listLyricScale",
+        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -425,12 +431,19 @@ private fun LyricLineRow(
                 style = MaterialTheme.typography.labelSmall,
                 color = if (isActive) colorScheme.primary else colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
             )
+            // Fixed fontSize/fontWeight avoids TextLayout relayout jitter when active lyric line advances.
             Text(
                 text = line.text,
-                fontSize = if (isActive) 18.sp else 15.sp,
-                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Medium,
                 lineHeight = 24.sp,
                 color = textColor,
+                modifier = Modifier.graphicsLayer {
+                    val s = lineScaleState.value
+                    scaleX = s
+                    scaleY = s
+                    transformOrigin = TransformOrigin(0f, 0.5f)
+                },
             )
         }
     }

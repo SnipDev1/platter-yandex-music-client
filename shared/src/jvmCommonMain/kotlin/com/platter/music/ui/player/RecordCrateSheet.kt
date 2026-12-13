@@ -417,14 +417,17 @@ fun RecordCrateSheet(
                     .fillMaxHeight(sheetFraction)
                     .displayCutoutPadding()
             }
+            val curSlideYProvider: () -> Float = {
+                val openFactor = sheetProgress.value.coerceIn(0f, 1f)
+                val baseSlide = if (fromTop) -(1f - openFactor) * sheetHeightPx else (1f - openFactor) * sheetHeightPx
+                val y = baseSlide + activeDragOffsetY()
+                if (fromTop) y.coerceAtMost(0f) else y.coerceAtLeast(0f)
+            }
             Surface(
                 modifier = baseSizeModifier
                     .graphicsLayer {
-                        val openFactor = sheetProgress.value.coerceIn(0f, 1f)
-                        val baseSlide = if (fromTop) -(1f - openFactor) * sheetHeightPx else (1f - openFactor) * sheetHeightPx
-                        val y = baseSlide + activeDragOffsetY()
-                        translationY = if (fromTop) y.coerceAtMost(0f) else y.coerceAtLeast(0f)
-                        alpha = openFactor.coerceIn(0f, 1f)
+                        translationY = curSlideYProvider()
+                        alpha = sheetProgress.value.coerceIn(0f, 1f)
                     }
                     .liquidGlass(
                         cornerRadius = 24.dp,
@@ -438,6 +441,8 @@ fun RecordCrateSheet(
                         glareFactor = 0.16f,
                         fresnelFactor = 0.06f,
                         shapeOverride = sheetShape,
+                        translationOffsetProvider = { Offset(0f, curSlideYProvider()) },
+                        freezeBackdropProvider = { sheetProgress.isRunning || kotlin.math.abs(activeDragOffsetY()) > 0.5f },
                     )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },

@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.view.Display
+import android.view.View
 
 private fun Activity.activeDisplay(): Display? =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -29,6 +30,9 @@ fun Activity.applyPreferredHighRefreshRate() {
             attrs.preferredRefreshRate = 0f
             window.attributes = attrs
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            window.decorView.requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
+        }
         return
     }
     val currentDisplay = activeDisplay() ?: return
@@ -46,11 +50,14 @@ fun Activity.applyPreferredHighRefreshRate() {
     ) ?: return
 
     val attrs = window.attributes
-    if (attrs.preferredDisplayModeId != 0 || attrs.preferredRefreshRate != best.refreshRateHz) {
-        // Hint preferred high refresh rate without forcing a display-mode lock so Android LTPO/VRR scales down cleanly when idle.
-        attrs.preferredDisplayModeId = 0
+    if (attrs.preferredDisplayModeId != best.modeId || attrs.preferredRefreshRate != best.refreshRateHz) {
+        // Lock peak same-resolution refresh mode so OEMs (MIUI/OneUI/ColorOS) don't cap continuous vinyl/scroll frames to 60 Hz.
+        attrs.preferredDisplayModeId = best.modeId
         attrs.preferredRefreshRate = best.refreshRateHz
         window.attributes = attrs
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+        window.decorView.requestedFrameRate = best.refreshRateHz
     }
 }
 

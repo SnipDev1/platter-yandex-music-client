@@ -13,6 +13,7 @@ import org.jetbrains.skia.Rect
 import org.jetbrains.skia.RuntimeShaderBuilder
 import org.jetbrains.skia.Surface
 import org.jetbrains.skiko.GraphicsApi
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
@@ -33,6 +34,7 @@ class DesktopShadersTest {
     @Test
     fun `all SkSL shaders compile on Skiko RuntimeEffect and vinyl textures load`() {
         assertNotNull("LIQUID_GLASS_AGSL_SHADER failed SkSL compilation", DesktopShaderCache.liquidGlassEffect)
+        assertNotNull("LIQUID_GLASS_BEZEL_AGSL_SHADER failed SkSL compilation", DesktopShaderCache.liquidGlassBezelEffect)
         assertNotNull("VINYL_DISC_AGSL_SHADER failed SkSL compilation", DesktopShaderCache.vinylDiscEffect)
         assertNotNull("VINYL_DISC_REFRACT_AGSL_SHADER failed SkSL compilation", DesktopShaderCache.vinylDiscRefractEffect)
         assertNotNull("VINYL_SPINDLE_AGSL_SHADER failed SkSL compilation", DesktopShaderCache.vinylSpindleEffect)
@@ -213,6 +215,35 @@ class DesktopShadersTest {
             glassPaint.close()
             glassFilter.close()
             blurFilter.close()
+
+            val bezelEffect = DesktopShaderCache.liquidGlassBezelEffect!!
+            val bezelBuilder = RuntimeShaderBuilder(bezelEffect).apply {
+                uniform("u_resolution", 96f, 96f)
+                uniform("u_cornerRadii", 20f, 20f, 20f, 20f)
+                uniform("u_density", 1f)
+                uniform("u_tint", 1f, 1f, 1f, 0.25f)
+                uniform("u_refThickness", 14f)
+                uniform("u_fresnelFactor", 0.55f)
+                uniform("u_glareFactor", 0.45f)
+                uniform("u_glareAngle", 0.7f)
+                uniform("u_darkEdgeFactor", 0.18f)
+                uniform("u_isDark", 1f)
+            }
+            val bezelShader = bezelBuilder.makeShader()
+            val bezelPaint = Paint().apply { shader = bezelShader }
+            surface.canvas.clear(0)
+            surface.canvas.drawRect(Rect.makeWH(96f, 96f), bezelPaint)
+            bezelPaint.close()
+            bezelShader.close()
+            bezelBuilder.close()
+            val bezelBitmap = Bitmap().apply { allocN32Pixels(96, 96) }
+            try {
+                assertTrue(surface.readPixels(bezelBitmap, 0, 0))
+                assertTrue(((bezelBitmap.getColor(48, 48) ushr 24) and 0xFF) > 20)
+                assertEquals(0, (bezelBitmap.getColor(0, 0) ushr 24) and 0xFF)
+            } finally {
+                bezelBitmap.close()
+            }
 
             val auroraBitmap = Bitmap().apply { allocN32Pixels(96, 96) }
             try {

@@ -4,6 +4,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 import com.platter.music.domain.model.ThemeMode
+import com.platter.music.platform.boxBlurArgbPixels
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -107,5 +108,20 @@ class LiquidGlassTest {
         ).first
         assertTrue(computeContrastRatio(adaptedDark.onSurface, adaptedDark.surface) >= 12f)
         assertTrue(computeContrastRatio(adaptedDark.onBackground, adaptedDark.background) >= 12f)
+    }
+
+    @Test
+    fun `boxBlurArgbPixels preserves uniform color edges and spreads sharp impulse`() {
+        val solid = IntArray(16 * 16) { 0xFF336699.toInt() }
+        boxBlurArgbPixels(solid, 16, 16, radius = 4)
+        assertEquals(0xFF336699.toInt(), solid[0])
+        assertEquals(0xFF336699.toInt(), solid[16 * 8 + 8])
+
+        val impulse = IntArray(16 * 16) { 0xFF000000.toInt() }
+        impulse[16 * 8 + 8] = 0xFFFFFFFF.toInt()
+        boxBlurArgbPixels(impulse, 16, 16, radius = 3)
+        val centerR = (impulse[16 * 8 + 8] ushr 16) and 0xFF
+        val neighborR = (impulse[16 * 8 + 9] ushr 16) and 0xFF
+        assertTrue("Center should remain brighter or equal to far edge ($centerR, $neighborR)", centerR in 1..254 && neighborR > 0)
     }
 }

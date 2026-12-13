@@ -1,0 +1,13 @@
+HSPLcom/platter/music/PlatterApp;->**(**)**
+HSPLcom/platter/music/MainActivity;->**(**)**
+HSPLcom/platter/music/ui/**;->**(**)**
+HSPLcom/platter/music/platform/**;->**(**)**
+HSPLcom/platter/music/playback/**;->**(**)**
+HSPLcom/platter/music/domain/model/**;->**(**)**
+Lcom/platter/music/PlatterApp;
+Lcom/platter/music/MainActivity;
+Lcom/platter/music/PlatterContainer;
+Lcom/platter/music/ui/**;
+Lcom/platter/music/platform/**;
+Lcom/platter/music/playback/**;
+Lcom/platter/music/domain/model/**;

@@ -31,6 +31,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -138,7 +139,7 @@ val LocalPopularTrackIds = staticCompositionLocalOf<Set<String>> { emptySet() }
 fun rememberSharedLikedPulseAlphaState(enabled: Boolean = true): State<Float> {
     if (!enabled || !LocalPlatterAnimationsActive.current) return ZeroPulseAlphaState
     val transition = rememberInfiniteTransition(label = "likedPulseShared")
-    return transition.animateFloat(
+    val rawAlpha = transition.animateFloat(
         initialValue = 0.22f,
         targetValue = 0.72f,
         animationSpec = infiniteRepeatable(
@@ -147,6 +148,10 @@ fun rememberSharedLikedPulseAlphaState(enabled: Boolean = true): State<Float> {
         ),
         label = "likedPulseAlpha",
     )
+    // Quantize to ~2/255 alpha steps so 8-bit framebuffers stay visually identical while slashing 120Hz backdrop churn.
+    return remember(rawAlpha) {
+        derivedStateOf { (rawAlpha.value * 128f).roundToInt() / 128f }
+    }
 }
 
 internal fun smoothExp(current: Float, target: Float, ratePerSec: Float, dtSec: Float): Float {
@@ -177,29 +182,36 @@ fun Modifier.likedPulseBorderAndTint(
 ): Modifier = if (!enabled) {
     this
 } else {
-    drawWithContent {
-        val pulseAlpha = alphaState.value
+    drawWithCache {
         val radiusPx = cornerRadius.toPx()
-        if (tintAlphaFactor > 0f) {
-            drawRoundRect(
-                color = LikedPink.copy(alpha = pulseAlpha * tintAlphaFactor),
-                cornerRadius = CornerRadius(radiusPx, radiusPx),
-            )
-        }
-        drawContent()
         val strokePx = borderWidth.toPx()
         val half = strokePx / 2f
         val innerRadius = (radiusPx - half).coerceAtLeast(0f)
-        drawRoundRect(
-            color = LikedPink.copy(alpha = pulseAlpha),
-            topLeft = Offset(half, half),
-            size = Size(
-                width = (size.width - strokePx).coerceAtLeast(0f),
-                height = (size.height - strokePx).coerceAtLeast(0f),
-            ),
-            cornerRadius = CornerRadius(innerRadius, innerRadius),
-            style = Stroke(width = strokePx),
+        val outerCorner = CornerRadius(radiusPx, radiusPx)
+        val innerCorner = CornerRadius(innerRadius, innerRadius)
+        val strokeTopLeft = Offset(half, half)
+        val strokeSize = Size(
+            width = (size.width - strokePx).coerceAtLeast(0f),
+            height = (size.height - strokePx).coerceAtLeast(0f),
         )
+        val borderStroke = Stroke(width = strokePx)
+        onDrawWithContent {
+            val pulseAlpha = alphaState.value
+            if (tintAlphaFactor > 0f) {
+                drawRoundRect(
+                    color = LikedPink.copy(alpha = pulseAlpha * tintAlphaFactor),
+                    cornerRadius = outerCorner,
+                )
+            }
+            drawContent()
+            drawRoundRect(
+                color = LikedPink.copy(alpha = pulseAlpha),
+                topLeft = strokeTopLeft,
+                size = strokeSize,
+                cornerRadius = innerCorner,
+                style = borderStroke,
+            )
+        }
     }
 }
 

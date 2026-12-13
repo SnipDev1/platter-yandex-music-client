@@ -32,9 +32,85 @@ expect fun platformDynamicColorScheme(darkTheme: Boolean): ColorScheme?
 
 expect fun supportsAmbientImageBlur(): Boolean
 
+expect fun usesLiveAmbientCoverBlur(): Boolean
+
 expect fun Modifier.platformAmbientBlur(radius: Dp): Modifier
 
 expect fun ImageRequest.Builder.platformDisableRgb565(): ImageRequest.Builder
+
+expect fun ImageRequest.Builder.platformAmbientCoverBlur(radiusPx: Int = 12): ImageRequest.Builder
+
+/**
+ * Fast 3-pass separable clamped box blur for small ambient artwork bitmaps (approximates Gaussian
+ * blur off the UI thread so full-screen RenderEffect blurs are unnecessary).
+ */
+internal fun boxBlurArgbPixels(
+    pixels: IntArray,
+    width: Int,
+    height: Int,
+    radius: Int,
+) {
+    if (width <= 1 || height <= 1 || radius <= 0 || pixels.size < width * height) return
+    val tmp = IntArray(width * height)
+    val r = radius.coerceAtMost(maxOf(width, height))
+    val window = r * 2 + 1
+
+    repeat(3) {
+        for (y in 0 until height) {
+            val rowOffset = y * width
+            var aSum = 0
+            var rSum = 0
+            var gSum = 0
+            var bSum = 0
+            for (k in -r..r) {
+                val px = pixels[rowOffset + k.coerceIn(0, width - 1)]
+                aSum += (px ushr 24) and 0xFF
+                rSum += (px ushr 16) and 0xFF
+                gSum += (px ushr 8) and 0xFF
+                bSum += px and 0xFF
+            }
+            for (x in 0 until width) {
+                tmp[rowOffset + x] =
+                    ((aSum / window) shl 24) or
+                        ((rSum / window) shl 16) or
+                        ((gSum / window) shl 8) or
+                        (bSum / window)
+                val addPx = pixels[rowOffset + (x + r + 1).coerceIn(0, width - 1)]
+                val subPx = pixels[rowOffset + (x - r).coerceIn(0, width - 1)]
+                aSum += ((addPx ushr 24) and 0xFF) - ((subPx ushr 24) and 0xFF)
+                rSum += ((addPx ushr 16) and 0xFF) - ((subPx ushr 16) and 0xFF)
+                gSum += ((addPx ushr 8) and 0xFF) - ((subPx ushr 8) and 0xFF)
+                bSum += (addPx and 0xFF) - (subPx and 0xFF)
+            }
+        }
+        for (x in 0 until width) {
+            var aSum = 0
+            var rSum = 0
+            var gSum = 0
+            var bSum = 0
+            for (k in -r..r) {
+                val px = tmp[k.coerceIn(0, height - 1) * width + x]
+                aSum += (px ushr 24) and 0xFF
+                rSum += (px ushr 16) and 0xFF
+                gSum += (px ushr 8) and 0xFF
+                bSum += px and 0xFF
+            }
+            for (y in 0 until height) {
+                pixels[y * width + x] =
+                    ((aSum / window) shl 24) or
+                        ((rSum / window) shl 16) or
+                        ((gSum / window) shl 8) or
+                        (bSum / window)
+                val addPx = tmp[(y + r + 1).coerceIn(0, height - 1) * width + x]
+                val subPx = tmp[(y - r).coerceIn(0, height - 1) * width + x]
+                aSum += ((addPx ushr 24) and 0xFF) - ((subPx ushr 24) and 0xFF)
+                rSum += ((addPx ushr 16) and 0xFF) - ((subPx ushr 16) and 0xFF)
+                gSum += ((addPx ushr 8) and 0xFF) - ((subPx ushr 8) and 0xFF)
+                bSum += (addPx and 0xFF) - (subPx and 0xFF)
+            }
+        }
+    }
+}
 
 @Composable
 expect fun rememberPlatformLiquidGlassModifier(
@@ -56,6 +132,7 @@ expect fun rememberPlatformLiquidGlassModifier(
     backdropMinIntervalMs: Long = 0L,
     freezeBackdropProvider: (() -> Boolean)? = null,
     restingRootPositionProvider: (() -> Offset)? = null,
+    sampleBackdrop: Boolean = true,
 ): Modifier?
 
 @Composable

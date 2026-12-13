@@ -79,6 +79,7 @@ import com.platter.music.ui.components.drawFallbackVinylDisc
 import com.platter.music.ui.components.drawFallbackVinylSpindle
 import com.platter.music.ui.components.smoothExp
 import com.platter.music.ui.theme.LIQUID_GLASS_AGSL_SHADER
+import com.platter.music.ui.theme.LIQUID_GLASS_BEZEL_AGSL_SHADER
 import com.platter.music.ui.theme.LiquidGlassBackdrop
 import com.platter.music.ui.theme.LocalGlassBgBackdrop
 import com.platter.music.ui.theme.LocalGlassDiscBackdrop
@@ -186,10 +187,14 @@ fun updateDesktopSoftwareRenderFromWindow(window: AwtWindow?): Boolean {
 
 actual fun supportsAmbientImageBlur(): Boolean = !desktopSoftwareRenderDetected
 
+actual fun usesLiveAmbientCoverBlur(): Boolean = supportsAmbientImageBlur()
+
 actual fun Modifier.platformAmbientBlur(radius: Dp): Modifier =
     if (desktopSoftwareRenderDetected) this else this.blur(radius)
 
 actual fun ImageRequest.Builder.platformDisableRgb565(): ImageRequest.Builder = this
+
+actual fun ImageRequest.Builder.platformAmbientCoverBlur(radiusPx: Int): ImageRequest.Builder = this
 
 internal object DesktopShaderCache {
     @Volatile
@@ -197,6 +202,7 @@ internal object DesktopShaderCache {
         private set
 
     val liquidGlassEffect: RuntimeEffect? by lazy { compileShader("liquid_glass", LIQUID_GLASS_AGSL_SHADER) }
+    val liquidGlassBezelEffect: RuntimeEffect? by lazy { compileShader("liquid_glass_bezel", LIQUID_GLASS_BEZEL_AGSL_SHADER) }
     val vinylDiscEffect: RuntimeEffect? by lazy { compileShader("vinyl_disc", VINYL_DISC_AGSL_SHADER) }
     val vinylDiscRefractEffect: RuntimeEffect? by lazy { compileShader("vinyl_disc_refract", VINYL_DISC_REFRACT_AGSL_SHADER) }
     val vinylSpindleEffect: RuntimeEffect? by lazy { compileShader("vinyl_spindle", VINYL_SPINDLE_AGSL_SHADER) }
@@ -234,6 +240,7 @@ private class CachedDesktopGlassEffect(
     var glareAngleRad: Float = -1f,
     var darkEdgeFactor: Float = -1f,
     var effect: androidx.compose.ui.graphics.RenderEffect? = null,
+    var bezelShader: SkiaShader? = null,
     var lastRecordNanos: Long = 0L,
 )
 
@@ -257,24 +264,131 @@ actual fun rememberPlatformLiquidGlassModifier(
     backdropMinIntervalMs: Long,
     freezeBackdropProvider: (() -> Boolean)?,
     restingRootPositionProvider: (() -> Offset)?,
+    sampleBackdrop: Boolean,
 ): Modifier? {
     if (desktopSoftwareRenderDetected) return null
-    val effect = DesktopShaderCache.liquidGlassEffect
-    if (backdrop == null || effect == null) return null
-
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
-    val panelLayer = rememberGraphicsLayer()
-    val cachedEffect = remember { CachedDesktopGlassEffect() }
-    var panelBasePos by remember { mutableStateOf(Offset.Zero) }
-    val latestTranslationOffsetProvider by rememberUpdatedState(translationOffsetProvider)
-    val latestRestingRootPositionProvider by rememberUpdatedState(restingRootPositionProvider)
-
     val cornerPx = with(density) { cornerRadius.toPx() }
     val blurPx = with(density) { blurRadius.toPx() }
     val thicknessPx = with(density) { refractionThickness.toPx() }
     val densityValue = density.density
     val tintArgb = effectiveTint.toArgb()
+
+    if (!sampleBackdrop) {
+        val bezelEffect = DesktopShaderCache.liquidGlassBezelEffect ?: return null
+        val cachedBezel = remember { CachedDesktopGlassEffect() }
+        val bezelPaint = remember { SkiaPaint().apply { isAntiAlias = true } }
+        DisposableEffect(cachedBezel, bezelPaint) {
+            onDispose {
+                runCatching { cachedBezel.bezelShader?.close() }
+                cachedBezel.bezelShader = null
+                runCatching { bezelPaint.close() }
+            }
+        }
+        return Modifier
+            .clip(shape)
+            .drawWithContent {
+                val w = size.width.toInt()
+                val h = size.height.toInt()
+                if (w > 1 && h > 1) {
+                    resolveLiquidGlassCornerRadii(
+                        shape = shape,
+                        fallbackPx = cornerPx,
+                        size = size,
+                        density = density,
+                        layoutDirection = layoutDirection,
+                        out = cachedBezel.liveCornerRadii,
+                    )
+                    val radiiChanged = cachedBezel.cornerRadii[0] != cachedBezel.liveCornerRadii[0] ||
+                        cachedBezel.cornerRadii[1] != cachedBezel.liveCornerRadii[1] ||
+                        cachedBezel.cornerRadii[2] != cachedBezel.liveCornerRadii[2] ||
+                        cachedBezel.cornerRadii[3] != cachedBezel.liveCornerRadii[3]
+                    val paramsChanged = cachedBezel.bezelShader == null ||
+                        cachedBezel.w != w ||
+                        cachedBezel.h != h ||
+                        radiiChanged ||
+                        cachedBezel.densityValue != densityValue ||
+                        cachedBezel.tintArgb != tintArgb ||
+                        cachedBezel.thicknessPx != thicknessPx ||
+                        cachedBezel.isDark != isDark ||
+                        cachedBezel.glareFactor != glareFactor ||
+                        cachedBezel.fresnelFactor != fresnelFactor ||
+                        cachedBezel.glareAngleRad != glareAngleRad ||
+                        cachedBezel.darkEdgeFactor != darkEdgeFactor
+                    if (paramsChanged) {
+                        val radii = cachedBezel.liveCornerRadii
+                        val nextShader = runCatching {
+                            val builder = RuntimeShaderBuilder(bezelEffect)
+                            try {
+                                builder.uniform("u_resolution", size.width, size.height)
+                                builder.uniform("u_cornerRadii", radii[0], radii[1], radii[2], radii[3])
+                                builder.uniform("u_density", densityValue)
+                                builder.uniform(
+                                    "u_tint",
+                                    effectiveTint.red,
+                                    effectiveTint.green,
+                                    effectiveTint.blue,
+                                    effectiveTint.alpha,
+                                )
+                                builder.uniform("u_refThickness", thicknessPx)
+                                builder.uniform("u_fresnelFactor", fresnelFactor)
+                                builder.uniform("u_glareFactor", glareFactor)
+                                builder.uniform("u_glareAngle", glareAngleRad)
+                                builder.uniform("u_darkEdgeFactor", darkEdgeFactor)
+                                builder.uniform("u_isDark", if (isDark) 1f else 0f)
+                                builder.makeShader()
+                            } finally {
+                                builder.close()
+                            }
+                        }.getOrNull()
+                        if (nextShader != null) {
+                            val old = cachedBezel.bezelShader
+                            cachedBezel.bezelShader = nextShader
+                            bezelPaint.shader = nextShader
+                            runCatching { old?.close() }
+                            cachedBezel.w = w
+                            cachedBezel.h = h
+                            cachedBezel.cornerRadii[0] = radii[0]
+                            cachedBezel.cornerRadii[1] = radii[1]
+                            cachedBezel.cornerRadii[2] = radii[2]
+                            cachedBezel.cornerRadii[3] = radii[3]
+                            cachedBezel.densityValue = densityValue
+                            cachedBezel.tintArgb = tintArgb
+                            cachedBezel.thicknessPx = thicknessPx
+                            cachedBezel.isDark = isDark
+                            cachedBezel.glareFactor = glareFactor
+                            cachedBezel.fresnelFactor = fresnelFactor
+                            cachedBezel.glareAngleRad = glareAngleRad
+                            cachedBezel.darkEdgeFactor = darkEdgeFactor
+                        }
+                    }
+                    if (cachedBezel.bezelShader != null) {
+                        drawIntoCanvas { canvas ->
+                            canvas.nativeCanvas.drawRect(
+                                org.jetbrains.skia.Rect.makeWH(size.width, size.height),
+                                bezelPaint,
+                            )
+                        }
+                    } else {
+                        drawRect(color = effectiveTint)
+                    }
+                } else {
+                    drawRect(color = effectiveTint)
+                }
+                drawContent()
+            }
+    }
+
+    val effect = DesktopShaderCache.liquidGlassEffect
+    if (backdrop == null || effect == null) return null
+
+    val panelLayer = rememberGraphicsLayer()
+    val cachedEffect = remember { CachedDesktopGlassEffect() }
+    var panelBasePos by remember { mutableStateOf(Offset.Zero) }
+    val latestTranslationOffsetProvider by rememberUpdatedState(translationOffsetProvider)
+    val latestFreezeBackdropProvider by rememberUpdatedState(freezeBackdropProvider)
+    val latestRestingRootPositionProvider by rememberUpdatedState(restingRootPositionProvider)
 
     DisposableEffect(panelLayer) {
         onDispose {
@@ -320,6 +434,11 @@ actual fun rememberPlatformLiquidGlassModifier(
                 val dx = livePos.x - activeBackdrop.rootPosition.x
                 val dy = livePos.y - activeBackdrop.rootPosition.y
 
+                val freezeBackdrop = latestFreezeBackdropProvider?.invoke() == true
+                val hasExistingRecord = cachedEffect.lastBackdropRef === activeBackdrop &&
+                    cachedEffect.lastRecordedW == w &&
+                    cachedEffect.lastRecordedH == h &&
+                    cachedEffect.lastBackdropVersion >= 0
                 val nowNs = if (backdropMinIntervalMs > 0L) System.nanoTime() else 0L
                 val geometryOrSizeChanged = cachedEffect.lastBackdropRef !== activeBackdrop ||
                     cachedEffect.lastRecordedW != w ||
@@ -331,7 +450,13 @@ actual fun rememberPlatformLiquidGlassModifier(
                     cachedEffect.lastRecordNanos == 0L ||
                     (nowNs - cachedEffect.lastRecordNanos) >= backdropMinIntervalMs * 1_000_000L
 
-                if (geometryOrSizeChanged || (versionChanged && intervalElapsed)) {
+                val shouldRecord = if (freezeBackdrop && hasExistingRecord) {
+                    false
+                } else {
+                    geometryOrSizeChanged || (versionChanged && intervalElapsed)
+                }
+
+                if (shouldRecord) {
                     panelLayer.record(size = IntSize(w, h)) {
                         translate(left = -dx, top = -dy) {
                             drawLayer(activeBackdrop.layer)

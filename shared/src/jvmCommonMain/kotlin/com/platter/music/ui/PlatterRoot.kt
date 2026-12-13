@@ -198,8 +198,10 @@ import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.platform.PlatformBackHandler
 import com.platter.music.platform.PlatterHaptic
 import com.platter.music.platform.platformAmbientBlur
+import com.platter.music.platform.platformAmbientCoverBlur
 import com.platter.music.platform.platformDisableRgb565
 import com.platter.music.platform.supportsAmbientImageBlur
+import com.platter.music.platform.usesLiveAmbientCoverBlur
 import com.platter.music.ui.artist.ArtistScreen
 import com.platter.music.ui.auth.AuthScreen
 import com.platter.music.ui.collection.AllAlbumsSheet
@@ -582,26 +584,26 @@ fun PlatterRoot(
     val energyProvider = remember(app) { { app.scrubAudioBuffer.liveAudioEnergy } }
     val beatProvider = remember(app) { { app.scrubAudioBuffer.liveBeatPulse } }
     val rhythmProvider = remember(app) { { app.scrubAudioBuffer.liveRhythm } }
+    val latestListeningStats by rememberUpdatedState(listeningStats)
+    val latestCrates by rememberUpdatedState(crates)
+    val firstArtistId = playerState.currentTrack?.artistRefs?.firstOrNull()?.id
     val currentArtistAvatarUrl by produceState<String?>(
         initialValue = null,
-        key1 = playerState.currentTrack?.artistRefs?.firstOrNull()?.id,
-        key2 = listeningStats,
-        key3 = crates,
+        key1 = firstArtistId,
     ) {
-        val firstArtist = playerState.currentTrack?.artistRefs?.firstOrNull()
-        if (firstArtist == null) {
+        if (firstArtistId == null) {
             value = null
             return@produceState
         }
-        val cachedAvatar = app.repository.getKnownArtistAvatarUrl(firstArtist.id, 200)
-            ?: crates.firstOrNull { it.type == CrateType.ARTIST && it.ownerUid == firstArtist.id }?.coverUrl(200)
+        val cachedAvatar = app.repository.getKnownArtistAvatarUrl(firstArtistId, 200)
+            ?: latestCrates.firstOrNull { it.type == CrateType.ARTIST && it.ownerUid == firstArtistId }?.coverUrl(200)
             ?: formatYandexCoverUrl(
-                listeningStats.topArtists.firstOrNull { it.artistId == firstArtist.id }?.coverUri,
+                latestListeningStats.topArtists.firstOrNull { it.artistId == firstArtistId }?.coverUri,
                 200,
             )
         value = cachedAvatar
         if (cachedAvatar == null) {
-            val fetched = runCatching { app.repository.getArtistAvatar(firstArtist.id) }
+            val fetched = runCatching { app.repository.getArtistAvatar(firstArtistId) }
                 .getOrNull()
                 ?.let { raw -> formatYandexCoverUrl(raw, 200) }
             if (fetched != null) value = fetched
@@ -1311,6 +1313,7 @@ fun PlatterRoot(
                 .data(url)
                 .size(160)
                 .platformDisableRgb565()
+                .platformAmbientCoverBlur(12)
                 .crossfade(false)
                 .build()
         }
@@ -1910,7 +1913,9 @@ fun PlatterRoot(
                                     scaleY = 1.18f
                                     alpha = (if (deckColors.isDark) 0.44f else 0.30f) * bgIntensityState.value
                                 }
-                                .platformAmbientBlur(34.dp),
+                                .then(
+                                    if (usesLiveAmbientCoverBlur()) Modifier.platformAmbientBlur(34.dp) else Modifier,
+                                ),
                         )
                     } else {
                         Spacer(
@@ -2014,6 +2019,15 @@ fun PlatterRoot(
                         isPlayerVisibleInPager &&
                         !showLyrics
                 }
+            }
+            val needsFullRhythm = isPlayerVisibleInPager &&
+                !mainAreaOccluded &&
+                openedCrate == null &&
+                !showLyrics &&
+                !showRecap &&
+                activeRztTrack == null
+            LaunchedEffect(needsFullRhythm) {
+                app.scrubAudioBuffer.fullRhythmEnabled = needsFullRhythm
             }
             Box(
                 modifier = Modifier

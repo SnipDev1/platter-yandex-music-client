@@ -900,7 +900,11 @@ private fun PlayerDeckStage(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
-    val blurDp by animateDpAsState(targetValue = if (showLyrics) 8.dp else 0.dp, label = "deckBlur")
+    val lyricsDeckAlphaState = animateFloatAsState(
+        targetValue = if (showLyrics) 0.54f else 1f,
+        animationSpec = tween(durationMillis = 220),
+        label = "deckLyricsAlpha",
+    )
     BoxWithConstraints(
         modifier = modifier,
         contentAlignment = Alignment.Center,
@@ -1080,13 +1084,15 @@ private fun PlayerDeckStage(
                         modifier = Modifier
                             .fillMaxSize()
                             .then(
-                                if (blurDp > 0.dp && supportsAmbientImageBlur()) {
-                                    Modifier.blur(blurDp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+                                if (showLyrics && supportsAmbientImageBlur()) {
+                                    Modifier.blur(8.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
                                 } else {
                                     Modifier
                                 },
                             )
-                            .alpha(if (showLyrics) 0.54f else 1f),
+                            .graphicsLayer {
+                                alpha = lyricsDeckAlphaState.value
+                            },
                     )
                 }
 

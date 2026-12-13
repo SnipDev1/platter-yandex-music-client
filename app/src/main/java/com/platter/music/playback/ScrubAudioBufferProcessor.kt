@@ -124,7 +124,12 @@ class ScrubAudioBufferProcessor(
                 }
                 val endMs = (endSamples * 1000L) / sr
                 scrubBuffer.appendPcm16(monoScratch, frameCount, endMs)
-                val rhythm = rhythmAnalyzer.analyzePcm16(monoScratch, frameCount, sr)
+                val rhythm = rhythmAnalyzer.analyzePcm16(
+                    mono = monoScratch,
+                    count = frameCount,
+                    sampleRate = sr,
+                    fullSpectrumAndTempo = scrubBuffer.fullRhythmEnabled,
+                )
                 scrubBuffer.updateRhythm(rhythm)
             }
         }

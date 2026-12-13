@@ -52,8 +52,6 @@ import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.PlatterHaptic
 import com.platter.music.platform.PlatformLivingLightAuroraCanvas
-import com.platter.music.platform.platformAmbientBlur
-import com.platter.music.platform.supportsAmbientImageBlur
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -346,20 +344,17 @@ fun FireworkBurstOverlay(
 
     if (!isBursting || !animationsActive) return
 
-    Canvas(
-        modifier = modifier
-            .fillMaxSize()
-            .then(if (supportsAmbientImageBlur()) Modifier.platformAmbientBlur(14.dp) else Modifier),
-    ) {
+    // Soft radial gradients & feathered halos give the exact bloom glow without a full-screen RenderEffect blur FBO.
+    Canvas(modifier = modifier.fillMaxSize()) {
         val t = progress
         if (t <= 0.001f || t >= 1f) return@Canvas
         val center = originPxProvider?.invoke() ?: Offset(size.width * 0.5f, size.height * 0.46f)
         val maxR = maxOf(size.width, size.height) * 0.62f
 
-        // Shockwave bloom behind blur
+        // Shockwave bloom behind sparks
         val flashAlpha = (1f - (t / 0.62f).coerceIn(0f, 1f)).pow(1.35f)
         if (flashAlpha > 0.01f) {
-            val bloomR = (maxR * (0.20f + 0.76f * (1f - (1f - t).pow(2.8f)))).coerceAtLeast(1f)
+            val bloomR = (maxR * (0.22f + 0.82f * (1f - (1f - t).pow(2.8f)))).coerceAtLeast(1f)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
@@ -376,15 +371,26 @@ fun FireworkBurstOverlay(
             )
         }
 
-        // Expanding shockwave ring
+        // Expanding soft feathered shockwave ring
         val waveT = (1f - (1f - t).pow(2.5f))
-        val waveAlpha = (1f - t).pow(1.2f) * 0.92f
+        val waveAlpha = (1f - t).pow(1.2f) * 0.82f
         if (waveAlpha > 0.02f) {
+            val ringR = maxR * (0.08f + 0.78f * waveT)
+            val halfWidthPx = (16.dp * (1f - t * 0.4f)).toPx()
+            val outerRingR = (ringR + halfWidthPx).coerceAtLeast(1f)
+            val innerStop = ((ringR - halfWidthPx) / outerRingR).coerceIn(0f, 0.94f)
+            val midStop = (ringR / outerRingR).coerceIn(innerStop + 0.01f, 0.98f)
             drawCircle(
-                color = lerp(burstColor, Color.White, 0.42f).copy(alpha = waveAlpha),
-                radius = maxR * (0.08f + 0.78f * waveT),
+                brush = Brush.radialGradient(
+                    0.00f to Color.Transparent,
+                    innerStop to Color.Transparent,
+                    midStop to lerp(burstColor, Color.White, 0.42f).copy(alpha = waveAlpha),
+                    1.00f to Color.Transparent,
+                    center = center,
+                    radius = outerRingR,
+                ),
                 center = center,
-                style = Stroke(width = (22.dp * (1f - t * 0.5f)).toPx()),
+                radius = outerRingR,
             )
         }
 
@@ -403,20 +409,32 @@ fun FireworkBurstOverlay(
             val alpha = (1f - st).pow(1.3f)
             val sizePx = spark.sizeDp.dp.toPx()
             drawLine(
-                color = spark.color.copy(alpha = alpha * 0.96f),
+                color = spark.color.copy(alpha = alpha * 0.28f),
                 start = tail,
                 end = head,
-                strokeWidth = sizePx * 0.95f,
+                strokeWidth = sizePx * 2.3f,
+                cap = StrokeCap.Round,
+            )
+            drawLine(
+                color = spark.color.copy(alpha = alpha * 0.92f),
+                start = tail,
+                end = head,
+                strokeWidth = sizePx * 1.0f,
                 cap = StrokeCap.Round,
             )
             drawCircle(
-                color = spark.color.copy(alpha = alpha * 0.42f),
-                radius = sizePx * 1.9f,
+                color = spark.color.copy(alpha = alpha * 0.22f),
+                radius = sizePx * 2.8f,
+                center = head,
+            )
+            drawCircle(
+                color = spark.color.copy(alpha = alpha * 0.48f),
+                radius = sizePx * 1.55f,
                 center = head,
             )
             drawCircle(
                 color = Color.White.copy(alpha = alpha),
-                radius = sizePx * 0.78f,
+                radius = sizePx * 0.72f,
                 center = head,
             )
         }
@@ -786,6 +804,18 @@ fun OrbitalSpectrumHalo(
         }
         Triple(c1, c2, c3)
     }
+    val density = LocalDensity.current
+    val ribbonStrokes = remember(density.density) {
+        val specs = floatArrayOf(8.5f, 2.1f, 6.2f, 1.7f, 3.6f, 1.15f)
+        Array(6) { idx ->
+            Stroke(
+                width = with(density) { specs[idx].dp.toPx() },
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round,
+            )
+        }
+    }
+    val brushCache = remember { OrbitalBrushCache() }
 
     LaunchedEffect(animationsActive, latestIsPlaying, latestVisible) {
         if (!animationsActive) {
@@ -858,41 +888,102 @@ fun OrbitalSpectrumHalo(
         val bassP = bassPulseRef[0]
         val midP = midPulseRef[0]
         val highP = highPulseRef[0]
+        val coronaRadius = (discR * 1.15f).coerceAtLeast(1f)
+        val centerOffset = Offset(cx, cy)
         val (colPrimary, colSecondary, colHighlight) = adaptedColors
+        if (brushCache.cx != cx ||
+            brushCache.cy != cy ||
+            brushCache.discR != discR ||
+            brushCache.c1 != colPrimary ||
+            brushCache.c2 != colSecondary ||
+            brushCache.c3 != colHighlight
+        ) {
+            val innerStop = (discR * 0.96f / coronaRadius).coerceIn(0f, 0.92f)
+            val peakStop = (discR * 1.025f / coronaRadius).coerceIn(innerStop + 0.01f, 0.97f)
+            brushCache.coronaBrush = Brush.radialGradient(
+                0.00f to Color.Transparent,
+                innerStop to Color.Transparent,
+                peakStop to colPrimary,
+                1.00f to Color.Transparent,
+                center = centerOffset,
+                radius = coronaRadius,
+            )
+            brushCache.glowBrushes[0] = Brush.sweepGradient(
+                0.00f to colPrimary,
+                0.35f to colSecondary,
+                0.70f to colPrimary,
+                1.00f to colPrimary,
+                center = centerOffset,
+            )
+            brushCache.coreBrushes[0] = Brush.sweepGradient(
+                0.00f to colPrimary,
+                0.42f to colSecondary,
+                0.78f to colPrimary,
+                1.00f to colPrimary,
+                center = centerOffset,
+            )
+            brushCache.glowBrushes[1] = Brush.sweepGradient(
+                0.00f to colSecondary,
+                0.35f to colHighlight,
+                0.70f to colSecondary,
+                1.00f to colSecondary,
+                center = centerOffset,
+            )
+            brushCache.coreBrushes[1] = Brush.sweepGradient(
+                0.00f to colSecondary,
+                0.42f to colHighlight,
+                0.78f to colSecondary,
+                1.00f to colSecondary,
+                center = centerOffset,
+            )
+            brushCache.glowBrushes[2] = Brush.sweepGradient(
+                0.00f to colHighlight,
+                0.35f to colPrimary,
+                0.70f to colHighlight,
+                1.00f to colHighlight,
+                center = centerOffset,
+            )
+            brushCache.coreBrushes[2] = Brush.sweepGradient(
+                0.00f to colHighlight,
+                0.42f to colPrimary,
+                0.78f to colHighlight,
+                1.00f to colHighlight,
+                center = centerOffset,
+            )
+            brushCache.cx = cx
+            brushCache.cy = cy
+            brushCache.discR = discR
+            brushCache.c1 = colPrimary
+            brushCache.c2 = colSecondary
+            brushCache.c3 = colHighlight
+        }
         val lightBoost = if (!isDark || coverWhiteness > 0.55f) 1.15f else 1.0f
 
         // Subtle radial aura hugging the outside of the crystal disc
-        val coronaRadius = (discR * 1.15f).coerceAtLeast(1f)
-        val innerStop = (discR * 0.96f / coronaRadius).coerceIn(0f, 0.92f)
-        val peakStop = (discR * 1.025f / coronaRadius).coerceIn(innerStop + 0.01f, 0.97f)
-        drawCircle(
-            brush = Brush.radialGradient(
-                0.00f to Color.Transparent,
-                innerStop to Color.Transparent,
-                peakStop to colPrimary.copy(alpha = (alpha * (0.14f + 0.22f * energy + 0.16f * bassP) * lightBoost).coerceIn(0f, 0.44f)),
-                1.00f to Color.Transparent,
-                center = Offset(cx, cy),
-                radius = coronaRadius,
-            ),
-            center = Offset(cx, cy),
-            radius = coronaRadius,
-        )
+        val coronaAlpha = (alpha * (0.14f + 0.22f * energy + 0.16f * bassP) * lightBoost).coerceIn(0f, 0.44f)
+        if (coronaAlpha > 0.004f) {
+            brushCache.coronaBrush?.let { coronaBrush ->
+                drawCircle(
+                    brush = coronaBrush,
+                    alpha = coronaAlpha,
+                    center = centerOffset,
+                    radius = coronaRadius,
+                )
+            }
+        }
 
         fun buildAndDrawRibbon(
-            path: Path,
+            ribbonIdx: Int,
             bandStart: Int,
             bandEnd: Int,
             phaseRad: Float,
             pulseBoost: Float,
             maxDispFrac: Float,
             baseOffsetFrac: Float,
-            glowStrokeDp: Float,
-            coreStrokeDp: Float,
             glowAlpha: Float,
             coreAlpha: Float,
-            cStart: Color,
-            cMid: Color,
         ) {
+            val path = paths[ribbonIdx]
             for (i in 0 until ORBITAL_SAMPLES) {
                 val disp = sampleOrbitalRibbonDisplacement(
                     spectrum = smoothedBands,
@@ -915,91 +1006,75 @@ fun OrbitalSpectrumHalo(
             }
             path.close()
 
-            val glowCol1 = cStart.copy(alpha = (glowAlpha * alpha * lightBoost).coerceIn(0f, 0.7f))
-            val glowCol2 = cMid.copy(alpha = (glowAlpha * alpha * lightBoost).coerceIn(0f, 0.7f))
-            drawPath(
-                path = path,
-                brush = Brush.sweepGradient(
-                    0.00f to glowCol1,
-                    0.35f to glowCol2,
-                    0.70f to glowCol1,
-                    1.00f to glowCol1,
-                    center = Offset(cx, cy),
-                ),
-                style = Stroke(
-                    width = glowStrokeDp.dp.toPx(),
-                    cap = StrokeCap.Round,
-                    join = StrokeJoin.Round,
-                ),
-            )
-            val coreCol1 = cStart.copy(alpha = (coreAlpha * alpha * lightBoost).coerceIn(0f, 0.92f))
-            val coreCol2 = cMid.copy(alpha = (coreAlpha * alpha * lightBoost).coerceIn(0f, 0.92f))
-            drawPath(
-                path = path,
-                brush = Brush.sweepGradient(
-                    0.00f to coreCol1,
-                    0.42f to coreCol2,
-                    0.78f to coreCol1,
-                    1.00f to coreCol1,
-                    center = Offset(cx, cy),
-                ),
-                style = Stroke(
-                    width = coreStrokeDp.dp.toPx(),
-                    cap = StrokeCap.Round,
-                    join = StrokeJoin.Round,
-                ),
-            )
+            val gAlpha = (glowAlpha * alpha * lightBoost).coerceIn(0f, 0.7f)
+            val cAlpha = (coreAlpha * alpha * lightBoost).coerceIn(0f, 0.92f)
+            brushCache.glowBrushes[ribbonIdx]?.let { gBrush ->
+                drawPath(
+                    path = path,
+                    brush = gBrush,
+                    alpha = gAlpha,
+                    style = ribbonStrokes[ribbonIdx * 2],
+                )
+            }
+            brushCache.coreBrushes[ribbonIdx]?.let { cBrush ->
+                drawPath(
+                    path = path,
+                    brush = cBrush,
+                    alpha = cAlpha,
+                    style = ribbonStrokes[ribbonIdx * 2 + 1],
+                )
+            }
         }
 
         // 1. Outer bass silk ribbon (slow clockwise drift)
         buildAndDrawRibbon(
-            path = paths[0],
+            ribbonIdx = 0,
             bandStart = 0,
             bandEnd = 8,
             phaseRad = t * 0.42f,
             pulseBoost = bassP,
             maxDispFrac = 0.086f,
             baseOffsetFrac = 0.006f,
-            glowStrokeDp = 8.5f,
-            coreStrokeDp = 2.1f,
             glowAlpha = 0.24f + 0.16f * bassP,
             coreAlpha = 0.58f + 0.26f * bassP,
-            cStart = colPrimary,
-            cMid = colSecondary,
         )
 
         // 2. Mid vocal / melody silk ribbon (counter-clockwise drift)
         buildAndDrawRibbon(
-            path = paths[1],
+            ribbonIdx = 1,
             bandStart = 6,
             bandEnd = 16,
             phaseRad = -t * 0.55f + 1.8f,
             pulseBoost = midP,
             maxDispFrac = 0.064f,
             baseOffsetFrac = 0.004f,
-            glowStrokeDp = 6.2f,
-            coreStrokeDp = 1.7f,
             glowAlpha = 0.20f + 0.16f * midP,
             coreAlpha = 0.54f + 0.28f * midP,
-            cStart = colSecondary,
-            cMid = colHighlight,
         )
 
         // 3. Inner treble filament hugging the crystal rim
         buildAndDrawRibbon(
-            path = paths[2],
+            ribbonIdx = 2,
             bandStart = 13,
             bandEnd = 23,
             phaseRad = t * 0.78f + 3.4f,
             pulseBoost = highP,
             maxDispFrac = 0.042f,
             baseOffsetFrac = 0.002f,
-            glowStrokeDp = 3.6f,
-            coreStrokeDp = 1.15f,
             glowAlpha = 0.16f + 0.14f * highP,
             coreAlpha = 0.48f + 0.34f * highP,
-            cStart = colHighlight,
-            cMid = colPrimary,
         )
     }
 }
+
+private class OrbitalBrushCache(
+    var cx: Float = Float.NaN,
+    var cy: Float = Float.NaN,
+    var discR: Float = Float.NaN,
+    var c1: Color = Color.Unspecified,
+    var c2: Color = Color.Unspecified,
+    var c3: Color = Color.Unspecified,
+    var coronaBrush: Brush? = null,
+    val glowBrushes: Array<Brush?> = arrayOfNulls(3),
+    val coreBrushes: Array<Brush?> = arrayOfNulls(3),
+)

@@ -96,7 +96,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import coil3.request.ImageRequest
+import coil3.request.allowHardware
 import coil3.request.allowRgb565
+import coil3.request.transformations
+import coil3.size.Size as CoilSize
+import coil3.transform.Transformation
 import com.platter.music.ui.auth.extractTokenFromOAuthRedirect
 import com.platter.music.ui.components.DiscMedalStyle
 import com.platter.music.ui.components.FallbackLivingLightAuroraCanvas
@@ -107,6 +111,7 @@ import com.platter.music.ui.components.drawFallbackVinylDisc
 import com.platter.music.ui.components.drawFallbackVinylSpindle
 import com.platter.music.ui.components.smoothExp
 import com.platter.music.ui.theme.LIQUID_GLASS_AGSL_SHADER
+import com.platter.music.ui.theme.LIQUID_GLASS_BEZEL_AGSL_SHADER
 import com.platter.music.ui.theme.LiquidGlassBackdrop
 import com.platter.music.ui.theme.LocalGlassBgBackdrop
 import com.platter.music.ui.theme.LocalGlassDiscBackdrop
@@ -114,6 +119,8 @@ import com.platter.music.ui.theme.LocalModerateGlass
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.resolveLiquidGlassCornerRadii
 import com.platter.music.platform.LocalPlatterAnimationsActive
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -139,9 +146,37 @@ actual fun platformDynamicColorScheme(darkTheme: Boolean): ColorScheme? {
 @ChecksSdkIntAtLeast(api = Build.VERSION_CODES.S)
 actual fun supportsAmbientImageBlur(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
+actual fun usesLiveAmbientCoverBlur(): Boolean = false
+
 actual fun Modifier.platformAmbientBlur(radius: Dp): Modifier = this.blur(radius)
 
 actual fun ImageRequest.Builder.platformDisableRgb565(): ImageRequest.Builder = this.allowRgb565(false)
+
+actual fun ImageRequest.Builder.platformAmbientCoverBlur(radiusPx: Int): ImageRequest.Builder =
+    this.allowHardware(false).transformations(AndroidAmbientBoxBlurTransformation(radiusPx))
+
+private class AndroidAmbientBoxBlurTransformation(
+    private val radiusPx: Int,
+) : Transformation() {
+    override val cacheKey: String = "platter_ambient_box_blur_r$radiusPx"
+
+    override suspend fun transform(input: Bitmap, size: CoilSize): Bitmap {
+        val w = input.width
+        val h = input.height
+        if (w <= 1 || h <= 1 || radiusPx <= 0) return input
+        val argb = if (input.config == Bitmap.Config.ARGB_8888) {
+            input
+        } else {
+            input.copy(Bitmap.Config.ARGB_8888, false) ?: return input
+        }
+        val pixels = IntArray(w * h)
+        argb.getPixels(pixels, 0, w, 0, 0, w, h)
+        boxBlurArgbPixels(pixels, w, h, radiusPx)
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        out.setPixels(pixels, 0, w, 0, 0, w, h)
+        return out
+    }
+}
 
 private class CachedAndroidGlassEffect(
     var w: Int = -1,
@@ -188,7 +223,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.ensureAndroidShared
     val scaledBlurPx = (blurPx * blurScale).coerceAtLeast(1f)
 
     if (backdrop.cachedBlurComposeEffect == null ||
-        abs(backdrop.cachedBlurRadiusPx - blurPx) > blurPx * 0.4f
+        abs(backdrop.cachedBlurRadiusPx - blurPx) > maxOf(backdrop.cachedBlurRadiusPx, blurPx) * 0.45f
     ) {
         backdrop.cachedBlurComposeEffect =
             RenderEffect.createBlurEffect(scaledBlurPx, scaledBlurPx, Shader.TileMode.CLAMP)
@@ -206,7 +241,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.ensureAndroidShared
         backdrop.blurredHeight != bh ||
         backdrop.blurredSourceWidth != srcW ||
         backdrop.blurredSourceHeight != srcH
-    val radiusChanged = abs(backdrop.blurredRadiusPx - blurPx) > blurPx * 0.4f
+    val radiusChanged = abs(backdrop.blurredRadiusPx - blurPx) > maxOf(backdrop.blurredRadiusPx, blurPx) * 0.45f
     val versionChanged = backdrop.blurredVersion != version
     val intervalElapsed = neverRecorded ||
         minIntervalMs <= 0L ||
@@ -251,24 +286,110 @@ actual fun rememberPlatformLiquidGlassModifier(
     backdropMinIntervalMs: Long,
     freezeBackdropProvider: (() -> Boolean)?,
     restingRootPositionProvider: (() -> Offset)?,
+    sampleBackdrop: Boolean,
 ): Modifier? {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || backdrop == null) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
         return null
     }
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
-    val panelLayer = rememberGraphicsLayer()
-    val runtimeShader = remember { RuntimeShader(LIQUID_GLASS_AGSL_SHADER) }
-    val cachedEffect = remember { CachedAndroidGlassEffect() }
-    var panelBasePos by remember { mutableStateOf(Offset.Zero) }
-    val latestTranslationOffsetProvider by rememberUpdatedState(translationOffsetProvider)
-    val latestRestingRootPositionProvider by rememberUpdatedState(restingRootPositionProvider)
-
     val cornerPx = with(density) { cornerRadius.toPx() }
     val blurPx = with(density) { blurRadius.toPx() }
     val thicknessPx = with(density) { refractionThickness.toPx() }
     val densityValue = density.density
     val tintArgb = effectiveTint.toArgb()
+
+    // Zero-FBO AGSL bezel overlay for scrolled lists / flat backdrops (no offscreen GraphicsLayer or RenderEffect).
+    if (!sampleBackdrop) {
+        val bezelShader = remember { RuntimeShader(LIQUID_GLASS_BEZEL_AGSL_SHADER) }
+        val bezelPaint = remember { Paint().apply { isAntiAlias = true } }
+        val cachedBezel = remember { CachedAndroidGlassEffect() }
+        return Modifier
+            .clip(shape)
+            .drawWithContent {
+                val w = size.width.toInt()
+                val h = size.height.toInt()
+                if (w > 1 && h > 1) {
+                    resolveLiquidGlassCornerRadii(
+                        shape = shape,
+                        fallbackPx = cornerPx,
+                        size = size,
+                        density = density,
+                        layoutDirection = layoutDirection,
+                        out = cachedBezel.liveCornerRadii,
+                    )
+                    val radiiChanged = cachedBezel.cornerRadii[0] != cachedBezel.liveCornerRadii[0] ||
+                        cachedBezel.cornerRadii[1] != cachedBezel.liveCornerRadii[1] ||
+                        cachedBezel.cornerRadii[2] != cachedBezel.liveCornerRadii[2] ||
+                        cachedBezel.cornerRadii[3] != cachedBezel.liveCornerRadii[3]
+                    val paramsChanged = cachedBezel.w != w ||
+                        cachedBezel.h != h ||
+                        radiiChanged ||
+                        cachedBezel.densityValue != densityValue ||
+                        cachedBezel.tintArgb != tintArgb ||
+                        cachedBezel.thicknessPx != thicknessPx ||
+                        cachedBezel.isDark != isDark ||
+                        cachedBezel.glareFactor != glareFactor ||
+                        cachedBezel.fresnelFactor != fresnelFactor ||
+                        cachedBezel.glareAngleRad != glareAngleRad ||
+                        cachedBezel.darkEdgeFactor != darkEdgeFactor
+                    if (paramsChanged) {
+                        val radii = cachedBezel.liveCornerRadii
+                        bezelShader.setFloatUniform("u_resolution", size.width, size.height)
+                        bezelShader.setFloatUniform("u_cornerRadii", radii[0], radii[1], radii[2], radii[3])
+                        bezelShader.setFloatUniform("u_density", densityValue)
+                        bezelShader.setFloatUniform(
+                            "u_tint",
+                            effectiveTint.red,
+                            effectiveTint.green,
+                            effectiveTint.blue,
+                            effectiveTint.alpha,
+                        )
+                        bezelShader.setFloatUniform("u_refThickness", thicknessPx)
+                        bezelShader.setFloatUniform("u_fresnelFactor", fresnelFactor)
+                        bezelShader.setFloatUniform("u_glareFactor", glareFactor)
+                        bezelShader.setFloatUniform("u_glareAngle", glareAngleRad)
+                        bezelShader.setFloatUniform("u_darkEdgeFactor", darkEdgeFactor)
+                        bezelShader.setFloatUniform("u_isDark", if (isDark) 1f else 0f)
+                        bezelPaint.shader = null
+                        bezelPaint.shader = bezelShader
+                        cachedBezel.w = w
+                        cachedBezel.h = h
+                        cachedBezel.cornerRadii[0] = radii[0]
+                        cachedBezel.cornerRadii[1] = radii[1]
+                        cachedBezel.cornerRadii[2] = radii[2]
+                        cachedBezel.cornerRadii[3] = radii[3]
+                        cachedBezel.densityValue = densityValue
+                        cachedBezel.tintArgb = tintArgb
+                        cachedBezel.thicknessPx = thicknessPx
+                        cachedBezel.isDark = isDark
+                        cachedBezel.glareFactor = glareFactor
+                        cachedBezel.fresnelFactor = fresnelFactor
+                        cachedBezel.glareAngleRad = glareAngleRad
+                        cachedBezel.darkEdgeFactor = darkEdgeFactor
+                    } else if (bezelPaint.shader == null) {
+                        bezelPaint.shader = bezelShader
+                    }
+                    drawIntoCanvas { canvas ->
+                        canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, bezelPaint)
+                    }
+                } else {
+                    drawRect(color = effectiveTint)
+                }
+                drawContent()
+            }
+    }
+
+    if (backdrop == null) {
+        return null
+    }
+    val panelLayer = rememberGraphicsLayer()
+    val runtimeShader = remember { RuntimeShader(LIQUID_GLASS_AGSL_SHADER) }
+    val cachedEffect = remember { CachedAndroidGlassEffect() }
+    var panelBasePos by remember { mutableStateOf(Offset.Zero) }
+    val latestTranslationOffsetProvider by rememberUpdatedState(translationOffsetProvider)
+    val latestFreezeBackdropProvider by rememberUpdatedState(freezeBackdropProvider)
+    val latestRestingRootPositionProvider by rememberUpdatedState(restingRootPositionProvider)
 
     DisposableEffect(panelLayer) {
         onDispose {
@@ -307,7 +428,14 @@ actual fun rememberPlatformLiquidGlassModifier(
             if (activeBackdrop != null && w > 1 && h > 1) {
                 val usingFallback = activeBackdrop !== backdrop
                 val effectiveBlurPx = if (usingFallback) 0f else blurPx
-                val usedSharedBlur = if (effectiveBlurPx > 0.5f) {
+                val freezeBackdrop = latestFreezeBackdropProvider?.invoke() == true
+                val hasExistingRecord = cachedEffect.lastBackdropRef === activeBackdrop &&
+                    cachedEffect.lastRecordedW == w &&
+                    cachedEffect.lastRecordedH == h &&
+                    cachedEffect.lastSourceVersion >= 0
+                val usedSharedBlur = if (freezeBackdrop && hasExistingRecord) {
+                    cachedEffect.lastUsedSharedBlur
+                } else if (effectiveBlurPx > 0.5f) {
                     ensureAndroidSharedBlurredBackdrop(
                         backdrop = activeBackdrop,
                         blurPx = effectiveBlurPx,
@@ -338,7 +466,13 @@ actual fun rememberPlatformLiquidGlassModifier(
                     cachedEffect.lastRecordNanos == 0L ||
                     (nowNs - cachedEffect.lastRecordNanos) >= backdropMinIntervalMs * 1_000_000L
 
-                if (geometryOrSourceChanged || (versionChanged && intervalElapsed)) {
+                val shouldRecord = if (freezeBackdrop && hasExistingRecord && cachedEffect.lastUsedSharedBlur == usedSharedBlur) {
+                    false
+                } else {
+                    geometryOrSourceChanged || (versionChanged && intervalElapsed)
+                }
+
+                if (shouldRecord) {
                     if (usedSharedBlur && activeBackdrop.blurredSourceWidth > 0 && activeBackdrop.blurredSourceHeight > 0) {
                         val sx = activeBackdrop.blurredWidth.toFloat() / activeBackdrop.blurredSourceWidth.toFloat()
                         val sy = activeBackdrop.blurredHeight.toFloat() / activeBackdrop.blurredSourceHeight.toFloat()
@@ -455,11 +589,16 @@ private object AndroidVinylTextureCache {
     private val imageBitmapCache = HashMap<String, ImageBitmap?>()
     private val shaderCache = HashMap<String, BitmapShader?>()
 
+    @Volatile
+    private var preloadedOnce: Boolean = false
+
     const val TEX_SIZE = 768f
     const val SPINDLE_TEX_SIZE = 256f
 
-    private fun loadBitmap(path: String): Bitmap? = synchronized(lock) {
-        if (bitmapCache.containsKey(path)) return bitmapCache[path]
+    private fun loadBitmap(path: String): Bitmap? {
+        synchronized(lock) {
+            if (bitmapCache.containsKey(path)) return bitmapCache[path]
+        }
         val bmp = runCatching {
             val stream = AndroidVinylTextureCache::class.java.classLoader?.getResourceAsStream(path)
                 ?: return@runCatching null
@@ -469,21 +608,33 @@ private object AndroidVinylTextureCache {
             }
             stream.use { BitmapFactory.decodeStream(it, null, opts) }
         }.getOrNull()
-        bitmapCache[path] = bmp
-        bmp
+        synchronized(lock) {
+            if (!bitmapCache.containsKey(path)) {
+                bitmapCache[path] = bmp
+            }
+            return bitmapCache[path]
+        }
     }
 
-    fun imageBitmap(path: String): ImageBitmap? = synchronized(lock) {
-        if (imageBitmapCache.containsKey(path)) return imageBitmapCache[path]
+    fun imageBitmap(path: String): ImageBitmap? {
+        synchronized(lock) {
+            if (imageBitmapCache.containsKey(path)) return imageBitmapCache[path]
+        }
         val ib = loadBitmap(path)?.asImageBitmap()
-        imageBitmapCache[path] = ib
-        ib
+        synchronized(lock) {
+            if (!imageBitmapCache.containsKey(path)) {
+                imageBitmapCache[path] = ib
+            }
+            return imageBitmapCache[path]
+        }
     }
 
-    fun shader(path: String): BitmapShader? = synchronized(lock) {
-        if (shaderCache.containsKey(path)) return shaderCache[path]
+    fun shader(path: String): BitmapShader? {
+        synchronized(lock) {
+            if (shaderCache.containsKey(path)) return shaderCache[path]
+        }
         val bmp = loadBitmap(path) ?: run {
-            shaderCache[path] = null
+            synchronized(lock) { shaderCache.putIfAbsent(path, null) }
             return null
         }
         val sh = BitmapShader(bmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
@@ -491,8 +642,12 @@ private object AndroidVinylTextureCache {
                 filterMode = BitmapShader.FILTER_MODE_LINEAR
             }
         }
-        shaderCache[path] = sh
-        sh
+        synchronized(lock) {
+            if (!shaderCache.containsKey(path)) {
+                shaderCache[path] = sh
+            }
+            return shaderCache[path]
+        }
     }
 
     fun ringPath(style: DiscMedalStyle): String = when (style) {
@@ -500,6 +655,33 @@ private object AndroidVinylTextureCache {
         DiscMedalStyle.SILVER -> "textures/ring_silver.png"
         DiscMedalStyle.GOLD -> "textures/ring_gold.png"
     }
+
+    fun preloadAll() {
+        val paths = listOf(
+            "textures/vinyl_albedo.png",
+            "textures/vinyl_normal.png",
+            "textures/ring_normal.png",
+            "textures/ring_bronze.png",
+            "textures/ring_silver.png",
+            "textures/ring_gold.png",
+            "textures/spindle_albedo.png",
+            "textures/spindle_normal.png",
+            "textures/vinyl_albedo_mini.png",
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            for (p in paths) {
+                if (p.endsWith("_mini.png")) imageBitmap(p) else shader(p)
+            }
+        } else {
+            for (p in paths) {
+                if (!p.endsWith("_normal.png")) imageBitmap(p)
+            }
+        }
+        preloadedOnce = true
+    }
+
+    val isPreloaded: Boolean
+        get() = preloadedOnce
 
     val hasFullShaders: Boolean
         get() = shader("textures/vinyl_albedo.png") != null &&
@@ -512,6 +694,10 @@ private object AndroidVinylTextureCache {
     val hasSpindleShaders: Boolean
         get() = shader("textures/spindle_albedo.png") != null &&
             shader("textures/spindle_normal.png") != null
+}
+
+fun preloadAndroidVinylTextures() {
+    AndroidVinylTextureCache.preloadAll()
 }
 
 private val ZeroTiltOffsetState: State<Offset> = mutableStateOf(Offset.Zero)
@@ -573,8 +759,17 @@ actual fun PlatformVinylDiscSurface(
     freezeBackdropProvider: () -> Boolean,
     modifier: Modifier,
 ) {
-    val hasAgslShaders = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-        remember { AndroidVinylTextureCache.hasFullShaders }
+    val supportsAgsl = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    var texturesReady by remember { mutableStateOf(AndroidVinylTextureCache.isPreloaded) }
+    LaunchedEffect(Unit) {
+        if (!texturesReady) {
+            withContext(Dispatchers.IO) { AndroidVinylTextureCache.preloadAll() }
+            texturesReady = true
+        }
+    }
+    val hasAgslShaders = supportsAgsl && remember(texturesReady) {
+        if (texturesReady) AndroidVinylTextureCache.hasFullShaders else false
+    }
     if (hasAgslShaders) {
         AgslVinylDiscSurface(
             platterCenter = platterCenter,
@@ -590,7 +785,7 @@ actual fun PlatformVinylDiscSurface(
             freezeBackdropProvider = freezeBackdropProvider,
             modifier = modifier,
         )
-    } else {
+    } else if (texturesReady) {
         FallbackAndroidVinylDiscSurface(
             platterCenter = platterCenter,
             platterRadius = platterRadius,
@@ -603,6 +798,8 @@ actual fun PlatformVinylDiscSurface(
             coverWhiteness = coverWhiteness,
             modifier = modifier,
         )
+    } else {
+        Spacer(modifier = modifier)
     }
 }
 
@@ -680,6 +877,8 @@ private fun AgslVinylDiscSurface(
     var discBasePos by remember { mutableStateOf(Offset.Zero) }
     val ringClipPath = remember { Path().apply { fillType = PathFillType.EvenOdd } }
     val clipCache = remember { floatArrayOf(Float.NaN, Float.NaN, Float.NaN) }
+    val discNativeRingPath = remember { android.graphics.Path() }
+    val nativeRingCache = remember { floatArrayOf(Float.NaN, Float.NaN, Float.NaN) }
     val latestTranslationX by rememberUpdatedState(translationXProvider)
     val nativePaint = remember {
         Paint().apply {
@@ -794,15 +993,31 @@ private fun AgslVinylDiscSurface(
 
         nativePaint.shader = null
         nativePaint.shader = shader
-        val boundR = platterRadius * 1.015f
-        drawIntoCanvas { canvas ->
-            canvas.nativeCanvas.drawRect(
-                platterCenter.x - boundR,
-                platterCenter.y - boundR,
-                platterCenter.x + boundR,
-                platterCenter.y + boundR,
-                nativePaint,
+        if (nativeRingCache[0] != platterCenter.x ||
+            nativeRingCache[1] != platterCenter.y ||
+            nativeRingCache[2] != platterRadius
+        ) {
+            discNativeRingPath.reset()
+            discNativeRingPath.fillType = android.graphics.Path.FillType.EVEN_ODD
+            discNativeRingPath.addCircle(
+                platterCenter.x,
+                platterCenter.y,
+                platterRadius * 1.015f,
+                android.graphics.Path.Direction.CW,
             )
+            discNativeRingPath.addCircle(
+                platterCenter.x,
+                platterCenter.y,
+                platterRadius * 0.328f,
+                android.graphics.Path.Direction.CW,
+            )
+            nativeRingCache[0] = platterCenter.x
+            nativeRingCache[1] = platterCenter.y
+            nativeRingCache[2] = platterRadius
+        }
+        drawIntoCanvas { canvas ->
+            // Drawing an annular ring skips ~32% corner & center-hole pixels from running VINYL_DISC_AGSL_SHADER.
+            canvas.nativeCanvas.drawPath(discNativeRingPath, nativePaint)
         }
     }
 }
@@ -814,8 +1029,17 @@ actual fun PlatformVinylSpindleOverlay(
     lightTiltProvider: () -> Offset,
     modifier: Modifier,
 ) {
-    val hasAgsl = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-        remember { AndroidVinylTextureCache.hasSpindleShaders }
+    val supportsAgsl = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    var texturesReady by remember { mutableStateOf(AndroidVinylTextureCache.isPreloaded) }
+    LaunchedEffect(Unit) {
+        if (!texturesReady) {
+            withContext(Dispatchers.IO) { AndroidVinylTextureCache.preloadAll() }
+            texturesReady = true
+        }
+    }
+    val hasAgsl = supportsAgsl && remember(texturesReady) {
+        if (texturesReady) AndroidVinylTextureCache.hasSpindleShaders else false
+    }
     if (hasAgsl) {
         AgslVinylSpindleOverlay(
             platterCenter = platterCenter,
@@ -823,7 +1047,7 @@ actual fun PlatformVinylSpindleOverlay(
             lightTiltProvider = lightTiltProvider,
             modifier = modifier,
         )
-    } else {
+    } else if (texturesReady) {
         val spindleBmp = remember { AndroidVinylTextureCache.imageBitmap("textures/spindle_albedo.png") }
         Canvas(modifier = modifier) {
             drawFallbackVinylSpindle(
@@ -833,6 +1057,8 @@ actual fun PlatformVinylSpindleOverlay(
                 lightTilt = lightTiltProvider(),
             )
         }
+    } else {
+        Spacer(modifier = modifier)
     }
 }
 
@@ -857,6 +1083,8 @@ private fun AgslVinylSpindleOverlay(
         }
         return
     }
+    val spindleLayer = rememberGraphicsLayer()
+    val cacheState = remember { floatArrayOf(-1f, -1f, Float.NaN, Float.NaN, Float.NaN, Float.NaN, Float.NaN) }
     val nativePaint = remember {
         Paint().apply {
             isAntiAlias = true
@@ -864,30 +1092,46 @@ private fun AgslVinylSpindleOverlay(
         }
     }
     Canvas(modifier = modifier) {
-        if (size.width <= 1f || size.height <= 1f || spindleOuterRadius <= 1f) return@Canvas
+        val w = size.width.toInt()
+        val h = size.height.toInt()
+        if (w <= 1 || h <= 1 || spindleOuterRadius <= 1f) return@Canvas
         val spAlb = AndroidVinylTextureCache.shader("textures/spindle_albedo.png") ?: return@Canvas
         val spNorm = AndroidVinylTextureCache.shader("textures/spindle_normal.png") ?: return@Canvas
         val tilt = lightTiltProvider()
 
-        shader.setInputShader("uSpindleAlbedo", spAlb)
-        shader.setInputShader("uSpindleNormal", spNorm)
-        shader.setFloatUniform("uCenter", platterCenter.x, platterCenter.y)
-        shader.setFloatUniform("uRadius", spindleOuterRadius)
-        shader.setFloatUniform("uTexSize", AndroidVinylTextureCache.SPINDLE_TEX_SIZE)
-        shader.setFloatUniform("uLightTilt", tilt.x, tilt.y)
+        val dirty = cacheState[0] != w.toFloat() ||
+            cacheState[1] != h.toFloat() ||
+            cacheState[2] != platterCenter.x ||
+            cacheState[3] != platterCenter.y ||
+            cacheState[4] != spindleOuterRadius ||
+            abs(tilt.x - cacheState[5]) > 0.0005f ||
+            abs(tilt.y - cacheState[6]) > 0.0005f
 
-        nativePaint.shader = null
-        nativePaint.shader = shader
-        val boundR = spindleOuterRadius * 1.04f
-        drawIntoCanvas { canvas ->
-            canvas.nativeCanvas.drawRect(
-                platterCenter.x - boundR,
-                platterCenter.y - boundR,
-                platterCenter.x + boundR,
-                platterCenter.y + boundR,
-                nativePaint,
-            )
+        if (dirty) {
+            shader.setInputShader("uSpindleAlbedo", spAlb)
+            shader.setInputShader("uSpindleNormal", spNorm)
+            shader.setFloatUniform("uCenter", platterCenter.x, platterCenter.y)
+            shader.setFloatUniform("uRadius", spindleOuterRadius)
+            shader.setFloatUniform("uTexSize", AndroidVinylTextureCache.SPINDLE_TEX_SIZE)
+            shader.setFloatUniform("uLightTilt", tilt.x, tilt.y)
+
+            nativePaint.shader = null
+            nativePaint.shader = shader
+            val boundR = spindleOuterRadius * 1.04f
+            spindleLayer.record(size = IntSize(w, h)) {
+                drawIntoCanvas { canvas ->
+                    canvas.nativeCanvas.drawCircle(platterCenter.x, platterCenter.y, boundR, nativePaint)
+                }
+            }
+            cacheState[0] = w.toFloat()
+            cacheState[1] = h.toFloat()
+            cacheState[2] = platterCenter.x
+            cacheState[3] = platterCenter.y
+            cacheState[4] = spindleOuterRadius
+            cacheState[5] = tilt.x
+            cacheState[6] = tilt.y
         }
+        drawLayer(spindleLayer)
     }
 }
 
@@ -968,6 +1212,7 @@ private fun AgslLivingLightAuroraCanvas(
     modifier: Modifier,
 ) {
     val auroraShader = remember { RuntimeShader(LIVING_LIGHT_AURORA_AGSL_SHADER) }
+    val auroraLayer = rememberGraphicsLayer()
     val nativePaint = remember { Paint() }
 
     Canvas(modifier = modifier) {
@@ -976,9 +1221,16 @@ private fun AgslLivingLightAuroraCanvas(
         val intensity = intensityProvider()
         if (intensity <= 0.008f || size.width <= 1f || size.height <= 1f) return@Canvas
 
+        // Smooth analytic exp() aurora has zero high-frequency detail; shading at 1/4 resolution cuts ~16x fragment load.
+        val scale = 0.25f
+        val dw = (size.width * scale).roundToInt().coerceAtLeast(2)
+        val dh = (size.height * scale).roundToInt().coerceAtLeast(2)
+        val sx = dw.toFloat() / size.width
+        val sy = dh.toFloat() / size.height
+
         val center = originPxProvider()
-        auroraShader.setFloatUniform("u_resolution", size.width, size.height)
-        auroraShader.setFloatUniform("u_center", center.x, center.y)
+        auroraShader.setFloatUniform("u_resolution", dw.toFloat(), dh.toFloat())
+        auroraShader.setFloatUniform("u_center", center.x * sx, center.y * sy)
         auroraShader.setFloatUniform("u_primary", primaryColor.red, primaryColor.green, primaryColor.blue)
         auroraShader.setFloatUniform("u_secondary", secondaryColor.red, secondaryColor.green, secondaryColor.blue)
         auroraShader.setFloatUniform("u_highlight", highlightColor.red, highlightColor.green, highlightColor.blue)
@@ -994,8 +1246,13 @@ private fun AgslLivingLightAuroraCanvas(
 
         nativePaint.shader = null
         nativePaint.shader = auroraShader
-        drawIntoCanvas { canvas ->
-            canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, nativePaint)
+        auroraLayer.record(size = IntSize(dw, dh)) {
+            drawIntoCanvas { canvas ->
+                canvas.nativeCanvas.drawRect(0f, 0f, dw.toFloat(), dh.toFloat(), nativePaint)
+            }
+        }
+        scale(scaleX = 1f / sx, scaleY = 1f / sy, pivot = Offset.Zero) {
+            drawLayer(auroraLayer)
         }
     }
 }

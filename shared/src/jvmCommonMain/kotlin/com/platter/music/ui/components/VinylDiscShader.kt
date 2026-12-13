@@ -368,14 +368,17 @@ half4 main(float2 fragCoord) {
     float rimFresnel = clamp(0.05 + 0.95 * pow(outerBand, 2.6), 0.0, 1.0);
     float darkEdge = smoothstep(0.90, 0.972, r) * (1.0 - smoothstep(0.972, 0.996, r));
     float rimMask = smoothstep(0.952, 0.990, r) * (1.0 - smoothstep(0.990, 1.000, r));
-    float rimKey = rimMask * pow(max(0.0, dot(safeP, normalize(L1.xy))), 2.6);
-    float rimEnv1 = rimMask * pow(max(0.0, dot(safeP, normalize(L2.xy))), 2.2);
-    float rimEnv2 = rimMask * pow(max(0.0, dot(safeP, normalize(L3.xy))), 2.2);
+    float2 L1dir = normalize(L1.xy);
+    float2 L2dir = normalize(L2.xy);
+    float2 L3dir = normalize(L3.xy);
+    float rimKey = rimMask * pow(max(0.0, dot(safeP, L1dir)), 2.6);
+    float rimEnv1 = rimMask * pow(max(0.0, dot(safeP, L2dir)), 2.2);
+    float rimEnv2 = rimMask * pow(max(0.0, dot(safeP, L3dir)), 2.2);
     float labelEdge = smoothstep(0.340, 0.356, r) * (1.0 - smoothstep(0.356, 0.384, r))
-        * (0.45 + 0.55 * max(0.0, dot(safeP, normalize(L1.xy))));
+        * (0.45 + 0.55 * max(0.0, dot(safeP, L1dir)));
 
-    float3 envWash = colEnv1 * (0.28 + 0.42 * max(0.0, dot(safeP, normalize(L2.xy))))
-        + colEnv2 * (0.24 + 0.38 * max(0.0, dot(safeP, normalize(L3.xy))));
+    float3 envWash = colEnv1 * (0.28 + 0.42 * max(0.0, dot(safeP, L2dir)))
+        + colEnv2 * (0.24 + 0.38 * max(0.0, dot(safeP, L3dir)));
     float3 clearTint = mix(envWash * (uIsDark > 0.5 ? 0.58 : 0.36), vRgb * diff, clamp(vAlpha * 1.4, 0.15, 0.72));
     float3 lightSum = colKey * (spec1 + anisoKey * 0.20 + rimKey * 0.18 + labelEdge * 0.18)
         + colEnv1 * (spec2 + anisoEnv1 * 0.24 + rimEnv1 * 0.22)
@@ -518,27 +521,50 @@ half4 main(float2 fragCoord) {
     float3 colEnv2 = mix(uEnvSecondary, clamp(envC * 1.35 + uEnvSecondary * 0.25, 0.0, 1.0), 0.55);
 
     float diff = 0.68 + 0.22 * max(dot(N, L1), 0.0) + 0.10 * max(dot(N, L2), 0.0);
-    float spec1 = pow(max(dot(N, H1), 0.0), 56.0) * 0.36;
-    float spec2 = pow(max(dot(N, H2), 0.0), 28.0) * 0.24;
-    float spec3 = pow(max(dot(N, H3), 0.0), 32.0) * 0.20;
+    float nh1 = max(dot(N, H1), 0.0);
+    float nh1_2 = nh1 * nh1;
+    float nh1_4 = nh1_2 * nh1_2;
+    float nh1_8 = nh1_4 * nh1_4;
+    float nh1_16 = nh1_8 * nh1_8;
+    float spec1 = nh1_16 * nh1_16 * nh1_16 * nh1_8 * 0.36;
+    float nh2 = max(dot(N, H2), 0.0);
+    float nh2_2 = nh2 * nh2;
+    float nh2_4 = nh2_2 * nh2_2;
+    float nh2_8 = nh2_4 * nh2_4;
+    float spec2 = nh2_8 * nh2_8 * nh2_8 * nh2_4 * 0.24;
+    float nh3 = max(dot(N, H3), 0.0);
+    float nh3_2 = nh3 * nh3;
+    float nh3_4 = nh3_2 * nh3_2;
+    float nh3_8 = nh3_4 * nh3_4;
+    float nh3_16 = nh3_8 * nh3_8;
+    float spec3 = nh3_16 * nh3_16 * 0.20;
 
     float2 safeP = (r > 0.001) ? (p / r) : float2(1.0, 0.0);
     float grooveZone = smoothstep(0.35, 0.43, r) * (1.0 - smoothstep(0.88, 0.92, r));
     float2 axis1 = normalize(float2(0.74 - uLightTilt.x * 0.55, -0.67 - uLightTilt.y * 0.55));
     float2 axis2 = normalize(float2(-0.62 + uLightTilt.x * 0.45, 0.78 + uLightTilt.y * 0.45));
     float2 axis3 = normalize(float2(-0.78 - uLightTilt.x * 0.40, -0.62 + uLightTilt.y * 0.40));
-    float anisoKey = pow(abs(dot(safeP, axis1)), 5.0) * grooveZone;
-    float anisoEnv1 = pow(abs(dot(safeP, axis2)), 4.0) * grooveZone;
-    float anisoEnv2 = pow(abs(dot(safeP, axis3)), 4.0) * grooveZone;
+    float ak1 = abs(dot(safeP, axis1));
+    float ak1_2 = ak1 * ak1;
+    float anisoKey = (ak1_2 * ak1_2 * ak1) * grooveZone;
+    float ak2 = abs(dot(safeP, axis2));
+    float ak2_2 = ak2 * ak2;
+    float anisoEnv1 = (ak2_2 * ak2_2) * grooveZone;
+    float ak3 = abs(dot(safeP, axis3));
+    float ak3_2 = ak3 * ak3;
+    float anisoEnv2 = (ak3_2 * ak3_2) * grooveZone;
 
     float outerBand = smoothstep(0.84, 0.992, r);
     float darkEdge = smoothstep(0.90, 0.972, r) * (1.0 - smoothstep(0.972, 0.996, r));
     float rimMask = smoothstep(0.952, 0.990, r) * (1.0 - smoothstep(0.990, 1.000, r));
-    float rimKey = rimMask * pow(max(0.0, dot(safeP, normalize(L1.xy))), 2.6);
-    float rimEnv1 = rimMask * pow(max(0.0, dot(safeP, normalize(L2.xy))), 2.2);
-    float rimEnv2 = rimMask * pow(max(0.0, dot(safeP, normalize(L3.xy))), 2.2);
+    float2 L1dir = normalize(L1.xy);
+    float2 L2dir = normalize(L2.xy);
+    float2 L3dir = normalize(L3.xy);
+    float rimKey = rimMask * pow(max(0.0, dot(safeP, L1dir)), 2.6);
+    float rimEnv1 = rimMask * pow(max(0.0, dot(safeP, L2dir)), 2.2);
+    float rimEnv2 = rimMask * pow(max(0.0, dot(safeP, L3dir)), 2.2);
     float labelEdge = smoothstep(0.340, 0.356, r) * (1.0 - smoothstep(0.356, 0.384, r))
-        * (0.45 + 0.55 * max(0.0, dot(safeP, normalize(L1.xy))));
+        * (0.45 + 0.55 * max(0.0, dot(safeP, L1dir)));
 
     // Frosted optical glass body over hardware-blurred [u_bg] + multi-source light reflections
     float3 glassTint = mix(float3(0.97, 0.985, 1.0), mix(colEnv1, colEnv2, 0.5), 0.08 * (0.4 + 0.6 * outerBand));

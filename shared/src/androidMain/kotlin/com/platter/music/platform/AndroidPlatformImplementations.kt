@@ -626,60 +626,61 @@ class AndroidCoverAccentExtractor(context: Context) : CoverAccentExtractor {
         if (coverUrl.isNullOrBlank()) return CoverThemePalette(null, null, null)
         val req = ImageRequest.Builder(appContext)
             .data(coverUrl)
-            .size(128)
-            .memoryCachePolicy(CachePolicy.DISABLED)
+            .size(96)
+            .memoryCachePolicy(CachePolicy.READ_ONLY)
             .allowHardware(false)
             .build()
         val result = SingletonImageLoader.get(appContext).execute(req) as? SuccessResult
             ?: return CoverThemePalette(null, null, null)
         val bitmap = result.image.toBitmap()
-        return try {
-            val palette = Palette.from(bitmap).generate()
-            val rawPrimary = (
-                palette.vibrantSwatch?.rgb
-                    ?: palette.lightVibrantSwatch?.rgb
-                    ?: palette.darkVibrantSwatch?.rgb
-                    ?: palette.dominantSwatch?.rgb
-                    ?: palette.mutedSwatch?.rgb
-                    ?: palette.lightMutedSwatch?.rgb
-                    ?: palette.darkMutedSwatch?.rgb
-                )?.takeIf { it != 0 }
-            val primary = rawPrimary?.let {
-                boostCoverColorRgb(
-                    argb = it,
-                    saturationBoost = 1.50f,
-                    minSaturation = 0.72f,
-                    lightnessMin = 0.42f,
-                    lightnessMax = 0.64f,
-                )
-            }
-            val rawSecondary = (
-                palette.darkVibrantSwatch?.rgb
-                    ?: palette.vibrantSwatch?.rgb
-                    ?: palette.lightVibrantSwatch?.rgb
-                    ?: palette.mutedSwatch?.rgb
-                    ?: rawPrimary
-                )?.takeIf { it != 0 }
-            val secondary = rawSecondary?.let {
-                boostCoverColorRgb(
-                    argb = it,
-                    saturationBoost = 1.40f,
-                    minSaturation = 0.60f,
-                    lightnessMin = 0.32f,
-                    lightnessMax = 0.54f,
-                )
-            }
-            val (isLight, whiteness) = estimateCoverBrightnessStats(bitmap)
-            CoverThemePalette(primary, secondary, isLight, whiteness)
-        } finally {
-            if (!bitmap.isRecycled) bitmap.recycle()
+        val palette = Palette.from(bitmap)
+            .maximumColorCount(12)
+            .resizeBitmapArea(64 * 64)
+            .generate()
+        val rawPrimary = (
+            palette.vibrantSwatch?.rgb
+                ?: palette.lightVibrantSwatch?.rgb
+                ?: palette.darkVibrantSwatch?.rgb
+                ?: palette.dominantSwatch?.rgb
+                ?: palette.mutedSwatch?.rgb
+                ?: palette.lightMutedSwatch?.rgb
+                ?: palette.darkMutedSwatch?.rgb
+            )?.takeIf { it != 0 }
+        val primary = rawPrimary?.let {
+            boostCoverColorRgb(
+                argb = it,
+                saturationBoost = 1.50f,
+                minSaturation = 0.72f,
+                lightnessMin = 0.42f,
+                lightnessMax = 0.64f,
+            )
         }
+        val rawSecondary = (
+            palette.darkVibrantSwatch?.rgb
+                ?: palette.vibrantSwatch?.rgb
+                ?: palette.lightVibrantSwatch?.rgb
+                ?: palette.mutedSwatch?.rgb
+                ?: rawPrimary
+            )?.takeIf { it != 0 }
+        val secondary = rawSecondary?.let {
+            boostCoverColorRgb(
+                argb = it,
+                saturationBoost = 1.40f,
+                minSaturation = 0.60f,
+                lightnessMin = 0.32f,
+                lightnessMax = 0.54f,
+            )
+        }
+        val (isLight, whiteness) = estimateCoverBrightnessStats(bitmap)
+        return CoverThemePalette(primary, secondary, isLight, whiteness)
     }
 
     private fun estimateCoverBrightnessStats(bitmap: Bitmap): Pair<Boolean?, Float> {
         val w = bitmap.width
         val h = bitmap.height
         if (w <= 0 || h <= 0) return null to 0f
+        val pixels = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
         val stepX = (w / 24).coerceAtLeast(1)
         val stepY = (h / 24).coerceAtLeast(1)
         var lumaSum = 0.0
@@ -688,9 +689,10 @@ class AndroidCoverAccentExtractor(context: Context) : CoverAccentExtractor {
         var count = 0
         var y = 0
         while (y < h) {
+            val rowOffset = y * w
             var x = 0
             while (x < w) {
-                val px = bitmap.getPixel(x, y)
+                val px = pixels[rowOffset + x]
                 val a = (px ushr 24) and 0xFF
                 if (a >= 128) {
                     val r = ((px ushr 16) and 0xFF) / 255.0

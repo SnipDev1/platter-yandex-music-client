@@ -36,6 +36,10 @@ class ScrubAudioBuffer(
     var liveRhythm: AudioRhythmSnapshot = AudioRhythmSnapshot.ZERO
         private set
 
+    /** Gates heavy 512-pt FFT + tempo autocorrelation when full player visualizers aren't visible. */
+    @Volatile
+    var fullRhythmEnabled: Boolean = true
+
     private var writeCursor: Int = 0
     private var validCount: Int = 0
     private var latestEndMs: Long = 0L

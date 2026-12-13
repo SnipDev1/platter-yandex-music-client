@@ -112,6 +112,9 @@ class PlatterApp : Application() {
     override fun onCreate() {
         super.onCreate()
         com.platter.music.platform.initPlatformRztContext(this)
+        pushScope.launch {
+            com.platter.music.platform.preloadAndroidVinylTextures()
+        }
         val paths = AndroidPlatformPaths(this)
         val tokenStore = AndroidSecureTokenStore(this)
         val keyValueStore = AndroidKeyValueStore(this)
