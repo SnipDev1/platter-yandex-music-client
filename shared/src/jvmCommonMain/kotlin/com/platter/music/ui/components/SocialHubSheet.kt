@@ -429,7 +429,6 @@ fun SocialHubSheet(
                     fresnelFactor = 0.08f,
                     shapeOverride = drawerShape,
                     translationOffsetProvider = { Offset(translationXProvider(), 0f) },
-                    freezeBackdropProvider = { isDragging || openAnim.isRunning },
                     restingRootPositionProvider = { Offset.Zero },
                     backdropMinIntervalMs = if (isDragging) 16L else 48L,
                 )

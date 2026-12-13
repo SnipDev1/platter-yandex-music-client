@@ -145,7 +145,6 @@ fun SettingsScreen(
                     isDark = deckColors.isDark,
                     useContentBackdrop = false,
                     refractionThickness = 14.dp,
-                    sampleBackdrop = false,
                 ),
         ) {
             val acc = settings.accountInfo
@@ -192,7 +191,6 @@ fun SettingsScreen(
                     useContentBackdrop = false,
                     refractionThickness = 14.dp,
                     shapeOverride = CircleShape,
-                    sampleBackdrop = false,
                 ),
         ) {
             Row(modifier = Modifier.padding(4.dp)) {
@@ -244,7 +242,6 @@ fun SettingsScreen(
                     useContentBackdrop = false,
                     refractionThickness = 14.dp,
                     shapeOverride = CircleShape,
-                    sampleBackdrop = false,
                 ),
         ) {
             Row(modifier = Modifier.padding(4.dp)) {
@@ -287,7 +284,6 @@ fun SettingsScreen(
                     useContentBackdrop = false,
                     refractionThickness = 14.dp,
                     shapeOverride = CircleShape,
-                    sampleBackdrop = false,
                 ),
         ) {
             Row(modifier = Modifier.padding(4.dp)) {
@@ -330,7 +326,6 @@ fun SettingsScreen(
                             tint = if (selected) colorScheme.primary else Color.Transparent,
                             useContentBackdrop = false,
                             refractionThickness = 14.dp,
-                            sampleBackdrop = false,
                         )
                         .clickable { onSelectQuality(quality) },
                     shape = RoundedCornerShape(22.dp),
@@ -461,7 +456,6 @@ fun SettingsScreen(
                             isDark = deckColors.isDark,
                             useContentBackdrop = false,
                             refractionThickness = 14.dp,
-                            sampleBackdrop = false,
                         ),
                 ) {
                     Column(
@@ -551,7 +545,6 @@ fun SettingsScreen(
                         isDark = deckColors.isDark,
                         useContentBackdrop = false,
                         refractionThickness = 14.dp,
-                        sampleBackdrop = false,
                     ),
             ) {
                 FriendPrivacySettingsContent(

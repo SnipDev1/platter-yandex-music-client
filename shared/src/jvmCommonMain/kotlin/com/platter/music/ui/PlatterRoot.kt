@@ -112,6 +112,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -142,6 +143,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -201,6 +203,7 @@ import com.platter.music.platform.platformAmbientBlur
 import com.platter.music.platform.platformAmbientCoverBlur
 import com.platter.music.platform.platformDisableRgb565
 import com.platter.music.platform.supportsAmbientImageBlur
+import com.platter.music.platform.updatePlatformStaticAmbientBackdrop
 import com.platter.music.platform.usesLiveAmbientCoverBlur
 import com.platter.music.ui.artist.ArtistScreen
 import com.platter.music.ui.auth.AuthScreen
@@ -265,6 +268,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -1892,10 +1896,53 @@ fun PlatterRoot(
                 .liquidGlassBackdropSource(contentBackdrop, enabled = needsContentBackdrop),
         ) {
             val mainAreaOccluded = showSearch || openedArtistId != null || showSettings || showRecap || activeRztTrack != null
+            var ambientCoverImage by remember { mutableStateOf<coil3.Image?>(null) }
+            var bgBackdropSize by remember { mutableStateOf(IntSize.Zero) }
+            LaunchedEffect(hasTrackBackdrop, ambientCoverRequest) {
+                if (!hasTrackBackdrop || ambientCoverRequest == null) {
+                    ambientCoverImage = null
+                }
+            }
+            LaunchedEffect(
+                bgBackdrop,
+                hasTrackBackdrop,
+                deckColors.isDark,
+                baseDeckColors.isDark,
+                colorScheme.background,
+                ambientCoverImage,
+                bgBackdropSize,
+            ) {
+                if (bgBackdropSize.width <= 1 || bgBackdropSize.height <= 1) return@LaunchedEffect
+                var first = true
+                snapshotFlow {
+                    Triple(bgTopColorState.value, bgMidColorState.value, bgIntensityState.value)
+                }
+                    .conflate()
+                    .collect { (topC, midC, intensity) ->
+                        if (!first) {
+                            delay(32L)
+                        }
+                        first = false
+                        updatePlatformStaticAmbientBackdrop(
+                            backdrop = bgBackdrop,
+                            sourceWidthPx = bgBackdropSize.width.toFloat(),
+                            sourceHeightPx = bgBackdropSize.height.toFloat(),
+                            backgroundColor = colorScheme.background,
+                            topColor = bgTopColorState.value,
+                            midColor = bgMidColorState.value,
+                            intensity = bgIntensityState.value,
+                            isDark = deckColors.isDark,
+                            baseIsDark = baseDeckColors.isDark,
+                            coverImage = ambientCoverImage,
+                            hasTrackBackdrop = hasTrackBackdrop,
+                        )
+                    }
+            }
             // Live full-bleed ambient artwork & cover palette gradient recorded into bgBackdrop
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .onSizeChanged { bgBackdropSize = it }
                     .graphicsLayer {}
                     .liquidGlassBackdropSource(bgBackdrop, enabled = !showRecap && activeRztTrack == null)
                     .background(colorScheme.background),
@@ -1906,6 +1953,8 @@ fun PlatterRoot(
                             model = ambientCoverRequest,
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
+                            onSuccess = { ambientCoverImage = it.result.image },
+                            onError = { ambientCoverImage = null },
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {

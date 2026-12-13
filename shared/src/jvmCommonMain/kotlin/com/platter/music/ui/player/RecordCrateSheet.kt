@@ -442,7 +442,6 @@ fun RecordCrateSheet(
                         fresnelFactor = 0.06f,
                         shapeOverride = sheetShape,
                         translationOffsetProvider = { Offset(0f, curSlideYProvider()) },
-                        freezeBackdropProvider = { sheetProgress.isRunning || kotlin.math.abs(activeDragOffsetY()) > 0.5f },
                     )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },

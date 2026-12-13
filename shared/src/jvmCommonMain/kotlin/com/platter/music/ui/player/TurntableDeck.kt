@@ -60,7 +60,11 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.CompositingStrategy
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -73,6 +77,7 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
@@ -700,18 +705,34 @@ fun TurntableDeck(
         ) {
             // 1. Subtle Ambient Cover Glow + Liquid Glass Turntable Plinth Backing
             val primaryColorFallback = colorScheme.primary
+            val glowBrushCache = remember { AmbientGlowBrushCache() }
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val glowColor = if (coverUrl != null) animatedAccentState.value else primaryColorFallback
                 val glowRadius = (platterRadius * 1.24f).coerceAtLeast(1f)
-                drawCircle(
-                    brush = Brush.radialGradient(
+                val colorArgb = glowColor.toArgb()
+                if (glowBrushCache.brush == null ||
+                    glowBrushCache.colorArgb != colorArgb ||
+                    glowBrushCache.isPlaying != isPlaying ||
+                    glowBrushCache.cx != platterCenter.x ||
+                    glowBrushCache.cy != platterCenter.y ||
+                    glowBrushCache.radius != glowRadius
+                ) {
+                    glowBrushCache.brush = Brush.radialGradient(
                         colors = listOf(
                             glowColor.copy(alpha = if (isPlaying) 0.22f else 0.12f),
                             Color.Transparent,
                         ),
                         center = platterCenter,
                         radius = glowRadius,
-                    ),
+                    )
+                    glowBrushCache.colorArgb = colorArgb
+                    glowBrushCache.isPlaying = isPlaying
+                    glowBrushCache.cx = platterCenter.x
+                    glowBrushCache.cy = platterCenter.y
+                    glowBrushCache.radius = glowRadius
+                }
+                drawCircle(
+                    brush = glowBrushCache.brush!!,
                     radius = glowRadius,
                     center = platterCenter,
                 )
@@ -753,14 +774,15 @@ fun TurntableDeck(
                     }
                     val tickStroke = Stroke(width = 1.dp.toPx())
                     onDrawBehind {
-                        drawPath(path = tickPath, color = deckColors.strobeTicks, style = tickStroke)
+                        rotate(degrees = platterAngleDeg, pivot = platterCenter) {
+                            drawPath(path = tickPath, color = deckColors.strobeTicks, style = tickStroke)
+                        }
                     }
                 }
             }
             Spacer(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { rotationZ = platterAngleDeg }
                     .then(strobeTicksCacheMod),
             )
 
@@ -921,6 +943,15 @@ private fun clampLiveSwipe(
 
 private class FloatHolder(var value: Float)
 
+private class AmbientGlowBrushCache(
+    var colorArgb: Int = 0,
+    var isPlaying: Boolean = false,
+    var cx: Float = Float.NaN,
+    var cy: Float = Float.NaN,
+    var radius: Float = Float.NaN,
+    var brush: Brush? = null,
+)
+
 @Composable
 private fun VinylDiscVisual(
     coverUrl: String?,
@@ -1059,11 +1090,13 @@ private fun EngravedRingTextOverlay(
     val textMeasurer = rememberTextMeasurer(cacheSize = 96)
     val inkColor = medalEngravingInkColor(medalStyle).copy(alpha = 0.86f)
     val highlightColor = Color.White.copy(alpha = 0.36f)
+    val engravingLayer = rememberGraphicsLayer().apply {
+        compositingStrategy = CompositingStrategy.Offscreen
+    }
 
     key(unitText, medalStyle) {
         Spacer(
             modifier = modifier
-                .graphicsLayer { rotationZ = platterAngleProvider() }
                 .drawWithCache {
                     val ringRadius = platterRadius * 0.948f
                     val circumference = (2.0 * PI * ringRadius).toFloat().coerceAtLeast(1f)
@@ -1122,19 +1155,31 @@ private fun EngravedRingTextOverlay(
                         cursor += w + exactSpacing
                     }
 
-                    onDrawBehind {
+                    val lw = size.width.toInt().coerceAtLeast(1)
+                    val lh = size.height.toInt().coerceAtLeast(1)
+                    if (lw > 1 && lh > 1) {
                         val bezelOffset = 0.5.dp.toPx()
-                        for ((inkLayout, hlLayout, thetaDeg) in placements) {
-                            val thetaRad = Math.toRadians(thetaDeg.toDouble())
-                            val gx = platterCenter.x + cos(thetaRad).toFloat() * ringRadius
-                            val gy = platterCenter.y + sin(thetaRad).toFloat() * ringRadius
-                            rotate(degrees = thetaDeg + 90f, pivot = Offset(gx, gy)) {
-                                val topLeft = Offset(
-                                    x = gx - inkLayout.size.width / 2f,
-                                    y = gy - inkLayout.size.height / 2f,
-                                )
-                                drawText(hlLayout, topLeft = topLeft + Offset(bezelOffset, bezelOffset))
-                                drawText(inkLayout, topLeft = topLeft)
+                        engravingLayer.record(size = IntSize(lw, lh)) {
+                            for ((inkLayout, hlLayout, thetaDeg) in placements) {
+                                val thetaRad = Math.toRadians(thetaDeg.toDouble())
+                                val gx = platterCenter.x + cos(thetaRad).toFloat() * ringRadius
+                                val gy = platterCenter.y + sin(thetaRad).toFloat() * ringRadius
+                                rotate(degrees = thetaDeg + 90f, pivot = Offset(gx, gy)) {
+                                    val topLeft = Offset(
+                                        x = gx - inkLayout.size.width / 2f,
+                                        y = gy - inkLayout.size.height / 2f,
+                                    )
+                                    drawText(hlLayout, topLeft = topLeft + Offset(bezelOffset, bezelOffset))
+                                    drawText(inkLayout, topLeft = topLeft)
+                                }
+                            }
+                        }
+                    }
+
+                    onDrawBehind {
+                        if (lw > 1 && lh > 1) {
+                            rotate(degrees = platterAngleProvider(), pivot = platterCenter) {
+                                drawLayer(engravingLayer)
                             }
                         }
                     }

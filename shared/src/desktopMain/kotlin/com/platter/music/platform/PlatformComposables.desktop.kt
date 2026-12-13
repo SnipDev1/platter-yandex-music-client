@@ -35,6 +35,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -51,7 +52,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.CompositingStrategy
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.rememberGraphicsLayer
@@ -79,7 +82,6 @@ import com.platter.music.ui.components.drawFallbackVinylDisc
 import com.platter.music.ui.components.drawFallbackVinylSpindle
 import com.platter.music.ui.components.smoothExp
 import com.platter.music.ui.theme.LIQUID_GLASS_AGSL_SHADER
-import com.platter.music.ui.theme.LIQUID_GLASS_BEZEL_AGSL_SHADER
 import com.platter.music.ui.theme.LiquidGlassBackdrop
 import com.platter.music.ui.theme.LocalGlassBgBackdrop
 import com.platter.music.ui.theme.LocalGlassDiscBackdrop
@@ -103,12 +105,15 @@ import org.cef.network.CefRequest
 import org.jetbrains.skia.FilterTileMode
 import org.jetbrains.skia.Image as SkiaImage
 import org.jetbrains.skia.ImageFilter
+import org.jetbrains.skia.Matrix33
 import org.jetbrains.skia.Paint as SkiaPaint
 import org.jetbrains.skia.PaintMode
+import org.jetbrains.skia.Rect as SkiaRect
 import org.jetbrains.skia.RuntimeEffect
 import org.jetbrains.skia.RuntimeShaderBuilder
 import org.jetbrains.skia.SamplingMode
 import org.jetbrains.skia.Shader as SkiaShader
+import org.jetbrains.skia.Surface as SkiaSurface
 import org.jetbrains.skiko.GraphicsApi
 import org.jetbrains.skiko.SkiaLayer
 import java.awt.BorderLayout
@@ -118,6 +123,7 @@ import java.io.File
 import javax.swing.JPanel
 import javax.swing.SwingUtilities
 import kotlin.math.PI
+import kotlin.math.roundToInt
 
 class DesktopBackDispatcher {
     private val handlers = mutableListOf<() -> Unit>()
@@ -202,7 +208,6 @@ internal object DesktopShaderCache {
         private set
 
     val liquidGlassEffect: RuntimeEffect? by lazy { compileShader("liquid_glass", LIQUID_GLASS_AGSL_SHADER) }
-    val liquidGlassBezelEffect: RuntimeEffect? by lazy { compileShader("liquid_glass_bezel", LIQUID_GLASS_BEZEL_AGSL_SHADER) }
     val vinylDiscEffect: RuntimeEffect? by lazy { compileShader("vinyl_disc", VINYL_DISC_AGSL_SHADER) }
     val vinylDiscRefractEffect: RuntimeEffect? by lazy { compileShader("vinyl_disc_refract", VINYL_DISC_REFRACT_AGSL_SHADER) }
     val vinylSpindleEffect: RuntimeEffect? by lazy { compileShader("vinyl_spindle", VINYL_SPINDLE_AGSL_SHADER) }
@@ -240,9 +245,108 @@ private class CachedDesktopGlassEffect(
     var glareAngleRad: Float = -1f,
     var darkEdgeFactor: Float = -1f,
     var effect: androidx.compose.ui.graphics.RenderEffect? = null,
-    var bezelShader: SkiaShader? = null,
     var lastRecordNanos: Long = 0L,
+    val directPaint: SkiaPaint = SkiaPaint().apply { isAntiAlias = true },
+    var cachedStaticImage: SkiaImage? = null,
+    var cachedStaticShader: SkiaShader? = null,
+    var cachedStaticDx: Float = Float.NaN,
+    var cachedStaticDy: Float = Float.NaN,
+    var cachedStaticSrcW: Float = Float.NaN,
+    var cachedStaticSrcH: Float = Float.NaN,
 )
+
+actual fun updatePlatformStaticAmbientBackdrop(
+    backdrop: LiquidGlassBackdrop,
+    sourceWidthPx: Float,
+    sourceHeightPx: Float,
+    backgroundColor: Color,
+    topColor: Color,
+    midColor: Color,
+    intensity: Float,
+    isDark: Boolean,
+    baseIsDark: Boolean,
+    coverImage: Any?,
+    hasTrackBackdrop: Boolean,
+) {
+    if (sourceWidthPx <= 1f || sourceHeightPx <= 1f) return
+    val bw = 160
+    val bh = (bw * sourceHeightPx / sourceWidthPx).roundToInt().coerceIn(160, 400)
+    val surface = SkiaSurface.makeRasterN32Premul(bw, bh)
+    try {
+        val canvas = surface.canvas
+        canvas.clear(backgroundColor.toArgb())
+
+        if (hasTrackBackdrop) {
+            val skiaBmp = (coverImage as? coil3.BitmapImage)?.bitmap
+            if (skiaBmp != null && skiaBmp.width > 1 && skiaBmp.height > 1) {
+                val img = SkiaImage.makeFromBitmap(skiaBmp)
+                try {
+                    val srcW = img.width.toFloat()
+                    val srcH = img.height.toFloat()
+                    val cropScale = maxOf(bw / srcW, bh / srcH) * 1.18f
+                    val drawW = srcW * cropScale
+                    val drawH = srcH * cropScale
+                    val left = (bw - drawW) * 0.5f
+                    val top = (bh - drawH) * 0.5f
+                    val alpha = ((if (isDark) 0.44f else 0.30f) * intensity).coerceIn(0f, 1f)
+                    val sigma = (34f * (bw / sourceWidthPx)).coerceIn(2f, 18f)
+                    val blur = ImageFilter.makeBlur(sigma, sigma, FilterTileMode.CLAMP, null, null)
+                    val p = SkiaPaint().apply {
+                        this.alpha = (alpha * 255f).roundToInt().coerceIn(0, 255)
+                        imageFilter = blur
+                    }
+                    canvas.drawImageRect(
+                        img,
+                        SkiaRect.makeWH(srcW, srcH),
+                        SkiaRect.makeXYWH(left, top, drawW, drawH),
+                        SamplingMode.LINEAR,
+                        p,
+                        false,
+                    )
+                    p.close()
+                    blur.close()
+                } finally {
+                    img.close()
+                }
+            }
+        }
+
+        val topA = if (baseIsDark) 0.66f else 0.46f
+        val midA = if (baseIsDark) 0.42f else 0.28f
+        val lowA = if (baseIsDark) 0.16f else 0.10f
+        val gradColors = intArrayOf(
+            topColor.copy(alpha = (topA * intensity).coerceIn(0f, 1f)).toArgb(),
+            midColor.copy(alpha = (midA * intensity).coerceIn(0f, 1f)).toArgb(),
+            midColor.copy(alpha = (lowA * intensity).coerceIn(0f, 1f)).toArgb(),
+            backgroundColor.copy(alpha = 0.82f).toArgb(),
+        )
+        val gradShader = SkiaShader.makeLinearGradient(
+            0f, 0f, 0f, bh.toFloat(),
+            gradColors,
+            floatArrayOf(0f, 0.38f, 0.76f, 1f),
+        )
+        val gradPaint = SkiaPaint().apply { shader = gradShader }
+        canvas.drawRect(SkiaRect.makeWH(bw.toFloat(), bh.toFloat()), gradPaint)
+        gradPaint.close()
+        gradShader.close()
+
+        val snapshot = surface.makeImageSnapshot()
+        val prev = backdrop.staticBitmap as? SkiaImage
+        backdrop.staticBitmap = snapshot
+        backdrop.staticBitmapWidth = bw
+        backdrop.staticBitmapHeight = bh
+        backdrop.staticSourceWidth = sourceWidthPx
+        backdrop.staticSourceHeight = sourceHeightPx
+        Snapshot.withoutReadObservation {
+            backdrop.staticBitmapVersion += 1
+        }
+        if (prev != null && prev !== snapshot) {
+            runCatching { prev.close() }
+        }
+    } finally {
+        surface.close()
+    }
+}
 
 @Composable
 actual fun rememberPlatformLiquidGlassModifier(
@@ -264,9 +368,11 @@ actual fun rememberPlatformLiquidGlassModifier(
     backdropMinIntervalMs: Long,
     freezeBackdropProvider: (() -> Boolean)?,
     restingRootPositionProvider: (() -> Offset)?,
-    sampleBackdrop: Boolean,
 ): Modifier? {
     if (desktopSoftwareRenderDetected) return null
+    val effect = DesktopShaderCache.liquidGlassEffect
+    if (backdrop == null || effect == null) return null
+
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
     val cornerPx = with(density) { cornerRadius.toPx() }
@@ -275,133 +381,29 @@ actual fun rememberPlatformLiquidGlassModifier(
     val densityValue = density.density
     val tintArgb = effectiveTint.toArgb()
 
-    if (!sampleBackdrop) {
-        val bezelEffect = DesktopShaderCache.liquidGlassBezelEffect ?: return null
-        val cachedBezel = remember { CachedDesktopGlassEffect() }
-        val bezelPaint = remember { SkiaPaint().apply { isAntiAlias = true } }
-        DisposableEffect(cachedBezel, bezelPaint) {
-            onDispose {
-                runCatching { cachedBezel.bezelShader?.close() }
-                cachedBezel.bezelShader = null
-                runCatching { bezelPaint.close() }
-            }
-        }
-        return Modifier
-            .clip(shape)
-            .drawWithContent {
-                val w = size.width.toInt()
-                val h = size.height.toInt()
-                if (w > 1 && h > 1) {
-                    resolveLiquidGlassCornerRadii(
-                        shape = shape,
-                        fallbackPx = cornerPx,
-                        size = size,
-                        density = density,
-                        layoutDirection = layoutDirection,
-                        out = cachedBezel.liveCornerRadii,
-                    )
-                    val radiiChanged = cachedBezel.cornerRadii[0] != cachedBezel.liveCornerRadii[0] ||
-                        cachedBezel.cornerRadii[1] != cachedBezel.liveCornerRadii[1] ||
-                        cachedBezel.cornerRadii[2] != cachedBezel.liveCornerRadii[2] ||
-                        cachedBezel.cornerRadii[3] != cachedBezel.liveCornerRadii[3]
-                    val paramsChanged = cachedBezel.bezelShader == null ||
-                        cachedBezel.w != w ||
-                        cachedBezel.h != h ||
-                        radiiChanged ||
-                        cachedBezel.densityValue != densityValue ||
-                        cachedBezel.tintArgb != tintArgb ||
-                        cachedBezel.thicknessPx != thicknessPx ||
-                        cachedBezel.isDark != isDark ||
-                        cachedBezel.glareFactor != glareFactor ||
-                        cachedBezel.fresnelFactor != fresnelFactor ||
-                        cachedBezel.glareAngleRad != glareAngleRad ||
-                        cachedBezel.darkEdgeFactor != darkEdgeFactor
-                    if (paramsChanged) {
-                        val radii = cachedBezel.liveCornerRadii
-                        val nextShader = runCatching {
-                            val builder = RuntimeShaderBuilder(bezelEffect)
-                            try {
-                                builder.uniform("u_resolution", size.width, size.height)
-                                builder.uniform("u_cornerRadii", radii[0], radii[1], radii[2], radii[3])
-                                builder.uniform("u_density", densityValue)
-                                builder.uniform(
-                                    "u_tint",
-                                    effectiveTint.red,
-                                    effectiveTint.green,
-                                    effectiveTint.blue,
-                                    effectiveTint.alpha,
-                                )
-                                builder.uniform("u_refThickness", thicknessPx)
-                                builder.uniform("u_fresnelFactor", fresnelFactor)
-                                builder.uniform("u_glareFactor", glareFactor)
-                                builder.uniform("u_glareAngle", glareAngleRad)
-                                builder.uniform("u_darkEdgeFactor", darkEdgeFactor)
-                                builder.uniform("u_isDark", if (isDark) 1f else 0f)
-                                builder.makeShader()
-                            } finally {
-                                builder.close()
-                            }
-                        }.getOrNull()
-                        if (nextShader != null) {
-                            val old = cachedBezel.bezelShader
-                            cachedBezel.bezelShader = nextShader
-                            bezelPaint.shader = nextShader
-                            runCatching { old?.close() }
-                            cachedBezel.w = w
-                            cachedBezel.h = h
-                            cachedBezel.cornerRadii[0] = radii[0]
-                            cachedBezel.cornerRadii[1] = radii[1]
-                            cachedBezel.cornerRadii[2] = radii[2]
-                            cachedBezel.cornerRadii[3] = radii[3]
-                            cachedBezel.densityValue = densityValue
-                            cachedBezel.tintArgb = tintArgb
-                            cachedBezel.thicknessPx = thicknessPx
-                            cachedBezel.isDark = isDark
-                            cachedBezel.glareFactor = glareFactor
-                            cachedBezel.fresnelFactor = fresnelFactor
-                            cachedBezel.glareAngleRad = glareAngleRad
-                            cachedBezel.darkEdgeFactor = darkEdgeFactor
-                        }
-                    }
-                    if (cachedBezel.bezelShader != null) {
-                        drawIntoCanvas { canvas ->
-                            canvas.nativeCanvas.drawRect(
-                                org.jetbrains.skia.Rect.makeWH(size.width, size.height),
-                                bezelPaint,
-                            )
-                        }
-                    } else {
-                        drawRect(color = effectiveTint)
-                    }
-                } else {
-                    drawRect(color = effectiveTint)
-                }
-                drawContent()
-            }
-    }
-
-    val effect = DesktopShaderCache.liquidGlassEffect
-    if (backdrop == null || effect == null) return null
-
     val panelLayer = rememberGraphicsLayer()
     val cachedEffect = remember { CachedDesktopGlassEffect() }
     var panelBasePos by remember { mutableStateOf(Offset.Zero) }
     val latestTranslationOffsetProvider by rememberUpdatedState(translationOffsetProvider)
-    val latestFreezeBackdropProvider by rememberUpdatedState(freezeBackdropProvider)
     val latestRestingRootPositionProvider by rememberUpdatedState(restingRootPositionProvider)
 
-    DisposableEffect(panelLayer) {
+    DisposableEffect(panelLayer, cachedEffect) {
         onDispose {
             panelLayer.renderEffect = null
             cachedEffect.effect = null
+            runCatching { cachedEffect.cachedStaticShader?.close() }
+            cachedEffect.cachedStaticShader = null
+            cachedEffect.cachedStaticImage = null
+            runCatching { cachedEffect.directPaint.close() }
         }
     }
 
+    val posDeadzone = if (blurPx <= 0.5f) 1.5f else 0.5f
     return Modifier
         .onGloballyPositioned { coords ->
             val currentOffset = latestTranslationOffsetProvider?.invoke() ?: Offset.Zero
             val basePos = coords.positionInRoot() - currentOffset
-            if (kotlin.math.abs(basePos.x - panelBasePos.x) > 0.5f || kotlin.math.abs(basePos.y - panelBasePos.y) > 0.5f) {
+            if (kotlin.math.abs(basePos.x - panelBasePos.x) > posDeadzone || kotlin.math.abs(basePos.y - panelBasePos.y) > posDeadzone) {
                 panelBasePos = basePos
             }
         }
@@ -409,9 +411,8 @@ actual fun rememberPlatformLiquidGlassModifier(
         .drawWithContent {
             val w = size.width.toInt()
             val h = size.height.toInt()
-            val primaryReady = backdrop.isReady &&
-                backdrop.layer.size.width > 0 &&
-                backdrop.layer.size.height > 0
+            val primaryReady = (backdrop.isReady && backdrop.layer.size.width > 0 && backdrop.layer.size.height > 0) ||
+                (blurPx <= 0.5f && backdrop.staticBitmap is SkiaImage)
             val fallbackReady = !primaryReady &&
                 fallbackBackdrop != null &&
                 fallbackBackdrop !== backdrop &&
@@ -427,18 +428,99 @@ actual fun rememberPlatformLiquidGlassModifier(
             if (activeBackdrop != null && w > 1 && h > 1) {
                 val usingFallback = activeBackdrop !== backdrop
                 val effectiveBlurPx = if (usingFallback) 0f else blurPx
-                val backdropVersion = activeBackdrop.frameVersion
                 val resting = latestRestingRootPositionProvider?.invoke()
                 val basePos = if (resting != null && resting.isSpecified) resting else panelBasePos
                 val livePos = basePos + (latestTranslationOffsetProvider?.invoke() ?: Offset.Zero)
                 val dx = livePos.x - activeBackdrop.rootPosition.x
                 val dy = livePos.y - activeBackdrop.rootPosition.y
 
-                val freezeBackdrop = latestFreezeBackdropProvider?.invoke() == true
-                val hasExistingRecord = cachedEffect.lastBackdropRef === activeBackdrop &&
-                    cachedEffect.lastRecordedW == w &&
-                    cachedEffect.lastRecordedH == h &&
-                    cachedEffect.lastBackdropVersion >= 0
+                val staticImg = activeBackdrop.staticBitmap as? SkiaImage
+                if (staticImg != null &&
+                    !staticImg.isClosed &&
+                    effectiveBlurPx <= 0.5f &&
+                    activeBackdrop.staticSourceWidth > 1f &&
+                    activeBackdrop.staticSourceHeight > 1f
+                ) {
+                    @Suppress("UNUSED_VARIABLE")
+                    val _ver = activeBackdrop.staticBitmapVersion
+                    if (panelLayer.renderEffect != null) {
+                        panelLayer.renderEffect = null
+                        cachedEffect.effect = null
+                    }
+                    resolveLiquidGlassCornerRadii(
+                        shape = shape,
+                        fallbackPx = cornerPx,
+                        size = size,
+                        density = density,
+                        layoutDirection = layoutDirection,
+                        out = cachedEffect.liveCornerRadii,
+                    )
+                    val radii = cachedEffect.liveCornerRadii
+                    val matrixDirty = cachedEffect.cachedStaticShader == null ||
+                        cachedEffect.cachedStaticImage !== staticImg ||
+                        kotlin.math.abs(cachedEffect.cachedStaticDx - dx) > 0.25f ||
+                        kotlin.math.abs(cachedEffect.cachedStaticDy - dy) > 0.25f ||
+                        cachedEffect.cachedStaticSrcW != activeBackdrop.staticSourceWidth ||
+                        cachedEffect.cachedStaticSrcH != activeBackdrop.staticSourceHeight
+                    if (matrixDirty) {
+                        runCatching { cachedEffect.cachedStaticShader?.close() }
+                        val sx = activeBackdrop.staticSourceWidth / activeBackdrop.staticBitmapWidth.toFloat()
+                        val sy = activeBackdrop.staticSourceHeight / activeBackdrop.staticBitmapHeight.toFloat()
+                        val mat = Matrix33.makeTranslate(-dx, -dy).makeConcat(Matrix33.makeScale(sx, sy))
+                        cachedEffect.cachedStaticShader = staticImg.makeShader(
+                            FilterTileMode.CLAMP,
+                            FilterTileMode.CLAMP,
+                            SamplingMode.LINEAR,
+                            mat,
+                        )
+                        cachedEffect.cachedStaticImage = staticImg
+                        cachedEffect.cachedStaticDx = dx
+                        cachedEffect.cachedStaticDy = dy
+                        cachedEffect.cachedStaticSrcW = activeBackdrop.staticSourceWidth
+                        cachedEffect.cachedStaticSrcH = activeBackdrop.staticSourceHeight
+                    }
+                    val bgShader = cachedEffect.cachedStaticShader
+                    if (bgShader != null) {
+                        val builder = RuntimeShaderBuilder(effect)
+                        var glassShader: SkiaShader? = null
+                        try {
+                            builder.child("u_bg", bgShader)
+                            builder.uniform("u_resolution", size.width, size.height)
+                            builder.uniform("u_cornerRadii", radii[0], radii[1], radii[2], radii[3])
+                            builder.uniform("u_density", densityValue)
+                            builder.uniform(
+                                "u_tint",
+                                effectiveTint.red,
+                                effectiveTint.green,
+                                effectiveTint.blue,
+                                effectiveTint.alpha,
+                            )
+                            builder.uniform("u_refThickness", thicknessPx)
+                            builder.uniform("u_refFactor", refractionFactor)
+                            builder.uniform("u_refDispersion", dispersion)
+                            builder.uniform("u_fresnelFactor", fresnelFactor)
+                            builder.uniform("u_glareFactor", glareFactor)
+                            builder.uniform("u_glareAngle", glareAngleRad)
+                            builder.uniform("u_darkEdgeFactor", darkEdgeFactor)
+                            builder.uniform("u_isDark", if (isDark) 1f else 0f)
+                            glassShader = builder.makeShader()
+                            cachedEffect.directPaint.shader = glassShader
+                            drawIntoCanvas { canvas ->
+                                canvas.nativeCanvas.drawRect(SkiaRect.makeWH(size.width, size.height), cachedEffect.directPaint)
+                            }
+                            cachedEffect.directPaint.shader = null
+                        } finally {
+                            glassShader?.close()
+                            builder.close()
+                        }
+                    } else {
+                        drawRect(color = effectiveTint)
+                    }
+                    drawContent()
+                    return@drawWithContent
+                }
+
+                val backdropVersion = activeBackdrop.frameVersion
                 val nowNs = if (backdropMinIntervalMs > 0L) System.nanoTime() else 0L
                 val geometryOrSizeChanged = cachedEffect.lastBackdropRef !== activeBackdrop ||
                     cachedEffect.lastRecordedW != w ||
@@ -450,13 +532,7 @@ actual fun rememberPlatformLiquidGlassModifier(
                     cachedEffect.lastRecordNanos == 0L ||
                     (nowNs - cachedEffect.lastRecordNanos) >= backdropMinIntervalMs * 1_000_000L
 
-                val shouldRecord = if (freezeBackdrop && hasExistingRecord) {
-                    false
-                } else {
-                    geometryOrSizeChanged || (versionChanged && intervalElapsed)
-                }
-
-                if (shouldRecord) {
+                if (geometryOrSizeChanged || (versionChanged && intervalElapsed)) {
                     panelLayer.record(size = IntSize(w, h)) {
                         translate(left = -dx, top = -dy) {
                             drawLayer(activeBackdrop.layer)
@@ -932,9 +1008,12 @@ actual fun PlatformLivingLightAuroraCanvas(
     }
 
     val auroraBuilder = remember(auroraEffect) { RuntimeShaderBuilder(auroraEffect) }
+    val auroraLayer = rememberGraphicsLayer().apply {
+        compositingStrategy = CompositingStrategy.Offscreen
+    }
     val skiaPaint = remember { SkiaPaint().apply { isAntiAlias = true } }
 
-    DisposableEffect(skiaPaint, auroraBuilder) {
+    DisposableEffect(skiaPaint, auroraBuilder, auroraLayer) {
         onDispose {
             runCatching { skiaPaint.close() }
             runCatching { auroraBuilder.close() }
@@ -947,9 +1026,16 @@ actual fun PlatformLivingLightAuroraCanvas(
         val intensity = intensityProvider()
         if (intensity <= 0.008f || size.width <= 1f || size.height <= 1f) return@Canvas
 
+        // Smooth analytic exp() aurora has zero high-frequency detail; shading at 1/4 resolution cuts ~16x fragment load.
+        val downscale = 0.25f
+        val dw = (size.width * downscale).roundToInt().coerceAtLeast(2)
+        val dh = (size.height * downscale).roundToInt().coerceAtLeast(2)
+        val sx = dw.toFloat() / size.width
+        val sy = dh.toFloat() / size.height
+
         val center = originPxProvider()
-        auroraBuilder.uniform("u_resolution", size.width, size.height)
-        auroraBuilder.uniform("u_center", center.x, center.y)
+        auroraBuilder.uniform("u_resolution", dw.toFloat(), dh.toFloat())
+        auroraBuilder.uniform("u_center", center.x * sx, center.y * sy)
         auroraBuilder.uniform("u_primary", primaryColor.red, primaryColor.green, primaryColor.blue)
         auroraBuilder.uniform("u_secondary", secondaryColor.red, secondaryColor.green, secondaryColor.blue)
         auroraBuilder.uniform("u_highlight", highlightColor.red, highlightColor.green, highlightColor.blue)
@@ -966,8 +1052,13 @@ actual fun PlatformLivingLightAuroraCanvas(
         val shader = auroraBuilder.makeShader()
         try {
             skiaPaint.shader = shader
-            drawIntoCanvas { canvas ->
-                canvas.nativeCanvas.drawRect(org.jetbrains.skia.Rect.makeWH(size.width, size.height), skiaPaint)
+            auroraLayer.record(size = IntSize(dw, dh)) {
+                drawIntoCanvas { canvas ->
+                    canvas.nativeCanvas.drawRect(org.jetbrains.skia.Rect.makeWH(dw.toFloat(), dh.toFloat()), skiaPaint)
+                }
+            }
+            scale(scaleX = 1f / sx, scaleY = 1f / sy, pivot = Offset.Zero) {
+                drawLayer(auroraLayer)
             }
         } finally {
             skiaPaint.shader = null

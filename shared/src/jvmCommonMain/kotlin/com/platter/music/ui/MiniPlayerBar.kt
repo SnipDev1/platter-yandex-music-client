@@ -485,7 +485,6 @@ internal fun CollectionMiniPlayerBar(
                             y = 0f,
                         )
                     },
-                    freezeBackdropProvider = { isDraggingSwipe || kotlin.math.abs(swipeAnim.value) > 0.5f },
                     backdropMinIntervalMs = 50L,
                 ),
             shape = islandShape,

@@ -72,6 +72,15 @@ class LiquidGlassBackdrop(
     var cachedBlurRadiusPx: Float = -1f
     var cachedBlurComposeEffect: androidx.compose.ui.graphics.RenderEffect? = null
 
+    // Pre-rendered downscaled snapshot for static bgBackdrop (eliminates per-card offscreen FBOs)
+    internal var staticBitmap: Any? = null
+    internal var staticBitmapWidth: Int = 0
+    internal var staticBitmapHeight: Int = 0
+    internal var staticSourceWidth: Float = 0f
+    internal var staticSourceHeight: Float = 0f
+    var staticBitmapVersion by mutableIntStateOf(0)
+        internal set
+
     // Plain counter avoids reading snapshot state inside drawWithContent, which would self-invalidate at 60/120fps.
     private var recordedVersion = 0
 
@@ -116,6 +125,7 @@ fun rememberLiquidGlassBackdrop(): LiquidGlassBackdrop {
             layer.renderEffect = null
             blurredLayer.renderEffect = null
             backdrop.cachedBlurComposeEffect = null
+            backdrop.staticBitmap = null
         }
     }
     return backdrop
@@ -187,7 +197,6 @@ fun Modifier.liquidGlass(
     backdropMinIntervalMs: Long = if (useContentBackdrop || explicitBackdrop != null) 48L else 0L,
     freezeBackdropProvider: (() -> Boolean)? = null,
     restingRootPositionProvider: (() -> Offset)? = null,
-    sampleBackdrop: Boolean = true,
 ): Modifier = composed {
     val shape = shapeOverride ?: RoundedCornerShape(cornerRadius)
     val backdrop = explicitBackdrop ?: if (useContentBackdrop) {
@@ -253,7 +262,6 @@ fun Modifier.liquidGlass(
         backdropMinIntervalMs = backdropMinIntervalMs,
         freezeBackdropProvider = freezeBackdropProvider,
         restingRootPositionProvider = restingRootPositionProvider,
-        sampleBackdrop = sampleBackdrop,
     )
 
     if (platformModifier != null) {
@@ -285,7 +293,6 @@ fun GlassCircleButton(
     explicitBackdrop: LiquidGlassBackdrop? = null,
     backdropMinIntervalMs: Long = if (useContentBackdrop || explicitBackdrop != null) 48L else 0L,
     useSurfaceFallback: Boolean = false,
-    sampleBackdrop: Boolean = true,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val deckColors = LocalPlatterDeckColors.current
@@ -309,7 +316,6 @@ fun GlassCircleButton(
             shapeOverride = CircleShape,
             explicitBackdrop = explicitBackdrop,
             backdropMinIntervalMs = backdropMinIntervalMs,
-            sampleBackdrop = sampleBackdrop,
         )
     }
     Box(
@@ -574,114 +580,5 @@ half4 main(float2 fragCoord) {
     glassRgb = mix(glassRgb, float3(1.0), rimLine * (u_isDark > 0.5 ? (0.08 + 0.10 * glareLobe) : (0.20 + 0.22 * glareLobe)));
 
     return half4(clamp(glassRgb, float3(0.0), float3(1.0)) * cov, cov);
-}
-"""
-
-/**
- * Zero-FBO AGSL overlay shader for glass cards inside scrolled lists / translucent sheets:
- * computes exact SDF bevel, Fresnel sheen, dual-lobe specular glare, dark edge rim, and tint
- * directly over the already-drawn framebuffer without allocating an offscreen backdrop layer.
- */
-internal const val LIQUID_GLASS_BEZEL_AGSL_SHADER = """
-uniform float2 u_resolution;
-uniform float4 u_cornerRadii;
-uniform float u_density;
-uniform float4 u_tint;
-uniform float u_refThickness;
-uniform float u_fresnelFactor;
-uniform float u_glareFactor;
-uniform float u_glareAngle;
-uniform float u_darkEdgeFactor;
-uniform float u_isDark;
-
-const float PI = 3.14159265359;
-
-float selectCornerRadius(float2 p, float4 radii) {
-    return p.x < 0.0
-        ? (p.y < 0.0 ? radii.x : radii.w)
-        : (p.y < 0.0 ? radii.y : radii.z);
-}
-
-float sdRoundedBox(float2 p, float2 halfSize, float r) {
-    float2 q = abs(p) - halfSize + float2(r);
-    return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
-}
-
-float2 calcNormal(float2 p, float2 halfSize, float r) {
-    float2 q = abs(p) - halfSize + float2(r);
-    float2 mq = max(q, float2(0.0));
-    float mqLen = length(mq);
-    float2 g = mqLen > 1e-4
-        ? (mq / mqLen)
-        : (q.x > q.y ? float2(1.0, 0.0) : float2(0.0, 1.0));
-    float2 s = float2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
-    return g * s;
-}
-
-float vec2ToAngle(float2 v) {
-    if (dot(v, v) < 0.000001) return 0.0;
-    float a = atan(v.y, v.x);
-    if (a < 0.0) a += 2.0 * PI;
-    return a;
-}
-
-half4 main(float2 fragCoord) {
-    float2 halfSize = u_resolution * 0.5;
-    float2 p = fragCoord - halfSize;
-    float4 clampedRadii = min(u_cornerRadii, float4(min(halfSize.x, halfSize.y)));
-    float r = selectCornerRadius(p, clampedRadii);
-    float dist = sdRoundedBox(p, halfSize, r);
-
-    float cov = 1.0 - smoothstep(-0.75, 0.75, dist);
-    if (cov <= 0.001) {
-        return half4(0.0);
-    }
-
-    float dens = max(u_density, 0.5);
-    float glareBandPx = 4.0 * dens;
-    float rimLinePx = 1.3 * dens;
-    float nmerged = max(-dist, 0.0);
-    float thickness = max(u_refThickness, 1.0);
-    float baseA = clamp(u_tint.a, 0.0, 0.90);
-    float3 baseRgb = clamp(u_tint.rgb, float3(0.0), float3(1.0));
-
-    if (nmerged >= thickness && nmerged >= glareBandPx) {
-        float a = baseA * cov;
-        return half4(baseRgb * a, a);
-    }
-
-    float2 normal = calcNormal(p, halfSize, r);
-    float3 glassRgb = baseRgb;
-    float glassA = baseA;
-
-    float edgeProx = clamp(1.0 - nmerged / max(thickness * 0.65, 1.0), 0.0, 1.0);
-    float e2 = edgeProx * edgeProx;
-    float fresnel = e2 * e2 * edgeProx * u_fresnelFactor;
-    float fresnelW = clamp(fresnel * (u_isDark > 0.5 ? 0.55 : 1.0), 0.0, u_isDark > 0.5 ? 0.08 : 0.18);
-    glassRgb = mix(glassRgb, float3(1.0), fresnelW);
-    glassA = mix(glassA, 1.0, fresnelW * 0.65);
-
-    float glareLobe = 0.0;
-    if (nmerged < glareBandPx) {
-        float glareGeo = smoothstep(glareBandPx, 0.0, nmerged);
-        float glareAngle = (vec2ToAngle(normal) - PI * 0.25 + u_glareAngle) * 2.0;
-        float farside = ((glareAngle > PI * 1.5 && glareAngle < PI * 3.5) || glareAngle < -PI * 0.5) ? 0.65 : 1.0;
-        glareLobe = clamp((0.5 + sin(glareAngle) * 0.5) * 0.95 * farside * u_glareFactor, 0.0, 1.0);
-        glareLobe = pow(max(glareLobe, 0.0), 1.3);
-        float glareWeight = clamp(glareLobe * glareGeo * (u_isDark > 0.5 ? 0.18 : 0.32), 0.0, 0.32);
-        float3 glareBright = clamp(glassRgb + float3(0.32), float3(0.0), float3(1.0));
-        glassRgb = mix(glassRgb, mix(glareBright, float3(1.0), 0.52), glareWeight);
-        glassA = mix(glassA, 1.0, glareWeight * 0.72);
-    }
-
-    float rimLine = smoothstep(rimLinePx, 0.0, nmerged);
-    float darkBand = smoothstep(thickness * 0.45, 0.0, nmerged) * (1.0 - rimLine * 0.65) * u_darkEdgeFactor;
-    glassRgb *= (1.0 - darkBand * (u_isDark > 0.5 ? 0.18 : 0.12));
-    float rimW = rimLine * (u_isDark > 0.5 ? (0.08 + 0.10 * glareLobe) : (0.20 + 0.22 * glareLobe));
-    glassRgb = mix(glassRgb, float3(1.0), rimW);
-    glassA = mix(glassA, 1.0, rimW * 0.85);
-
-    float outA = clamp(glassA, 0.0, 1.0) * cov;
-    return half4(clamp(glassRgb, float3(0.0), float3(1.0)) * outA, outA);
 }
 """

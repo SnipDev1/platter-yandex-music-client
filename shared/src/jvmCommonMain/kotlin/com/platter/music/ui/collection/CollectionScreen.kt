@@ -453,7 +453,6 @@ fun CollectionScreen(
                                 refractionThickness = 16.dp,
                                 dispersion = 4.4f,
                                 shapeOverride = CircleShape,
-                                sampleBackdrop = false,
                             )
                             .clickable { onOpenWaveTuner() },
                         shape = CircleShape,
@@ -609,7 +608,6 @@ fun CollectionScreen(
                                 useContentBackdrop = false,
                                 blurRadius = 0.dp,
                                 refractionThickness = 12.dp,
-                                sampleBackdrop = false,
                             ),
                     ) {
                         Row(
@@ -650,7 +648,6 @@ fun CollectionScreen(
                                         useContentBackdrop = false,
                                         blurRadius = 0.dp,
                                         refractionThickness = 12.dp,
-                                        sampleBackdrop = false,
                                     ),
                             ) {
                                 Row(
@@ -760,7 +757,6 @@ fun CollectionScreen(
                             glareFactor = 0.24f,
                             fresnelFactor = 0.08f,
                             shapeOverride = CircleShape,
-                            sampleBackdrop = false,
                         ),
                 ) {
                     Row(
@@ -1012,9 +1008,6 @@ fun CollectionScreen(
                             dispersion = 4.4f,
                             shapeOverride = sheetShape,
                             translationOffsetProvider = { Offset(0f, curSlideYProvider()) },
-                            freezeBackdropProvider = {
-                                sheetOpenAnim.isRunning || kotlin.math.abs(swipeState.dragOffsetY.value) > 0.5f
-                            },
                         )
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
@@ -1708,9 +1701,6 @@ internal fun AllAlbumsSheet(
                         dispersion = 4.4f,
                         shapeOverride = sheetShape,
                         translationOffsetProvider = { Offset(translationXProvider(), 0f) },
-                        freezeBackdropProvider = {
-                            openAnim.isRunning || kotlin.math.abs(dragOffsetX.value) > 0.5f
-                        },
                         backdropMinIntervalMs = 50L,
                     )
                     .clickable(
@@ -1973,7 +1963,6 @@ private fun QuickCollectionTile(
                 blurRadius = 0.dp,
                 refractionThickness = 14.dp,
                 dispersion = 4.0f,
-                sampleBackdrop = false,
             )
             .clickable { onClick() },
         shape = RoundedCornerShape(22.dp),

@@ -1,16 +1,24 @@
 package com.platter.music.ui
 
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.graphics.Color
 import com.platter.music.playback.DesktopPlaybackBackend
 import com.platter.music.platform.DesktopShaderCache
 import com.platter.music.platform.DesktopVinylTextureCache
 import com.platter.music.platform.isSoftwareGraphicsApi
+import com.platter.music.platform.updatePlatformStaticAmbientBackdrop
 import com.platter.music.ui.components.DiscMedalStyle
+import com.platter.music.ui.theme.LiquidGlassBackdrop
+import com.platter.music.ui.theme.rememberLiquidGlassBackdrop
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.FilterTileMode
+import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageFilter
+import org.jetbrains.skia.Matrix33
 import org.jetbrains.skia.Paint
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.RuntimeShaderBuilder
+import org.jetbrains.skia.SamplingMode
 import org.jetbrains.skia.Surface
 import org.jetbrains.skiko.GraphicsApi
 import org.junit.Assert.assertEquals
@@ -34,7 +42,6 @@ class DesktopShadersTest {
     @Test
     fun `all SkSL shaders compile on Skiko RuntimeEffect and vinyl textures load`() {
         assertNotNull("LIQUID_GLASS_AGSL_SHADER failed SkSL compilation", DesktopShaderCache.liquidGlassEffect)
-        assertNotNull("LIQUID_GLASS_BEZEL_AGSL_SHADER failed SkSL compilation", DesktopShaderCache.liquidGlassBezelEffect)
         assertNotNull("VINYL_DISC_AGSL_SHADER failed SkSL compilation", DesktopShaderCache.vinylDiscEffect)
         assertNotNull("VINYL_DISC_REFRACT_AGSL_SHADER failed SkSL compilation", DesktopShaderCache.vinylDiscRefractEffect)
         assertNotNull("VINYL_SPINDLE_AGSL_SHADER failed SkSL compilation", DesktopShaderCache.vinylSpindleEffect)
@@ -216,35 +223,6 @@ class DesktopShadersTest {
             glassFilter.close()
             blurFilter.close()
 
-            val bezelEffect = DesktopShaderCache.liquidGlassBezelEffect!!
-            val bezelBuilder = RuntimeShaderBuilder(bezelEffect).apply {
-                uniform("u_resolution", 96f, 96f)
-                uniform("u_cornerRadii", 20f, 20f, 20f, 20f)
-                uniform("u_density", 1f)
-                uniform("u_tint", 1f, 1f, 1f, 0.25f)
-                uniform("u_refThickness", 14f)
-                uniform("u_fresnelFactor", 0.55f)
-                uniform("u_glareFactor", 0.45f)
-                uniform("u_glareAngle", 0.7f)
-                uniform("u_darkEdgeFactor", 0.18f)
-                uniform("u_isDark", 1f)
-            }
-            val bezelShader = bezelBuilder.makeShader()
-            val bezelPaint = Paint().apply { shader = bezelShader }
-            surface.canvas.clear(0)
-            surface.canvas.drawRect(Rect.makeWH(96f, 96f), bezelPaint)
-            bezelPaint.close()
-            bezelShader.close()
-            bezelBuilder.close()
-            val bezelBitmap = Bitmap().apply { allocN32Pixels(96, 96) }
-            try {
-                assertTrue(surface.readPixels(bezelBitmap, 0, 0))
-                assertTrue(((bezelBitmap.getColor(48, 48) ushr 24) and 0xFF) > 20)
-                assertEquals(0, (bezelBitmap.getColor(0, 0) ushr 24) and 0xFF)
-            } finally {
-                bezelBitmap.close()
-            }
-
             val auroraBitmap = Bitmap().apply { allocN32Pixels(96, 96) }
             try {
                 for ((isDarkFlag, whiteFlag) in listOf(1f to 0f, 0f to 1f)) {
@@ -283,6 +261,77 @@ class DesktopShadersTest {
             } finally {
                 auroraBitmap.close()
             }
+        }
+    }
+
+    @Test
+    fun `updatePlatformStaticAmbientBackdrop caches 160px snapshot and renders opaque rounded glass shader`() {
+        var backdrop: LiquidGlassBackdrop? = null
+        val scene = ImageComposeScene(width = 64, height = 64) {
+            backdrop = rememberLiquidGlassBackdrop()
+        }
+        try {
+            scene.render(1_000_000L).close()
+            val bd = backdrop!!
+            val v0 = bd.staticBitmapVersion
+            updatePlatformStaticAmbientBackdrop(
+                backdrop = bd,
+                sourceWidthPx = 412f,
+                sourceHeightPx = 915f,
+                backgroundColor = Color(0xFF101218),
+                topColor = Color(0xFFEB416E),
+                midColor = Color(0xFF375FF0),
+                intensity = 1f,
+                isDark = true,
+                baseIsDark = true,
+                coverImage = null,
+                hasTrackBackdrop = false,
+            )
+            assertEquals(v0 + 1, bd.staticBitmapVersion)
+            assertEquals(160, bd.staticBitmapWidth)
+            assertTrue("Expected compact static height in 160..400, got ${bd.staticBitmapHeight}", bd.staticBitmapHeight in 160..400)
+            val snap = bd.staticBitmap as Image
+            assertFalse(snap.isClosed)
+
+            val glassEffect = DesktopShaderCache.liquidGlassEffect!!
+            val bgShader = snap.makeShader(
+                FilterTileMode.CLAMP,
+                FilterTileMode.CLAMP,
+                SamplingMode.LINEAR,
+                Matrix33.makeScale(96f / bd.staticBitmapWidth, 96f / bd.staticBitmapHeight),
+            )
+            val builder = RuntimeShaderBuilder(glassEffect).apply {
+                child("u_bg", bgShader)
+                uniform("u_resolution", 96f, 96f)
+                uniform("u_cornerRadii", 24f, 24f, 24f, 24f)
+                uniform("u_density", 1f)
+                uniform("u_tint", 1f, 1f, 1f, 0.25f)
+                uniform("u_refThickness", 14f)
+                uniform("u_refFactor", 1.42f)
+                uniform("u_refDispersion", 0.6f)
+                uniform("u_fresnelFactor", 0.55f)
+                uniform("u_glareFactor", 0.45f)
+                uniform("u_glareAngle", 0.7f)
+                uniform("u_darkEdgeFactor", 0.18f)
+                uniform("u_isDark", 1f)
+            }
+            val glassShader = builder.makeShader()
+            val paint = Paint().apply { shader = glassShader }
+            val outBmp = Bitmap().apply { allocN32Pixels(96, 96) }
+            Surface.makeRasterN32Premul(96, 96).use { surf ->
+                surf.canvas.clear(0)
+                surf.canvas.drawRect(Rect.makeWH(96f, 96f), paint)
+                assertTrue(surf.readPixels(outBmp, 0, 0))
+            }
+            assertEquals(255, (outBmp.getColor(48, 48) ushr 24) and 0xFF)
+            assertEquals(0, (outBmp.getColor(0, 0) ushr 24) and 0xFF)
+            outBmp.close()
+            paint.close()
+            glassShader.close()
+            builder.close()
+            bgShader.close()
+        } finally {
+            scene.close()
         }
     }
 

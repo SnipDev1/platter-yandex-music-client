@@ -132,8 +132,21 @@ expect fun rememberPlatformLiquidGlassModifier(
     backdropMinIntervalMs: Long = 0L,
     freezeBackdropProvider: (() -> Boolean)? = null,
     restingRootPositionProvider: (() -> Offset)? = null,
-    sampleBackdrop: Boolean = true,
 ): Modifier?
+
+expect fun updatePlatformStaticAmbientBackdrop(
+    backdrop: LiquidGlassBackdrop,
+    sourceWidthPx: Float,
+    sourceHeightPx: Float,
+    backgroundColor: Color,
+    topColor: Color,
+    midColor: Color,
+    intensity: Float,
+    isDark: Boolean,
+    baseIsDark: Boolean,
+    coverImage: Any?,
+    hasTrackBackdrop: Boolean,
+)
 
 @Composable
 expect fun rememberPlatformTiltLightOffset(enabled: Boolean): State<Offset>

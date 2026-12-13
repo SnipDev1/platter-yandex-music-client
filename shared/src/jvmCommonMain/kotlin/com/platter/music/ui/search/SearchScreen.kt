@@ -402,7 +402,6 @@ fun SearchScreen(
                                                     size = 38.dp,
                                                     tint = colorScheme.primary,
                                                     useContentBackdrop = false,
-                                                    sampleBackdrop = false,
                                                 ) {
                                                     Icon(
                                                         Icons.Rounded.GraphicEq,
@@ -416,7 +415,6 @@ fun SearchScreen(
                                                     size = 38.dp,
                                                     tint = if (isLiked) LikedPink else colorScheme.primary,
                                                     useContentBackdrop = false,
-                                                    sampleBackdrop = false,
                                                 ) {
                                                     Icon(
                                                         imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
