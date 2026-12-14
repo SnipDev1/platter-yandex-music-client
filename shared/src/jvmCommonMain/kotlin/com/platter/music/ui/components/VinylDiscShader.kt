@@ -113,38 +113,6 @@ internal fun shouldUseGoldDiamondEngraving(
     return (mixB - mixR) > 0.08f
 }
 
-internal fun diamondEngravingBrush(
-    useGold: Boolean,
-    isDark: Boolean,
-    startY: Float,
-    endY: Float,
-): Brush = when {
-    useGold && !isDark -> Brush.verticalGradient(
-        0.00f to Color(0xFF7D5008),
-        0.35f to Color(0xFFC78D20),
-        0.68f to Color(0xFFF6D76B),
-        1.00f to Color(0xFF9A660E),
-        startY = startY,
-        endY = endY,
-    )
-    useGold -> Brush.verticalGradient(
-        0.00f to Color(0xFF9C6912),
-        0.35f to Color(0xFFDFA93B),
-        0.68f to Color(0xFFFFF0A8),
-        1.00f to Color(0xFFC58A20),
-        startY = startY,
-        endY = endY,
-    )
-    else -> Brush.verticalGradient(
-        0.00f to Color(0xFF7D8B9E),
-        0.35f to Color(0xFFC7D3E3),
-        0.70f to Color(0xFFFAFCFF),
-        1.00f to Color(0xFF97A6BA),
-        startY = startY,
-        endY = endY,
-    )
-}
-
 internal fun medalMetallicBrush(
     style: DiscMedalStyle,
     start: Offset = Offset.Zero,

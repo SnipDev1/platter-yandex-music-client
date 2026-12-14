@@ -55,6 +55,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -88,7 +89,6 @@ import com.platter.music.platform.PlatformVinylSpindleOverlay
 import com.platter.music.platform.rememberPlatformTiltLightOffset
 import com.platter.music.ui.components.DiscMedalStyle
 import com.platter.music.ui.components.buildEngravingRingUnit
-import com.platter.music.ui.components.diamondEngravingBrush
 import com.platter.music.ui.components.medalEngravingInkColor
 import com.platter.music.ui.components.shouldUseGoldDiamondEngraving
 import com.platter.music.ui.components.smoothExp
@@ -1105,18 +1105,13 @@ private fun EngravedRingTextOverlay(
         secondaryColor = envSecondaryColor,
         coverWhiteness = coverWhiteness,
     )
-    val inkColor = if (isDiamond) {
-        if (useGoldForDiamond) Color(0xFFEAC156) else Color(0xFFF2F6FC)
-    } else {
-        medalEngravingInkColor(medalStyle).copy(alpha = 0.86f)
+    val inkColor = when {
+        useGoldForDiamond && !isDark -> Color(0xFAFFE699)
+        useGoldForDiamond -> Color(0xFAFFF1C0)
+        isDiamond -> Color(0xFAF6FAFF)
+        else -> medalEngravingInkColor(medalStyle).copy(alpha = 0.86f)
     }
-    val recessColor = if (useGoldForDiamond) Color(0xFF1F1002).copy(alpha = 0.84f) else Color(0xFF070C14).copy(alpha = 0.80f)
-    val highlightColor = when {
-        useGoldForDiamond && !isDark -> Color(0xFFFFF4C4).copy(alpha = 0.56f)
-        useGoldForDiamond -> Color(0xFFFFF5C8).copy(alpha = 0.68f)
-        isDiamond -> Color.White.copy(alpha = 0.70f)
-        else -> Color.White.copy(alpha = 0.36f)
-    }
+    val highlightColor = Color.White.copy(alpha = 0.36f)
     val engravingLayer = rememberGraphicsLayer().apply {
         compositingStrategy = CompositingStrategy.Offscreen
     }
@@ -1127,14 +1122,16 @@ private fun EngravedRingTextOverlay(
                 .drawWithCache {
                     val ringRadius = platterRadius * 0.948f
                     val circumference = (2.0 * PI * ringRadius).toFloat().coerceAtLeast(1f)
-                    var fontPx = (platterRadius * (if (isDiamond) 0.056f else 0.052f)).coerceIn(9.5f, 24f)
+                    var fontPx = (platterRadius * (if (isDiamond) 0.058f else 0.052f)).coerceIn(9.5f, 24f)
                     val baseSpacing = fontPx * (if (isDiamond) 0.16f else 0.14f)
                     val cycle = "$unitText ★ "
+                    val haloBlurPx = 1.6.dp.toPx().coerceIn(1.2f, 4.5f)
+                    val edgeStrokePx = (fontPx * 0.075f).coerceIn(0.9f, 2.2f)
 
                     data class GlyphLayouts(
                         val fill: TextLayoutResult,
-                        val lip: TextLayoutResult,
-                        val recess: TextLayoutResult,
+                        val secondary: TextLayoutResult,
+                        val halo: TextLayoutResult?,
                     )
 
                     fun measureUniqueChars(px: Float): Map<Char, GlyphLayouts> {
@@ -1145,16 +1142,34 @@ private fun EngravedRingTextOverlay(
                             fontWeight = baseWeight,
                             letterSpacing = 0.sp,
                         )
-                        val hlStyle = inkStyle.copy(color = highlightColor)
-                        val recStyle = inkStyle.copy(color = recessColor)
+                        val secondaryStyle = if (isDiamond) {
+                            inkStyle.copy(
+                                color = Color.Black.copy(alpha = if (isDark) 0.31f else 0.38f),
+                                drawStyle = Stroke(width = edgeStrokePx, join = StrokeJoin.Round),
+                            )
+                        } else {
+                            inkStyle.copy(color = highlightColor)
+                        }
+                        val haloStyle = if (isDiamond) {
+                            inkStyle.copy(
+                                color = Color.Black.copy(alpha = 0.28f),
+                                shadow = Shadow(
+                                    color = Color.Black.copy(alpha = 0.74f),
+                                    offset = Offset.Zero,
+                                    blurRadius = haloBlurPx,
+                                ),
+                            )
+                        } else {
+                            null
+                        }
                         val map = HashMap<Char, GlyphLayouts>(cycle.length)
                         for (ch in cycle) {
                             if (!map.containsKey(ch)) {
                                 val s = ch.toString()
                                 map[ch] = GlyphLayouts(
                                     fill = textMeasurer.measure(s, inkStyle),
-                                    lip = textMeasurer.measure(s, hlStyle),
-                                    recess = textMeasurer.measure(s, recStyle),
+                                    secondary = textMeasurer.measure(s, secondaryStyle),
+                                    halo = haloStyle?.let { textMeasurer.measure(s, it) },
                                 )
                             }
                         }
@@ -1197,44 +1212,32 @@ private fun EngravedRingTextOverlay(
                     val lw = size.width.toInt().coerceAtLeast(1)
                     val lh = size.height.toInt().coerceAtLeast(1)
                     if (lw > 1 && lh > 1) {
-                        val lipOffset = if (isDiamond) 0.58.dp.toPx() else 0.5.dp.toPx()
-                        val lipOffsetY = if (isDiamond) 0.68.dp.toPx() else 0.5.dp.toPx()
-                        val recOffset = 0.48.dp.toPx()
-                        val recOffsetY = 0.58.dp.toPx()
+                        val lipOffset = 0.5.dp.toPx()
+                        val haloOffsetX = 0.44.dp.toPx()
+                        val haloOffsetY = 0.55.dp.toPx()
                         engravingLayer.record(size = IntSize(lw, lh)) {
                             if (isDiamond) {
-                                // Three-pass debossed stamping in platter space matching top-left key light L1
+                                // Frosted laser etch: soft dark blurred halo + subtle etched edge + pearl Gold/Silver face
                                 for (pass in 0..2) {
-                                    val ox = when (pass) { 0 -> lipOffset; 1 -> -recOffset; else -> 0f }
-                                    val oy = when (pass) { 0 -> lipOffsetY; 1 -> -recOffsetY; else -> 0f }
+                                    val ox = if (pass == 0) haloOffsetX else 0f
+                                    val oy = if (pass == 0) haloOffsetY else 0f
                                     for ((layouts, thetaDeg) in placements) {
+                                        val layout = when (pass) {
+                                            0 -> layouts.halo ?: continue
+                                            1 -> layouts.secondary
+                                            else -> layouts.fill
+                                        }
                                         val thetaRad = Math.toRadians(thetaDeg.toDouble())
                                         val gx = platterCenter.x + cos(thetaRad).toFloat() * ringRadius + ox
                                         val gy = platterCenter.y + sin(thetaRad).toFloat() * ringRadius + oy
                                         rotate(degrees = thetaDeg + 90f, pivot = Offset(gx, gy)) {
-                                            val layout = when (pass) {
-                                                0 -> layouts.lip
-                                                1 -> layouts.recess
-                                                else -> layouts.fill
-                                            }
-                                            val topLeft = Offset(
-                                                x = gx - layout.size.width / 2f,
-                                                y = gy - layout.size.height / 2f,
+                                            drawText(
+                                                layout,
+                                                topLeft = Offset(
+                                                    x = gx - layout.size.width / 2f,
+                                                    y = gy - layout.size.height / 2f,
+                                                ),
                                             )
-                                            if (pass == 2) {
-                                                drawText(
-                                                    textLayoutResult = layout,
-                                                    brush = diamondEngravingBrush(
-                                                        useGold = useGoldForDiamond,
-                                                        isDark = isDark,
-                                                        startY = topLeft.y,
-                                                        endY = topLeft.y + layout.size.height,
-                                                    ),
-                                                    topLeft = topLeft,
-                                                )
-                                            } else {
-                                                drawText(layout, topLeft = topLeft)
-                                            }
                                         }
                                     }
                                 }
@@ -1248,7 +1251,7 @@ private fun EngravedRingTextOverlay(
                                             x = gx - layouts.fill.size.width / 2f,
                                             y = gy - layouts.fill.size.height / 2f,
                                         )
-                                        drawText(layouts.lip, topLeft = topLeft + Offset(lipOffset, lipOffsetY))
+                                        drawText(layouts.secondary, topLeft = topLeft + Offset(lipOffset, lipOffset))
                                         drawText(layouts.fill, topLeft = topLeft)
                                     }
                                 }
