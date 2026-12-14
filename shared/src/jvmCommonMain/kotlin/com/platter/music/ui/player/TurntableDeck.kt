@@ -88,7 +88,9 @@ import com.platter.music.platform.PlatformVinylSpindleOverlay
 import com.platter.music.platform.rememberPlatformTiltLightOffset
 import com.platter.music.ui.components.DiscMedalStyle
 import com.platter.music.ui.components.buildEngravingRingUnit
+import com.platter.music.ui.components.diamondEngravingBrush
 import com.platter.music.ui.components.medalEngravingInkColor
+import com.platter.music.ui.components.shouldUseGoldDiamondEngraving
 import com.platter.music.ui.components.smoothExp
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.PlatterDeckColors
@@ -1009,11 +1011,15 @@ private fun VinylDiscVisual(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Recessed 360° circular engraving ("ARTIST ★ TRACK ★ ♪ N ★") on Gold / Silver / Diamond rim
+        // Recessed 360° circular engraving ("ARTIST ★ TRACK ★ ♪ N ★") on Gold / Silver / Liquid Sapphire rim
         if (medalStyle != null && engravingUnit.isNotBlank() && platterRadius > 1f) {
             EngravedRingTextOverlay(
                 unitText = engravingUnit,
                 medalStyle = medalStyle,
+                isDark = deckColors.isDark,
+                envColor = accentColor,
+                envSecondaryColor = secondaryAccentColor,
+                coverWhiteness = coverWhiteness,
                 platterCenter = platterCenter,
                 platterRadius = platterRadius,
                 platterAngleProvider = platterAngleProvider,
@@ -1082,6 +1088,10 @@ private fun VinylDiscVisual(
 private fun EngravedRingTextOverlay(
     unitText: String,
     medalStyle: DiscMedalStyle,
+    isDark: Boolean,
+    envColor: Color,
+    envSecondaryColor: Color,
+    coverWhiteness: Float,
     platterCenter: Offset,
     platterRadius: Float,
     platterAngleProvider: () -> Float,
@@ -1089,48 +1099,76 @@ private fun EngravedRingTextOverlay(
 ) {
     val textMeasurer = rememberTextMeasurer(cacheSize = 96)
     val isDiamond = medalStyle == DiscMedalStyle.DIAMOND
-    val inkColor = medalEngravingInkColor(medalStyle).copy(alpha = if (isDiamond) 0.58f else 0.86f)
-    val highlightColor = if (isDiamond) Color(0xFF0C1826).copy(alpha = 0.28f) else Color.White.copy(alpha = 0.36f)
+    val useGoldForDiamond = isDiamond && shouldUseGoldDiamondEngraving(
+        isDark = isDark,
+        primaryColor = envColor,
+        secondaryColor = envSecondaryColor,
+        coverWhiteness = coverWhiteness,
+    )
+    val inkColor = if (isDiamond) {
+        if (useGoldForDiamond) Color(0xFFEAC156) else Color(0xFFF2F6FC)
+    } else {
+        medalEngravingInkColor(medalStyle).copy(alpha = 0.86f)
+    }
+    val recessColor = if (useGoldForDiamond) Color(0xFF1F1002).copy(alpha = 0.84f) else Color(0xFF070C14).copy(alpha = 0.80f)
+    val highlightColor = when {
+        useGoldForDiamond && !isDark -> Color(0xFFFFF4C4).copy(alpha = 0.56f)
+        useGoldForDiamond -> Color(0xFFFFF5C8).copy(alpha = 0.68f)
+        isDiamond -> Color.White.copy(alpha = 0.70f)
+        else -> Color.White.copy(alpha = 0.36f)
+    }
     val engravingLayer = rememberGraphicsLayer().apply {
         compositingStrategy = CompositingStrategy.Offscreen
     }
 
-    key(unitText, medalStyle) {
+    key(unitText, medalStyle, useGoldForDiamond, isDark) {
         Spacer(
             modifier = modifier
                 .drawWithCache {
                     val ringRadius = platterRadius * 0.948f
                     val circumference = (2.0 * PI * ringRadius).toFloat().coerceAtLeast(1f)
-                    var fontPx = (platterRadius * 0.052f).coerceIn(9.5f, 22f)
-                    val baseSpacing = fontPx * 0.14f
+                    var fontPx = (platterRadius * (if (isDiamond) 0.056f else 0.052f)).coerceIn(9.5f, 24f)
+                    val baseSpacing = fontPx * (if (isDiamond) 0.16f else 0.14f)
                     val cycle = "$unitText ★ "
 
-                    fun measureUniqueChars(px: Float): Map<Char, Pair<TextLayoutResult, TextLayoutResult>> {
+                    data class GlyphLayouts(
+                        val fill: TextLayoutResult,
+                        val lip: TextLayoutResult,
+                        val recess: TextLayoutResult,
+                    )
+
+                    fun measureUniqueChars(px: Float): Map<Char, GlyphLayouts> {
+                        val baseWeight = if (isDiamond) FontWeight.ExtraBold else FontWeight.Bold
                         val inkStyle = TextStyle(
                             color = inkColor,
                             fontSize = px.toSp(),
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = baseWeight,
                             letterSpacing = 0.sp,
                         )
                         val hlStyle = inkStyle.copy(color = highlightColor)
-                        val map = HashMap<Char, Pair<TextLayoutResult, TextLayoutResult>>(cycle.length)
+                        val recStyle = inkStyle.copy(color = recessColor)
+                        val map = HashMap<Char, GlyphLayouts>(cycle.length)
                         for (ch in cycle) {
                             if (!map.containsKey(ch)) {
                                 val s = ch.toString()
-                                map[ch] = textMeasurer.measure(s, inkStyle) to textMeasurer.measure(s, hlStyle)
+                                map[ch] = GlyphLayouts(
+                                    fill = textMeasurer.measure(s, inkStyle),
+                                    lip = textMeasurer.measure(s, hlStyle),
+                                    recess = textMeasurer.measure(s, recStyle),
+                                )
                             }
                         }
                         return map
                     }
 
                     var glyphs = measureUniqueChars(fontPx)
-                    var singleCycleRawW = cycle.sumOf { glyphs[it]!!.first.size.width.toDouble() }.toFloat()
+                    var singleCycleRawW = cycle.sumOf { glyphs[it]!!.fill.size.width.toDouble() }.toFloat()
                     var singleCycleTotalW = singleCycleRawW + baseSpacing * cycle.length
 
                     if (singleCycleTotalW > circumference * 0.96f && singleCycleTotalW > 1f) {
                         fontPx = (fontPx * (circumference * 0.92f / singleCycleTotalW)).coerceAtLeast(8f)
                         glyphs = measureUniqueChars(fontPx)
-                        singleCycleRawW = cycle.sumOf { glyphs[it]!!.first.size.width.toDouble() }.toFloat()
+                        singleCycleRawW = cycle.sumOf { glyphs[it]!!.fill.size.width.toDouble() }.toFloat()
                         singleCycleTotalW = singleCycleRawW + (fontPx * 0.10f) * cycle.length
                     }
 
@@ -1144,34 +1182,75 @@ private fun EngravedRingTextOverlay(
                     val nChars = fullText.length.coerceAtLeast(1)
                     val exactSpacing = ((circumference - totalGlyphW) / nChars).coerceAtLeast(0.4f)
 
-                    val placements = ArrayList<Triple<TextLayoutResult, TextLayoutResult, Float>>(nChars)
+                    val placements = ArrayList<Pair<GlyphLayouts, Float>>(nChars)
                     var cursor = 0f
                     for (ch in fullText) {
-                        val pair = glyphs[ch]!!
-                        val w = pair.first.size.width.toFloat()
+                        val layouts = glyphs[ch]!!
+                        val w = layouts.fill.size.width.toFloat()
                         if (cursor + w > circumference + 2f) break
                         val centerArc = cursor + w * 0.5f
                         val thetaDeg = -90f + (centerArc / circumference) * 360f
-                        placements.add(Triple(pair.first, pair.second, thetaDeg))
+                        placements.add(layouts to thetaDeg)
                         cursor += w + exactSpacing
                     }
 
                     val lw = size.width.toInt().coerceAtLeast(1)
                     val lh = size.height.toInt().coerceAtLeast(1)
                     if (lw > 1 && lh > 1) {
-                        val bezelOffset = 0.5.dp.toPx()
+                        val lipOffset = if (isDiamond) 0.58.dp.toPx() else 0.5.dp.toPx()
+                        val lipOffsetY = if (isDiamond) 0.68.dp.toPx() else 0.5.dp.toPx()
+                        val recOffset = 0.48.dp.toPx()
+                        val recOffsetY = 0.58.dp.toPx()
                         engravingLayer.record(size = IntSize(lw, lh)) {
-                            for ((inkLayout, hlLayout, thetaDeg) in placements) {
-                                val thetaRad = Math.toRadians(thetaDeg.toDouble())
-                                val gx = platterCenter.x + cos(thetaRad).toFloat() * ringRadius
-                                val gy = platterCenter.y + sin(thetaRad).toFloat() * ringRadius
-                                rotate(degrees = thetaDeg + 90f, pivot = Offset(gx, gy)) {
-                                    val topLeft = Offset(
-                                        x = gx - inkLayout.size.width / 2f,
-                                        y = gy - inkLayout.size.height / 2f,
-                                    )
-                                    drawText(hlLayout, topLeft = topLeft + Offset(bezelOffset, bezelOffset))
-                                    drawText(inkLayout, topLeft = topLeft)
+                            if (isDiamond) {
+                                // Three-pass debossed stamping in platter space matching top-left key light L1
+                                for (pass in 0..2) {
+                                    val ox = when (pass) { 0 -> lipOffset; 1 -> -recOffset; else -> 0f }
+                                    val oy = when (pass) { 0 -> lipOffsetY; 1 -> -recOffsetY; else -> 0f }
+                                    for ((layouts, thetaDeg) in placements) {
+                                        val thetaRad = Math.toRadians(thetaDeg.toDouble())
+                                        val gx = platterCenter.x + cos(thetaRad).toFloat() * ringRadius + ox
+                                        val gy = platterCenter.y + sin(thetaRad).toFloat() * ringRadius + oy
+                                        rotate(degrees = thetaDeg + 90f, pivot = Offset(gx, gy)) {
+                                            val layout = when (pass) {
+                                                0 -> layouts.lip
+                                                1 -> layouts.recess
+                                                else -> layouts.fill
+                                            }
+                                            val topLeft = Offset(
+                                                x = gx - layout.size.width / 2f,
+                                                y = gy - layout.size.height / 2f,
+                                            )
+                                            if (pass == 2) {
+                                                drawText(
+                                                    textLayoutResult = layout,
+                                                    brush = diamondEngravingBrush(
+                                                        useGold = useGoldForDiamond,
+                                                        isDark = isDark,
+                                                        startY = topLeft.y,
+                                                        endY = topLeft.y + layout.size.height,
+                                                    ),
+                                                    topLeft = topLeft,
+                                                )
+                                            } else {
+                                                drawText(layout, topLeft = topLeft)
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                for ((layouts, thetaDeg) in placements) {
+                                    val thetaRad = Math.toRadians(thetaDeg.toDouble())
+                                    val gx = platterCenter.x + cos(thetaRad).toFloat() * ringRadius
+                                    val gy = platterCenter.y + sin(thetaRad).toFloat() * ringRadius
+                                    rotate(degrees = thetaDeg + 90f, pivot = Offset(gx, gy)) {
+                                        val topLeft = Offset(
+                                            x = gx - layouts.fill.size.width / 2f,
+                                            y = gy - layouts.fill.size.height / 2f,
+                                        )
+                                        drawText(layouts.lip, topLeft = topLeft + Offset(lipOffset, lipOffsetY))
+                                        drawText(layouts.fill, topLeft = topLeft)
+                                    }
                                 }
                             }
                         }

@@ -96,6 +96,55 @@ internal fun medalEngravingInkColor(style: DiscMedalStyle): Color = when (style)
     DiscMedalStyle.DIAMOND -> Color(0xFFF2F8FF)
 }
 
+/**
+ * Selects expressive metallic Gold vs Silver debossed engraving ink for the Liquid Sapphire bezel
+ * based on cover color temperature and theme brightness so lettering remains legible and luminous.
+ */
+internal fun shouldUseGoldDiamondEngraving(
+    isDark: Boolean,
+    primaryColor: Color,
+    secondaryColor: Color,
+    coverWhiteness: Float = 0f,
+): Boolean {
+    if (!isDark || coverWhiteness >= 0.50f) return true
+    val mixR = primaryColor.red * 0.58f + secondaryColor.red * 0.42f
+    val mixB = primaryColor.blue * 0.58f + secondaryColor.blue * 0.42f
+    // Cool (blue/violet) backgrounds -> gold lettering; warm or neutral dark ones -> silver.
+    return (mixB - mixR) > 0.08f
+}
+
+internal fun diamondEngravingBrush(
+    useGold: Boolean,
+    isDark: Boolean,
+    startY: Float,
+    endY: Float,
+): Brush = when {
+    useGold && !isDark -> Brush.verticalGradient(
+        0.00f to Color(0xFF7D5008),
+        0.35f to Color(0xFFC78D20),
+        0.68f to Color(0xFFF6D76B),
+        1.00f to Color(0xFF9A660E),
+        startY = startY,
+        endY = endY,
+    )
+    useGold -> Brush.verticalGradient(
+        0.00f to Color(0xFF9C6912),
+        0.35f to Color(0xFFDFA93B),
+        0.68f to Color(0xFFFFF0A8),
+        1.00f to Color(0xFFC58A20),
+        startY = startY,
+        endY = endY,
+    )
+    else -> Brush.verticalGradient(
+        0.00f to Color(0xFF7D8B9E),
+        0.35f to Color(0xFFC7D3E3),
+        0.70f to Color(0xFFFAFCFF),
+        1.00f to Color(0xFF97A6BA),
+        startY = startY,
+        endY = endY,
+    )
+}
+
 internal fun medalMetallicBrush(
     style: DiscMedalStyle,
     start: Offset = Offset.Zero,
@@ -296,7 +345,7 @@ internal fun DrawScope.drawFallbackVinylDisc(
 /**
  * Single-pass AGSL / SkSL fragment shader rendering a translucent frosted glass vinyl LP
  * (used when Moderate Glass is active or without a captured background), computing 3 light sources
- * reacting to live cover primary/secondary colors and tilt, plus optional Gold / Silver / Diamond Dust rings.
+ * reacting to live cover primary/secondary colors and tilt, plus optional Gold / Silver / Liquid Sapphire Lens rings.
  */
 @Language("AGSL")
 const val VINYL_DISC_AGSL_SHADER = """
@@ -444,7 +493,7 @@ half4 main(float2 fragCoord) {
             float rimCatch3 = 0.20 + 0.80 * max(0.0, dot(safeP, L3dir));
 
             if (uRingMode > 2.5) {
-                // Tier 3 = Diamond Dust frosted optical crystal ring with sub-pixel micro-glints & cover-light reaction
+                // Tier 3 = Liquid Sapphire Lens optical glass bezel (smooth double-meniscus, zero glitter specks)
                 float3 Nd = normalize(float3(rnRot.x * 1.32, rnRot.y * 1.32, max(rnTex.z, 0.26)));
                 float ndotl1 = max(dot(Nd, L1), 0.0);
                 float dDiff = 0.54 + 0.30 * ndotl1 + 0.16 * max(dot(Nd, L2), 0.0);
@@ -456,44 +505,35 @@ half4 main(float2 fragCoord) {
                 float rAniso2 = pow(abs(dot(safeP, axis2)), 2.5);
                 float rAniso3 = pow(abs(dot(safeP, axis3)), 2.5);
 
-                // Deterministic trig-free micro-crystal dust sparkles rotating natively with pRot
-                float2 dustUv = pRot * 64.0;
-                float2 cId = floor(dustUv);
-                float2 cF = fract(dustUv) - 0.5;
-                float2 h2 = fract(cId * float2(0.1031, 0.1030));
-                h2 += dot(h2, h2.yx + 33.33);
-                float r1 = fract((h2.x + h2.y) * h2.x);
-                float r2 = fract((h2.x + h2.y) * h2.y);
-                float cDist = length(cF - (float2(r1, r2) - 0.5) * 0.42);
-                float dustBand = smoothstep(0.896, 0.922, r) * (1.0 - smoothstep(0.978, 0.996, r));
-                float dustMask = smoothstep(0.42, 0.08, cDist) * dustBand;
-                float3 Ndust = normalize(Nd + float3((r1 - 0.5) * 1.15, (r2 - 0.5) * 1.15, 0.0));
-                float dg1 = max(dot(Ndust, H1), 0.0);
-                float dg2 = max(dot(Ndust, H2), 0.0);
-                float dg3 = max(dot(Ndust, H3), 0.0);
-                float dustGlint1 = (dg1 > 0.90) ? (pow(dg1, 170.0) * dustMask) : 0.0;
-                float dustGlint2 = (dg2 > 0.88) ? (pow(dg2, 130.0) * dustMask) : 0.0;
-                float dustGlint3 = (dg3 > 0.88) ? (pow(dg3, 120.0) * dustMask) : 0.0;
+                float uRing = clamp((r - 0.8965) / 0.1023, 0.0, 1.0);
+                float lensLip = smoothstep(0.14, 0.20, uRing) * (1.0 - smoothstep(0.20, 0.28, uRing))
+                    + smoothstep(0.72, 0.80, uRing) * (1.0 - smoothstep(0.80, 0.86, uRing));
+                float ringCrevice = smoothstep(0.894, 0.908, r);
 
                 float3 baseCrystal = float3(rAlb.rgb) / max(rAlpha, 0.004);
                 float3 envGlass = mix(
-                    float3(0.22, 0.27, 0.36),
+                    float3(0.20, 0.26, 0.36),
                     colEnv1 * (0.45 + 0.55 * rimCatch2) + colEnv2 * (0.40 + 0.50 * rimCatch3),
                     0.58
                 );
-                float3 crystalBody = mix(envGlass, baseCrystal * dDiff, (uIsDark > 0.5) ? 0.34 : 0.54);
-                float ringCrevice = smoothstep(0.894, 0.908, r);
-                crystalBody *= (0.76 + 0.24 * ringCrevice);
+                float3 lensBody = mix(envGlass, baseCrystal * dDiff, (uIsDark > 0.5) ? 0.30 : 0.48)
+                    * (0.74 + 0.26 * ringCrevice);
+
+                float ringAngle = atan(p.y, p.x);
+                float auraPhase = ringAngle * 2.0 + r * 6.0 + uAngleRad * 0.7 + (uLightTilt.x - uLightTilt.y) * 3.8 + dot(rnRot, L1.xy) * 2.2;
+                float3 auraCol = mix(colEnv1, colEnv2, 0.5 + 0.5 * cos(auraPhase));
+                float auraAmp = 0.24 + 0.44 * rAniso1 + 0.36 * fresnel + 0.38 * rSpec1;
 
                 float gainFactor = mix(0.68, 1.00, uIsDark);
+                float3 liquidAura = auraCol * ((auraAmp * 0.42 + lensLip * 0.28) * gainFactor);
                 float3 envWash = (colEnv1 * (0.28 * rAniso2 + 0.36 * rSpec2 + 0.16 * rimCatch2)
-                    + colEnv2 * (0.24 * rAniso3 + 0.30 * rSpec3 + 0.14 * rimCatch3)) * gainFactor;
-                float3 keyHighlight = colKey * ((0.24 * rAniso1 + 0.48 * rSpec1 + 0.22 * fresnel * rimCatch1) * gainFactor);
-                float3 diamondDust = (colKey * (dustGlint1 * 1.65)
-                    + mix(colKey, colEnv1, 0.45) * (dustGlint2 * 1.10)
-                    + mix(colKey, colEnv2, 0.45) * (dustGlint3 * 0.95)) * mix(0.86, 1.25, uIsDark);
+                    + colEnv2 * (0.24 * rAniso3 + 0.30 * rSpec3 + 0.14 * rimCatch3)) * (0.45 * gainFactor);
+                float3 keyHighlight = colKey * ((0.26 * rAniso1 + 0.56 * rSpec1 + 0.24 * fresnel * rimCatch1) * gainFactor);
+                float nhKnife = max(dot(Nd, H1), 0.0);
+                float knifeSpec = (nhKnife > 0.88) ? (pow(nhKnife, 96.0) * 0.55) : 0.0;
+                float3 knifeEdge = colKey * ((lensLip * 0.22 * rimCatch1 + knifeSpec) * mix(0.75, 1.00, uIsDark));
 
-                float3 diamondCol = clamp(crystalBody + envWash + keyHighlight + diamondDust, 0.0, 1.0);
+                float3 diamondCol = clamp(lensBody + liquidAura + envWash + keyHighlight + knifeEdge, 0.0, 1.0);
                 rAlpha = clamp(max(rAlpha, min(rAlpha * 1.08, 0.98)), 0.0, 1.0);
                 outCol = mix(outCol, diamondCol, rAlpha);
             } else {
@@ -684,7 +724,7 @@ half4 main(float2 fragCoord) {
             float rimCatch3 = 0.20 + 0.80 * max(0.0, dot(safeP, L3dir));
 
             if (uRingMode > 2.5) {
-                // Tier 3 = Diamond Dust crystal bezel matching frosted glass LP with RGB optical dispersion & micro-glints
+                // Tier 3 = Liquid Sapphire Lens optical glass bezel (smooth double-meniscus, zero glitter specks)
                 float3 Nd = normalize(float3(rnRot.x * 1.32, rnRot.y * 1.32, max(rnTex.z, 0.26)));
                 float ndotl1 = max(dot(Nd, L1), 0.0);
                 float dDiff = 0.54 + 0.30 * ndotl1 + 0.16 * max(dot(Nd, L2), 0.0);
@@ -696,51 +736,42 @@ half4 main(float2 fragCoord) {
                 float rAniso2 = pow(abs(dot(safeP, axis2)), 2.5);
                 float rAniso3 = pow(abs(dot(safeP, axis3)), 2.5);
 
-                // Physical RGB optical dispersion sampled cleanly against blurred u_bg
-                float2 refrOff = Nd.xy * (rSafe * 0.030);
-                float2 refrDisp = Nd.xy * (rSafe * 0.008);
+                // Deep camera-lens optical RGB dispersion sampled cleanly against blurred u_bg
+                float2 refrOff = Nd.xy * (rSafe * 0.044);
+                float2 refrDisp = Nd.xy * (rSafe * 0.012);
                 float3 refrBg = float3(
                     float(u_bg.eval(clamp(fragCoord + refrOff + refrDisp, float2(1.0), maxCoord)).r),
                     float(u_bg.eval(clamp(fragCoord + refrOff, float2(1.0), maxCoord)).g),
                     float(u_bg.eval(clamp(fragCoord + refrOff - refrDisp, float2(1.0), maxCoord)).b)
                 );
 
-                // Deterministic trig-free micro-crystal dust sparkles rotating natively with pRot
-                float2 dustUv = pRot * 64.0;
-                float2 cId = floor(dustUv);
-                float2 cF = fract(dustUv) - 0.5;
-                float2 h2 = fract(cId * float2(0.1031, 0.1030));
-                h2 += dot(h2, h2.yx + 33.33);
-                float r1 = fract((h2.x + h2.y) * h2.x);
-                float r2 = fract((h2.x + h2.y) * h2.y);
-                float cDist = length(cF - (float2(r1, r2) - 0.5) * 0.42);
-                float dustBand = smoothstep(0.896, 0.922, r) * (1.0 - smoothstep(0.978, 0.996, r));
-                float dustMask = smoothstep(0.42, 0.08, cDist) * dustBand;
-                float3 Ndust = normalize(Nd + float3((r1 - 0.5) * 1.15, (r2 - 0.5) * 1.15, 0.0));
-                float dg1 = max(dot(Ndust, H1), 0.0);
-                float dg2 = max(dot(Ndust, H2), 0.0);
-                float dg3 = max(dot(Ndust, H3), 0.0);
-                float dustGlint1 = (dg1 > 0.90) ? (pow(dg1, 170.0) * dustMask) : 0.0;
-                float dustGlint2 = (dg2 > 0.88) ? (pow(dg2, 130.0) * dustMask) : 0.0;
-                float dustGlint3 = (dg3 > 0.88) ? (pow(dg3, 120.0) * dustMask) : 0.0;
+                float uRing = clamp((r - 0.8965) / 0.1023, 0.0, 1.0);
+                float lensLip = smoothstep(0.14, 0.20, uRing) * (1.0 - smoothstep(0.20, 0.28, uRing))
+                    + smoothstep(0.72, 0.80, uRing) * (1.0 - smoothstep(0.80, 0.86, uRing));
+                float ringCrevice = smoothstep(0.894, 0.908, r);
 
                 float3 baseCrystal = float3(rAlb.rgb) / max(rAlpha, 0.004);
-                float ringCrevice = smoothstep(0.894, 0.908, r);
-                float3 crystalGlass = mix(
-                    refrBg * mix(float3(0.88, 0.92, 0.98), float3(0.95, 0.98, 1.02), uIsDark),
+                float3 lensBody = mix(
+                    refrBg * mix(float3(0.87, 0.91, 0.98), float3(0.93, 0.97, 1.04), uIsDark),
                     baseCrystal * dDiff,
-                    mix(0.20, 0.24, uIsDark)
-                ) * (0.76 + 0.24 * ringCrevice);
+                    mix(0.16, 0.18, uIsDark)
+                ) * (0.74 + 0.26 * ringCrevice);
+
+                float ringAngle = atan(p.y, p.x);
+                float auraPhase = ringAngle * 2.0 + r * 6.0 + uAngleRad * 0.7 + (uLightTilt.x - uLightTilt.y) * 3.8 + dot(rnRot, L1.xy) * 2.2;
+                float3 auraCol = mix(colEnv1, colEnv2, 0.5 + 0.5 * cos(auraPhase));
+                float auraAmp = 0.24 + 0.44 * rAniso1 + 0.36 * fresnel + 0.38 * rSpec1;
 
                 float gainFactor = mix(0.66, 1.00, uIsDark);
+                float3 liquidAura = auraCol * ((auraAmp * 0.42 + lensLip * 0.28) * gainFactor);
                 float3 envWash = (colEnv1 * (0.28 * rAniso2 + 0.36 * rSpec2 + 0.16 * rimCatch2)
-                    + colEnv2 * (0.24 * rAniso3 + 0.30 * rSpec3 + 0.14 * rimCatch3)) * gainFactor;
-                float3 keyHighlight = colKey * ((0.24 * rAniso1 + 0.48 * rSpec1 + 0.22 * fresnel * rimCatch1) * gainFactor);
-                float3 diamondDust = (colKey * (dustGlint1 * 1.65)
-                    + mix(colKey, colEnv1, 0.45) * (dustGlint2 * 1.10)
-                    + mix(colKey, colEnv2, 0.45) * (dustGlint3 * 0.95)) * mix(0.84, 1.25, uIsDark);
+                    + colEnv2 * (0.24 * rAniso3 + 0.30 * rSpec3 + 0.14 * rimCatch3)) * (0.45 * gainFactor);
+                float3 keyHighlight = colKey * ((0.26 * rAniso1 + 0.56 * rSpec1 + 0.24 * fresnel * rimCatch1) * gainFactor);
+                float nhKnife = max(dot(Nd, H1), 0.0);
+                float knifeSpec = (nhKnife > 0.88) ? (pow(nhKnife, 96.0) * 0.55) : 0.0;
+                float3 knifeEdge = colKey * ((lensLip * 0.22 * rimCatch1 + knifeSpec) * mix(0.75, 1.00, uIsDark));
 
-                float3 diamondCol = clamp(crystalGlass + envWash + keyHighlight + diamondDust, 0.0, 1.0);
+                float3 diamondCol = clamp(lensBody + liquidAura + envWash + keyHighlight + knifeEdge, 0.0, 1.0);
                 float crystalCover = clamp(max(rAlpha, min(rAlpha * 1.08, 0.98)), 0.0, 1.0);
                 outCol = mix(outCol, diamondCol, crystalCover);
             } else {

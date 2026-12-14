@@ -179,6 +179,38 @@ class QueueModesTest {
     }
 
     @Test
+    fun `shouldUseGoldDiamondEngraving selects gold for cool or light backgrounds and silver for warm dark ones`() {
+        assertTrue(
+            com.platter.music.ui.components.shouldUseGoldDiamondEngraving(
+                isDark = true,
+                primaryColor = androidx.compose.ui.graphics.Color(0xFF3DA8FF),
+                secondaryColor = androidx.compose.ui.graphics.Color(0xFFB85CFF),
+            ),
+        )
+        assertFalse(
+            com.platter.music.ui.components.shouldUseGoldDiamondEngraving(
+                isDark = true,
+                primaryColor = androidx.compose.ui.graphics.Color(0xFFFA703D),
+                secondaryColor = androidx.compose.ui.graphics.Color(0xFFFAC747),
+            ),
+        )
+        assertFalse(
+            com.platter.music.ui.components.shouldUseGoldDiamondEngraving(
+                isDark = true,
+                primaryColor = androidx.compose.ui.graphics.Color(0xFF282D36),
+                secondaryColor = androidx.compose.ui.graphics.Color(0xFF1A1E24),
+            ),
+        )
+        assertTrue(
+            com.platter.music.ui.components.shouldUseGoldDiamondEngraving(
+                isDark = false,
+                primaryColor = androidx.compose.ui.graphics.Color(0xFFFA703D),
+                secondaryColor = androidx.compose.ui.graphics.Color(0xFFFAC747),
+            ),
+        )
+    }
+
+    @Test
     fun `buildEngravingRingText formats only uppercase artist, track, and optional play count separated by stars`() {
         val text = buildEngravingRingText(artist = "Монеточка", title = "Атараксия")
         assertTrue(text.contains("МОНЕТОЧКА ★ АТАРАКСИЯ"))
