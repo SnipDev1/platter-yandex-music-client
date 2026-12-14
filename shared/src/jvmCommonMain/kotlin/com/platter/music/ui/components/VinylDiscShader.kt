@@ -120,11 +120,13 @@ internal fun medalMetallicBrush(
         end = end,
     )
     DiscMedalStyle.DIAMOND -> Brush.linearGradient(
-        0.00f to Color(0xFF7EC8F2),
-        0.22f to Color(0xFFFFFFFF),
-        0.48f to Color(0xFFC8E4FF),
-        0.72f to Color(0xFFF5D8FF),
-        1.00f to Color(0xFF6BBCE8),
+        0.00f to Color(0xFF38BDF8),
+        0.18f to Color(0xFFFFFFFF),
+        0.36f to Color(0xFFA78BFA),
+        0.54f to Color(0xFFF472B6),
+        0.74f to Color(0xFFE0F7FF),
+        0.90f to Color(0xFF67E8F9),
+        1.00f to Color(0xFF60A5FA),
         start = start,
         end = end,
     )
@@ -440,23 +442,45 @@ half4 main(float2 fragCoord) {
             float3 Nr = normalize(float3(rnRot.x * normalScale, rnRot.y * normalScale, max(rnTex.z, minNz)));
 
             if (uRingMode > 2.5) {
-                float ndotv = clamp(Nr.z, 0.0, 1.0);
-                float fresnel = pow(1.0 - ndotv, 2.0);
-                float rSpec1 = pow(max(dot(Nr, H1), 0.0), 96.0) * 1.15;
-                float rSpec2 = pow(max(dot(Nr, H2), 0.0), 68.0) * 0.82;
-                float rSpec3 = pow(max(dot(Nr, H3), 0.0), 64.0) * 0.72;
-
                 float ringAngle = atan(p.y, p.x);
-                float firePhase = dot(Nr.xy, float2(5.4, -4.6)) + dot(Nr, H1) * 4.2 + (uLightTilt.x - uLightTilt.y) * 5.2 + ringAngle * 1.5;
-                float3 firePrism = 0.50 + 0.50 * cos(firePhase + float3(0.0, 2.094, 4.188));
-                float facetContrast = clamp(0.45 + 0.55 * max(dot(Nr, L1), 0.0), 0.0, 1.0);
+                float ndotv = clamp(Nr.z, 0.0, 1.0);
+                float fresnel = pow(1.0 - ndotv, 1.9);
+
+                float rSpec1 = pow(max(dot(Nr, H1), 0.0), 34.0);
+                float rSpec2 = pow(max(dot(Nr, H2), 0.0), 28.0);
+                float rSpec3 = pow(max(dot(Nr, H3), 0.0), 26.0);
+                float crispSparkle = pow(max(dot(Nr, H1), 0.0), 170.0) * 1.45
+                    + pow(max(dot(Nr, H2), 0.0), 130.0) * 1.10
+                    + pow(max(dot(Nr, H3), 0.0), 110.0) * 0.95;
+
+                float rAniso1 = pow(abs(dot(safeP, axis1)), 2.8);
+                float rAniso2 = pow(abs(dot(safeP, axis2)), 2.4);
+                float rAniso3 = pow(abs(dot(safeP, axis3)), 2.4);
+                float glowBand = clamp(rAniso1 * 0.68 + rAniso2 * 0.56 + rAniso3 * 0.48, 0.0, 1.0);
+
+                float facetShift = dot(rnRot, L1.xy) * 3.4 + dot(Nr, H1) * 3.8;
+                float firePhase = ringAngle * 3.0 + r * 12.0 + uAngleRad * 1.6 + (uLightTilt.x - uLightTilt.y) * 5.2 + facetShift;
+                float3 prismWave = 0.52 + 0.48 * cos(firePhase + float3(0.0, 2.094, 4.188));
+                float3 prismTint = mix(float3(0.96, 0.98, 1.0), prismWave, 0.86);
 
                 float3 baseCrystal = float3(rAlb.rgb) / max(rAlpha, 0.004);
-                float3 virtualPavilion = mix(float3(0.76, 0.88, 1.00), colEnv1 * 0.65 + colEnv2 * 0.45, 0.45) * (0.42 + 0.58 * facetContrast);
-                float3 crystalBody = mix(virtualPavilion, baseCrystal * (0.64 + 0.36 * max(dot(Nr, L1), 0.0)), 0.50);
-                float3 fireGlow = firePrism * (0.36 + 0.48 * fresnel + (rSpec2 + rSpec3) * 0.22);
-                float3 sparkle = colKey * rSpec1 + mix(float3(1.0), firePrism, 0.52) * (rSpec2 + rSpec3);
-                float3 diamondCol = clamp(crystalBody + fireGlow + sparkle, 0.0, 1.0);
+                float facetContrast = mix(0.56, 1.05, clamp(0.5 + 0.5 * dot(Nr, L1), 0.0, 1.0));
+                float ringInnerEdge = smoothstep(0.894, 0.908, r);
+                float rimContour = 0.72 + 0.28 * ringInnerEdge;
+
+                float3 envGlass = mix(
+                    float3(0.16, 0.22, 0.32),
+                    colEnv1 * 0.55 + colEnv2 * 0.45,
+                    0.48
+                );
+                float3 crystalGlass = mix(envGlass, baseCrystal * float3(0.74, 0.84, 0.98), (uIsDark > 0.5) ? 0.46 : 0.58)
+                    * facetContrast * rimContour;
+                float3 envSheen = colEnv1 * (rAniso2 * 0.24 + rSpec2 * 0.28) + colEnv2 * (rAniso3 * 0.20 + rSpec3 * 0.24);
+                float prismStrength = glowBand * (0.42 + 0.62 * fresnel) + (rSpec1 * 0.62 + rSpec2 * 0.52 + rSpec3 * 0.44);
+                float3 fireGlow = prismTint * (prismStrength * 0.78);
+                float3 whiteFlash = colKey * (crispSparkle + rSpec1 * 0.32);
+
+                float3 diamondCol = clamp(crystalGlass + envSheen + fireGlow + whiteFlash, 0.0, 1.0);
                 rAlpha = clamp(max(rAlpha, min(rAlpha * 1.06, 0.96)), 0.0, 1.0);
                 outCol = mix(outCol, diamondCol, rAlpha);
             } else {
@@ -641,36 +665,52 @@ half4 main(float2 fragCoord) {
             float3 Nr = normalize(float3(rnRot.x * normalScale, rnRot.y * normalScale, max(rnTex.z, minNz)));
 
             if (uRingMode > 2.5) {
-                // Monolithic faceted crystal refraction + chromatic RGB backdrop dispersion
-                float2 refractOffset = Nr.xy * (rSafe * 0.088);
-                float2 dispShift = Nr.xy * (rSafe * 0.024) + float2(-Nr.y, Nr.x) * (rSafe * 0.010);
+                // Sleek optical crystal ring continuous with frosted LP disc + silky prismatic dispersion
+                float ringAngle = atan(p.y, p.x);
+                float2 refractOffset = Nr.xy * (rSafe * 0.055);
+                float2 dispShift = Nr.xy * (rSafe * 0.018);
                 float refrR = float(u_bg.eval(clamp(fragCoord + refractOffset + dispShift, float2(1.0), maxCoord)).r);
                 float refrG = float(u_bg.eval(clamp(fragCoord + refractOffset, float2(1.0), maxCoord)).g);
                 float refrB = float(u_bg.eval(clamp(fragCoord + refractOffset - dispShift, float2(1.0), maxCoord)).b);
                 float3 refractedBg = float3(refrR, refrG, refrB);
 
                 float ndotv = clamp(Nr.z, 0.0, 1.0);
-                float fresnel = pow(1.0 - ndotv, 2.0);
-                float rSpec1 = pow(max(dot(Nr, H1), 0.0), 96.0) * 1.15;
-                float rSpec2 = pow(max(dot(Nr, H2), 0.0), 68.0) * 0.82;
-                float rSpec3 = pow(max(dot(Nr, H3), 0.0), 64.0) * 0.72;
+                float fresnel = pow(1.0 - ndotv, 1.8);
+                float rSpec1 = pow(max(dot(Nr, H1), 0.0), 34.0);
+                float rSpec2 = pow(max(dot(Nr, H2), 0.0), 28.0);
+                float rSpec3 = pow(max(dot(Nr, H3), 0.0), 26.0);
+                float crispSparkle = pow(max(dot(Nr, H1), 0.0), 170.0) * 1.45
+                    + pow(max(dot(Nr, H2), 0.0), 130.0) * 1.10
+                    + pow(max(dot(Nr, H3), 0.0), 110.0) * 0.95;
 
-                float ringAngle = atan(p.y, p.x);
-                float firePhase = dot(Nr.xy, float2(5.4, -4.6)) + dot(Nr, H1) * 4.2 + (uLightTilt.x - uLightTilt.y) * 5.2 + ringAngle * 1.5;
-                float3 firePrism = 0.50 + 0.50 * cos(firePhase + float3(0.0, 2.094, 4.188));
-                float facetEdgeBoost = clamp((rAlpha - 0.82) * 4.8, 0.0, 1.0);
+                float rAniso1 = pow(abs(dot(safeP, axis1)), 2.8);
+                float rAniso2 = pow(abs(dot(safeP, axis2)), 2.4);
+                float rAniso3 = pow(abs(dot(safeP, axis3)), 2.4);
+                float glowBand = clamp(rAniso1 * 0.68 + rAniso2 * 0.56 + rAniso3 * 0.48, 0.0, 1.0);
+
+                float facetShift = dot(rnRot, L1.xy) * 3.4 + dot(Nr, H1) * 3.8;
+                float firePhase = ringAngle * 3.0 + r * 12.0 + uAngleRad * 1.6 + (uLightTilt.x - uLightTilt.y) * 5.2 + facetShift;
+                float3 prismWave = 0.52 + 0.48 * cos(firePhase + float3(0.0, 2.094, 4.188));
+                float3 prismTint = mix(float3(0.96, 0.98, 1.0), prismWave, 0.86);
 
                 float3 baseCrystal = float3(rAlb.rgb) / max(rAlpha, 0.004);
-                float3 crystalBody = mix(
-                    refractedBg * float3(0.95, 0.985, 1.04),
-                    baseCrystal * (0.64 + 0.36 * max(dot(Nr, L1), 0.0)),
-                    0.34
-                );
-                float3 envBounce = (colEnv1 * (0.28 + 0.45 * max(dot(Nr, L2), 0.0)) + colEnv2 * (0.24 + 0.42 * max(dot(Nr, L3), 0.0))) * (0.28 + 0.54 * fresnel);
-                float3 fireGlow = firePrism * (0.34 + 0.48 * fresnel + facetEdgeBoost * 0.24);
-                float3 sparkle = colKey * rSpec1 + mix(float3(1.0), firePrism, 0.55) * (rSpec2 + rSpec3);
+                float facetContrast = mix(0.60, 1.05, clamp(0.5 + 0.5 * dot(Nr, L1), 0.0, 1.0));
+                float ringInnerEdge = smoothstep(0.894, 0.908, r);
+                float rimContour = 0.72 + 0.28 * ringInnerEdge;
 
-                float3 diamondCol = clamp(crystalBody + envBounce + fireGlow + sparkle, 0.0, 1.0);
+                float3 crystalGlass = mix(
+                    refractedBg * mix(float3(0.76, 0.84, 0.96), float3(0.94, 0.97, 1.03), uIsDark),
+                    baseCrystal * (0.62 + 0.38 * max(dot(Nr, L1), 0.0)),
+                    (uIsDark > 0.5) ? 0.22 : 0.18
+                ) * facetContrast * rimContour;
+
+                float3 envSheen = (colEnv1 * (rAniso2 * 0.26 + rSpec2 * 0.30)
+                    + colEnv2 * (rAniso3 * 0.22 + rSpec3 * 0.26)) * mix(0.65, 1.0, uIsDark);
+                float prismStrength = glowBand * (0.42 + 0.62 * fresnel) + (rSpec1 * 0.62 + rSpec2 * 0.52 + rSpec3 * 0.44);
+                float3 fireGlow = prismTint * (prismStrength * mix(0.68, 0.78, uIsDark));
+                float3 whiteFlash = colKey * (crispSparkle + rSpec1 * 0.32);
+
+                float3 diamondCol = clamp(crystalGlass + envSheen + fireGlow + whiteFlash, 0.0, 1.0);
                 float crystalCover = clamp(rAlpha * 1.14, 0.0, 1.0);
                 outCol = mix(outCol, diamondCol, crystalCover);
             } else {
