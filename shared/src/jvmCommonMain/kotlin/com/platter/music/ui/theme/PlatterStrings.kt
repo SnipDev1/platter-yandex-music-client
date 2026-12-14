@@ -1445,6 +1445,47 @@ interface PlatterStrings {
             else -> "Sync play counts, artist portraits, and year-in-review with Platter cloud"
         }
 
+    val fckCensorTitle: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Обход цензуры (F_ckCensor)"
+            AppLanguage.UKRAINIAN -> "Обхід цензури (F_ckCensor)"
+            else -> "Censorship bypass (F_ckCensor)"
+        }
+
+    val fckCensorSubtitle: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Подмена аудио, оригинальных обложек, названий и текстов треков из базы F_ckCensor"
+            AppLanguage.UKRAINIAN -> "Заміна аудіо, оригінальних обкладинок, назв і текстів треків із бази F_ckCensor"
+            else -> "Replace censored audio, covers, metadata, and lyrics using the F_ckCensor database"
+        }
+
+    val fckCensorRefreshAction: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Обновить базу"
+            AppLanguage.UKRAINIAN -> "Оновити базу"
+            else -> "Refresh catalog"
+        }
+
+    val fckCensorMirrorLabel: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Свой URL / зеркало list_v2.json"
+            AppLanguage.UKRAINIAN -> "Власний URL / дзеркало list_v2.json"
+            else -> "Custom list_v2.json URL / mirror"
+        }
+
+    val fckCensorMirrorSave: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Сохранить"
+            AppLanguage.UKRAINIAN -> "Зберегти"
+            else -> "Save"
+        }
+
+    fun fckCensorStatusSummary(audioCount: Int, tracksCount: Int, albumsCount: Int): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Аудио: $audioCount · треков: $tracksCount · альбомов: $albumsCount"
+        AppLanguage.UKRAINIAN -> "Аудіо: $audioCount · треків: $tracksCount · альбомів: $albumsCount"
+        else -> "Audio: $audioCount · tracks: $tracksCount · albums: $albumsCount"
+    }
+
     val guestFallback: String
         get() = when (effectiveLanguage) {
             AppLanguage.RUSSIAN -> "Гость"

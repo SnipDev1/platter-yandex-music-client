@@ -89,7 +89,9 @@ import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.Track
 import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.ui.collection.CollectionCard
+import com.platter.music.ui.components.FckCensorBadge
 import com.platter.music.ui.components.LikedPink
+import com.platter.music.ui.components.LocalIsFckCensorTrack
 import com.platter.music.ui.components.LocalPopularTrackIds
 import com.platter.music.ui.components.VinylTrackCover
 import com.platter.music.ui.components.likedPulseBorderAndTint
@@ -394,6 +396,9 @@ fun SearchScreen(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             ) {
+                                                if (LocalIsFckCensorTrack.current(track.id)) {
+                                                    FckCensorBadge(compact = true)
+                                                }
                                                 GlassCircleButton(
                                                     onClick = {
                                                         hideKeyboard()

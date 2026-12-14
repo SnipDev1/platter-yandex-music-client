@@ -389,7 +389,11 @@ class PlaybackController(
                     }
                     val targetIdx = mismatchedIdx ?: cur.currentIndex
                     val targetTrack = cur.queue[targetIdx]
-                    prefetchedSources.remove(streamCacheKeyFor(targetTrack))
+                    if (repository.isFckCensorAudioActive(targetTrack.id)) {
+                        repository.markFckCensorStreamFailed(targetTrack.id)
+                    }
+                    prefetchedSources.remove("${targetTrack.id}:${prefs.settings.value.audioQuality.apiValue}")
+                    prefetchedSources.remove("${targetTrack.id}:${prefs.settings.value.audioQuality.apiValue}:fc")
                     val attempt = ++autoRetryCount
                     val resumePos = if (mismatchedIdx != null) 0L else livePositionMs()
                     retryPlaybackJob?.cancel()
@@ -2419,8 +2423,10 @@ class PlaybackController(
         }
     }
 
-    private fun streamCacheKeyFor(track: Track): String =
-        "${track.id}:${prefs.settings.value.audioQuality.apiValue}"
+    private fun streamCacheKeyFor(track: Track): String {
+        val fcSuffix = if (repository.isFckCensorAudioActive(track.id)) ":fc" else ""
+        return "${track.id}:${prefs.settings.value.audioQuality.apiValue}$fcSuffix"
+    }
 
     private fun cachePrefetchedSource(track: Track, source: StreamSource) {
         val nowMs = monotonicMs()
@@ -3183,7 +3189,9 @@ class PlaybackController(
 
     fun defaultRoomNickname(): String {
         val info = prefs.settings.value.accountInfo
-        return prefs.getRoomNickname(info?.displayName ?: info?.login)
+        return prefs.getRoomNickname(
+            prefs.getPreferredNickname(info?.uid, info?.displayName ?: info?.login),
+        )
     }
 
     fun updateRoomNickname(nickname: String) {

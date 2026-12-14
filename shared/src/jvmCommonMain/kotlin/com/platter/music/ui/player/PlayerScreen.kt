@@ -151,9 +151,11 @@ import com.platter.music.platform.supportsAmbientImageBlur
 import com.platter.music.ui.components.ArtistPickerDialog
 import com.platter.music.ui.components.CrossedHeartIcon
 import com.platter.music.ui.components.DiscMedalStyle
+import com.platter.music.ui.components.FckCensorBadge
 import com.platter.music.ui.components.FloatingHeartsOverlay
 import com.platter.music.ui.components.HoldReactionButton
 import com.platter.music.ui.components.LikedPink
+import com.platter.music.ui.components.LocalIsFckCensorTrack
 import com.platter.music.ui.components.LocalPopularTrackIds
 import com.platter.music.ui.components.OrbitalSpectrumHalo
 import com.platter.music.ui.components.VinylTrackCover
@@ -1163,27 +1165,36 @@ private fun PlayerTrackMetaAboveSeekbar(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 if (track != null) {
+                    val isFcTrack = LocalIsFckCensorTrack.current(track.id)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(onClick = onOpenTrackStats)
-                            .padding(vertical = 1.dp, horizontal = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MusicNote,
-                            contentDescription = null,
-                            tint = colorScheme.primary,
-                            modifier = Modifier.size(if (compact) 11.dp else 13.dp),
-                        )
-                        Text(
-                            text = totalAllTimePlays.toString(),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(onClick = onOpenTrackStats)
+                                .padding(vertical = 1.dp, horizontal = 2.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MusicNote,
+                                contentDescription = null,
+                                tint = colorScheme.primary,
+                                modifier = Modifier.size(if (compact) 11.dp else 13.dp),
+                            )
+                            Text(
+                                text = totalAllTimePlays.toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                        if (isFcTrack) {
+                            FckCensorBadge(compact = compact)
+                        }
                     }
                 }
                 Text(

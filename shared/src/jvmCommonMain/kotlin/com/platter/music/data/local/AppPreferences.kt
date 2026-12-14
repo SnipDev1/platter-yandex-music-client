@@ -1,6 +1,7 @@
 package com.platter.music.data.local
 
 import androidx.compose.runtime.Immutable
+import com.platter.music.data.api.FriendSelfProfileDto
 import com.platter.music.domain.model.AccountInfo
 import com.platter.music.domain.model.AppLanguage
 import com.platter.music.domain.model.AudioQuality
@@ -50,6 +51,8 @@ data class AppSettings(
     val moderateGlassEnabled: Boolean = false,
     val autoSyncAcrossDevices: Boolean = true,
     val cloudStatsEnabled: Boolean = true,
+    val fckCensorEnabled: Boolean = true,
+    val fckCensorMirrorUrl: String = "",
     val accountInfo: AccountInfo? = null,
 )
 
@@ -130,6 +133,21 @@ class AppPreferences(
     fun setCloudStatsEnabled(enabled: Boolean) {
         store.putBoolean(KEY_CLOUD_STATS_ENABLED, enabled)
         _settings.update { it.copy(cloudStatsEnabled = enabled) }
+    }
+
+    fun setFckCensorEnabled(enabled: Boolean) {
+        store.putBoolean(KEY_FCK_CENSOR_ENABLED, enabled)
+        _settings.update { it.copy(fckCensorEnabled = enabled) }
+    }
+
+    fun setFckCensorMirrorUrl(url: String) {
+        val cleaned = url.trim().take(300)
+        if (cleaned.isEmpty()) {
+            store.remove(KEY_FCK_CENSOR_MIRROR_URL)
+        } else {
+            store.putString(KEY_FCK_CENSOR_MIRROR_URL, cleaned)
+        }
+        _settings.update { it.copy(fckCensorMirrorUrl = cleaned) }
     }
 
     fun setAccountInfo(info: AccountInfo?) {
@@ -245,6 +263,27 @@ class AppPreferences(
         } else {
             store.putString(KEY_ROOM_NICKNAME, cleaned)
         }
+    }
+
+    fun getCachedFriendProfile(uid: Long? = null): FriendSelfProfileDto? {
+        val raw = store.getString(KEY_CACHED_FRIEND_PROFILE_JSON, null) ?: return null
+        val parsed = runCatching { json.decodeFromString<FriendSelfProfileDto>(raw) }.getOrNull() ?: return null
+        if (uid != null && uid > 0L && parsed.uid != uid) return null
+        return parsed
+    }
+
+    fun saveCachedFriendProfile(profile: FriendSelfProfileDto) {
+        if (profile.uid <= 0L) return
+        store.putString(KEY_CACHED_FRIEND_PROFILE_JSON, json.encodeToString(profile))
+    }
+
+    fun clearCachedFriendProfile() {
+        store.remove(KEY_CACHED_FRIEND_PROFILE_JSON)
+    }
+
+    fun getPreferredNickname(uid: Long? = _settings.value.accountInfo?.uid, yandexFallback: String? = null): String? {
+        val cachedFriendName = getCachedFriendProfile(uid)?.displayName?.trim()?.takeIf { it.isNotEmpty() }
+        return cachedFriendName ?: yandexFallback?.trim()?.takeIf { it.isNotEmpty() }
     }
 
     fun savePlaybackResumeSnapshot(snapshot: PlaybackResumeSnapshot) {
@@ -447,6 +486,8 @@ class AppPreferences(
             moderateGlassEnabled = store.getBoolean(KEY_MODERATE_GLASS, false),
             autoSyncAcrossDevices = store.getBoolean(KEY_AUTO_SYNC_ACROSS_DEVICES, true),
             cloudStatsEnabled = store.getBoolean(KEY_CLOUD_STATS_ENABLED, true),
+            fckCensorEnabled = store.getBoolean(KEY_FCK_CENSOR_ENABLED, true),
+            fckCensorMirrorUrl = store.getString(KEY_FCK_CENSOR_MIRROR_URL, null).orEmpty(),
             accountInfo = account,
         )
     }
@@ -474,10 +515,13 @@ class AppPreferences(
         const val KEY_RESUME_JSON = "playback_resume_json"
         const val KEY_CUSTOM_PLAYLIST_COVERS = "custom_playlist_covers_json"
         const val KEY_ROOM_NICKNAME = "listening_room_nickname"
+        const val KEY_CACHED_FRIEND_PROFILE_JSON = "cached_friend_profile_json"
         const val KEY_DESKTOP_MUSIC_FOLDERS = "desktop_local_music_folders"
         const val KEY_DESKTOP_MINIMIZE_TO_TRAY = "desktop_minimize_to_tray"
         const val KEY_AUTO_SYNC_ACROSS_DEVICES = "auto_sync_across_devices"
         const val KEY_CLOUD_STATS_ENABLED = "cloud_stats_enabled"
+        const val KEY_FCK_CENSOR_ENABLED = "fck_censor_enabled"
+        const val KEY_FCK_CENSOR_MIRROR_URL = "fck_censor_mirror_url"
         const val KEY_DESKTOP_VOLUME_PERMIL = "desktop_volume_permil"
         const val KEY_CHAT_DRAFTS = "chat_drafts_json"
         const val FILE_CLOUD_STATS = "cloud_stats_cache.json"

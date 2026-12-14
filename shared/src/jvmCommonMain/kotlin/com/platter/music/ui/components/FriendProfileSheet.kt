@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -93,6 +94,7 @@ internal fun FriendInitialsAvatar(
     isOnline: Boolean,
     sizeDp: Int = 46,
     modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
@@ -107,17 +109,19 @@ internal fun FriendInitialsAvatar(
     val initial = remember(displayName) {
         displayName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
     }
+    val innerAvatarModifier = Modifier
+        .fillMaxSize()
+        .clip(CircleShape)
+        .background(colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.22f else 0.16f))
+        .border(
+            1.4.dp,
+            if (isOnline) colorScheme.primary else Color.White.copy(alpha = if (deckColors.isDark) 0.24f else 0.72f),
+            CircleShape,
+        )
+        .let { base -> if (onClick != null) base.clickable(onClick = onClick) else base }
     Box(modifier = modifier.size(sizeDp.dp)) {
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clip(CircleShape)
-                .background(colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.22f else 0.16f))
-                .border(
-                    1.4.dp,
-                    if (isOnline) colorScheme.primary else Color.White.copy(alpha = if (deckColors.isDark) 0.24f else 0.72f),
-                    CircleShape,
-                ),
+            modifier = innerAvatarModifier,
             contentAlignment = Alignment.Center,
         ) {
             if (formattedUrl != null) {
@@ -137,13 +141,16 @@ internal fun FriendInitialsAvatar(
             }
         }
         if (isOnline) {
+            val dotSizeDp = (sizeDp * 0.26f).coerceIn(10f, 14f)
+            val edgeOffset = if (sizeDp >= 56) 1.dp else 2.dp
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .size((sizeDp * 0.26f).coerceIn(10f, 14f).dp)
+                    .offset(x = edgeOffset, y = edgeOffset)
+                    .size(dotSizeDp.dp)
                     .clip(CircleShape)
                     .background(colorScheme.primary)
-                    .border(1.5.dp, if (deckColors.isDark) Color(0xFF10131C) else Color.White, CircleShape),
+                    .border(1.8.dp, if (deckColors.isDark) Color(0xFF10131C) else Color.White, CircleShape),
             )
         }
     }

@@ -137,8 +137,14 @@ class FriendsController(
     private var refreshDebounceJob: Job? = null
     private var lastSyncedHash: Int = 0
     private var lastLoadedAtMs: Long = 0L
+    private var avatarResetByUser: Boolean = false
 
     init {
+        val cachedUid = prefs?.settings?.value?.accountInfo?.uid?.takeIf { it > 0L }
+        val cachedMe = cachedUid?.let { prefs.getCachedFriendProfile(it) }
+        if (cachedMe != null) {
+            _state.value = _state.value.copy(me = cachedMe)
+        }
         scope.launch {
             cloudSyncClient.friendEvents.collect { ev ->
                 val fcmRegistered = !uiActions?.getPushDeviceToken().isNullOrBlank()
@@ -262,6 +268,7 @@ class FriendsController(
                 null
             }
             lastLoadedAtMs = System.currentTimeMillis()
+            applyLoadedMe(overview.me)
             _state.update { cur ->
                 cur.copy(
                     me = overview.me,
@@ -296,9 +303,19 @@ class FriendsController(
         }
     }
 
+    private fun applyLoadedMe(profile: FriendSelfProfileDto) {
+        if (!profile.avatarUrl.isNullOrBlank()) {
+            avatarResetByUser = false
+        }
+        prefs?.saveCachedFriendProfile(profile)
+        _state.update { it.copy(me = profile) }
+    }
+
     fun resetSession() {
         lastSyncedHash = 0
         lastLoadedAtMs = 0L
+        avatarResetByUser = false
+        prefs?.clearCachedFriendProfile()
         _state.value = FriendsUiState()
     }
 
@@ -309,7 +326,30 @@ class FriendsController(
         defaultAvatarUrl: String? = null,
     ) {
         if (accountUid == null || accountUid <= 0L) return
+        if (_state.value.me == null || _state.value.me?.uid != accountUid) {
+            prefs?.getCachedFriendProfile(accountUid)?.let { cached ->
+                _state.update { cur -> if (cur.me == null || cur.me.uid != accountUid) cur.copy(me = cached) else cur }
+            }
+        }
+        scope.launch {
+            syncMyProfileAndPlaylistsSuspend(
+                displayName = displayName,
+                accountUid = accountUid,
+                crates = crates,
+                defaultAvatarUrl = defaultAvatarUrl,
+            )
+        }
+    }
+
+    internal suspend fun syncMyProfileAndPlaylistsSuspend(
+        displayName: String?,
+        accountUid: Long?,
+        crates: List<Crate>,
+        defaultAvatarUrl: String? = null,
+    ) {
+        if (accountUid == null || accountUid <= 0L) return
         val cleanName = displayName?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanDefaultAvatar = defaultAvatarUrl?.trim()?.takeIf { it.isNotEmpty() }
         val candidateCrates = buildList {
             crates.firstOrNull { it.type == CrateType.LIKES }?.let { add(it to true) }
             crates.forEach { c ->
@@ -320,46 +360,56 @@ class FriendsController(
                 }
             }
         }
-        val currentAvatar = _state.value.me?.avatarUrl
-        val isCustomUploaded = currentAvatar?.contains("/v1/avatars/") == true
-        val avatarToSync = if (!isCustomUploaded && currentAvatar.isNullOrBlank()) {
-            defaultAvatarUrl?.trim()?.takeIf { it.isNotEmpty() }
-        } else {
-            null
+        val baseSig = accountUid.hashCode() * 31 + candidateCrates.map {
+            it.first.id to it.first.revision to it.first.trackCount
+        }.hashCode()
+        val syncablePlaylists = candidateCrates.take(30).map { (c, isLikes) ->
+            val kind = if (isLikes) 3 else (c.kind ?: 0)
+            val owner = if (isLikes) accountUid else (c.ownerUid ?: accountUid)
+            val uuid = c.seeds.firstOrNull { it.startsWith("uuid:") }?.removePrefix("uuid:")
+            val ids = crateTrackIdsProvider?.invoke(c)?.take(300).orEmpty()
+            SyncedPlaylistDto(
+                kind = kind,
+                ownerUid = owner,
+                title = c.title.ifBlank { if (isLikes) "Мне нравится" else "Playlist" },
+                coverUri = c.coverUri,
+                trackCount = c.trackCount,
+                isLikes = isLikes,
+                playlistUuid = uuid,
+                trackIds = ids,
+            )
         }
-        val baseSig = ((cleanName ?: "").hashCode() * 31 + candidateCrates.map { it.first.id to it.first.revision to it.first.trackCount }.hashCode()) * 31 + (avatarToSync ?: "").hashCode()
-        scope.launch {
-            val syncablePlaylists = candidateCrates.take(30).map { (c, isLikes) ->
-                val kind = if (isLikes) 3 else (c.kind ?: 0)
-                val owner = if (isLikes) accountUid else (c.ownerUid ?: accountUid)
-                val uuid = c.seeds.firstOrNull { it.startsWith("uuid:") }?.removePrefix("uuid:")
-                val ids = crateTrackIdsProvider?.invoke(c)?.take(300).orEmpty()
-                SyncedPlaylistDto(
-                    kind = kind,
-                    ownerUid = owner,
-                    title = c.title.ifBlank { if (isLikes) "Мне нравится" else "Playlist" },
-                    coverUri = c.coverUri,
-                    trackCount = c.trackCount,
-                    isLikes = isLikes,
-                    playlistUuid = uuid,
-                    trackIds = ids,
-                )
-            }
-            val sig = baseSig * 31 + syncablePlaylists.sumOf { it.trackIds.size }
-            if (sig == lastSyncedHash) return@launch
-            lastSyncedHash = sig
+        val sig = baseSig * 31 + syncablePlaylists.sumOf { it.trackIds.size }
+        if (sig == lastSyncedHash) return
+        lastSyncedHash = sig
+        // Never send Yandex displayName/avatarUrl during playlist sync; custom Platter profile has priority.
+        val updatedMe = runCatching {
+            friendsApi.updateProfile(
+                FriendProfileUpdateBody(
+                    displayName = null,
+                    avatarUrl = null,
+                    playlists = syncablePlaylists,
+                ),
+            )
+        }.onFailure {
+            lastSyncedHash = 0
+        }.getOrNull() ?: return
+
+        applyLoadedMe(updatedMe)
+
+        // Seed Yandex defaults ONLY if the server profile has blank displayName or blank avatarUrl.
+        val seedName = if (updatedMe.displayName.isBlank()) cleanName else null
+        val seedAvatar = if (updatedMe.avatarUrl.isNullOrBlank() && !avatarResetByUser) cleanDefaultAvatar else null
+        if (seedName != null || seedAvatar != null) {
             runCatching {
                 friendsApi.updateProfile(
                     FriendProfileUpdateBody(
-                        displayName = cleanName,
-                        avatarUrl = avatarToSync,
-                        playlists = syncablePlaylists,
+                        displayName = seedName,
+                        avatarUrl = seedAvatar,
                     ),
                 )
-            }.onSuccess { updatedMe ->
-                _state.update { it.copy(me = updatedMe) }
-            }.onFailure {
-                lastSyncedHash = 0
+            }.onSuccess { seededMe ->
+                applyLoadedMe(seededMe)
             }
         }
     }
@@ -368,7 +418,9 @@ class FriendsController(
         _state.update { it.copy(isUpdatingProfile = true, error = null) }
         return runCatching {
             val updated = friendsApi.uploadAvatar(jpegBytes)
-            _state.update { it.copy(me = updated, isUpdatingProfile = false) }
+            avatarResetByUser = false
+            applyLoadedMe(updated)
+            _state.update { it.copy(isUpdatingProfile = false) }
             uiActions?.triggerHaptic(PlatterHaptic.SUCCESS)
             updated
         }.onFailure { err ->
@@ -379,8 +431,10 @@ class FriendsController(
     suspend fun resetMyAvatar(fallbackAvatarUrl: String?): Result<FriendSelfProfileDto> {
         _state.update { it.copy(isUpdatingProfile = true, error = null) }
         return runCatching {
+            avatarResetByUser = fallbackAvatarUrl.isNullOrBlank()
             val updated = friendsApi.deleteAvatar(fallbackAvatarUrl)
-            _state.update { it.copy(me = updated, isUpdatingProfile = false) }
+            applyLoadedMe(updated)
+            _state.update { it.copy(isUpdatingProfile = false) }
             uiActions?.triggerHaptic(PlatterHaptic.LIGHT_TAP)
             updated
         }.onFailure { err ->
@@ -397,7 +451,8 @@ class FriendsController(
                     handle = handle?.trim(),
                 ),
             )
-            _state.update { it.copy(me = updated, isUpdatingProfile = false) }
+            applyLoadedMe(updated)
+            _state.update { it.copy(isUpdatingProfile = false) }
             updated
         }.onFailure { err ->
             _state.update {
@@ -416,7 +471,7 @@ class FriendsController(
         }
         return runCatching {
             val updated = friendsApi.updateProfile(FriendProfileUpdateBody(privacy = privacy))
-            _state.update { it.copy(me = updated) }
+            applyLoadedMe(updated)
             updated
         }.onFailure { err ->
             if (prevMe != null) {

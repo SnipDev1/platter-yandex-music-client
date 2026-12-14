@@ -10,6 +10,7 @@ import com.platter.music.data.api.YnisonSyncClient
 import com.platter.music.data.local.AppPreferences
 import com.platter.music.data.local.OfflineDownloadManager
 import com.platter.music.data.local.PlatterDatabase
+import com.platter.music.data.repository.FckCensorRepository
 import com.platter.music.data.repository.MusicRepository
 import com.platter.music.playback.FriendsController
 import com.platter.music.playback.PlaybackController
@@ -56,11 +57,17 @@ class PlatterContainer(
         deviceTitleProvider = { uiActions.deviceDisplayName },
         deviceTypeProvider = { if (uiActions.isDesktop) "WEB" else "ANDROID" },
     )
+    val fckCensor = FckCensorRepository(
+        paths = paths,
+        httpClient = api.httpClient,
+        prefs = preferences,
+    )
     val offlineManager = OfflineDownloadManager(
         paths = paths,
         api = api,
         dao = database.dao(),
         prefs = preferences,
+        fckCensor = fckCensor,
     )
     private var trackListenedCallback: (String) -> Unit = {}
     val repository = MusicRepository(
@@ -72,6 +79,7 @@ class PlatterContainer(
         prefs = preferences,
         offlineManager = offlineManager,
         statsApi = statsApi,
+        fckCensor = fckCensor,
         onClearOAuthSession = uiActions::clearOAuthSession,
         onTrackListened = { trackId -> trackListenedCallback(trackId) },
     )
@@ -81,7 +89,9 @@ class PlatterContainer(
         deviceIdProvider = { preferences.getOrCreateDeviceId() },
         nicknameProvider = {
             val info = preferences.settings.value.accountInfo
-            preferences.getRoomNickname(info?.displayName ?: info?.login)
+            preferences.getRoomNickname(
+                preferences.getPreferredNickname(info?.uid, info?.displayName ?: info?.login),
+            )
         },
     )
     val cloudSyncClient = CloudPlaybackSyncClient(

@@ -145,9 +145,11 @@ import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.Track
 import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.ui.components.DownloadedTrayIconVector
+import com.platter.music.ui.components.FckCensorBadge
 import com.platter.music.ui.components.FloatingHeartsOverlay
 import com.platter.music.ui.components.LikeHeartButton
 import com.platter.music.ui.components.LikedPink
+import com.platter.music.ui.components.LocalIsFckCensorTrack
 import com.platter.music.ui.components.LocalPopularTrackIds
 import com.platter.music.ui.components.VerticalTrackIndexLabel
 import com.platter.music.ui.components.VinylTrackCover
@@ -1686,6 +1688,9 @@ internal fun QueueTrackRowCard(
                         tint = if (isOffline) colorScheme.primary else colorScheme.onSurfaceVariant.copy(alpha = 0.34f),
                         modifier = Modifier.size(12.dp),
                     )
+                    if (LocalIsFckCensorTrack.current(track.id)) {
+                        FckCensorBadge(compact = true)
+                    }
                 }
 
                 Text(

@@ -1,9 +1,11 @@
 package com.platter.music.data.local
 
 import com.platter.music.data.api.YandexMusicApi
+import com.platter.music.data.repository.FckCensorRepository
 import com.platter.music.domain.model.AudioQuality
 import com.platter.music.domain.model.LrcLine
 import com.platter.music.domain.model.LyricsResult
+import com.platter.music.domain.model.StreamSource
 import com.platter.music.domain.model.Track
 import com.platter.music.platform.PlatformPaths
 import kotlinx.coroutines.CancellationException
@@ -53,6 +55,7 @@ class OfflineDownloadManager(
     private val api: YandexMusicApi,
     private val dao: PlatterDao,
     private val prefs: AppPreferences,
+    private val fckCensor: FckCensorRepository? = null,
 ) {
     private val offlineDir by lazy { File(paths.filesDir, "offline_audio").apply { mkdirs() } }
     private val offlineBasePath by lazy { offlineDir.canonicalFile.toPath() }
@@ -200,7 +203,7 @@ class OfflineDownloadManager(
 
     fun findOfflineCoverFile(rawUrlOrUri: String): File? = resolveOfflineCoverFile(rawUrlOrUri)
 
-    suspend fun cacheTrackLyrics(trackId: String, result: LyricsResult) {
+    suspend fun cacheTrackLyrics(trackId: String, result: LyricsResult, source: String = "yandex") {
         if (!SAFE_TRACK_ID_REGEX.matches(trackId)) return
         when (result) {
             is LyricsResult.Synced -> dao.upsertTrackLyrics(
@@ -209,7 +212,7 @@ class OfflineDownloadManager(
                     isSynced = true,
                     linesJson = lyricsJson.encodeToString(result.lines),
                     fullText = "",
-                    source = "yandex",
+                    source = source,
                     updatedAtMs = System.currentTimeMillis(),
                 ),
             )
@@ -219,7 +222,7 @@ class OfflineDownloadManager(
                     isSynced = false,
                     linesJson = "[]",
                     fullText = result.text,
-                    source = "yandex",
+                    source = source,
                     updatedAtMs = System.currentTimeMillis(),
                 ),
             )
@@ -302,72 +305,102 @@ class OfflineDownloadManager(
         if (!SAFE_TRACK_ID_REGEX.matches(track.id)) return
         _progress.update { it + (track.id to 0.02f) }
         var tmpFile: File? = null
-        var call: Call? = null
+        var activeCall: Call? = null
         try {
             dao.insertTracksIgnore(listOf(track.toEntity()))
             val prevOffline = dao.getOfflineFile(track.id)
-            val source = api.resolveStreamSource(track.id, quality)
-            val ext = when {
-                source.codec.contains("flac", ignoreCase = true) && !source.codec.contains("mp4") -> "flac"
-                source.codec.contains("mp4") || source.codec.contains("aac") -> "m4a"
-                else -> "mp3"
-            }
             val tmp = resolveOfflineFile("${track.id}.${UUID.randomUUID()}.tmp")
             tmpFile = tmp
-            val finalFile = resolveOfflineFile("${track.id}.$ext")
 
-            val request = Request.Builder().url(source.url).get().build()
-            val newCall = api.httpClient.newCall(request)
-            call = newCall
-            newCall.awaitResponse().use { response ->
-                if (!response.isSuccessful) error("HTTP ${response.code}")
-                val body = response.body ?: error("Empty download body")
-                val total = body.contentLength()
-                val minFreeBytes = maxOf(total, 0L) + 32L * 1024L * 1024L
-                if (offlineDir.usableSpace < minFreeBytes) error("Insufficient storage space")
-                var copied = 0L
-                var lastPct = 0.02f
-                var lastEmitMs = System.currentTimeMillis()
-                body.byteStream().use { input ->
-                    FileOutputStream(tmp).use { output ->
-                        val buffer = ByteArray(16 * 1024)
-                        while (true) {
-                            currentCoroutineContext().ensureActive()
-                            val read = input.read(buffer)
-                            if (read <= 0) break
-                            output.write(buffer, 0, read)
-                            copied += read
-                            if (total > 0L) {
-                                val pct = (copied.toFloat() / total.toFloat()).coerceIn(0.05f, 0.99f)
-                                val now = System.currentTimeMillis()
-                                if (abs(pct - lastPct) >= 0.02f || now - lastEmitMs >= 100L) {
-                                    lastPct = pct
-                                    lastEmitMs = now
-                                    _progress.update { it + (track.id to pct) }
+            suspend fun downloadSourceToTmp(src: StreamSource) {
+                if (tmp.exists()) tmp.delete()
+                val request = Request.Builder().url(src.url).get().build()
+                val newCall = api.httpClient.newCall(request)
+                activeCall = newCall
+                newCall.awaitResponse().use { response ->
+                    if (!response.isSuccessful) error("HTTP ${response.code}")
+                    val body = response.body ?: error("Empty download body")
+                    val total = body.contentLength()
+                    val minFreeBytes = maxOf(total, 0L) + 32L * 1024L * 1024L
+                    if (offlineDir.usableSpace < minFreeBytes) error("Insufficient storage space")
+                    var copied = 0L
+                    var lastPct = 0.02f
+                    var lastEmitMs = System.currentTimeMillis()
+                    body.byteStream().use { input ->
+                        FileOutputStream(tmp).use { output ->
+                            val buffer = ByteArray(16 * 1024)
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val read = input.read(buffer)
+                                if (read <= 0) break
+                                output.write(buffer, 0, read)
+                                copied += read
+                                if (total > 0L) {
+                                    val pct = (copied.toFloat() / total.toFloat()).coerceIn(0.05f, 0.99f)
+                                    val now = System.currentTimeMillis()
+                                    if (abs(pct - lastPct) >= 0.02f || now - lastEmitMs >= 100L) {
+                                        lastPct = pct
+                                        lastEmitMs = now
+                                        _progress.update { it + (track.id to pct) }
+                                    }
                                 }
                             }
                         }
                     }
+                    if (total > 0L && copied != total) error("Incomplete offline download ($copied/$total)")
                 }
-                if (total > 0L && copied != total) error("Incomplete offline download ($copied/$total)")
+            }
+
+            val fcSource = fckCensor?.resolveAudioStreamSource(track.id)
+            val usedSource = if (fcSource != null) {
+                try {
+                    downloadSourceToTmp(fcSource)
+                    fcSource
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    val yandexSource = api.resolveStreamSource(track.id, quality)
+                    downloadSourceToTmp(yandexSource)
+                    yandexSource
+                }
+            } else {
+                val yandexSource = api.resolveStreamSource(track.id, quality)
+                downloadSourceToTmp(yandexSource)
+                yandexSource
             }
 
             if (tmp.length() <= 0L) error("Zero-byte offline download")
+            val (finalCodec, ext) = if (usedSource.quality == FckCensorRepository.STREAM_QUALITY_FC) {
+                sniffCodecAndExtension(tmp, usedSource.codec)
+            } else {
+                val e = when {
+                    usedSource.codec.contains("flac", ignoreCase = true) && !usedSource.codec.contains("mp4") -> "flac"
+                    usedSource.codec.contains("mp4") || usedSource.codec.contains("aac") -> "m4a"
+                    usedSource.codec.contains("ogg") || usedSource.codec.contains("opus") -> "ogg"
+                    else -> "mp3"
+                }
+                usedSource.codec to e
+            }
+            val finalFile = resolveOfflineFile("${track.id}.$ext")
             Files.move(tmp.toPath(), finalFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
             val finalSize = finalFile.length()
             if (finalSize <= 0L) error("Zero-byte offline file")
             val coverPath = runCatching { downloadCoverForTrack(track) }.getOrNull()
             runCatching {
-                if (dao.getTrackLyrics(track.id) == null) {
+                val cachedLyrics = dao.getTrackLyrics(track.id)
+                val fcLyrics = fckCensor?.fetchLyrics(track.id)
+                if (fcLyrics != null) {
+                    cacheTrackLyrics(track.id, fcLyrics, source = "fckcensor")
+                } else if (cachedLyrics == null) {
                     val lyrics = api.getTrackLyrics(track.id)
-                    cacheTrackLyrics(track.id, lyrics)
+                    cacheTrackLyrics(track.id, lyrics, source = "yandex")
                 }
             }
             dao.upsertOfflineFile(
                 OfflineFileEntity(
                     trackId = track.id,
                     localPath = finalFile.absolutePath,
-                    codec = source.codec,
+                    codec = finalCodec,
                     sizeBytes = finalSize,
                     downloadedAtMs = System.currentTimeMillis(),
                     coverPath = coverPath,
@@ -377,14 +410,33 @@ class OfflineDownloadManager(
                 runCatching { File(prevOffline.localPath).delete() }
             }
         } catch (ce: CancellationException) {
-            call?.cancel()
+            activeCall?.cancel()
             tmpFile?.delete()
             throw ce
         } catch (_: Throwable) {
-            call?.cancel()
+            activeCall?.cancel()
             tmpFile?.delete()
         } finally {
             _progress.update { it - track.id }
+        }
+    }
+
+    private fun sniffCodecAndExtension(file: File, fallbackCodec: String): Pair<String, String> {
+        val header = ByteArray(12)
+        val n = runCatching {
+            file.inputStream().use { it.read(header) }
+        }.getOrDefault(0)
+        return when {
+            n >= 4 && header[0] == 'f'.code.toByte() && header[1] == 'L'.code.toByte() && header[2] == 'a'.code.toByte() && header[3] == 'C'.code.toByte() ->
+                "flac" to "flac"
+            n >= 8 && header[4] == 'f'.code.toByte() && header[5] == 't'.code.toByte() && header[6] == 'y'.code.toByte() && header[7] == 'p'.code.toByte() ->
+                "aac" to "m4a"
+            n >= 4 && header[0] == 'O'.code.toByte() && header[1] == 'g'.code.toByte() && header[2] == 'g'.code.toByte() && header[3] == 'S'.code.toByte() ->
+                "ogg" to "ogg"
+            fallbackCodec.contains("flac", ignoreCase = true) -> "flac" to "flac"
+            fallbackCodec.contains("aac", ignoreCase = true) -> "aac" to "m4a"
+            fallbackCodec.contains("ogg", ignoreCase = true) -> "ogg" to "ogg"
+            else -> "mp3" to "mp3"
         }
     }
 

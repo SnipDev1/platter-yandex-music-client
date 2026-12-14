@@ -1063,18 +1063,13 @@ private fun SocialHomeHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .clip(CircleShape)
-                .clickable(onClick = onOpenEditProfile),
-        ) {
-            FriendInitialsAvatar(
-                displayName = me?.displayName?.ifBlank { "?" } ?: "?",
-                avatarUrl = me?.avatarUrl,
-                isOnline = true,
-                sizeDp = 36,
-            )
-        }
+        FriendInitialsAvatar(
+            displayName = me?.displayName?.ifBlank { "?" } ?: "?",
+            avatarUrl = me?.avatarUrl,
+            isOnline = true,
+            sizeDp = 36,
+            onClick = onOpenEditProfile,
+        )
 
         Surface(
             shape = CircleShape,
@@ -1570,18 +1565,13 @@ private fun UnifiedSocialRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .clickable(onClick = onAvatarClick),
-            ) {
-                FriendInitialsAvatar(
-                    displayName = title,
-                    avatarUrl = avatarUrl,
-                    isOnline = isOnline,
-                    sizeDp = 42,
-                )
-            }
+            FriendInitialsAvatar(
+                displayName = title,
+                avatarUrl = avatarUrl,
+                isOnline = isOnline,
+                sizeDp = 42,
+                onClick = onAvatarClick,
+            )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
@@ -2731,19 +2721,14 @@ private fun InPlaceChatMessageBubble(
         ) {
             if (!isMine && isGroup) {
                 if (isLastInGroup) {
-                    Box(
-                        modifier = Modifier
-                            .padding(end = 6.dp)
-                            .clip(CircleShape)
-                            .clickable(onClick = onOpenSenderProfile),
-                    ) {
-                        FriendInitialsAvatar(
-                            displayName = msg.senderName,
-                            avatarUrl = senderAvatarUrl,
-                            isOnline = false,
-                            sizeDp = 28,
-                        )
-                    }
+                    FriendInitialsAvatar(
+                        displayName = msg.senderName,
+                        avatarUrl = senderAvatarUrl,
+                        isOnline = false,
+                        sizeDp = 28,
+                        modifier = Modifier.padding(end = 6.dp),
+                        onClick = onOpenSenderProfile,
+                    )
                 } else {
                     Spacer(Modifier.width(34.dp))
                 }

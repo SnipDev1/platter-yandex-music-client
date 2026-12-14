@@ -16,6 +16,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -28,6 +29,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -85,6 +87,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.compose.LocalPlatformContext
 import coil3.compose.rememberAsyncImagePainter
 import coil3.request.ImageRequest
@@ -134,6 +137,32 @@ val LocalLikedPulseAlpha = staticCompositionLocalOf<State<Float>> { ZeroPulseAlp
 val LocalVinylTextMeasurer = staticCompositionLocalOf<TextMeasurer?> { null }
 
 val LocalPopularTrackIds = staticCompositionLocalOf<Set<String>> { emptySet() }
+
+val LocalIsFckCensorTrack = staticCompositionLocalOf<(String) -> Boolean> { { false } }
+
+@Composable
+internal fun FckCensorBadge(
+    compact: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(4.dp),
+        color = colorScheme.primary.copy(alpha = 0.14f),
+        border = BorderStroke(0.8.dp, colorScheme.primary.copy(alpha = 0.40f)),
+        modifier = modifier,
+    ) {
+        Text(
+            text = "FC",
+            fontSize = if (compact) 8.5.sp else 9.sp,
+            lineHeight = if (compact) 10.sp else 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = colorScheme.primary,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = if (compact) 4.dp else 5.dp, vertical = 1.dp),
+        )
+    }
+}
 
 @Composable
 fun rememberSharedLikedPulseAlphaState(enabled: Boolean = true): State<Float> {

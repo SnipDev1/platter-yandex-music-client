@@ -222,6 +222,7 @@ import com.platter.music.ui.components.LivingLightAuroraBackground
 import com.platter.music.ui.components.rememberIncomingReactionState
 import com.platter.music.ui.components.ListeningRecapOverlay
 import com.platter.music.ui.components.LocalLikedPulseAlpha
+import com.platter.music.ui.components.LocalIsFckCensorTrack
 import com.platter.music.ui.components.LocalPopularTrackIds
 import com.platter.music.ui.components.LocalVinylTextMeasurer
 import com.platter.music.ui.components.RztReleaseScreen
@@ -580,6 +581,8 @@ fun PlatterRoot(
     val wavePresets by app.repository.wavePresetsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val personalTopTrackIds by app.repository.personalTopIdsFlow.collectAsStateWithLifecycle(initialValue = emptySet())
     val popularTrackIds by app.repository.popularTrackIdsFlow.collectAsStateWithLifecycle(initialValue = emptySet())
+    val fckCensorCatalog by app.fckCensor.catalogFlow.collectAsStateWithLifecycle()
+    val fckCensorStatus by app.fckCensor.status.collectAsStateWithLifecycle()
     val playScores by app.repository.playScoresFlow.collectAsStateWithLifecycle()
     val listeningStats by app.repository.listeningStatsFlow.collectAsStateWithLifecycle()
     val localDeviceTracks by app.repository.localDeviceTracksFlow.collectAsStateWithLifecycle()
@@ -1362,6 +1365,12 @@ fun PlatterRoot(
     val openAllAlbumsSheet = remember { { req: AllAlbumsSheetRequest -> activeAllAlbumsRequest = req } }
     val openRepeatHoldMenu = remember { { req: RepeatHoldMenuRequest -> activeRepeatMenuRequest = req } }
 
+    val isFckCensorTrackChecker = remember(fckCensorCatalog, settings.fckCensorEnabled) {
+        { trackId: String ->
+            settings.fckCensorEnabled && fckCensorCatalog.isTrackAffected(trackId.substringBefore(":"))
+        }
+    }
+
     MaterialTheme(colorScheme = colorScheme) {
         CompositionLocalProvider(
             LocalContentColor provides colorScheme.onBackground,
@@ -1373,6 +1382,7 @@ fun PlatterRoot(
             LocalLikedPulseAlpha provides sharedLikedPulseAlpha,
             LocalVinylTextMeasurer provides sharedVinylTextMeasurer,
             LocalPopularTrackIds provides popularTrackIds,
+            LocalIsFckCensorTrack provides isFckCensorTrackChecker,
             LocalOpenAllAlbumsSheet provides openAllAlbumsSheet,
             LocalOpenRepeatHoldMenu provides openRepeatHoldMenu,
         ) {
@@ -2304,6 +2314,18 @@ fun PlatterRoot(
                             onToggleBpmDiscSpeed = { app.preferences.setBpmDiscSpeedEnabled(it) },
                             onToggleAutoSyncDevices = { app.preferences.setAutoSyncAcrossDevicesEnabled(it) },
                             onToggleCloudStats = { app.preferences.setCloudStatsEnabled(it) },
+                            fckCensorStatus = fckCensorStatus,
+                            onToggleFckCensor = { enabled ->
+                                app.preferences.setFckCensorEnabled(enabled)
+                                app.repository.clearFailedFckCensorAudioCache()
+                                if (enabled) {
+                                    scope.launch { app.fckCensor.ensureFresh() }
+                                }
+                            },
+                            onRefreshFckCensor = {
+                                scope.launch { app.repository.refreshFckCensorCatalog() }
+                            },
+                            onSetFckCensorMirror = { url -> app.preferences.setFckCensorMirrorUrl(url) },
                             onClearOffline = { scope.launch { app.offlineManager.clearAll() } },
                             onClearCloudStats = {
                                 scope.launch {

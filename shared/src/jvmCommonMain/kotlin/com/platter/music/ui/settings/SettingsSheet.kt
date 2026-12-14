@@ -30,6 +30,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
@@ -53,12 +54,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.platter.music.data.api.FriendPrivacySettings
 import com.platter.music.data.local.AppSettings
+import com.platter.music.data.repository.FckCensorStatus
 import com.platter.music.domain.model.AppLanguage
 import com.platter.music.domain.model.AudioQuality
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.ThemeMode
 import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.ui.components.FriendPrivacySettingsContent
+import com.platter.music.ui.components.trackTextInputFocus
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.liquidGlass
@@ -84,6 +87,10 @@ fun SettingsScreen(
     onToggleBpmDiscSpeed: (Boolean) -> Unit = {},
     onToggleAutoSyncDevices: (Boolean) -> Unit = {},
     onToggleCloudStats: (Boolean) -> Unit = {},
+    fckCensorStatus: FckCensorStatus = FckCensorStatus(),
+    onToggleFckCensor: (Boolean) -> Unit = {},
+    onRefreshFckCensor: () -> Unit = {},
+    onSetFckCensorMirror: (String) -> Unit = {},
     onClearOffline: () -> Unit,
     onClearCloudStats: () -> Unit = {},
     onRescanLocalMusic: () -> Unit = {},
@@ -392,6 +399,104 @@ fun SettingsScreen(
             checked = settings.cloudStatsEnabled,
             onCheckedChange = onToggleCloudStats,
         )
+        SettingToggleRow(
+            title = strings.fckCensorTitle,
+            subtitle = strings.fckCensorSubtitle,
+            checked = settings.fckCensorEnabled,
+            onCheckedChange = onToggleFckCensor,
+        )
+        if (settings.fckCensorEnabled) {
+            var mirrorDraft by remember(settings.fckCensorMirrorUrl) { mutableStateOf(settings.fckCensorMirrorUrl) }
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlass(
+                        cornerRadius = 18.dp,
+                        isDark = deckColors.isDark,
+                        tint = colorScheme.primary.copy(alpha = 0.25f),
+                        useContentBackdrop = false,
+                        refractionThickness = 12.dp,
+                    ),
+                shape = RoundedCornerShape(18.dp),
+                color = Color.Transparent,
+                shadowElevation = 0.dp,
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                            Text(
+                                text = strings.fckCensorStatusSummary(
+                                    audioCount = fckCensorStatus.replacementsCount,
+                                    tracksCount = fckCensorStatus.tracksCount,
+                                    albumsCount = fckCensorStatus.albumsCount,
+                                ),
+                                fontSize = 12.sp,
+                                color = colorScheme.onSurfaceVariant,
+                            )
+                            fckCensorStatus.lastError?.takeIf { it.isNotBlank() }?.let { err ->
+                                Text(
+                                    text = err,
+                                    fontSize = 11.5.sp,
+                                    color = colorScheme.error,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = onRefreshFckCensor,
+                            enabled = !fckCensorStatus.isRefreshing,
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            if (fckCensorStatus.isRefreshing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = colorScheme.primary,
+                                )
+                            } else {
+                                Text(strings.fckCensorRefreshAction, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = mirrorDraft,
+                            onValueChange = { mirrorDraft = it },
+                            singleLine = true,
+                            label = { Text(strings.fckCensorMirrorLabel, fontSize = 12.sp) },
+                            placeholder = { Text("https://raw.githubusercontent.com/...", fontSize = 12.sp) },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f).trackTextInputFocus(),
+                        )
+                        if (mirrorDraft.trim() != settings.fckCensorMirrorUrl.trim()) {
+                            OutlinedButton(
+                                onClick = {
+                                    onSetFckCensorMirror(mirrorDraft)
+                                    onRefreshFckCensor()
+                                },
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            ) {
+                                Text(strings.fckCensorMirrorSave, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         if (uiActions.supportsBatteryOptimizationPrompt()) {
             var ignoringBattery by remember { mutableStateOf(uiActions.isIgnoringBatteryOptimizations()) }

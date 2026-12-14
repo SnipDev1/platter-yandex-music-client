@@ -54,6 +54,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -93,9 +94,11 @@ class MusicRepository(
     private val prefs: AppPreferences,
     val offlineManager: OfflineDownloadManager,
     private val statsApi: PlatterStatsApi = PlatterStatsApi(api.httpClient),
+    val fckCensor: FckCensorRepository? = null,
     private val onClearOAuthSession: () -> Unit = {},
     private val onTrackListened: ((String) -> Unit)? = null,
 ) {
+    private val failedFckCensorAudioIds = ConcurrentHashMap.newKeySet<String>()
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val likeMutex = Mutex()
     private val playlistMutationMutex = Mutex()
@@ -188,7 +191,10 @@ class MusicRepository(
         .distinctUntilChanged()
         .flowOn(Dispatchers.IO)
     val offlineTracksFlow: Flow<List<Track>> = dao.observeOfflineTracks()
-        .map { list -> list.map { it.toDomain() } }
+        .map { list ->
+            val domains = list.map { it.toDomain() }
+            fckCensor?.patchTracks(domains) ?: domains
+        }
         .distinctUntilChanged()
         .flowOn(Dispatchers.IO)
 
@@ -428,7 +434,7 @@ class MusicRepository(
         val cachedById = dao.getTracksByIds(combinedRecentIds).associate { it.id to it.toDomain() }.toMutableMap()
         val missingCloudRecent = combinedRecentIds.filter { it !in cachedById }
         if (missingCloudRecent.isNotEmpty()) {
-            runCatching { api.getTracksByIds(missingCloudRecent) }.getOrDefault(emptyList())
+            fetchTracksByIdsPatched(missingCloudRecent)
                 .forEach { cachedById[it.id] = it }
         }
         return combinedRecentIds.mapNotNull { cachedById[it] }
@@ -852,7 +858,7 @@ class MusicRepository(
         if (likedShortIds != null) {
             if (likedShortIds.isNotEmpty()) {
                 runCatching {
-                    val tracks = api.getTracksByIds(likedShortIds.take(100)).map { track ->
+                    val tracks = fetchTracksByIdsPatched(likedShortIds.take(100)).map { track ->
                         track.copy(
                             isLiked = true,
                             isDisliked = dislikedIds.contains(track.id),
@@ -886,13 +892,14 @@ class MusicRepository(
         extraPopularIds: Set<String> = emptySet(),
     ): List<Track> {
         if (list.isEmpty()) return list
+        val patchedList = fckCensor?.patchTracks(list) ?: list
         val currentKnown = popularTrackIdsFlow.value
-        val newlyPopular = list.filter { it.isPopular && it.id !in currentKnown && !it.id.startsWith("local_") }
+        val newlyPopular = patchedList.filter { it.isPopular && it.id !in currentKnown && !it.id.startsWith("local_") }
         if (newlyPopular.isNotEmpty()) {
             runCatching { dao.upsertTracksPreservingFlags(newlyPopular.map { it.toEntity() }) }
         }
-        val missingPopIds = list.asSequence().filter { !it.isPopular }.map { it.id }.distinct().toList()
-        if (missingPopIds.isEmpty()) return list
+        val missingPopIds = patchedList.asSequence().filter { !it.isPopular }.map { it.id }.distinct().toList()
+        if (missingPopIds.isEmpty()) return patchedList
         val knownPop = HashSet<String>(currentKnown.size + extraPopularIds.size)
         knownPop.addAll(currentKnown)
         knownPop.addAll(extraPopularIds)
@@ -902,8 +909,8 @@ class MusicRepository(
                 if (entity.isPopular) knownPop.add(entity.id)
             }
         }
-        if (knownPop.isEmpty()) return list
-        return list.map { t -> if (!t.isPopular && t.id in knownPop) t.copy(isPopular = true) else t }
+        if (knownPop.isEmpty()) return patchedList
+        return patchedList.map { t -> if (!t.isPopular && t.id in knownPop) t.copy(isPopular = true) else t }
     }
 
     suspend fun getCachedCrateTracks(crate: Crate): List<Track> = withContext(Dispatchers.IO) {
@@ -995,7 +1002,7 @@ class MusicRepository(
                         }
                         val counts = items.associate { it.id to it.playCount }
                         _likedTrackIds.value = items.mapTo(HashSet()) { it.id }
-                        api.getTracksByIds(ids).map { t ->
+                        fetchTracksByIdsPatched(ids).map { t ->
                             t.copy(isLiked = true, playCount = counts[t.id] ?: t.playCount)
                         }
                     }.getOrNull()
@@ -1050,8 +1057,7 @@ class MusicRepository(
                     }
                     mergedCrate to safeTracks
                 } else if (crate.syncedTrackIds.isNotEmpty()) {
-                    val hydrated = runCatching { api.getTracksByIds(crate.syncedTrackIds.take(200)) }
-                        .getOrDefault(emptyList())
+                    val hydrated = fetchTracksByIdsPatched(crate.syncedTrackIds.take(200))
                     val decorated = decorate(enrichPopularFlags(hydrated, cachedPopularIds))
                         .map { it.copy(playCount = 0) }
                     crate.copy(trackCount = maxOf(crate.trackCount, decorated.size)) to decorated
@@ -1062,7 +1068,7 @@ class MusicRepository(
             CrateType.ALBUM -> {
                 val albumId = crate.ownerUid
                 val refreshed = if (albumId != null) {
-                    runCatching { api.getAlbumWithTracks(albumId) }.getOrNull()
+                    runCatching { fetchAlbumWithTracksPatched(albumId) }.getOrNull()
                 } else {
                     null
                 }
@@ -1298,7 +1304,7 @@ class MusicRepository(
         }
         val missingPriority = priorityTrackIds.filter { it.isNotBlank() && !it.startsWith("local_") && !resultMap.containsKey(it) }.take(12)
         if (missingPriority.isNotEmpty()) {
-            val fetched = runCatching { api.getTracksByIds(missingPriority) }.getOrDefault(emptyList())
+            val fetched = fetchTracksByIdsPatched(missingPriority)
             if (fetched.isNotEmpty()) {
                 val likedIds = _likedTrackIds.value
                 val enriched = fetched.map { it.copy(isLiked = likedIds.contains(it.id)) }
@@ -1353,7 +1359,7 @@ class MusicRepository(
 
     suspend fun hydrateTrackIds(ids: List<String>): List<Track> = withContext(Dispatchers.IO) {
         if (ids.isEmpty()) return@withContext emptyList()
-        val fetched = runCatching { api.getTracksByIds(ids) }.getOrDefault(emptyList())
+        val fetched = fetchTracksByIdsPatched(ids)
         val likedIds = _likedTrackIds.value
         val byId = fetched.associateBy { it.id }
         val resolved = ids.mapNotNull { raw ->
@@ -1361,6 +1367,50 @@ class MusicRepository(
             byId[numeric]?.copy(isLiked = likedIds.contains(numeric))
         }
         enrichPopularFlags(resolved)
+    }
+
+    private suspend fun fetchTracksByIdsPatched(ids: List<String>): List<Track> {
+        if (ids.isEmpty()) return emptyList()
+        val fetched = runCatching { api.getTracksByIds(ids) }.getOrDefault(emptyList())
+        val fc = fckCensor ?: return fetched
+        val present = fetched.mapTo(HashSet()) { it.id.substringBefore(":") }
+        val restored = ids.mapNotNull { raw ->
+            val bare = raw.substringBefore(":")
+            if (bare !in present) fc.buildRestoredTrack(bare) else null
+        }
+        return fc.patchTracks(fetched + restored)
+    }
+
+    private suspend fun fetchAlbumWithTracksPatched(albumId: Long): Pair<Crate, List<Track>> {
+        val base = try {
+            api.getAlbumWithTracks(albumId)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (err: Throwable) {
+            fckCensor?.mergeAlbumWithTracks(albumId, null, emptyList())?.let { return it }
+            throw err
+        }
+        return fckCensor?.mergeAlbumWithTracks(albumId, base.first, base.second) ?: base
+    }
+
+    fun isFckCensorAudioActive(trackId: String): Boolean =
+        fckCensor?.isAudioReplaced(trackId) == true &&
+            !failedFckCensorAudioIds.contains(trackId.substringBefore(":"))
+
+    fun isFckCensorTrackAffected(trackId: String): Boolean =
+        fckCensor?.isTrackAffected(trackId) == true
+
+    fun markFckCensorStreamFailed(trackId: String) {
+        failedFckCensorAudioIds.add(trackId.substringBefore(":"))
+    }
+
+    fun clearFailedFckCensorAudioCache() {
+        failedFckCensorAudioIds.clear()
+    }
+
+    suspend fun refreshFckCensorCatalog(): Result<FckCensorStatus> {
+        failedFckCensorAudioIds.clear()
+        return fckCensor?.forceRefresh() ?: Result.success(FckCensorStatus())
     }
 
     private fun applyCustomPlaylistCover(crate: Crate): Crate {
@@ -1703,6 +1753,9 @@ class MusicRepository(
                 isOffline = true,
             )
         }
+        if (!failedFckCensorAudioIds.contains(track.id.substringBefore(":"))) {
+            fckCensor?.resolveAudioStreamSource(track.id)?.let { return@withContext it }
+        }
         api.resolveStreamSource(track.id, prefs.settings.value.audioQuality)
     }
 
@@ -1718,14 +1771,23 @@ class MusicRepository(
     }
 
     suspend fun fetchLyrics(trackId: String): LyricsResult = withContext(Dispatchers.IO) {
-        val cached = dao.getTrackLyrics(trackId)?.let(offlineManager::decodeCachedLyrics)
-        if (offlineManager.getLocalFileIfReady(trackId) != null && cached != null) {
+        val cachedEntity = dao.getTrackLyrics(trackId)
+        val cached = cachedEntity?.let(offlineManager::decodeCachedLyrics)
+        val fcHasLyrics = fckCensor?.hasLyricsOverride(trackId) == true
+        if (offlineManager.getLocalFileIfReady(trackId) != null && cached != null && (!fcHasLyrics || cachedEntity.source == "fckcensor")) {
             return@withContext cached
+        }
+        if (fcHasLyrics) {
+            val fcRemote = runCatching { fckCensor?.fetchLyrics(trackId) }.getOrNull()
+            if (fcRemote is LyricsResult.Synced || fcRemote is LyricsResult.Plain) {
+                offlineManager.cacheTrackLyrics(trackId, fcRemote, source = "fckcensor")
+                return@withContext fcRemote
+            }
         }
         val remote = runCatching { api.getTrackLyrics(trackId) }.getOrNull()
         when (remote) {
             is LyricsResult.Synced, is LyricsResult.Plain -> {
-                offlineManager.cacheTrackLyrics(trackId, remote)
+                offlineManager.cacheTrackLyrics(trackId, remote, source = "yandex")
                 remote
             }
             else -> cached ?: remote ?: LyricsResult.Unavailable
@@ -1734,7 +1796,8 @@ class MusicRepository(
 
     suspend fun search(query: String, type: String = "all"): GlobalSearchResults = withContext(Dispatchers.IO) {
         val res = api.search(query, type)
-        res.copy(tracks = enrichPopularFlags(res.tracks))
+        val augmented = fckCensor?.augmentSearchResults(query, type, res) ?: res
+        augmented.copy(tracks = enrichPopularFlags(augmented.tracks))
     }
 
     suspend fun getArtistAvatar(artistId: Long): String? = withContext(Dispatchers.IO) {
@@ -1762,7 +1825,12 @@ class MusicRepository(
         val epoch = sessionEpoch.get()
         val info = api.getArtistBriefInfo(artistId)
         val resolvedId = info.artistId.takeIf { it > 0L } ?: artistId
-        val avatar = info.coverUri?.takeIf { it.isNotBlank() }
+        val patchedInfo = fckCensor?.applyArtistPagePatches(
+            artistId = resolvedId,
+            data = info,
+            hydrateTracks = ::fetchTracksByIdsPatched,
+        ) ?: info
+        val avatar = patchedInfo.coverUri?.takeIf { it.isNotBlank() }
         if (avatar != null && sessionEpoch.get() == epoch) {
             negativeArtistAvatarIds.remove(resolvedId)
             lastArtistAvatars = lastArtistAvatars + (resolvedId to avatar)
@@ -1771,8 +1839,8 @@ class MusicRepository(
             }
             _listeningStats.update { cur -> applyKnownArtistAvatars(cur, lastArtistAvatars) }
         }
-        info.copy(
-            popularTracks = enrichPopularFlags(info.popularTracks),
+        patchedInfo.copy(
+            popularTracks = enrichPopularFlags(patchedInfo.popularTracks),
             isLiked = _likedArtistIds.value.contains(resolvedId),
             isDisliked = _dislikedArtistIds.value.contains(resolvedId),
         )
@@ -1915,7 +1983,14 @@ class MusicRepository(
     }
 
     suspend fun getArtistTracksPage(artistId: Long, page: Int, pageSize: Int = 50): List<Track> = withContext(Dispatchers.IO) {
-        enrichPopularFlags(api.getArtistTracksPage(artistId, page, pageSize))
+        val base = api.getArtistTracksPage(artistId, page, pageSize)
+        val patched = fckCensor?.applyArtistTracksPagePatches(
+            artistId = artistId,
+            page = page,
+            tracks = base,
+            hydrateTracks = ::fetchTracksByIdsPatched,
+        ) ?: base
+        enrichPopularFlags(patched)
     }
 
     suspend fun resolveYandexDeepLink(link: YandexMusicDeepLink): YandexMusicDeepLink? = withContext(Dispatchers.IO) {
@@ -1929,14 +2004,14 @@ class MusicRepository(
         val reqId = if (!albumId.isNullOrBlank()) "$trackId:$albumId" else trackId
         val liked = _likedTrackIds.value
         val disliked = dao.observeDislikedTrackIds().first().toSet()
-        val fetched = api.getTracksByIds(listOf(reqId)).firstOrNull()?.let { t ->
+        val fetched = fetchTracksByIdsPatched(listOf(reqId)).firstOrNull()?.let { t ->
             t.copy(isLiked = liked.contains(t.id), isDisliked = disliked.contains(t.id))
         } ?: return@withContext null
         enrichPopularFlags(listOf(fetched)).firstOrNull()
     }
 
     suspend fun loadExternalAlbum(albumId: Long): Pair<Crate, List<Track>> = withContext(Dispatchers.IO) {
-        val (crate, tracks) = api.getAlbumWithTracks(albumId)
+        val (crate, tracks) = fetchAlbumWithTracksPatched(albumId)
         val liked = _likedTrackIds.value
         val likedAlbums = dao.observeLikedAlbumIds().first().toSet()
         val disliked = dao.observeDislikedTrackIds().first().toSet()
