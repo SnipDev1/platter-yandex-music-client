@@ -179,33 +179,23 @@ class QueueModesTest {
     }
 
     @Test
-    fun `shouldUseGoldDiamondEngraving selects gold for cool or light backgrounds and silver for warm dark ones`() {
+    fun `shouldUseGoldDiamondEngraving selects gold for cool covers and silver for warm or neutral ones`() {
         assertTrue(
             com.platter.music.ui.components.shouldUseGoldDiamondEngraving(
-                isDark = true,
                 primaryColor = androidx.compose.ui.graphics.Color(0xFF3DA8FF),
                 secondaryColor = androidx.compose.ui.graphics.Color(0xFFB85CFF),
             ),
         )
         assertFalse(
             com.platter.music.ui.components.shouldUseGoldDiamondEngraving(
-                isDark = true,
                 primaryColor = androidx.compose.ui.graphics.Color(0xFFFA703D),
                 secondaryColor = androidx.compose.ui.graphics.Color(0xFFFAC747),
             ),
         )
         assertFalse(
             com.platter.music.ui.components.shouldUseGoldDiamondEngraving(
-                isDark = true,
                 primaryColor = androidx.compose.ui.graphics.Color(0xFF282D36),
                 secondaryColor = androidx.compose.ui.graphics.Color(0xFF1A1E24),
-            ),
-        )
-        assertTrue(
-            com.platter.music.ui.components.shouldUseGoldDiamondEngraving(
-                isDark = false,
-                primaryColor = androidx.compose.ui.graphics.Color(0xFFFA703D),
-                secondaryColor = androidx.compose.ui.graphics.Color(0xFFFAC747),
             ),
         )
     }

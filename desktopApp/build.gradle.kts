@@ -83,7 +83,7 @@ compose.desktop {
                 TargetFormat.AppImage,
             )
             packageName = "Platter"
-            packageVersion = "1.20.10"
+            packageVersion = "1.20.11"
             description = "Platter — vinyl turntable client for Yandex Music"
             vendor = "Platter"
 

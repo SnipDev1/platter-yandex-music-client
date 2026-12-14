@@ -97,19 +97,14 @@ internal fun medalEngravingInkColor(style: DiscMedalStyle): Color = when (style)
 }
 
 /**
- * Selects expressive metallic Gold vs Silver debossed engraving ink for the Liquid Sapphire bezel
- * based on cover color temperature and theme brightness so lettering remains legible and luminous.
+ * Selects Gold (on cool covers) vs Silver (on warm or neutral covers) engraving for the sapphire ring.
  */
 internal fun shouldUseGoldDiamondEngraving(
-    isDark: Boolean,
     primaryColor: Color,
     secondaryColor: Color,
-    coverWhiteness: Float = 0f,
 ): Boolean {
-    if (!isDark || coverWhiteness >= 0.50f) return true
     val mixR = primaryColor.red * 0.58f + secondaryColor.red * 0.42f
     val mixB = primaryColor.blue * 0.58f + secondaryColor.blue * 0.42f
-    // Cool (blue/violet) backgrounds -> gold lettering; warm or neutral dark ones -> silver.
     return (mixB - mixR) > 0.08f
 }
 
