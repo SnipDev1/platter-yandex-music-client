@@ -1122,11 +1122,13 @@ private fun EngravedRingTextOverlay(
                 .drawWithCache {
                     val ringRadius = platterRadius * 0.948f
                     val circumference = (2.0 * PI * ringRadius).toFloat().coerceAtLeast(1f)
-                    var fontPx = (platterRadius * (if (isDiamond) 0.058f else 0.052f)).coerceIn(9.5f, 24f)
+                    val minFontPx = 8.dp.toPx()
+                    val maxFontPx = 22.dp.toPx()
+                    var fontPx = (platterRadius * (if (isDiamond) 0.058f else 0.052f)).coerceIn(minFontPx, maxFontPx)
                     val baseSpacing = fontPx * (if (isDiamond) 0.16f else 0.14f)
                     val cycle = "$unitText ★ "
-                    val haloBlurPx = 1.6.dp.toPx().coerceIn(1.2f, 4.5f)
-                    val edgeStrokePx = (fontPx * 0.075f).coerceIn(0.9f, 2.2f)
+                    val haloBlurPx = (fontPx * 0.085f).coerceIn(1.2f, 5.0f)
+                    val edgeStrokePx = (fontPx * 0.075f).coerceIn(1.0f, 3.0f)
 
                     data class GlyphLayouts(
                         val fill: TextLayoutResult,
@@ -1152,9 +1154,9 @@ private fun EngravedRingTextOverlay(
                         }
                         val haloStyle = if (isDiamond) {
                             inkStyle.copy(
-                                color = Color.Black.copy(alpha = 0.28f),
+                                color = Color.Black.copy(alpha = 0.45f),
                                 shadow = Shadow(
-                                    color = Color.Black.copy(alpha = 0.74f),
+                                    color = Color.Black.copy(alpha = 0.76f),
                                     offset = Offset.Zero,
                                     blurRadius = haloBlurPx,
                                 ),
@@ -1181,7 +1183,7 @@ private fun EngravedRingTextOverlay(
                     var singleCycleTotalW = singleCycleRawW + baseSpacing * cycle.length
 
                     if (singleCycleTotalW > circumference * 0.96f && singleCycleTotalW > 1f) {
-                        fontPx = (fontPx * (circumference * 0.92f / singleCycleTotalW)).coerceAtLeast(8f)
+                        fontPx = (fontPx * (circumference * 0.92f / singleCycleTotalW)).coerceAtLeast(7.dp.toPx())
                         glyphs = measureUniqueChars(fontPx)
                         singleCycleRawW = cycle.sumOf { glyphs[it]!!.fill.size.width.toDouble() }.toFloat()
                         singleCycleTotalW = singleCycleRawW + (fontPx * 0.10f) * cycle.length
@@ -1213,8 +1215,8 @@ private fun EngravedRingTextOverlay(
                     val lh = size.height.toInt().coerceAtLeast(1)
                     if (lw > 1 && lh > 1) {
                         val lipOffset = 0.5.dp.toPx()
-                        val haloOffsetX = 0.44.dp.toPx()
-                        val haloOffsetY = 0.55.dp.toPx()
+                        val haloOffsetX = fontPx * 0.056f
+                        val haloOffsetY = fontPx * 0.070f
                         engravingLayer.record(size = IntSize(lw, lh)) {
                             if (isDiamond) {
                                 // Frosted laser etch: soft dark blurred halo + subtle etched edge + pearl Gold/Silver face

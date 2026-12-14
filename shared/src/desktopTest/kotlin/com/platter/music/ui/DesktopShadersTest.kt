@@ -111,8 +111,10 @@ class DesktopShadersTest {
                         val grooveA = (groovePx ushr 24) and 0xFF
                         val ringA = (ringPx ushr 24) and 0xFF
                         assertTrue("Glass groove pixel should be translucent ($grooveA) for mode $mode", grooveA in 20..220)
-                        if (mode > 0.5f) {
-                            assertTrue("Medal ring pixel should be opaque ($ringA) for mode $mode", ringA > 200)
+                        if (mode in 0.5f..2.5f) {
+                            assertTrue("Metallic medal ring pixel should be opaque ($ringA) for mode $mode", ringA > 200)
+                        } else if (mode > 2.5f) {
+                            assertTrue("Crystal sapphire ring pixel should be translucent ($ringA) for mode $mode", ringA in 35..238)
                         } else {
                             assertTrue("Glass rim pixel should be translucent ($ringA) for plain mode", ringA in 20..245)
                         }
