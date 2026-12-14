@@ -183,9 +183,21 @@ data class FriendDetailProfileDto(
     @SerialName("current_streak_days") val currentStreakDays: Int = 0,
     @SerialName("top_artists") val topArtists: List<CloudArtistStatsDto> = emptyList(),
     @SerialName("top_tracks") val topTracks: List<FriendTopTrackDto> = emptyList(),
+    @SerialName("top_albums") val topAlbums: List<CloudAlbumStatsDto> = emptyList(),
     @SerialName("common_tracks") val commonTracks: List<CommonTrackDto> = emptyList(),
     val playlists: List<SyncedPlaylistDto> = emptyList(),
     @SerialName("wave_seeds") val waveSeeds: List<String> = emptyList(),
+)
+
+@Serializable
+data class UserPublicProfileDto(
+    val uid: Long,
+    @SerialName("display_name") val displayName: String = "",
+    val handle: String? = null,
+    @SerialName("avatar_url") val avatarUrl: String? = null,
+    @SerialName("is_online") val isOnline: Boolean = false,
+    @SerialName("last_seen_at_ms") val lastSeenAtMs: Long = 0L,
+    @SerialName("friendship_status") val friendshipStatus: String = "none",
 )
 
 @Serializable
@@ -461,6 +473,9 @@ class FriendsApi(
             .build()
         return requestJson("GET", url.toString())
     }
+
+    suspend fun getUserPublicProfile(targetUid: Long): UserPublicProfileDto =
+        requestJson("GET", "$normalizedBaseUrl/v1/users/$targetUid/profile")
 
     suspend fun getInbox(): FriendInboxResponseDto = requestJson("GET", "$normalizedBaseUrl/v1/friends/inbox")
 

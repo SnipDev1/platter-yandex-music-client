@@ -77,10 +77,19 @@ data class FriendsUiState(
         get() = incoming.size + unreadChatsCount
 }
 
+data class FriendTopAlbumUi(
+    val albumId: String,
+    val title: String,
+    val artistLine: String,
+    val coverUri: String?,
+    val plays: Int,
+)
+
 data class FriendLoadedProfile(
     val profile: FriendDetailProfileDto,
     val hydratedTopTracks: List<Track> = emptyList(),
     val hydratedCommonTracks: List<Pair<Track, CommonTrackDto>> = emptyList(),
+    val hydratedTopAlbums: List<FriendTopAlbumUi> = emptyList(),
     val friendTrackPlays: Map<String, Int> = emptyMap(),
     val supplementalPlaylists: List<Crate> = emptyList(),
 )
@@ -579,13 +588,38 @@ class FriendsController(
         val resolvedCommon = profile.commonTracks.mapNotNull { ct ->
             hydratedById[ct.trackId]?.copy(playCount = 0)?.let { tr -> tr to ct }
         }
+        val tracksByAlbumId = resolvedTracks.filter { !it.albumId.isNullOrBlank() }.groupBy { it.albumId!! }
+        val resolvedAlbums = profile.topAlbums.mapNotNull { ca ->
+            val albId = ca.albumId.trim()
+            if (albId.isBlank()) return@mapNotNull null
+            val matchingTrack = tracksByAlbumId[albId]?.firstOrNull()
+            FriendTopAlbumUi(
+                albumId = albId,
+                title = matchingTrack?.albumTitle?.takeIf { it.isNotBlank() }
+                    ?: matchingTrack?.title?.takeIf { it.isNotBlank() }
+                    ?: albId,
+                artistLine = matchingTrack?.artists.orEmpty(),
+                coverUri = ca.coverUri ?: matchingTrack?.coverUri,
+                plays = ca.plays,
+            )
+        }
         FriendLoadedProfile(
             profile = profile,
             hydratedTopTracks = resolvedTracks,
             hydratedCommonTracks = resolvedCommon,
+            hydratedTopAlbums = resolvedAlbums,
             friendTrackPlays = friendPlaysById,
             supplementalPlaylists = emptyList(),
         )
+    }
+
+    suspend fun loadUserPublicProfile(targetUid: Long): Result<com.platter.music.data.api.UserPublicProfileDto> =
+        runCatching { friendsApi.getUserPublicProfile(targetUid) }
+
+    suspend fun sendFriendRequestToUid(targetUid: Long): Result<String> = runCatching {
+        val ack = friendsApi.sendRequest(targetUid = targetUid, query = null)
+        refreshAll(silent = true, includeInbox = false)
+        ack.status
     }
 
     suspend fun openDmChat(friendUid: Long): Result<ChatSummaryDto> = runCatching {

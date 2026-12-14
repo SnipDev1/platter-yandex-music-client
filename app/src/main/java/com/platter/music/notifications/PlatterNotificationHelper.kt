@@ -120,7 +120,7 @@ object PlatterNotificationHelper {
             else -> CHANNEL_SOCIAL
         }
         val notification = NotificationCompat.Builder(context, resolvedChannel)
-            .setSmallIcon(R.drawable.ic_media_heart_filled)
+            .setSmallIcon(R.drawable.ic_notification_platter)
             .setContentTitle(title.ifBlank { "Platter" })
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))

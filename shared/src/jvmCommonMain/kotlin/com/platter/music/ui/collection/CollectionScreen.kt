@@ -148,18 +148,23 @@ import com.platter.music.domain.ListeningStatsSnapshot
 import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
+import com.platter.music.domain.model.Track
 import com.platter.music.domain.model.WaveTuning
 import com.platter.music.playback.FriendsUiState
 import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.platform.PlatformBackHandler
 import com.platter.music.platform.PlatterHaptic
+import com.platter.music.ui.components.AllTopAlbumsSheet
 import com.platter.music.ui.components.AllTopArtistsSheet
+import com.platter.music.ui.components.AllTopTracksSheet
 import com.platter.music.ui.components.DiscMedalStyle
 import com.platter.music.ui.components.DownloadedTrayIconVector
 import com.platter.music.ui.components.FriendInitialsAvatar
 import com.platter.music.ui.components.LikedPink
+import com.platter.music.ui.components.TopAlbumsSection
 import com.platter.music.ui.components.TopArtistsSection
+import com.platter.music.ui.components.TopTracksSection
 import com.platter.music.ui.components.VinylTrackCover
 import com.platter.music.ui.components.likedPulseBorderAndTint
 import com.platter.music.ui.components.medalMetallicBrush
@@ -234,6 +239,9 @@ fun CollectionScreen(
     crates: List<Crate>,
     likedAlbumIds: Set<String>,
     listeningStats: ListeningStatsSnapshot = ListeningStatsSnapshot.EMPTY,
+    statsTracksById: Map<String, Track> = emptyMap(),
+    personalTopTrackIds: Set<String> = emptySet(),
+    playStatsPeriod: PlayStatsPeriod = PlayStatsPeriod.YEAR,
     offlineCount: Int,
     localDeviceCount: Int,
     hasLocalPermission: Boolean,
@@ -244,6 +252,8 @@ fun CollectionScreen(
     audioEnergyProvider: () -> Float = { 0f },
     onOpenCrate: (Crate) -> Unit,
     onPlayCrate: (Crate) -> Unit = {},
+    onPlayTrack: (Track, List<Track>) -> Unit = { _, _ -> },
+    onOpenAlbumById: (String) -> Unit = {},
     onOpenLocalDevice: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenSearch: () -> Unit = {},
@@ -274,6 +284,8 @@ fun CollectionScreen(
     var showCreateDialog by remember { mutableStateOf(false) }
     var showAllAlbumsSheet by remember { mutableStateOf(false) }
     var showAllTopArtistsSheet by remember { mutableStateOf(false) }
+    var showAllTopTracksSheet by remember { mutableStateOf(false) }
+    var showAllTopAlbumsSheet by remember { mutableStateOf(false) }
     var newPlaylistTitle by remember { mutableStateOf("") }
     var playlistActionTarget by remember { mutableStateOf<Crate?>(null) }
     var playlistRenameTarget by remember { mutableStateOf<Crate?>(null) }
@@ -288,6 +300,17 @@ fun CollectionScreen(
     val userPlaylists = buckets.userPlaylists
     val albums = buckets.albums
     val artists = buckets.artists
+    val tracksByAlbumId = remember(statsTracksById) {
+        buildMap {
+            statsTracksById.values.forEach { t ->
+                val aid = t.albumId
+                if (!aid.isNullOrBlank() && !containsKey(aid)) put(aid, t)
+            }
+        }
+    }
+    val savedAlbumsById = remember(albums) {
+        albums.associateBy { it.id.removePrefix("alb_") }
+    }
 
     BoxWithConstraints(
         modifier = modifier.fillMaxSize(),
@@ -836,6 +859,32 @@ fun CollectionScreen(
             }
         }
 
+        if (statsTracksById.isNotEmpty()) {
+            item(contentType = "topTracksSection") {
+                TopTracksSection(
+                    snapshot = listeningStats,
+                    period = playStatsPeriod,
+                    tracksById = statsTracksById,
+                    personalTopTrackIds = personalTopTrackIds,
+                    onPlayTrack = onPlayTrack,
+                    onShowAll = { showAllTopTracksSheet = true },
+                )
+            }
+        }
+
+        if (listeningStats.periodAnalytics.isNotEmpty()) {
+            item(contentType = "topAlbumsSection") {
+                TopAlbumsSection(
+                    snapshot = listeningStats,
+                    period = playStatsPeriod,
+                    tracksByAlbumId = tracksByAlbumId,
+                    savedAlbumsById = savedAlbumsById,
+                    onOpenAlbum = onOpenAlbumById,
+                    onShowAll = { showAllTopAlbumsSheet = true },
+                )
+            }
+        }
+
         // Favorite Artists
         if (artists.isNotEmpty()) {
             item(contentType = "artistsRowSection") {
@@ -859,6 +908,28 @@ fun CollectionScreen(
             snapshot = listeningStats,
             onOpenArtist = onOpenArtist,
             onDismiss = { showAllTopArtistsSheet = false },
+        )
+    }
+
+    if (showAllTopTracksSheet) {
+        AllTopTracksSheet(
+            snapshot = listeningStats,
+            period = playStatsPeriod,
+            tracksById = statsTracksById,
+            personalTopTrackIds = personalTopTrackIds,
+            onPlayTrack = onPlayTrack,
+            onDismiss = { showAllTopTracksSheet = false },
+        )
+    }
+
+    if (showAllTopAlbumsSheet) {
+        AllTopAlbumsSheet(
+            snapshot = listeningStats,
+            period = playStatsPeriod,
+            tracksByAlbumId = tracksByAlbumId,
+            savedAlbumsById = savedAlbumsById,
+            onOpenAlbum = onOpenAlbumById,
+            onDismiss = { showAllTopAlbumsSheet = false },
         )
     }
 

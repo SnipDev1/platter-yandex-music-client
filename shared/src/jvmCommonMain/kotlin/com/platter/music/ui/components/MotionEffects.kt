@@ -881,7 +881,7 @@ fun OrbitalSpectrumHalo(
 
         val cx = size.width * 0.5f
         val cy = size.height * 0.5f
-        val discR = minOf(size.width, size.height) * 0.455f
+        val discR = minOf(size.width, size.height) * 0.475f
         val baseR = discR * 1.008f
         val t = timeSecRef[0]
         val energy = energyRef[0]

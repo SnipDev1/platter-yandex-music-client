@@ -232,3 +232,45 @@ jobs:
           name: Platter ${{ needs.meta.outputs.tag }}
           files: release-assets/*
           generate_release_notes: true
+
+  publish-dnf-repo:
+    name: Publish DNF/RPM Repo Metadata
+    needs: [meta, publish-release]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install createrepo-c
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y createrepo-c
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-artifacts
+          path: linux-rpms
+
+      - name: Generate lightweight repodata and push to dnf-repo branch
+        env:
+          TAG: ${{ needs.meta.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p dnf-stage
+          cp linux-rpms/*.rpm dnf-stage/
+          createrepo_c --baseurl="https://github.com/${REPO}/releases/download/${TAG}" dnf-stage
+          rm -f dnf-stage/*.rpm
+          cat > dnf-stage/platter.repo <<EOF
+          [platter]
+          name=Platter Repository
+          baseurl=https://raw.githubusercontent.com/${REPO}/dnf-repo/
+          enabled=1
+          gpgcheck=0
+          repo_gpgcheck=0
+          EOF
+          cd dnf-stage
+          git init -b dnf-repo
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add repodata platter.repo
+          git commit -m "Update DNF repo metadata for ${TAG}"
+          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" dnf-repo:dnf-repo

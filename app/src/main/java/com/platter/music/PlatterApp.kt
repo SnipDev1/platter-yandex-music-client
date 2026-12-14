@@ -70,7 +70,7 @@ class PlatterApp : Application() {
     val mediaSimpleCache: SimpleCache by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         SimpleCache(
             File(cacheDir, "media_cache"),
-            LeastRecentlyUsedCacheEvictor(256L * 1024L * 1024L),
+            LeastRecentlyUsedCacheEvictor(512L * 1024L * 1024L),
             StandaloneDatabaseProvider(this),
         )
     }
@@ -476,7 +476,12 @@ class PlatterApp : Application() {
             ImageLoader.Builder(context)
                 .allowRgb565(true)
                 .components {
-                    add(OfflineCoverCoilInterceptor(container.offlineManager))
+                    add(
+                        OfflineCoverCoilInterceptor(
+                            offlineManager = container.offlineManager,
+                            diskCacheProvider = { runCatching { SingletonImageLoader.get(context).diskCache }.getOrNull() },
+                        ),
+                    )
                     add(AndroidLocalAudioCoverFetcher.Factory(context))
                     add(OkHttpNetworkFetcherFactory(callFactory = { container.api.httpClient }))
                 }
@@ -500,7 +505,7 @@ class PlatterApp : Application() {
                 loader.enqueue(
                     ImageRequest.Builder(this)
                         .data(url)
-                        .memoryCachePolicy(CachePolicy.DISABLED)
+                        .memoryCachePolicy(CachePolicy.ENABLED)
                         .diskCachePolicy(CachePolicy.ENABLED)
                         .build(),
                 )

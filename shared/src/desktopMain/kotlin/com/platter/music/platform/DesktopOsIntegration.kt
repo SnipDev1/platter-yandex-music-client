@@ -43,15 +43,18 @@ import java.net.URI
 import java.nio.channels.FileChannel
 import java.nio.channels.FileLock
 import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.logging.Level
 import java.util.logging.Logger
 import javax.swing.JFileChooser
 import javax.swing.SwingUtilities
 import kotlin.concurrent.thread
+import kotlin.system.exitProcess
 
 /**
  * Single-instance coordinator via OS [FileLock] + loopback TCP socket so clicking
@@ -523,6 +526,7 @@ class DesktopPlatformUiActions(
     private val preferences: AppPreferences,
     private val ownerFrameProvider: () -> Frame? = { null },
     private val onLocalFoldersChanged: () -> Unit = {},
+    private val onPrepareForRestart: () -> Unit = {},
 ) : PlatformUiActions {
 
     override val appVersionName: String = AppConfig.APP_VERSION_NAME
@@ -700,11 +704,25 @@ class DesktopPlatformUiActions(
                 val candidates = if (DesktopOs.isWindows) {
                     listOf(".msi", ".exe", "windows-x64-portable.zip", "windows-x64.jar", "universal.jar")
                 } else {
-                    val preferRpm = File("/etc/redhat-release").isFile ||
+                    val isFedoraOrRhel = File("/etc/redhat-release").isFile ||
                         File("/etc/fedora-release").isFile ||
                         (!File("/etc/debian_version").isFile && File("/usr/bin/rpm").isFile)
-                    val pkgOrder = if (preferRpm) listOf(".rpm", ".deb") else listOf(".deb", ".rpm")
-                    listOf(".appimage") + pkgOrder + listOf("linux-x64-portable.tar.gz", "linux-x64.jar", "universal.jar")
+                    val isDebian = File("/etc/debian_version").isFile
+                    val appImageEnv = System.getenv("APPIMAGE")
+                    val rpmInstalled = appImageEnv.isNullOrBlank() &&
+                        File("/opt/platter/bin/Platter").isFile &&
+                        probeCommandSuccess(listOf("rpm", "-q", "platter"))
+                    val debInstalled = appImageEnv.isNullOrBlank() &&
+                        !rpmInstalled &&
+                        File("/opt/platter/bin/Platter").isFile &&
+                        probeCommandSuccess(listOf("dpkg-query", "-W", "-f=${'$'}{Status}", "platter"))
+                    selectLinuxUpdateCandidates(
+                        appImageEnv = appImageEnv,
+                        isRpmInstalled = rpmInstalled,
+                        isDebInstalled = debInstalled,
+                        isFedoraOrRhelHost = isFedoraOrRhel,
+                        isDebianHost = isDebian,
+                    )
                 }
                 candidates.firstNotNullOfOrNull { suffix ->
                     lowerNames.entries.firstOrNull { (name, _) -> name.endsWith(suffix) }?.value
@@ -727,34 +745,155 @@ class DesktopPlatformUiActions(
             fileName = update.assetName.ifBlank { "platter-update" },
             url = update.downloadUrl,
             onProgress = onProgress,
+            expectedSizeBytes = update.sizeBytes,
         )
-        withContext(Dispatchers.IO) {
+        return withContext(Dispatchers.IO) {
             val name = target.name.lowercase(Locale.ROOT)
-            if (DesktopOs.isLinux && name.endsWith(".appimage")) {
-                target.setExecutable(true)
+            if (DesktopOs.isLinux) {
+                when {
+                    name.endsWith(".rpm") -> {
+                        val exit = runBlockingCommand(
+                            listOf(
+                                "pkexec",
+                                "sh",
+                                "-c",
+                                "if command -v dnf >/dev/null 2>&1; then dnf install -y --nogpgcheck \"\$1\" || rpm -Uvh --replacepkgs --nosignature \"\$1\"; " +
+                                    "elif command -v zypper >/dev/null 2>&1; then zypper --non-interactive install --allow-unsigned-rpm \"\$1\"; " +
+                                    "else rpm -Uvh --replacepkgs --nosignature \"\$1\"; fi",
+                                "_",
+                                target.absolutePath,
+                            ),
+                        )
+                        if (exit == 0 && File("/opt/platter/bin/Platter").isFile) {
+                            onPrepareForRestart()
+                            relaunchDetached("/opt/platter/bin/Platter")
+                            exitProcess(0)
+                        }
+                    }
+
+                    name.endsWith(".deb") -> {
+                        val exit = runBlockingCommand(
+                            listOf(
+                                "pkexec",
+                                "sh",
+                                "-c",
+                                "apt-get install -y \"\$1\" || (dpkg -i \"\$1\" && apt-get install -f -y)",
+                                "_",
+                                target.absolutePath,
+                            ),
+                        )
+                        if (exit == 0 && File("/opt/platter/bin/Platter").isFile) {
+                            onPrepareForRestart()
+                            relaunchDetached("/opt/platter/bin/Platter")
+                            exitProcess(0)
+                        }
+                    }
+
+                    name.endsWith(".appimage") -> {
+                        target.setExecutable(true)
+                        val runningAppImage = System.getenv("APPIMAGE")?.trim()?.takeIf { it.isNotEmpty() }
+                        val launchPath = if (runningAppImage != null) {
+                            val currentFile = File(runningAppImage)
+                            val tmpDest = File(currentFile.parentFile ?: updatesDir, "${currentFile.name}.update.tmp")
+                            val replaced = runCatching {
+                                Files.copy(target.toPath(), tmpDest.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                                tmpDest.setExecutable(true)
+                                runCatching {
+                                    Files.move(tmpDest.toPath(), currentFile.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                                }.recoverCatching {
+                                    Files.move(tmpDest.toPath(), currentFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                                }.getOrThrow()
+                                target.delete()
+                                true
+                            }.getOrDefault(false)
+                            if (!replaced) runCatching { tmpDest.delete() }
+                            if (replaced) currentFile.absolutePath else target.absolutePath
+                        } else {
+                            target.absolutePath
+                        }
+                        onPrepareForRestart()
+                        relaunchDetached(launchPath)
+                        exitProcess(0)
+                    }
+                }
+            }
+
+            val openTarget = if (
+                name.endsWith(".msi") ||
+                name.endsWith(".exe") ||
+                name.endsWith(".deb") ||
+                name.endsWith(".rpm")
+            ) {
+                target
+            } else {
+                updatesDir
             }
             val opened = !GraphicsEnvironment.isHeadless() &&
                 Desktop.isDesktopSupported() &&
                 Desktop.getDesktop().isSupported(Desktop.Action.OPEN) &&
                 runCatching {
-                    Desktop.getDesktop().open(
-                        if (
-                            name.endsWith(".msi") ||
-                            name.endsWith(".exe") ||
-                            name.endsWith(".deb") ||
-                            name.endsWith(".rpm")
-                        ) {
-                            target
-                        } else {
-                            updatesDir
-                        },
-                    )
+                    Desktop.getDesktop().open(openTarget)
                     true
                 }.getOrDefault(false)
             if (!opened && DesktopOs.isLinux) {
-                runCatching { ProcessBuilder("xdg-open", updatesDir.absolutePath).start() }
+                val fileOpened = runCatching {
+                    ProcessBuilder("xdg-open", openTarget.absolutePath).start().waitFor() == 0
+                }.getOrDefault(false)
+                if (!fileOpened && openTarget != updatesDir) {
+                    runCatching { ProcessBuilder("xdg-open", updatesDir.absolutePath).start() }
+                }
             }
+            null
         }
-        return null
     }
+
+    private fun probeCommandSuccess(cmd: List<String>): Boolean = runCatching {
+        val proc = ProcessBuilder(cmd)
+            .redirectInput(ProcessBuilder.Redirect.DISCARD)
+            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+            .redirectError(ProcessBuilder.Redirect.DISCARD)
+            .start()
+        if (!proc.waitFor(2L, TimeUnit.SECONDS)) {
+            proc.destroyForcibly()
+            false
+        } else {
+            proc.exitValue() == 0
+        }
+    }.getOrDefault(false)
+
+    private fun runBlockingCommand(cmd: List<String>): Int = runCatching {
+        ProcessBuilder(cmd)
+            .redirectInput(ProcessBuilder.Redirect.DISCARD)
+            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+            .redirectError(ProcessBuilder.Redirect.DISCARD)
+            .start()
+            .waitFor()
+    }.getOrDefault(-1)
+
+    private fun relaunchDetached(executablePath: String) {
+        runCatching {
+            val useSetsid = File("/usr/bin/setsid").isFile || File("/bin/setsid").isFile
+            val cmd = if (useSetsid) listOf("setsid", "-f", executablePath) else listOf(executablePath)
+            ProcessBuilder(cmd)
+                .redirectInput(ProcessBuilder.Redirect.DISCARD)
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .start()
+        }
+    }
+}
+
+internal fun selectLinuxUpdateCandidates(
+    appImageEnv: String?,
+    isRpmInstalled: Boolean,
+    isDebInstalled: Boolean,
+    isFedoraOrRhelHost: Boolean,
+    isDebianHost: Boolean,
+): List<String> = when {
+    !appImageEnv.isNullOrBlank() -> listOf(".appimage", "linux-x64-portable.tar.gz", "linux-x64.jar", "universal.jar", ".rpm", ".deb")
+    isRpmInstalled -> listOf(".rpm", ".appimage", "linux-x64-portable.tar.gz", "linux-x64.jar", "universal.jar")
+    isDebInstalled -> listOf(".deb", ".appimage", "linux-x64-portable.tar.gz", "linux-x64.jar", "universal.jar")
+    isFedoraOrRhelHost -> listOf(".rpm", ".appimage", ".deb", "linux-x64-portable.tar.gz", "linux-x64.jar", "universal.jar")
+    isDebianHost -> listOf(".deb", ".appimage", ".rpm", "linux-x64-portable.tar.gz", "linux-x64.jar", "universal.jar")
+    else -> listOf(".appimage", ".rpm", ".deb", "linux-x64-portable.tar.gz", "linux-x64.jar", "universal.jar")
 }

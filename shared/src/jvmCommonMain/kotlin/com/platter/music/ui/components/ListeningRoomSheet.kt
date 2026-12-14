@@ -132,6 +132,7 @@ fun ListeningRoomSheet(
     onUpdateParticipantPermissions: (targetDeviceId: String, overrides: ParticipantPermissionOverrides) -> Unit,
     onUpdateNickname: (nickname: String) -> Unit,
     onDismiss: () -> Unit,
+    onOpenUserProfile: ((uid: Long, displayName: String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -280,6 +281,7 @@ fun ListeningRoomSheet(
                         onUpdateParticipantPermissions = onUpdateParticipantPermissions,
                         onUpdateNickname = onUpdateNickname,
                         onDismiss = triggerDismiss,
+                        onOpenUserProfile = onOpenUserProfile,
                     )
                 }
             }
@@ -303,6 +305,7 @@ fun ListeningRoomSheetBody(
     onUpdateParticipantPermissions: (targetDeviceId: String, overrides: ParticipantPermissionOverrides) -> Unit,
     onUpdateNickname: (nickname: String) -> Unit,
     onDismiss: () -> Unit,
+    onOpenUserProfile: ((uid: Long, displayName: String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -847,15 +850,20 @@ fun ListeningRoomSheetBody(
                         roomState.participants.forEach { participant ->
                             val isMe = participant.deviceId == roomState.myDeviceId
                             val canEditParticipant = roomState.isHost && !participant.isHost
+                            val canOpenProfile = !isMe && participant.uid > 0L && onOpenUserProfile != null
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
                                     .then(
-                                        if (canEditParticipant) {
-                                            Modifier.clickable { editingParticipantDeviceId = participant.deviceId }
-                                        } else {
-                                            Modifier
+                                        when {
+                                            canOpenProfile -> Modifier.clickable {
+                                                onOpenUserProfile?.invoke(participant.uid, participant.nickname)
+                                            }
+                                            canEditParticipant -> Modifier.clickable {
+                                                editingParticipantDeviceId = participant.deviceId
+                                            }
+                                            else -> Modifier
                                         },
                                     )
                                     .padding(vertical = 3.dp, horizontal = 2.dp),

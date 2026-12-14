@@ -8,6 +8,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,6 +35,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -86,6 +88,12 @@ import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.glassSheetScrimColor
 import com.platter.music.ui.theme.liquidGlass
 import kotlinx.coroutines.launch
+
+internal val FRIEND_REACTION_EMOJIS = listOf(
+    "🔥", "❤️", "🤯", "🎧", "⚡", "✨",
+    "👏", "😭", "🤘", "💎", "😂", "😮",
+    "🎉", "👍", "👎", "🙏", "🥳", "💜",
+)
 
 @Composable
 internal fun FriendInitialsAvatar(
@@ -464,9 +472,12 @@ fun FriendProfileSheet(
                                         }
 
                                         Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState()),
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
-                                            listOf("🔥", "❤️", "🎧", "✨").forEach { emoji ->
+                                            FRIEND_REACTION_EMOJIS.forEach { emoji ->
                                                 Surface(
                                                     shape = CircleShape,
                                                     color = colorScheme.surfaceVariant.copy(alpha = 0.55f),
@@ -475,8 +486,8 @@ fun FriendProfileSheet(
                                                         .clickable {
                                                             scope.launch {
                                                                 val res = onSendReaction(friendUid, emoji, np.trackId, np.title)
-                                                                if (res.isSuccess) {
-                                                                    statusNotice = strings.reactionSentMsg(emoji)
+                                                                res.onFailure { err ->
+                                                                    statusNotice = err.localizedMessage ?: strings.reactionFailedMsg
                                                                 }
                                                             }
                                                         },
@@ -715,14 +726,33 @@ fun FriendProfileSheet(
 
                                 // Top Tracks
                                 val topTracks = loaded?.hydratedTopTracks.orEmpty()
+                                var showAllTopTracks by remember(friendUid) { mutableStateOf(false) }
                                 if (topTracks.isNotEmpty()) {
-                                    Text(
-                                        text = strings.friendsTopTracksSection,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = strings.friendsTopTracksSection,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        if (topTracks.size > 5) {
+                                            TextButton(
+                                                onClick = { showAllTopTracks = !showAllTopTracks },
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                            ) {
+                                                Text(
+                                                    text = if (showAllTopTracks) strings.showLessLabel else "${strings.allCountPrefix} (${topTracks.size})",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    val visibleTracks = if (showAllTopTracks) topTracks else topTracks.take(5)
                                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        topTracks.forEach { tr ->
+                                        visibleTracks.forEach { tr ->
                                             Surface(
                                                 shape = RoundedCornerShape(14.dp),
                                                 color = cardBg,
@@ -780,6 +810,96 @@ fun FriendProfileSheet(
                                                     if (friendPlays > 0) {
                                                         Text(
                                                             text = "$friendPlays ♪",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = colorScheme.primary,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Top Albums
+                                val topAlbums = loaded?.hydratedTopAlbums.orEmpty()
+                                var showAllTopAlbums by remember(friendUid) { mutableStateOf(false) }
+                                if (topAlbums.isNotEmpty()) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = strings.friendsTopAlbumsSection,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        if (topAlbums.size > 5) {
+                                            TextButton(
+                                                onClick = { showAllTopAlbums = !showAllTopAlbums },
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                            ) {
+                                                Text(
+                                                    text = if (showAllTopAlbums) strings.showLessLabel else "${strings.allCountPrefix} (${topAlbums.size})",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    val visibleAlbums = if (showAllTopAlbums) topAlbums else topAlbums.take(5)
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        visibleAlbums.forEach { alb ->
+                                            Surface(
+                                                shape = RoundedCornerShape(14.dp),
+                                                color = cardBg,
+                                                border = BorderStroke(0.8.dp, cardBorder),
+                                                modifier = Modifier.fillMaxWidth(),
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                ) {
+                                                    val cov = formatYandexCoverUrl(alb.coverUri, 120)
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(38.dp)
+                                                            .clip(RoundedCornerShape(8.dp))
+                                                            .background(colorScheme.surfaceVariant),
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        if (cov != null) {
+                                                            AsyncImage(
+                                                                model = cov,
+                                                                contentDescription = alb.title,
+                                                                contentScale = ContentScale.Crop,
+                                                                modifier = Modifier.fillMaxSize(),
+                                                            )
+                                                        } else {
+                                                            Icon(Icons.Rounded.Album, contentDescription = null)
+                                                        }
+                                                    }
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = alb.title,
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            fontWeight = FontWeight.Medium,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                        if (alb.artistLine.isNotBlank()) {
+                                                            Text(
+                                                                text = alb.artistLine,
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = colorScheme.onSurfaceVariant,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                            )
+                                                        }
+                                                    }
+                                                    if (alb.plays > 0) {
+                                                        Text(
+                                                            text = "${alb.plays} ♪",
                                                             style = MaterialTheme.typography.labelSmall,
                                                             color = colorScheme.primary,
                                                         )

@@ -265,8 +265,9 @@ class OfflineDownloadManager(
     }
 
     private suspend fun downloadCoverForTrack(track: Track): String? {
-        val url = track.coverUrl(600) ?: return null
-        val key = canonicalCoverKey(url) ?: return null
+        val urls = listOfNotNull(track.coverUrl(600), track.coverUrl(400), track.coverUrl(200)).distinct()
+        val firstUrl = urls.firstOrNull() ?: return null
+        val key = canonicalCoverKey(firstUrl) ?: return null
         val target = File(offlineCoversDir, "$key.img")
         val canonical = runCatching { target.canonicalFile }.getOrNull() ?: return null
         if (!canonical.toPath().startsWith(offlineCoversBasePath)) return null
@@ -274,31 +275,35 @@ class OfflineDownloadManager(
             availableCoverKeys.add(key)
             return canonical.absolutePath
         }
-        val tmp = File(offlineCoversDir, "$key.${UUID.randomUUID()}.tmp")
-        return try {
-            val req = Request.Builder().url(url).get().build()
-            api.httpClient.newCall(req).awaitResponse().use { resp ->
-                if (!resp.isSuccessful) error("HTTP ${resp.code}")
-                val body = resp.body ?: error("Empty cover body")
-                body.byteStream().use { input ->
-                    FileOutputStream(tmp).use { output -> input.copyTo(output) }
+        for (url in urls) {
+            val tmp = File(offlineCoversDir, "$key.${UUID.randomUUID()}.tmp")
+            val saved = try {
+                val req = Request.Builder().url(url).get().build()
+                api.httpClient.newCall(req).awaitResponse().use { resp ->
+                    if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                    val body = resp.body ?: error("Empty cover body")
+                    body.byteStream().use { input ->
+                        FileOutputStream(tmp).use { output -> input.copyTo(output) }
+                    }
                 }
+                if (tmp.length() <= 0L) error("Zero-byte cover")
+                runCatching {
+                    Files.move(tmp.toPath(), canonical.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                }.onFailure {
+                    Files.move(tmp.toPath(), canonical.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                }
+                availableCoverKeys.add(key)
+                true
+            } catch (ce: CancellationException) {
+                tmp.delete()
+                throw ce
+            } catch (_: Throwable) {
+                tmp.delete()
+                false
             }
-            if (tmp.length() <= 0L) error("Zero-byte cover")
-            runCatching {
-                Files.move(tmp.toPath(), canonical.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-            }.onFailure {
-                Files.move(tmp.toPath(), canonical.toPath(), StandardCopyOption.REPLACE_EXISTING)
-            }
-            availableCoverKeys.add(key)
-            canonical.absolutePath
-        } catch (ce: CancellationException) {
-            tmp.delete()
-            throw ce
-        } catch (_: Throwable) {
-            tmp.delete()
-            null
+            if (saved) return canonical.absolutePath
         }
+        return null
     }
 
     private suspend fun downloadSingleTrack(track: Track, quality: AudioQuality) {

@@ -148,6 +148,7 @@ fun main(args: Array<String>) {
 
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     var awtWindowRef: Frame? = null
+    var onPrepareForRestartAction: () -> Unit = {}
 
     val uiActions = DesktopPlatformUiActions(
         paths = paths,
@@ -156,6 +157,7 @@ fun main(args: Array<String>) {
         onLocalFoldersChanged = {
             appScope.launch { containerRef?.repository?.refreshLocalDeviceTracks() }
         },
+        onPrepareForRestart = { onPrepareForRestartAction() },
     )
 
     val container = PlatterContainer(
@@ -177,7 +179,14 @@ fun main(args: Array<String>) {
     SingletonImageLoader.setSafe { _ ->
         ImageLoader.Builder(PlatformContext.INSTANCE)
             .components {
-                add(OfflineCoverCoilInterceptor(container.offlineManager))
+                add(
+                    OfflineCoverCoilInterceptor(
+                        offlineManager = container.offlineManager,
+                        diskCacheProvider = {
+                            runCatching { SingletonImageLoader.get(PlatformContext.INSTANCE).diskCache }.getOrNull()
+                        },
+                    ),
+                )
             }
             .memoryCache {
                 MemoryCache.Builder()
@@ -199,7 +208,7 @@ fun main(args: Array<String>) {
             loader.enqueue(
                 ImageRequest.Builder(PlatformContext.INSTANCE)
                     .data(url)
-                    .memoryCachePolicy(CachePolicy.DISABLED)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
                     .diskCachePolicy(CachePolicy.ENABLED)
                     .build(),
             )
@@ -291,6 +300,7 @@ fun main(args: Array<String>) {
         runCatching { database.close() }
         appScope.cancel()
     }
+    onPrepareForRestartAction = { shutdownAll() }
 
     Runtime.getRuntime().addShutdownHook(Thread { shutdownAll() })
 

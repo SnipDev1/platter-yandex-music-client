@@ -26,6 +26,7 @@ import com.platter.music.ui.components.DiscMedalStyle
 import com.platter.music.ui.components.buildEngravingRingText
 import com.platter.music.ui.components.buildEngravingRingUnit
 import com.platter.music.ui.components.resolveDiscMedalStyle
+import com.platter.music.ui.components.resolveEngravingPalette
 import com.platter.music.ui.components.sampleOrbitalRibbonDisplacement
 import com.platter.music.ui.player.TonearmGeometry
 import com.platter.music.ui.player.VisibleDragSlot
@@ -615,5 +616,40 @@ class QueueModesTest {
         val d2Pi = sampleOrbitalRibbonDisplacement(active, (2.0 * kotlin.math.PI).toFloat(), 0.73f, 2, 14, 0.45f)
         assertTrue("Expected positive displacement on active spectrum ($d0)", d0 > 0.05f)
         assertEquals("Expected seam-free circular continuity between 0 and 2pi", d0, d2Pi, 1e-4f)
+    }
+
+    @Test
+    fun `resolveEngravingPalette preserves crisp silver contrast in dark mode and diamond contrast on bright covers`() {
+        val (silverInkDark, _) = resolveEngravingPalette(
+            medalStyle = DiscMedalStyle.SILVER,
+            isDark = true,
+            envColor = androidx.compose.ui.graphics.Color(0xFF8899AA),
+            envSecondaryColor = androidx.compose.ui.graphics.Color(0xFF445566),
+            coverWhiteness = 0.8f,
+        )
+        val lumaSilver = silverInkDark.red * 0.299f + silverInkDark.green * 0.587f + silverInkDark.blue * 0.114f
+        assertTrue("Expected deep dark silver engraving ink in dark mode, got luma=$lumaSilver", lumaSilver < 0.25f)
+
+        val (diamondWhiteInkDark, _) = resolveEngravingPalette(
+            medalStyle = DiscMedalStyle.DIAMOND,
+            isDark = true,
+            envColor = androidx.compose.ui.graphics.Color(0xFFF5F5F7),
+            envSecondaryColor = androidx.compose.ui.graphics.Color(0xFFE5E6EB),
+            coverWhiteness = 0.92f,
+        )
+        assertTrue("Expected opaque diamond ink even on white covers in dark mode", diamondWhiteInkDark.alpha >= 0.80f)
+
+        val withSurrogateEmoji = buildEngravingRingText(
+            artist = "Artist 🎧🔥✨💎🤯⚡",
+            title = "Track Name Very Long Title Exceeding Max Length 🎵🎶",
+        )
+        assertTrue(
+            "Clipped engraving text must never contain dangling UTF-16 surrogates: $withSurrogateEmoji",
+            withSurrogateEmoji.indices.none { idx ->
+                val ch = withSurrogateEmoji[idx]
+                (Character.isHighSurrogate(ch) && (idx + 1 >= withSurrogateEmoji.length || !Character.isLowSurrogate(withSurrogateEmoji[idx + 1]))) ||
+                    (Character.isLowSurrogate(ch) && (idx == 0 || !Character.isHighSurrogate(withSurrogateEmoji[idx - 1])))
+            },
+        )
     }
 }

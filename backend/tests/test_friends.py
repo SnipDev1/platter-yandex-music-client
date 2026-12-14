@@ -546,3 +546,31 @@ def test_common_liked_tracks_and_playlist_uuid_in_friend_profile(friends_env: tu
     synth = next(p for p in prof["playlists"] if p["kind"] == 1005)
     assert synth["playlist_uuid"] == "uuid-synth-1"
     assert synth["track_ids"] == ["77", "88"]
+
+
+def test_friend_reactions_expanded_and_public_user_profile(friends_env: tuple[TestClient, _FakeFriendsDb]) -> None:
+    client, _db = friends_env
+    me_101 = client.get("/v1/friends/me", headers=_auth(101)).json()
+    me_202 = client.get("/v1/friends/me", headers=_auth(202)).json()
+    assert me_101["uid"] == 101 and me_202["uid"] == 202
+
+    # Before friendship, /v1/users/202/profile succeeds and exposes status='none'
+    pub = client.get("/v1/users/202/profile", headers=_auth(101))
+    assert pub.status_code == 200
+    assert pub.json()["friendship_status"] == "none"
+
+    # Send request -> outgoing for 101, incoming for 202
+    assert client.post("/v1/friends/requests", headers=_auth(101), json={"query": me_202["friend_code"]}).status_code == 200
+    assert client.get("/v1/users/202/profile", headers=_auth(101)).json()["friendship_status"] == "outgoing"
+    assert client.get("/v1/users/101/profile", headers=_auth(202)).json()["friendship_status"] == "incoming"
+
+    # Accept -> accepted & newly allowed emojis (e.g. 🤯, ⚡) work
+    assert client.post("/v1/friends/requests/101/accept", headers=_auth(202)).status_code == 200
+    assert client.get("/v1/users/202/profile", headers=_auth(101)).json()["friendship_status"] == "accepted"
+    assert client.post("/v1/friends/202/react", headers=_auth(101), json={"emoji": "🤯", "track_id": "1"}).status_code == 200
+    assert client.post("/v1/friends/202/react", headers=_auth(101), json={"emoji": "⚡", "track_id": "1"}).status_code == 200
+
+    # Profile also includes top_albums list field
+    prof = client.get("/v1/friends/202/profile", headers=_auth(101))
+    assert prof.status_code == 200
+    assert "top_albums" in prof.json()

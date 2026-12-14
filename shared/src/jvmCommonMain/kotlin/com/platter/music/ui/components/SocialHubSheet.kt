@@ -151,6 +151,7 @@ import com.platter.music.data.api.FriendSearchResultDto
 import com.platter.music.data.api.FriendSelfProfileDto
 import com.platter.music.data.api.FriendSummaryDto
 import com.platter.music.data.api.FriendsLinkRules
+import com.platter.music.data.api.UserPublicProfileDto
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.Track
@@ -235,6 +236,9 @@ fun SocialHubSheet(
     onPlayFriendWave: (seeds: List<String>, title: String) -> Unit,
     onOpenArtist: (artistId: Long, name: String) -> Unit,
     onOpenCrate: (Crate) -> Unit,
+    onOpenAlbum: ((albumId: String) -> Unit)? = null,
+    onLoadPublicProfile: (suspend (Long) -> Result<UserPublicProfileDto>)? = null,
+    onSendFriendRequestToUid: (suspend (Long) -> Result<Any>)? = null,
     onSendReaction: suspend (friendUid: Long, emoji: String, trackId: String?, trackTitle: String) -> Result<Any>,
     onInviteFriendToRoom: suspend (friendUid: Long, roomCode: String) -> Result<Any>,
     onCreateRoom: suspend (guestPermissions: RoomPermissions) -> Result<ListeningRoomState>,
@@ -577,6 +581,10 @@ fun SocialHubSheet(
                                         onUpdateParticipantPermissions = onUpdateParticipantPermissions,
                                         onUpdateNickname = onUpdateNickname,
                                         onDismiss = closeDrawer,
+                                        onOpenUserProfile = { uid, name ->
+                                            activeTab = 0
+                                            pushRoute(SocialDrawerRoute.FriendProfile(uid, name, null))
+                                        },
                                     )
                                 }
                             }
@@ -713,6 +721,9 @@ fun SocialHubSheet(
                                     }
                                 }
                             },
+                            onOpenMemberProfile = { uid, name, handle ->
+                                pushRoute(SocialDrawerRoute.FriendProfile(uid, name, handle))
+                            },
                             onNotice = { noticeBanner = it },
                         )
                     }
@@ -771,6 +782,7 @@ fun SocialHubSheet(
                     is SocialDrawerRoute.FriendProfile -> {
                         InPlaceFriendProfileScreen(
                             friendUid = route.friendUid,
+                            myUid = friendsState.me?.uid ?: accountUid ?: 0L,
                             fallbackName = route.fallbackName,
                             fallbackHandle = route.fallbackHandle,
                             friendsState = friendsState,
@@ -779,6 +791,22 @@ fun SocialHubSheet(
                             cardBorder = cardBorder,
                             onBack = { popRouteOrClose(closeDrawer) },
                             onLoadProfile = onLoadFriendProfile,
+                            onLoadPublicProfile = onLoadPublicProfile,
+                            onAddFriend = { uid ->
+                                val res = onSendFriendRequestToUid?.invoke(uid) ?: onSendFriendRequest(uid, null)
+                                res.onSuccess {
+                                    uiActions.triggerHaptic(PlatterHaptic.SUCCESS)
+                                }.onFailure { err ->
+                                    noticeBanner = err.localizedMessage
+                                }
+                            },
+                            onAcceptFriend = { uid ->
+                                onAcceptFriendRequest(uid).onSuccess {
+                                    uiActions.triggerHaptic(PlatterHaptic.SUCCESS)
+                                }.onFailure { err ->
+                                    noticeBanner = err.localizedMessage
+                                }
+                            },
                             onOpenChat = {
                                 scope.launch {
                                     val existing = friendsState.chats.firstOrNull {
@@ -834,6 +862,12 @@ fun SocialHubSheet(
                                 closeDrawer()
                                 onOpenCrate(pl)
                             },
+                            onOpenAlbum = onOpenAlbum?.let { openAlb ->
+                                { aid ->
+                                    closeDrawer()
+                                    openAlb(aid)
+                                }
+                            },
                             onJoinRoom = { code ->
                                 scope.launch {
                                     onJoinRoom(code).onSuccess {
@@ -847,7 +881,8 @@ fun SocialHubSheet(
                                 scope.launch {
                                     onSendReaction(route.friendUid, emoji, tid, title).onSuccess {
                                         uiActions.triggerHaptic(PlatterHaptic.SUCCESS)
-                                        noticeBanner = strings.reactionSentMsg(emoji)
+                                    }.onFailure { err ->
+                                        noticeBanner = err.localizedMessage ?: strings.reactionFailedMsg
                                     }
                                 }
                             },
@@ -2993,6 +3028,7 @@ private fun InPlaceGroupSettingsScreen(
     onCreateRoom: suspend (guestPermissions: RoomPermissions) -> Result<ListeningRoomState>,
     onJoinRoom: (String) -> Unit,
     onLeaveGroup: () -> Unit,
+    onOpenMemberProfile: (uid: Long, displayName: String, handle: String?) -> Unit = { _, _, _ -> },
     onNotice: (String?) -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -3263,10 +3299,23 @@ private fun InPlaceGroupSettingsScreen(
                     else -> strings.groupRoleMember
                 }
                 val canKick = member.uid != myUid && (isOwner || (myRole == "admin" && member.role == "member"))
+                val canOpenProfile = member.uid != myUid
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = cardBg,
                     border = BorderStroke(1.dp, cardBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .then(
+                            if (canOpenProfile) {
+                                Modifier.clickable {
+                                    onOpenMemberProfile(member.uid, member.displayName, member.handle)
+                                }
+                            } else {
+                                Modifier
+                            },
+                        ),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 8.dp),
@@ -3726,6 +3775,7 @@ private fun FriendSearchCompactRow(
 @Composable
 private fun InPlaceFriendProfileScreen(
     friendUid: Long,
+    myUid: Long = 0L,
     fallbackName: String,
     fallbackHandle: String?,
     friendsState: FriendsUiState,
@@ -3734,6 +3784,9 @@ private fun InPlaceFriendProfileScreen(
     cardBorder: Color,
     onBack: () -> Unit,
     onLoadProfile: suspend (Long) -> Result<FriendLoadedProfile>,
+    onLoadPublicProfile: (suspend (Long) -> Result<UserPublicProfileDto>)? = null,
+    onAddFriend: suspend (Long) -> Result<Any> = { Result.failure(UnsupportedOperationException()) },
+    onAcceptFriend: suspend (Long) -> Result<Any> = { Result.failure(UnsupportedOperationException()) },
     onOpenChat: () -> Unit,
     onInviteToRoom: () -> Unit,
     onRemoveFriend: () -> Unit,
@@ -3742,26 +3795,46 @@ private fun InPlaceFriendProfileScreen(
     onPlayFriendWave: (seeds: List<String>, title: String) -> Unit,
     onOpenArtist: (Long, String) -> Unit,
     onOpenCrate: (Crate) -> Unit,
+    onOpenAlbum: ((String) -> Unit)? = null,
     onJoinRoom: (String) -> Unit,
     onSendReaction: (emoji: String, trackId: String?, trackTitle: String) -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val strings = LocalPlatterStrings.current
+    val scope = rememberCoroutineScope()
     var loaded by remember(friendUid) { mutableStateOf<FriendLoadedProfile?>(null) }
+    var publicProfile by remember(friendUid) { mutableStateOf<UserPublicProfileDto?>(null) }
+    var friendshipStatusOverride by remember(friendUid) { mutableStateOf<String?>(null) }
+    var isActionBusy by remember(friendUid) { mutableStateOf(false) }
     var isLoading by remember(friendUid) { mutableStateOf(true) }
     var confirmRemove by remember { mutableStateOf(false) }
+    var showAllTopTracks by remember(friendUid) { mutableStateOf(false) }
+    var showAllTopAlbums by remember(friendUid) { mutableStateOf(false) }
 
-    LaunchedEffect(friendUid) {
+    val liveFriend = friendsState.friends.firstOrNull { it.uid == friendUid }
+
+    LaunchedEffect(friendUid, liveFriend != null) {
         isLoading = true
-        loaded = onLoadProfile(friendUid).getOrNull()
+        val friendData = onLoadProfile(friendUid).getOrNull()
+        loaded = friendData
+        if (friendData == null && onLoadPublicProfile != null) {
+            publicProfile = onLoadPublicProfile(friendUid).getOrNull()
+        }
         isLoading = false
     }
 
-    val liveFriend = friendsState.friends.firstOrNull { it.uid == friendUid }
     val profile = loaded?.profile
-    val displayName = profile?.displayName ?: liveFriend?.displayName ?: fallbackName
-    val handle = profile?.handle ?: liveFriend?.handle ?: fallbackHandle
-    val isOnline = liveFriend?.isOnline ?: profile?.isOnline ?: false
+    val isFriend = liveFriend != null || profile != null
+    val effectiveFriendshipStatus = friendshipStatusOverride
+        ?: if (isFriend) "accepted" else publicProfile?.friendshipStatus
+        ?: if (friendUid == myUid && myUid > 0L) "self" else "none"
+    val displayName = profile?.displayName?.ifBlank { null }
+        ?: liveFriend?.displayName?.ifBlank { null }
+        ?: publicProfile?.displayName?.ifBlank { null }
+        ?: fallbackName
+    val handle = profile?.handle ?: liveFriend?.handle ?: publicProfile?.handle ?: fallbackHandle
+    val avatarUrl = profile?.avatarUrl ?: liveFriend?.avatarUrl ?: publicProfile?.avatarUrl
+    val isOnline = liveFriend?.isOnline ?: profile?.isOnline ?: publicProfile?.isOnline ?: false
 
     Column(modifier = Modifier.fillMaxSize()) {
         DrawerTopSubHeader(
@@ -3770,31 +3843,33 @@ private fun InPlaceFriendProfileScreen(
             cardBorder = cardBorder,
             onBack = onBack,
             trailing = {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    GlassIconCircle(
-                        icon = Icons.Rounded.ChatBubbleOutline,
-                        contentDescription = strings.writeMessageAction,
-                        cardBg = colorScheme.primary.copy(alpha = 0.18f),
-                        cardBorder = colorScheme.primary.copy(alpha = 0.42f),
-                        tint = colorScheme.primary,
-                        onClick = onOpenChat,
-                    )
-                    GlassIconCircle(
-                        icon = Icons.Rounded.Groups,
-                        contentDescription = strings.friendsInviteRoomCta,
-                        cardBg = cardBg,
-                        cardBorder = cardBorder,
-                        tint = colorScheme.onSurface,
-                        onClick = onInviteToRoom,
-                    )
-                    GlassIconCircle(
-                        icon = Icons.Rounded.DeleteOutline,
-                        contentDescription = strings.friendsRemoveCta,
-                        cardBg = cardBg,
-                        cardBorder = cardBorder,
-                        tint = colorScheme.error,
-                        onClick = { confirmRemove = true },
-                    )
+                if (isFriend) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        GlassIconCircle(
+                            icon = Icons.Rounded.ChatBubbleOutline,
+                            contentDescription = strings.writeMessageAction,
+                            cardBg = colorScheme.primary.copy(alpha = 0.18f),
+                            cardBorder = colorScheme.primary.copy(alpha = 0.42f),
+                            tint = colorScheme.primary,
+                            onClick = onOpenChat,
+                        )
+                        GlassIconCircle(
+                            icon = Icons.Rounded.Groups,
+                            contentDescription = strings.friendsInviteRoomCta,
+                            cardBg = cardBg,
+                            cardBorder = cardBorder,
+                            tint = colorScheme.onSurface,
+                            onClick = onInviteToRoom,
+                        )
+                        GlassIconCircle(
+                            icon = Icons.Rounded.DeleteOutline,
+                            contentDescription = strings.friendsRemoveCta,
+                            cardBg = cardBg,
+                            cardBorder = cardBorder,
+                            tint = colorScheme.error,
+                            onClick = { confirmRemove = true },
+                        )
+                    }
                 }
             },
         )
@@ -3818,7 +3893,7 @@ private fun InPlaceFriendProfileScreen(
                     ) {
                         FriendInitialsAvatar(
                             displayName = displayName,
-                            avatarUrl = profile?.avatarUrl ?: liveFriend?.avatarUrl,
+                            avatarUrl = avatarUrl,
                             isOnline = isOnline,
                             sizeDp = 52,
                         )
@@ -3883,8 +3958,13 @@ private fun InPlaceFriendProfileScreen(
                                     }
                                     Icon(Icons.Rounded.PlayArrow, contentDescription = strings.recapPlayCta, tint = colorScheme.primary)
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    listOf("🔥", "❤️", "🤯", "🎧", "⚡").forEach { emoji ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    FRIEND_REACTION_EMOJIS.forEach { emoji ->
                                         Surface(
                                             shape = CircleShape,
                                             color = colorScheme.primary.copy(alpha = 0.14f),
@@ -3965,13 +4045,31 @@ private fun InPlaceFriendProfileScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(strings.friendsTopTracksSection, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                                profile.tasteMatchPercent?.let { pct ->
-                                    Text(strings.friendsTasteMatchLabel(pct), style = MaterialTheme.typography.labelMedium, color = colorScheme.primary, fontWeight = FontWeight.Bold)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(strings.friendsTopTracksSection, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                    profile.tasteMatchPercent?.let { pct ->
+                                        Text(strings.friendsTasteMatchLabel(pct), style = MaterialTheme.typography.labelSmall, color = colorScheme.primary, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                if (topTracks.size > 5) {
+                                    Surface(
+                                        onClick = { showAllTopTracks = !showAllTopTracks },
+                                        shape = CircleShape,
+                                        color = colorScheme.primary.copy(alpha = 0.14f),
+                                    ) {
+                                        Text(
+                                            text = if (showAllTopTracks) strings.showLessLabel else "${strings.allCountPrefix} (${topTracks.size})",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = colorScheme.primary,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
-                        items(topTracks.take(15), key = { "ft_${it.id}" }) { tr ->
+                        val visibleTopTracks = if (showAllTopTracks) topTracks else topTracks.take(5)
+                        items(visibleTopTracks, key = { "ft_${it.id}" }) { tr ->
                             val friendPlays = loaded?.friendTrackPlays?.get(tr.id) ?: 0
                             FriendProfileTrackRow(
                                 track = tr,
@@ -3982,6 +4080,79 @@ private fun InPlaceFriendProfileScreen(
                                 onPlay = { onPlayTrack(tr, topTracks) },
                                 onEnqueue = { onEnqueueTrack(tr) },
                             )
+                        }
+                    }
+
+                    val topAlbums = loaded?.hydratedTopAlbums.orEmpty()
+                    if (topAlbums.isNotEmpty()) {
+                        item(key = "top_albums_hdr") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(strings.friendsTopAlbumsSection, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                if (topAlbums.size > 5) {
+                                    Surface(
+                                        onClick = { showAllTopAlbums = !showAllTopAlbums },
+                                        shape = CircleShape,
+                                        color = colorScheme.primary.copy(alpha = 0.14f),
+                                    ) {
+                                        Text(
+                                            text = if (showAllTopAlbums) strings.showLessLabel else "${strings.allCountPrefix} (${topAlbums.size})",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = colorScheme.primary,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        val visibleTopAlbums = if (showAllTopAlbums) topAlbums else topAlbums.take(5)
+                        items(visibleTopAlbums, key = { "fa_${it.albumId}" }) { alb ->
+                            val albCover = formatYandexCoverUrl(alb.coverUri, 120)
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = cardBg,
+                                border = BorderStroke(0.9.dp, cardBorder),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .then(
+                                        if (onOpenAlbum != null) {
+                                            Modifier.clickable { onOpenAlbum(alb.albumId) }
+                                        } else {
+                                            Modifier
+                                        },
+                                    ),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)).background(colorScheme.surfaceVariant),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (albCover != null) {
+                                            AsyncImage(model = albCover, contentDescription = alb.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                        } else {
+                                            Icon(Icons.Rounded.Album, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(20.dp))
+                                        }
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(alb.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        if (alb.artistLine.isNotBlank()) {
+                                            Text(alb.artistLine, style = MaterialTheme.typography.bodySmall, color = colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                    if (alb.plays > 0) {
+                                        Text("${alb.plays} ♪", style = MaterialTheme.typography.labelSmall, color = colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -4048,6 +4219,102 @@ private fun InPlaceFriendProfileScreen(
                                         }
                                         Text(pl.title, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text(strings.formatTrackCount(pl.trackCount), style = MaterialTheme.typography.labelSmall, color = colorScheme.onSurfaceVariant, maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (!isFriend && effectiveFriendshipStatus != "self") {
+                item(key = "public_friend_cta") {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = cardBg,
+                        border = BorderStroke(1.dp, cardBorder),
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = strings.publicProfileHint,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colorScheme.onSurfaceVariant,
+                            )
+                            when (effectiveFriendshipStatus) {
+                                "outgoing" -> {
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                        border = BorderStroke(1.dp, cardBorder),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
+                                            horizontalArrangement = Arrangement.Center,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Icon(Icons.Rounded.Check, contentDescription = null, tint = colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(strings.requestPendingLabel, fontWeight = FontWeight.SemiBold, color = colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                }
+                                "incoming" -> {
+                                    Surface(
+                                        onClick = {
+                                            if (!isActionBusy) {
+                                                isActionBusy = true
+                                                scope.launch {
+                                                    onAcceptFriend(friendUid).onSuccess {
+                                                        friendshipStatusOverride = "accepted"
+                                                        loaded = onLoadProfile(friendUid).getOrNull()
+                                                    }
+                                                    isActionBusy = false
+                                                }
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = colorScheme.primary,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
+                                            horizontalArrangement = Arrangement.Center,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Icon(Icons.Rounded.Check, contentDescription = null, tint = colorScheme.onPrimary, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(strings.acceptRequestAction, fontWeight = FontWeight.SemiBold, color = colorScheme.onPrimary)
+                                        }
+                                    }
+                                }
+                                else -> {
+                                    Surface(
+                                        onClick = {
+                                            if (!isActionBusy) {
+                                                isActionBusy = true
+                                                scope.launch {
+                                                    onAddFriend(friendUid).onSuccess {
+                                                        friendshipStatusOverride = "outgoing"
+                                                    }
+                                                    isActionBusy = false
+                                                }
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = colorScheme.primary,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
+                                            horizontalArrangement = Arrangement.Center,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Icon(Icons.Rounded.PersonAdd, contentDescription = null, tint = colorScheme.onPrimary, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(strings.addFriendAction, fontWeight = FontWeight.SemiBold, color = colorScheme.onPrimary)
+                                        }
                                     }
                                 }
                             }

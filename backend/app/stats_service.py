@@ -146,7 +146,7 @@ def _compute_period_analytics(
     current_streak, longest_streak = _streak_metrics(active_dates, today)
     top_albums = [
         AlbumStatsOut(album_id=aid, cover_uri=album_covers.get(aid), plays=cnt)
-        for aid, cnt in sorted(album_plays.items(), key=lambda x: (-x[1], x[0]))[:12]
+        for aid, cnt in sorted(album_plays.items(), key=lambda x: (-x[1], x[0]))[:50]
     ]
     return PeriodAnalyticsOut(
         total_listened_ms=total_listened_ms,

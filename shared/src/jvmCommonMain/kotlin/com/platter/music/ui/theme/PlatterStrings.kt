@@ -2391,6 +2391,103 @@ interface PlatterStrings {
             AppLanguage.UKRAINIAN -> "Вниз"
             else -> "Scroll to bottom"
         }
+
+    val showMoreLabel: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Показать больше"
+            AppLanguage.UKRAINIAN -> "Показати більше"
+            else -> "Show more"
+        }
+
+    val showLessLabel: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Свернуть"
+            AppLanguage.UKRAINIAN -> "Згорнути"
+            else -> "Show less"
+        }
+
+    val friendsTopAlbumsSection: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Топ альбомов"
+            AppLanguage.UKRAINIAN -> "Топ альбомів"
+            else -> "Top Albums"
+        }
+
+    val topTracksTitle: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Топ треков"
+            AppLanguage.UKRAINIAN -> "Топ треків"
+            else -> "Top Tracks"
+        }
+
+    val topAlbumsTitle: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Топ альбомов"
+            AppLanguage.UKRAINIAN -> "Топ альбомів"
+            else -> "Top Albums"
+        }
+
+    val autoPreloadTitle: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Предзагрузка очереди (для метро)"
+            AppLanguage.UKRAINIAN -> "Попереднє завантаження черги"
+            else -> "Preload upcoming queue"
+        }
+
+    fun autoPreloadSubtitle(count: Int): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Заранее кэширует до $count следующих треков и обложек пока есть сеть"
+        AppLanguage.UKRAINIAN -> "Заздалегідь кешує до $count наступних треків і обкладинок, поки є мережа"
+        else -> "Pre-caches up to $count upcoming tracks and covers while online"
+    }
+
+    val autoPreloadCountLabel: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Треков вперёд"
+            AppLanguage.UKRAINIAN -> "Треків уперед"
+            else -> "Tracks ahead"
+        }
+
+    val autoPreloadWifiOnlyLabel: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Только по Wi-Fi"
+            AppLanguage.UKRAINIAN -> "Лише через Wi-Fi"
+            else -> "Wi-Fi only"
+        }
+
+    val addFriendAction: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Добавить в друзья"
+            AppLanguage.UKRAINIAN -> "Додати в друзі"
+            else -> "Add friend"
+        }
+
+    val requestPendingLabel: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Заявка отправлена"
+            AppLanguage.UKRAINIAN -> "Запит надіслано"
+            else -> "Request sent"
+        }
+
+    val acceptRequestAction: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Принять заявку"
+            AppLanguage.UKRAINIAN -> "Прийняти запит"
+            else -> "Accept request"
+        }
+
+    val publicProfileHint: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Вы не в друзьях — можно отправить заявку прямо отсюда"
+            AppLanguage.UKRAINIAN -> "Ви не в друзях — можна надіслати запит просто звідси"
+            else -> "Not friends yet — send a request right from here"
+        }
+
+    val reactionFailedMsg: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Не удалось отправить реакцию"
+            AppLanguage.UKRAINIAN -> "Не вдалося надіслати реакцію"
+            else -> "Could not send reaction"
+        }
 }
 
 object EnglishStrings : PlatterStrings {

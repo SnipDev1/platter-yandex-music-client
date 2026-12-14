@@ -65,6 +65,7 @@ from app.fcm import fcm_client
 from app.friends import (
     accept_friend_request,
     build_friend_detail_profile,
+    build_user_public_profile,
     create_friend_inbox_item,
     decline_or_cancel_request,
     get_accepted_friend_uids,
@@ -118,6 +119,7 @@ from app.models import (
     StatsSummaryResponse,
     SyncAckResponse,
     SyncSnapshotRequest,
+    UserPublicProfileResponse,
     WavePresetIn,
     WavePresetsResponse,
 )
@@ -610,6 +612,21 @@ async def get_friend_detail_profile(
         tz,
         _get_sync_hub(request.app),
         _get_rooms(request.app),
+    )
+
+
+@app.get("/v1/users/{target_uid}/profile", response_model=UserPublicProfileResponse)
+async def get_user_public_profile(
+    request: Request,
+    target_uid: int = Path(ge=1),
+    uid: int = Depends(require_uid),
+) -> UserPublicProfileResponse:
+    read_uid_limiter.check(str(uid))
+    return await build_user_public_profile(
+        request.app.state.pool,
+        uid,
+        target_uid,
+        _get_sync_hub(request.app),
     )
 
 

@@ -81,7 +81,14 @@ fun buildEngravingRingText(
 private fun clipEngravingPart(raw: String, maxChars: Int): String {
     if (raw.isEmpty()) return ""
     val upper = raw.uppercase()
-    return if (upper.length <= maxChars) upper else upper.take(maxChars - 1).trimEnd() + "…"
+    if (upper.length <= maxChars) return upper
+    var endIdx = (maxChars - 1).coerceAtLeast(1)
+    if (endIdx < upper.length && Character.isLowSurrogate(upper[endIdx]) && endIdx > 1) {
+        endIdx -= 1
+    } else if (endIdx > 0 && Character.isHighSurrogate(upper[endIdx - 1])) {
+        endIdx -= 1
+    }
+    return upper.substring(0, endIdx).trimEnd() + "…"
 }
 
 internal fun medalRingBaseColor(style: DiscMedalStyle): Color = when (style) {
@@ -106,6 +113,49 @@ internal fun shouldUseGoldDiamondEngraving(
     val mixR = primaryColor.red * 0.58f + secondaryColor.red * 0.42f
     val mixB = primaryColor.blue * 0.58f + secondaryColor.blue * 0.42f
     return (mixB - mixR) > 0.08f
+}
+
+/**
+ * Resolves `(inkColor, reliefColor)` for vinyl rim engraving with high legibility on both
+ * Light and Dark themes, including silver/bright covers underneath the translucent diamond ring.
+ */
+internal fun resolveEngravingPalette(
+    medalStyle: DiscMedalStyle,
+    isDark: Boolean,
+    envColor: Color,
+    envSecondaryColor: Color,
+    coverWhiteness: Float = 0f,
+): Pair<Color, Color> {
+    if (medalStyle != DiscMedalStyle.DIAMOND) {
+        val ink = when {
+            medalStyle == DiscMedalStyle.SILVER && isDark -> Color(0xFF1A2029).copy(alpha = 0.90f)
+            else -> medalEngravingInkColor(medalStyle).copy(alpha = 0.88f)
+        }
+        val relief = if (medalStyle == DiscMedalStyle.SILVER && isDark) {
+            Color.White.copy(alpha = 0.44f)
+        } else {
+            Color.White.copy(alpha = 0.36f)
+        }
+        return ink to relief
+    }
+
+    val useGold = shouldUseGoldDiamondEngraving(envColor, envSecondaryColor)
+    val brightRingSurface = !isDark || coverWhiteness >= 0.45f
+    return if (brightRingSurface) {
+        val ink = if (useGold) {
+            Color(0xFF6B4205).copy(alpha = 0.92f)
+        } else {
+            Color(0xFF1E2A38).copy(alpha = 0.92f)
+        }
+        ink to Color.White.copy(alpha = 0.72f)
+    } else {
+        val ink = if (useGold) {
+            Color(0xFFFDE9A2).copy(alpha = 0.96f)
+        } else {
+            Color(0xFFF3F7FD).copy(alpha = 0.96f)
+        }
+        ink to Color(0xFF04070D).copy(alpha = 0.76f)
+    }
 }
 
 internal fun medalMetallicBrush(
@@ -290,11 +340,13 @@ internal fun DrawScope.drawFallbackVinylDisc(
             drawCircle(
                 brush = Brush.sweepGradient(
                     0.00f to Color.Transparent,
-                    (0.12f + firePhase).coerceIn(0.02f, 0.96f) to envColor.copy(alpha = 0.24f),
-                    (0.24f + firePhase).coerceIn(0.04f, 0.96f) to Color(0xFFC4B5FD).copy(alpha = 0.16f),
-                    (0.38f + firePhase).coerceIn(0.06f, 0.96f) to Color.Transparent,
-                    (0.60f + firePhase).coerceIn(0.08f, 0.96f) to envSecondaryColor.copy(alpha = 0.22f),
-                    (0.74f + firePhase).coerceIn(0.10f, 0.96f) to Color(0xFF99F6E4).copy(alpha = 0.14f),
+                    (0.10f + firePhase).coerceIn(0.02f, 0.96f) to envColor.copy(alpha = 0.24f),
+                    (0.20f + firePhase).coerceIn(0.03f, 0.96f) to Color(0xFF93C5FD).copy(alpha = 0.14f),
+                    (0.30f + firePhase).coerceIn(0.05f, 0.96f) to Color(0xFFC4B5FD).copy(alpha = 0.14f),
+                    (0.42f + firePhase).coerceIn(0.06f, 0.96f) to Color.Transparent,
+                    (0.58f + firePhase).coerceIn(0.08f, 0.96f) to envSecondaryColor.copy(alpha = 0.22f),
+                    (0.68f + firePhase).coerceIn(0.09f, 0.96f) to Color(0xFFFDE68A).copy(alpha = 0.12f),
+                    (0.78f + firePhase).coerceIn(0.11f, 0.96f) to Color(0xFF99F6E4).copy(alpha = 0.14f),
                     1.00f to Color.Transparent,
                     center = platterCenter,
                 ),
@@ -491,6 +543,9 @@ half4 main(float2 fragCoord) {
 
                 float gainFactor = mix(0.58, 0.92, uIsDark);
                 float3 liquidAura = auraCol * ((auraAmp * 0.40 + lensLip * 0.26) * gainFactor);
+                float3 diamondPrism = 0.58 + 0.42 * cos(auraPhase * 1.15 + Nd.x * 2.6 + float3(0.0, 2.094, 4.188));
+                float prismMask = clamp(0.22 * fresnel + 0.36 * rSpec1 + 0.28 * lensLip + 0.12 * rAniso1, 0.0, 0.85);
+                float3 prismWash = diamondPrism * (prismMask * mix(0.17, 0.27, uIsDark));
                 float3 envWash = (colEnv1 * (0.24 * rAniso2 + 0.32 * rSpec2 + 0.14 * rimCatch2)
                     + colEnv2 * (0.20 * rAniso3 + 0.26 * rSpec3 + 0.12 * rimCatch3)) * (0.48 * gainFactor);
                 float3 keyHighlight = colKey * ((0.22 * rAniso1 + 0.50 * rSpec1 + 0.22 * fresnel * rimCatch1) * gainFactor);
@@ -498,7 +553,7 @@ half4 main(float2 fragCoord) {
                 float knifeSpec = (nhKnife > 0.88) ? (pow(nhKnife, 96.0) * 0.50) : 0.0;
                 float3 knifeEdge = colKey * ((lensLip * 0.22 * rimCatch1 + knifeSpec) * mix(0.72, 1.00, uIsDark));
 
-                float3 lightTotal = liquidAura + envWash + keyHighlight + knifeEdge;
+                float3 lightTotal = liquidAura + prismWash + envWash + keyHighlight + knifeEdge;
                 float lightMag = max(lightTotal.r, max(lightTotal.g, lightTotal.b));
                 float glassAlpha = clamp(0.16 + glassShade * 0.45 + lensLip * 0.10 + (uIsDark > 0.5 ? 0.0 : 0.10), 0.14, 0.54);
                 float crystalAlpha = clamp(rAlpha * clamp(glassAlpha + lightMag * 0.65, 0.18, 0.90), 0.0, 0.92);
@@ -734,6 +789,9 @@ half4 main(float2 fragCoord) {
 
                 float gainFactor = mix(0.66, 1.00, uIsDark);
                 float3 liquidAura = auraCol * ((auraAmp * 0.42 + lensLip * 0.28) * gainFactor);
+                float3 diamondPrism = 0.58 + 0.42 * cos(auraPhase * 1.15 + Nd.x * 2.6 + float3(0.0, 2.094, 4.188));
+                float prismMask = clamp(0.22 * fresnel + 0.36 * rSpec1 + 0.28 * lensLip + 0.12 * rAniso1, 0.0, 0.85);
+                float3 prismWash = diamondPrism * (prismMask * mix(0.18, 0.28, uIsDark));
                 float3 envWash = (colEnv1 * (0.28 * rAniso2 + 0.36 * rSpec2 + 0.16 * rimCatch2)
                     + colEnv2 * (0.24 * rAniso3 + 0.30 * rSpec3 + 0.14 * rimCatch3)) * (0.45 * gainFactor);
                 float3 keyHighlight = colKey * ((0.26 * rAniso1 + 0.56 * rSpec1 + 0.24 * fresnel * rimCatch1) * gainFactor);
@@ -741,7 +799,7 @@ half4 main(float2 fragCoord) {
                 float knifeSpec = (nhKnife > 0.88) ? (pow(nhKnife, 96.0) * 0.55) : 0.0;
                 float3 knifeEdge = colKey * ((lensLip * 0.22 * rimCatch1 + knifeSpec) * mix(0.75, 1.00, uIsDark));
 
-                float3 diamondCol = clamp(lensBody + liquidAura + envWash + keyHighlight + knifeEdge, 0.0, 1.0);
+                float3 diamondCol = clamp(lensBody + liquidAura + prismWash + envWash + keyHighlight + knifeEdge, 0.0, 1.0);
                 float crystalCover = clamp(max(rAlpha, min(rAlpha * 1.08, 0.98)), 0.0, 1.0);
                 outCol = mix(outCol, diamondCol, crystalCover);
             } else {

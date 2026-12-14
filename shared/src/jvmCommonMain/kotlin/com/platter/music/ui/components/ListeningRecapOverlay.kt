@@ -1049,6 +1049,7 @@ private fun RecapDiscoveryTasteSlide(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val strings = LocalPlatterStrings.current
+    var showAllAlbums by remember(recap) { mutableStateOf(false) }
 
     val discoveryAndRepeat: @Composable (Modifier) -> Unit = { m ->
         Column(modifier = m, verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1139,8 +1140,30 @@ private fun RecapDiscoveryTasteSlide(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(strings.recapTopAlbumsCaps, style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
-                        recap.topAlbums.forEach { album ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(strings.recapTopAlbumsCaps, style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
+                            if (recap.topAlbums.size > 5) {
+                                Surface(
+                                    onClick = { showAllAlbums = !showAllAlbums },
+                                    shape = CircleShape,
+                                    color = colorScheme.primary.copy(alpha = 0.12f),
+                                ) {
+                                    Text(
+                                        text = if (showAllAlbums) strings.showLessLabel else "${strings.allCountPrefix} (${recap.topAlbums.size})",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colorScheme.primary,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+                        }
+                        val visibleAlbums = if (showAllAlbums) recap.topAlbums else recap.topAlbums.take(5)
+                        visibleAlbums.forEach { album ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1429,6 +1452,7 @@ private fun RecapTopTracksSlide(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val strings = LocalPlatterStrings.current
+    var showAllTracks by remember(recap) { mutableStateOf(false) }
     val top = recap.topTracks.firstOrNull()
     if (top == null) {
         Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1502,8 +1526,30 @@ private fun RecapTopTracksSlide(
             border = BorderStroke(1.dp, colorScheme.outline),
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(strings.recapTopTracksCaps, style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
-                recap.topTracks.forEach { entry ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(strings.recapTopTracksCaps, style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
+                    if (recap.topTracks.size > 5) {
+                        Surface(
+                            onClick = { showAllTracks = !showAllTracks },
+                            shape = CircleShape,
+                            color = colorScheme.primary.copy(alpha = 0.12f),
+                        ) {
+                            Text(
+                                text = if (showAllTracks) strings.showLessLabel else "${strings.allCountPrefix} (${recap.topTracks.size})",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+                val visibleTracks = if (showAllTracks) recap.topTracks else recap.topTracks.take(5)
+                visibleTracks.forEach { entry ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

@@ -470,4 +470,48 @@ class DesktopStorageAndMediaTest {
             tray.close()
         }
     }
+
+    @Test
+    fun `selectLinuxUpdateCandidates prioritizes native package format matching running install`() {
+        assertEquals(
+            ".appimage",
+            selectLinuxUpdateCandidates(
+                appImageEnv = "/home/user/Apps/Platter.AppImage",
+                isRpmInstalled = true,
+                isDebInstalled = false,
+                isFedoraOrRhelHost = true,
+                isDebianHost = false,
+            ).first(),
+        )
+        assertEquals(
+            ".rpm",
+            selectLinuxUpdateCandidates(
+                appImageEnv = null,
+                isRpmInstalled = true,
+                isDebInstalled = false,
+                isFedoraOrRhelHost = true,
+                isDebianHost = false,
+            ).first(),
+        )
+        assertEquals(
+            ".deb",
+            selectLinuxUpdateCandidates(
+                appImageEnv = null,
+                isRpmInstalled = false,
+                isDebInstalled = true,
+                isFedoraOrRhelHost = false,
+                isDebianHost = true,
+            ).first(),
+        )
+        assertEquals(
+            ".rpm",
+            selectLinuxUpdateCandidates(
+                appImageEnv = null,
+                isRpmInstalled = false,
+                isDebInstalled = false,
+                isFedoraOrRhelHost = true,
+                isDebianHost = false,
+            ).first(),
+        )
+    }
 }

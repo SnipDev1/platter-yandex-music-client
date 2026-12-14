@@ -51,6 +51,16 @@ cp -r %{_sourcedir}APPLICATION_DIRECTORY/* %{buildroot}APPLICATION_DIRECTORY
 install -d -m 755 "%{buildroot}/usr/share/applications"
 install -d -m 755 "%{buildroot}/usr/share/icons/hicolor/256x256/apps"
 install -d -m 755 "%{buildroot}/usr/bin"
+install -d -m 755 "%{buildroot}/etc/yum.repos.d"
+cat > "%{buildroot}/etc/yum.repos.d/platter.repo" <<'EOF'
+[platter]
+name=Platter Repository
+baseurl=https://raw.githubusercontent.com/SnipDev1/platter-yandex-music-client/dnf-repo/
+enabled=1
+gpgcheck=0
+repo_gpgcheck=0
+EOF
+chmod 644 "%{buildroot}/etc/yum.repos.d/platter.repo"
 cat > "%{buildroot}/usr/share/applications/APPLICATION_PACKAGE.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application

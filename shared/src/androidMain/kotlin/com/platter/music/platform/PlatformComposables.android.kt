@@ -9,10 +9,12 @@ import android.graphics.Canvas as AndroidCanvas
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path as AndroidPath
 import android.graphics.RectF
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
 import android.graphics.Shader
+import android.graphics.Typeface
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -57,6 +59,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -70,6 +73,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -83,6 +87,7 @@ import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.CompositingStrategy
@@ -894,6 +899,102 @@ actual fun PlatformVinylDiscSurface(
         )
     } else {
         Spacer(modifier = modifier)
+    }
+}
+
+@Composable
+actual fun PlatformEngravedRingText(
+    unitText: String,
+    inkColor: Color,
+    reliefColor: Color,
+    isDark: Boolean,
+    isDiamond: Boolean,
+    platterCenter: Offset,
+    platterRadius: Float,
+    platterAngleProvider: () -> Float,
+    modifier: Modifier,
+) {
+    val engravingLayer = rememberGraphicsLayer()
+    val density = LocalDensity.current
+
+    key(unitText, inkColor.toArgb(), reliefColor.toArgb(), isDark, isDiamond) {
+        Spacer(
+            modifier = modifier.drawWithCache {
+                val lw = size.width.toInt().coerceAtLeast(1)
+                val lh = size.height.toInt().coerceAtLeast(1)
+                val ringRadius = platterRadius * 0.948f
+                val circumference = (2.0 * Math.PI * ringRadius).toFloat().coerceAtLeast(1f)
+                val minFontPx = with(density) { 7.dp.toPx() }
+                val baseFontPx = with(density) {
+                    (platterRadius * 0.050f).coerceIn(8.dp.toPx(), 21.dp.toPx())
+                }
+                var fontPx = baseFontPx
+                val cycle = "$unitText ★ "
+
+                if (lw > 1 && lh > 1 && platterRadius > 1f && cycle.isNotBlank()) {
+                    val paint = Paint(
+                        Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG,
+                    ).apply {
+                        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                        textSize = fontPx
+                        letterSpacing = if (isDiamond) 0.18f else 0.14f
+                    }
+                    val cycleW0 = paint.measureText(cycle)
+                    if (cycleW0 > circumference * 0.95f && cycleW0 > 1f) {
+                        fontPx = (fontPx * (circumference * 0.89f / cycleW0)).coerceAtLeast(minFontPx)
+                        paint.textSize = fontPx
+                    }
+                    val cycleW = paint.measureText(cycle).coerceAtLeast(1f)
+                    val repeatCount = kotlin.math.floor((circumference / cycleW).toDouble()).toInt().coerceAtLeast(1)
+                    val fullText = cycle.repeat(repeatCount)
+                    val measuredW = paint.measureText(fullText)
+                    val cpCount = Character.codePointCount(fullText, 0, fullText.length).coerceAtLeast(1)
+                    if (measuredW > circumference * 0.985f && measuredW > 1f) {
+                        fontPx = (fontPx * (circumference * 0.97f / measuredW)).coerceAtLeast(minFontPx)
+                        paint.textSize = fontPx
+                    } else {
+                        val deltaEm = ((circumference * 0.992f - measuredW) / (cpCount * fontPx)).coerceIn(0f, 0.90f)
+                        paint.letterSpacing += deltaEm
+                    }
+
+                    val fm = paint.fontMetrics
+                    val vOffset = -(fm.ascent + fm.descent) * 0.5f
+                    val debossDir = if (isDark) -1f else 1f
+                    val debossX = fontPx * 0.032f * debossDir
+                    val debossY = fontPx * 0.038f * debossDir
+
+                    val circlePath = AndroidPath().apply {
+                        addCircle(platterCenter.x, platterCenter.y, ringRadius, AndroidPath.Direction.CW)
+                    }
+                    val reliefPath = AndroidPath().apply {
+                        addCircle(
+                            platterCenter.x + debossX,
+                            platterCenter.y + debossY,
+                            ringRadius,
+                            AndroidPath.Direction.CW,
+                        )
+                    }
+
+                    engravingLayer.record(size = IntSize(lw, lh)) {
+                        drawIntoCanvas { canvas ->
+                            val nc = canvas.nativeCanvas
+                            paint.color = reliefColor.toArgb()
+                            nc.drawTextOnPath(fullText, reliefPath, 0f, vOffset, paint)
+                            paint.color = inkColor.toArgb()
+                            nc.drawTextOnPath(fullText, circlePath, 0f, vOffset, paint)
+                        }
+                    }
+                }
+
+                onDrawBehind {
+                    if (lw > 1 && lh > 1 && platterRadius > 1f) {
+                        rotate(degrees = platterAngleProvider(), pivot = platterCenter) {
+                            drawLayer(engravingLayer)
+                        }
+                    }
+                }
+            },
+        )
     }
 }
 

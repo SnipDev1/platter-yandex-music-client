@@ -483,7 +483,7 @@ object ListeningRecapCalculator {
         )
 
         val topTracks = sortedPeriodTracks
-            .take(5)
+            .take(50)
             .mapIndexed { idx, (st, plays) ->
                 val tr = tracksById[st.trackId]
                 RecapTrackEntry(
@@ -551,7 +551,7 @@ object ListeningRecapCalculator {
         val topAlbums = albumPlayCounts.entries
             .filter { it.value > 0 }
             .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
-            .take(5)
+            .take(50)
             .mapIndexed { idx, (aid, plays) ->
                 val sample = albumFirstTrack[aid] ?: tracksByAlbumId[aid]?.firstOrNull()
                 RecapAlbumEntry(

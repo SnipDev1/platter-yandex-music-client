@@ -175,6 +175,19 @@ expect fun PlatformVinylSpindleOverlay(
     modifier: Modifier = Modifier,
 )
 
+@Composable
+expect fun PlatformEngravedRingText(
+    unitText: String,
+    inkColor: Color,
+    reliefColor: Color,
+    isDark: Boolean,
+    isDiamond: Boolean,
+    platterCenter: Offset,
+    platterRadius: Float,
+    platterAngleProvider: () -> Float,
+    modifier: Modifier = Modifier,
+)
+
 expect fun loadPlatformMiniVinylBitmap(): ImageBitmap?
 
 @Composable

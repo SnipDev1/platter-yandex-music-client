@@ -1290,11 +1290,10 @@ class MusicRepository(
         }
     }
 
-    suspend fun loadRecapContext(
+    suspend fun resolveTracksByIds(
         trackIds: Collection<String>,
-        priorityTrackIds: List<String> = emptyList(),
-        period: PlayStatsPeriod = PlayStatsPeriod.YEAR,
-    ): Pair<Map<String, Track>, List<PlayEventEntity>> = withContext(Dispatchers.IO) {
+        priorityFetchIds: List<String> = emptyList(),
+    ): Map<String, Track> = withContext(Dispatchers.IO) {
         val uniqueIds = trackIds.filter { it.isNotBlank() }.distinct()
         val resultMap = HashMap<String, Track>(uniqueIds.size)
         for (chunk in uniqueIds.chunked(400)) {
@@ -1302,7 +1301,10 @@ class MusicRepository(
                 resultMap[entity.id] = entity.toDomain()
             }
         }
-        val missingPriority = priorityTrackIds.filter { it.isNotBlank() && !it.startsWith("local_") && !resultMap.containsKey(it) }.take(12)
+        val missingPriority = priorityFetchIds
+            .filter { it.isNotBlank() && !it.startsWith("local_") && !resultMap.containsKey(it) }
+            .distinct()
+            .take(50)
         if (missingPriority.isNotEmpty()) {
             val fetched = fetchTracksByIdsPatched(missingPriority)
             if (fetched.isNotEmpty()) {
@@ -1312,6 +1314,15 @@ class MusicRepository(
                 enriched.forEach { resultMap[it.id] = it }
             }
         }
+        resultMap
+    }
+
+    suspend fun loadRecapContext(
+        trackIds: Collection<String>,
+        priorityTrackIds: List<String> = emptyList(),
+        period: PlayStatsPeriod = PlayStatsPeriod.YEAR,
+    ): Pair<Map<String, Track>, List<PlayEventEntity>> = withContext(Dispatchers.IO) {
+        val resultMap = resolveTracksByIds(trackIds, priorityTrackIds)
         val sinceMs = when (period) {
             PlayStatsPeriod.ALL_TIME -> 0L
             PlayStatsPeriod.YEAR -> System.currentTimeMillis() - 735L * 24L * 60L * 60L * 1000L
@@ -1764,6 +1775,7 @@ class MusicRepository(
         val callback = onWarmCoverUrls ?: return
         val urls = buildList {
             track.coverUrl(200)?.let(::add)
+            track.coverUrl(300)?.let(::add)
             track.coverUrl(600)?.let(::add)
         }.distinct()
         if (urls.isEmpty()) return

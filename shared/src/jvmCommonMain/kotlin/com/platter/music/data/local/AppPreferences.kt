@@ -53,6 +53,9 @@ data class AppSettings(
     val cloudStatsEnabled: Boolean = true,
     val fckCensorEnabled: Boolean = true,
     val fckCensorMirrorUrl: String = "",
+    val autoPreloadQueueEnabled: Boolean = true,
+    val autoPreloadTrackCount: Int = 5,
+    val autoPreloadWifiOnly: Boolean = false,
     val accountInfo: AccountInfo? = null,
 )
 
@@ -148,6 +151,22 @@ class AppPreferences(
             store.putString(KEY_FCK_CENSOR_MIRROR_URL, cleaned)
         }
         _settings.update { it.copy(fckCensorMirrorUrl = cleaned) }
+    }
+
+    fun setAutoPreloadQueueEnabled(enabled: Boolean) {
+        store.putBoolean(KEY_AUTO_PRELOAD_QUEUE_ENABLED, enabled)
+        _settings.update { it.copy(autoPreloadQueueEnabled = enabled) }
+    }
+
+    fun setAutoPreloadTrackCount(count: Int) {
+        val clamped = count.coerceIn(1, 15)
+        store.putLong(KEY_AUTO_PRELOAD_TRACK_COUNT, clamped.toLong())
+        _settings.update { it.copy(autoPreloadTrackCount = clamped) }
+    }
+
+    fun setAutoPreloadWifiOnly(wifiOnly: Boolean) {
+        store.putBoolean(KEY_AUTO_PRELOAD_WIFI_ONLY, wifiOnly)
+        _settings.update { it.copy(autoPreloadWifiOnly = wifiOnly) }
     }
 
     fun setAccountInfo(info: AccountInfo?) {
@@ -488,6 +507,9 @@ class AppPreferences(
             cloudStatsEnabled = store.getBoolean(KEY_CLOUD_STATS_ENABLED, true),
             fckCensorEnabled = store.getBoolean(KEY_FCK_CENSOR_ENABLED, true),
             fckCensorMirrorUrl = store.getString(KEY_FCK_CENSOR_MIRROR_URL, null).orEmpty(),
+            autoPreloadQueueEnabled = store.getBoolean(KEY_AUTO_PRELOAD_QUEUE_ENABLED, true),
+            autoPreloadTrackCount = store.getLong(KEY_AUTO_PRELOAD_TRACK_COUNT, 5L).toInt().coerceIn(1, 15),
+            autoPreloadWifiOnly = store.getBoolean(KEY_AUTO_PRELOAD_WIFI_ONLY, false),
             accountInfo = account,
         )
     }
@@ -522,6 +544,9 @@ class AppPreferences(
         const val KEY_CLOUD_STATS_ENABLED = "cloud_stats_enabled"
         const val KEY_FCK_CENSOR_ENABLED = "fck_censor_enabled"
         const val KEY_FCK_CENSOR_MIRROR_URL = "fck_censor_mirror_url"
+        const val KEY_AUTO_PRELOAD_QUEUE_ENABLED = "auto_preload_queue_enabled"
+        const val KEY_AUTO_PRELOAD_TRACK_COUNT = "auto_preload_track_count"
+        const val KEY_AUTO_PRELOAD_WIFI_ONLY = "auto_preload_wifi_only"
         const val KEY_DESKTOP_VOLUME_PERMIL = "desktop_volume_permil"
         const val KEY_CHAT_DRAFTS = "chat_drafts_json"
         const val FILE_CLOUD_STATS = "cloud_stats_cache.json"

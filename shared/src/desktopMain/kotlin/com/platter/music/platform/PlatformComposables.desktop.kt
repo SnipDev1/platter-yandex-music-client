@@ -44,6 +44,7 @@ import androidx.compose.ui.awt.SwingPanel
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
@@ -52,6 +53,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.CompositingStrategy
@@ -64,7 +66,11 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
@@ -770,13 +776,15 @@ actual fun PlatformVinylDiscSurface(
     var discBasePos by remember { mutableStateOf(Offset.Zero) }
     val latestTranslationX by rememberUpdatedState(translationXProvider)
     val builder = remember(effect) { RuntimeShaderBuilder(effect) }
+    val rfBuilder = remember(refractEffect) { refractEffect?.let(::RuntimeShaderBuilder) }
     val skiaPaint = remember { SkiaPaint().apply { isAntiAlias = true } }
-    DisposableEffect(skiaPaint, builder, discBackdropLayer, cachedBlurFilter) {
+    DisposableEffect(skiaPaint, builder, rfBuilder, discBackdropLayer, cachedBlurFilter) {
         onDispose {
             discBackdropLayer.renderEffect = null
             runCatching { cachedBlurFilter?.close() }
             runCatching { skiaPaint.close() }
             runCatching { builder.close() }
+            runCatching { rfBuilder?.close() }
         }
     }
 
@@ -815,16 +823,15 @@ actual fun PlatformVinylDiscSurface(
             refractEffect != null &&
             activeBackdrop != null
 
-        if (canRefract) {
+        if (canRefract && rfBuilder != null) {
             val backdrop = activeBackdrop!!
-            val rfEffect = refractEffect!!
             val version = backdrop.frameVersion
             val dx = (discBasePos.x + latestTranslationX()) - backdrop.rootPosition.x
             val dy = discBasePos.y - backdrop.rootPosition.y
             val geomChanged = cacheInt[1] != w ||
                 cacheInt[2] != h ||
-                kotlin.math.abs(dx - cachePos[0]) > 0.5f ||
-                kotlin.math.abs(dy - cachePos[1]) > 0.5f
+                kotlin.math.abs(dx - cachePos[0]) > 2.5f ||
+                kotlin.math.abs(dy - cachePos[1]) > 2.5f
             val nowNs = System.nanoTime()
             val intervalElapsed = lastRecordNanos[0] == 0L || (nowNs - lastRecordNanos[0]) >= 32_000_000L
             if (geomChanged || (cacheInt[0] != version && intervalElapsed)) {
@@ -840,8 +847,7 @@ actual fun PlatformVinylDiscSurface(
                 cachePos[1] = dy
                 lastRecordNanos[0] = nowNs
             }
-            val rfBuilder = RuntimeShaderBuilder(rfEffect)
-            val composeEffect = try {
+            val composeEffect = run {
                 rfBuilder.child("uVinylAlbedo", vAlb)
                 rfBuilder.child("uVinylNormal", vNorm)
                 rfBuilder.child("uRingAlbedo", rAlb)
@@ -862,8 +868,6 @@ actual fun PlatformVinylDiscSurface(
                     shaderName = "u_bg",
                     input = cachedBlurFilter,
                 ).asComposeRenderEffect()
-            } finally {
-                rfBuilder.close()
             }
             discBackdropLayer.renderEffect = composeEffect
             drawLayer(discBackdropLayer)
@@ -1068,6 +1072,155 @@ actual fun PlatformLivingLightAuroraCanvas(
             skiaPaint.shader = null
             shader.close()
         }
+    }
+}
+
+private fun splitGraphemes(text: String): List<String> {
+    if (text.isEmpty()) return emptyList()
+    val bi = java.text.BreakIterator.getCharacterInstance()
+    bi.setText(text)
+    val out = ArrayList<String>(text.length)
+    var start = bi.first()
+    var end = bi.next()
+    while (end != java.text.BreakIterator.DONE) {
+        out += text.substring(start, end)
+        start = end
+        end = bi.next()
+    }
+    return out
+}
+
+@Composable
+actual fun PlatformEngravedRingText(
+    unitText: String,
+    inkColor: Color,
+    reliefColor: Color,
+    isDark: Boolean,
+    isDiamond: Boolean,
+    platterCenter: Offset,
+    platterRadius: Float,
+    platterAngleProvider: () -> Float,
+    modifier: Modifier,
+) {
+    val textMeasurer = rememberTextMeasurer(cacheSize = 128)
+    val engravingLayer = rememberGraphicsLayer()
+
+    androidx.compose.runtime.key(unitText, inkColor.toArgb(), reliefColor.toArgb(), isDark, isDiamond) {
+        Spacer(
+            modifier = modifier.drawWithCache {
+                val ringRadius = platterRadius * 0.948f
+                val circumference = (2.0 * kotlin.math.PI * ringRadius).toFloat().coerceAtLeast(1f)
+                val minFontPx = 8.dp.toPx()
+                val maxFontPx = 22.dp.toPx()
+                var fontPx = (platterRadius * 0.050f).coerceIn(minFontPx, maxFontPx)
+                val baseSpacing = fontPx * (if (isDiamond) 0.18f else 0.14f)
+                val cycleGraphemes = splitGraphemes("$unitText ★ ")
+
+                data class GlyphLayouts(
+                    val fill: TextLayoutResult,
+                    val relief: TextLayoutResult,
+                )
+
+                fun measureUnique(px: Float): Map<String, GlyphLayouts> {
+                    val inkStyle = TextStyle(
+                        color = inkColor,
+                        fontSize = px.toSp(),
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.sp,
+                    )
+                    val reliefStyle = inkStyle.copy(color = reliefColor)
+                    val map = HashMap<String, GlyphLayouts>(cycleGraphemes.size)
+                    for (g in cycleGraphemes) {
+                        if (!map.containsKey(g)) {
+                            map[g] = GlyphLayouts(
+                                fill = textMeasurer.measure(g, inkStyle),
+                                relief = textMeasurer.measure(g, reliefStyle),
+                            )
+                        }
+                    }
+                    return map
+                }
+
+                var glyphs = measureUnique(fontPx)
+                var singleCycleRawW = cycleGraphemes.sumOf { glyphs[it]!!.fill.size.width.toDouble() }.toFloat()
+                var singleCycleTotalW = singleCycleRawW + baseSpacing * cycleGraphemes.size
+                if (singleCycleTotalW > circumference * 0.95f && singleCycleTotalW > 1f) {
+                    fontPx = (fontPx * (circumference * 0.90f / singleCycleTotalW)).coerceAtLeast(7.dp.toPx())
+                    glyphs = measureUnique(fontPx)
+                    singleCycleRawW = cycleGraphemes.sumOf { glyphs[it]!!.fill.size.width.toDouble() }.toFloat()
+                    singleCycleTotalW = singleCycleRawW + (fontPx * 0.10f) * cycleGraphemes.size
+                }
+
+                val repeatCount = if (singleCycleTotalW > 1f) {
+                    kotlin.math.floor((circumference / singleCycleTotalW).toDouble()).toInt().coerceAtLeast(1)
+                } else {
+                    1
+                }
+                val totalGlyphs = cycleGraphemes.size * repeatCount
+                val totalGlyphW = singleCycleRawW * repeatCount
+                val exactSpacing = ((circumference - totalGlyphW) / totalGlyphs.coerceAtLeast(1)).coerceAtLeast(0.4f)
+
+                val placements = ArrayList<Pair<GlyphLayouts, Float>>(totalGlyphs)
+                var cursor = 0f
+                repeat(repeatCount) {
+                    for (g in cycleGraphemes) {
+                        val layouts = glyphs[g]!!
+                        val w = layouts.fill.size.width.toFloat()
+                        if (cursor + w > circumference + 2f) break
+                        val centerArc = cursor + w * 0.5f
+                        val thetaDeg = -90f + (centerArc / circumference) * 360f
+                        placements.add(layouts to thetaDeg)
+                        cursor += w + exactSpacing
+                    }
+                }
+
+                // Anchor vertical position on reference Cyrillic/Latin baseline so fallback symbols align evenly.
+                val refGlyph = textMeasurer.measure(
+                    "А",
+                    TextStyle(fontSize = fontPx.toSp(), fontWeight = FontWeight.Bold),
+                )
+                val refTopFromBaseline = refGlyph.size.height * 0.5f - refGlyph.firstBaseline
+
+                val lw = size.width.toInt().coerceAtLeast(1)
+                val lh = size.height.toInt().coerceAtLeast(1)
+                if (lw > 1 && lh > 1 && platterRadius > 1f) {
+                    val debossDir = if (isDark) -1f else 1f
+                    val debossX = fontPx * 0.032f * debossDir
+                    val debossY = fontPx * 0.038f * debossDir
+                    engravingLayer.record(size = IntSize(lw, lh)) {
+                        for ((layouts, thetaDeg) in placements) {
+                            val thetaRad = Math.toRadians(thetaDeg.toDouble())
+                            val gx = platterCenter.x + kotlin.math.cos(thetaRad).toFloat() * ringRadius
+                            val gy = platterCenter.y + kotlin.math.sin(thetaRad).toFloat() * ringRadius
+                            val glyphHalfW = layouts.fill.size.width * 0.5f
+                            val glyphOffsetY = layouts.fill.firstBaseline + refTopFromBaseline
+                            val rx = gx + debossX
+                            val ry = gy + debossY
+                            rotate(degrees = thetaDeg + 90f, pivot = Offset(rx, ry)) {
+                                drawText(
+                                    layouts.relief,
+                                    topLeft = Offset(rx - glyphHalfW, ry - glyphOffsetY),
+                                )
+                            }
+                            rotate(degrees = thetaDeg + 90f, pivot = Offset(gx, gy)) {
+                                drawText(
+                                    layouts.fill,
+                                    topLeft = Offset(gx - glyphHalfW, gy - glyphOffsetY),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                onDrawBehind {
+                    if (lw > 1 && lh > 1 && platterRadius > 1f) {
+                        rotate(degrees = platterAngleProvider(), pivot = platterCenter) {
+                            drawLayer(engravingLayer)
+                        }
+                    }
+                }
+            },
+        )
     }
 }
 

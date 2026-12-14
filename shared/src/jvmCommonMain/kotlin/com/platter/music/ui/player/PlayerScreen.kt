@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -83,12 +84,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -173,9 +176,12 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlin.math.sin
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 internal enum class VerticalSwipeAction {
     IGNORE_HORIZONTAL,
@@ -280,7 +286,15 @@ fun PlayerScreen(
     onToggleDislike: () -> Unit,
     onSelectQueueIndex: (Int) -> Unit,
     onMoveQueueTrack: (Int, Int) -> Unit = { _, _ -> },
+    onRemoveQueueIndex: (Int) -> Unit = {},
+    onOpenQueueTrackMenu: (Int, Track) -> Unit = { _, _ -> },
+    onDismissQueue: () -> Unit = {},
+    isQueueOpen: Boolean = false,
     onOpenQueue: () -> Unit = {},
+    onBeginHoldSeek: () -> Boolean = { false },
+    onStepHoldSeek: (Long) -> Long = { 0L },
+    onEndHoldSeek: () -> Unit = {},
+    swipeFractionState: MutableFloatState? = null,
     onStartWave: (List<String>, String, WaveTuning) -> Unit,
     onOpenArtist: (Long, String) -> Unit,
     onOpenAlbum: (Track) -> Unit,
@@ -545,11 +559,13 @@ fun PlayerScreen(
                     onCenterCoverClick = { track?.let(onOpenTrackMenu) },
                     onDeckCenterChanged = onDeckCenterChanged,
                     menuFlipProgressProvider = menuFlipProgressProvider,
+                    swipeFractionState = swipeFractionState,
                     modifier = Modifier
                         .weight(leftWeight)
                         .fillMaxHeight(),
                 )
 
+                val desktopInlineMode = uiActions.isDesktop
                 BoxWithConstraints(
                     modifier = Modifier
                         .weight(1f - leftWeight)
@@ -598,38 +614,143 @@ fun PlayerScreen(
                             compact = compactLandscape,
                             headerHorizontalPadding = 0.dp,
                             edgeToEdgeStrip = false,
-                            hideCapsule = hideTopQueueCapsule,
-                            queueOpenFractionProvider = queueOpenFractionProvider,
+                            hideCapsule = hideTopQueueCapsule && !desktopInlineMode,
+                            queueOpenFractionProvider = if (desktopInlineMode) { { 0f } } else queueOpenFractionProvider,
                             onCapsuleBoundsChanged = onQueueCapsuleBoundsChanged,
                         )
 
-                        // Grouped metadata, seekbar, transport & audio controls right underneath the timeline
+                        if (desktopInlineMode) {
+                            // Desktop right column: inline Lyrics live between mini-albums and seekbar,
+                            // and opening the Queue lays non-modally directly over that slot.
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .then(
+                                        if (needsScroll) {
+                                            Modifier.heightIn(min = 180.dp, max = 300.dp)
+                                        } else {
+                                            Modifier.weight(1f)
+                                        },
+                                    )
+                                    .padding(vertical = 4.dp),
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxSize(),
+                                    verticalArrangement = if (showLyrics) {
+                                        Arrangement.spacedBy(6.dp)
+                                    } else {
+                                        Arrangement.Bottom
+                                    },
+                                ) {
+                                    AnimatedVisibility(
+                                        visible = playerState.isRemoteMirror && track != null,
+                                    ) {
+                                        RemoteMirrorBanner(
+                                            deviceName = playerState.remoteDeviceName ?: strings.otherDeviceFallback,
+                                            deviceType = playerState.remoteDeviceType,
+                                            isRemotePlaying = playerState.isRemotePlaying,
+                                            compact = compactLandscape,
+                                            onTakeOver = onTakeOverRemotePlayback,
+                                        )
+                                    }
+                                    if (showLyrics) {
+                                        LyricsOverlay(
+                                            lyricsResult = playerState.lyricsResult,
+                                            isLoading = playerState.isLyricsLoading,
+                                            positionMsFlow = positionMsFlow,
+                                            onSeekToMs = onSeekToMs,
+                                            circular = false,
+                                            tintColor = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .weight(1f),
+                                        )
+                                    }
+                                    PlayerTrackMetaAboveSeekbar(
+                                        track = track,
+                                        artistAvatarUrl = artistAvatarUrl,
+                                        totalAllTimePlays = currentTrackAllTimePlays,
+                                        durationMs = playerState.durationMs,
+                                        seekPreviewMs = seekPreviewMs,
+                                        showRoomLockBadge = isGuestLocked,
+                                        compact = compactLandscape || showLyrics,
+                                        onOpenTrackStats = { track?.let(onOpenTrackStats) },
+                                        onOpenAlbum = { track?.let(onOpenAlbum) },
+                                        onOpenArtists = openTrackArtist,
+                                    )
+                                }
+
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = isQueueOpen && activeCrate != null,
+                                    enter = fadeIn(tween(180)) + scaleIn(
+                                        initialScale = 0.96f,
+                                        animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
+                                    ),
+                                    exit = fadeOut(tween(140)) + scaleOut(
+                                        targetScale = 0.97f,
+                                        animationSpec = tween(140),
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .zIndex(6f),
+                                ) {
+                                    activeCrate?.let { desktopCrate ->
+                                        DesktopInlineQueueCard(
+                                            crate = desktopCrate,
+                                            tracks = playerState.queue,
+                                            currentIndex = playerState.currentIndex,
+                                            personalTopTrackIds = personalTopTrackIds,
+                                            playStatsPeriod = playStatsPeriod,
+                                            listeningStats = listeningStats,
+                                            hapticsEnabled = hapticsEnabled,
+                                            queueEditLocked = queueEditLocked,
+                                            isShuffleEnabled = playerState.isShuffleEnabled,
+                                            isReverseOrderEnabled = playerState.isReverseOrderEnabled,
+                                            audioEnergyProvider = audioEnergyProvider,
+                                            coverTint = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary,
+                                            onSelectQueueIndex = onSelectQueueIndex,
+                                            onMoveQueueTrack = onMoveQueueTrack,
+                                            onRemoveQueueIndex = onRemoveQueueIndex,
+                                            onOpenTrackMenu = onOpenQueueTrackMenu,
+                                            onShuffleQueue = onShuffleQueue,
+                                            onReverseQueue = onReverseQueue,
+                                            onDismiss = onDismissQueue,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Grouped metadata (non-desktop), seekbar, transport & audio controls
                         Column(
                             modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(if (compactLandscape) 4.dp else 6.dp),
                         ) {
-                            AnimatedVisibility(visible = playerState.isRemoteMirror && track != null) {
-                                RemoteMirrorBanner(
-                                    deviceName = playerState.remoteDeviceName ?: strings.otherDeviceFallback,
-                                    deviceType = playerState.remoteDeviceType,
-                                    isRemotePlaying = playerState.isRemotePlaying,
+                            if (!desktopInlineMode) {
+                                AnimatedVisibility(visible = playerState.isRemoteMirror && track != null) {
+                                    RemoteMirrorBanner(
+                                        deviceName = playerState.remoteDeviceName ?: strings.otherDeviceFallback,
+                                        deviceType = playerState.remoteDeviceType,
+                                        isRemotePlaying = playerState.isRemotePlaying,
+                                        compact = compactLandscape,
+                                        onTakeOver = onTakeOverRemotePlayback,
+                                    )
+                                }
+
+                                PlayerTrackMetaAboveSeekbar(
+                                    track = track,
+                                    artistAvatarUrl = artistAvatarUrl,
+                                    totalAllTimePlays = currentTrackAllTimePlays,
+                                    durationMs = playerState.durationMs,
+                                    seekPreviewMs = seekPreviewMs,
+                                    showRoomLockBadge = isGuestLocked,
                                     compact = compactLandscape,
-                                    onTakeOver = onTakeOverRemotePlayback,
+                                    onOpenTrackStats = { track?.let(onOpenTrackStats) },
+                                    onOpenAlbum = { track?.let(onOpenAlbum) },
+                                    onOpenArtists = openTrackArtist,
                                 )
                             }
-
-                            PlayerTrackMetaAboveSeekbar(
-                                track = track,
-                                artistAvatarUrl = artistAvatarUrl,
-                                totalAllTimePlays = currentTrackAllTimePlays,
-                                durationMs = playerState.durationMs,
-                                seekPreviewMs = seekPreviewMs,
-                                showRoomLockBadge = isGuestLocked,
-                                compact = compactLandscape,
-                                onOpenTrackStats = { track?.let(onOpenTrackStats) },
-                                onOpenAlbum = { track?.let(onOpenAlbum) },
-                                onOpenArtists = openTrackArtist,
-                            )
 
                             PlayerSeekSection(
                                 track = track,
@@ -654,6 +775,9 @@ fun PlayerScreen(
                                 onPrev = onPrev,
                                 onTogglePlayPause = onTogglePlayPause,
                                 onNext = onNext,
+                                onBeginHoldSeek = onBeginHoldSeek,
+                                onStepHoldSeek = onStepHoldSeek,
+                                onEndHoldSeek = onEndHoldSeek,
                                 onToggleLike = onToggleLike,
                                 onFireworkBurst = onFireworkBurst,
                             )
@@ -780,6 +904,7 @@ fun PlayerScreen(
                     onCenterCoverClick = { track?.let(onOpenTrackMenu) },
                     onDeckCenterChanged = onDeckCenterChanged,
                     menuFlipProgressProvider = menuFlipProgressProvider,
+                    swipeFractionState = swipeFractionState,
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
@@ -831,6 +956,9 @@ fun PlayerScreen(
                         onPrev = onPrev,
                         onTogglePlayPause = onTogglePlayPause,
                         onNext = onNext,
+                        onBeginHoldSeek = onBeginHoldSeek,
+                        onStepHoldSeek = onStepHoldSeek,
+                        onEndHoldSeek = onEndHoldSeek,
                         onToggleLike = onToggleLike,
                         onFireworkBurst = onFireworkBurst,
                     )
@@ -898,12 +1026,15 @@ private fun PlayerDeckStage(
     onCenterCoverClick: () -> Unit,
     onDeckCenterChanged: ((Offset) -> Unit)? = null,
     menuFlipProgressProvider: () -> Float = { 0f },
+    swipeFractionState: MutableFloatState? = null,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
+    val uiActions = LocalPlatformUiActions.current
+    val showDiscLyrics = showLyrics && !uiActions.isDesktop
     val lyricsDeckAlphaState = animateFloatAsState(
-        targetValue = if (showLyrics) 0.54f else 1f,
+        targetValue = if (showDiscLyrics) 0.54f else 1f,
         animationSpec = tween(durationMillis = 220),
         label = "deckLyricsAlpha",
     )
@@ -914,6 +1045,25 @@ private fun PlayerDeckStage(
         val deckSize = minOf(maxWidth, maxHeight)
         val primaryColor = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary
         val secondaryColor = playerState.coverSecondaryArgb?.let(::Color) ?: colorScheme.secondary
+        val nextPrimaryColor = playerState.nextCoverPrimaryArgb?.let(::Color) ?: primaryColor
+        val nextSecondaryColor = playerState.nextCoverSecondaryArgb?.let(::Color) ?: nextPrimaryColor
+        val prevPrimaryColor = playerState.prevCoverPrimaryArgb?.let(::Color) ?: primaryColor
+        val prevSecondaryColor = playerState.prevCoverSecondaryArgb?.let(::Color) ?: prevPrimaryColor
+        val popularIds = LocalPopularTrackIds.current
+        val nextTrack = playerState.nextTrackIndex()?.let { playerState.queue.getOrNull(it) }
+        val prevTrack = playerState.prevTrackIndex()?.let { playerState.queue.getOrNull(it) }
+        val nextMedalStyle = nextTrack?.let {
+            resolveDiscMedalStyle(
+                isPopular = it.isPopular || popularIds.contains(it.id),
+                isPersonalTop = false,
+            )
+        }
+        val prevMedalStyle = prevTrack?.let {
+            resolveDiscMedalStyle(
+                isPopular = it.isPopular || popularIds.contains(it.id),
+                isPersonalTop = false,
+            )
+        }
         val edgeBaseColor = androidx.compose.ui.graphics.lerp(colorScheme.surface, primaryColor, 0.28f)
         Box(
             modifier = Modifier
@@ -925,7 +1075,7 @@ private fun PlayerDeckStage(
         ) {
             OrbitalSpectrumHalo(
                 isPlaying = playerState.isVisuallyPlaying,
-                visible = !showLyrics,
+                visible = !showDiscLyrics,
                 rhythmProvider = rhythmProvider,
                 primaryColor = primaryColor,
                 secondaryColor = secondaryColor,
@@ -946,7 +1096,7 @@ private fun PlayerDeckStage(
                 val s = 1f - 0.06f * sinT
                 val cx = size.width * 0.5f
                 val cy = size.height * 0.5f
-                val r = minOf(size.width, size.height) * 0.455f * s
+                val r = minOf(size.width, size.height) * 0.475f * s
                 val thicknessPx = (r * 0.074f).coerceIn(8.dp.toPx(), 14.dp.toPx())
                 val halfT = thicknessPx * 0.5f
                 val edgeShift = halfT * sinT
@@ -1023,7 +1173,9 @@ private fun PlayerDeckStage(
                 }
             }
 
-            val deckAnimationsActive = LocalPlatterAnimationsActive.current && !showLyrics
+            val deckAnimationsActive = LocalPlatterAnimationsActive.current && !showDiscLyrics
+            var lastWheelSeekAtMs by remember { mutableStateOf(0L) }
+            var wheelAccumTargetMs by remember { mutableStateOf(0L) }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1035,7 +1187,7 @@ private fun PlayerDeckStage(
                             val theta = discFrac * (PI.toFloat() * 0.5f)
                             val sinT = sin(theta)
                             val s = 1f - 0.06f * sinT
-                            val r = minOf(size.width, size.height) * 0.455f * s
+                            val r = minOf(size.width, size.height) * 0.475f * s
                             val halfT = (r * 0.074f).coerceIn(8.dp.toPx(), 14.dp.toPx()) * 0.5f
                             translationY = -halfT * sinT
                             rotationX = discFrac * 90f
@@ -1055,7 +1207,21 @@ private fun PlayerDeckStage(
                         accentColor = primaryColor,
                         secondaryAccentColor = secondaryColor,
                         coverWhiteness = playerState.coverWhiteness,
-                        isPlaying = playerState.isVisuallyPlaying && !showLyrics,
+                        nextAccentColor = nextPrimaryColor,
+                        nextSecondaryAccentColor = nextSecondaryColor,
+                        nextCoverWhiteness = playerState.nextCoverWhiteness,
+                        nextMedalStyle = nextMedalStyle,
+                        nextEngravingArtist = nextTrack?.artists.orEmpty(),
+                        nextEngravingTitle = nextTrack?.title.orEmpty(),
+                        nextEngravingPlayCount = nextTrack?.playCount ?: 0,
+                        prevQueueAccentColor = prevPrimaryColor,
+                        prevQueueSecondaryAccentColor = prevSecondaryColor,
+                        prevQueueCoverWhiteness = playerState.prevCoverWhiteness,
+                        prevQueueMedalStyle = prevMedalStyle,
+                        prevQueueEngravingArtist = prevTrack?.artists.orEmpty(),
+                        prevQueueEngravingTitle = prevTrack?.title.orEmpty(),
+                        prevQueueEngravingPlayCount = prevTrack?.playCount ?: 0,
+                        isPlaying = playerState.isVisuallyPlaying && !showDiscLyrics,
                         isTonearmOnRecord = playerState.isVisuallyTonearmOnRecord,
                         medalStyle = currentMedalStyle,
                         engravingArtist = track?.artists.orEmpty(),
@@ -1077,16 +1243,29 @@ private fun PlayerDeckStage(
                         onScrubVelocity = onScrubVelocity,
                         onCommitLiveSwipeNext = onCommitLiveSwipeNext,
                         onCommitLiveSwipePrev = onCommitLiveSwipePrev,
+                        swipeFractionState = swipeFractionState,
+                        onWheelSeekDeltaMs = if (uiActions.isDesktop && !controlsLocked && playerState.durationMs > 0L) {
+                            { deltaMs ->
+                                val now = System.currentTimeMillis()
+                                val base = if (now - lastWheelSeekAtMs <= 300L) wheelAccumTargetMs else positionMsFlow.value
+                                val nextTarget = (base + deltaMs).coerceIn(0L, playerState.durationMs)
+                                lastWheelSeekAtMs = now
+                                wheelAccumTargetMs = nextTarget
+                                onSeekToMs(nextTarget)
+                            }
+                        } else {
+                            null
+                        },
                         hasNextTrack = !skipLocked && playerState.hasNextTrack,
                         hasPrevTrack = !skipLocked && playerState.hasPrevTrack,
                         controlsLocked = controlsLocked,
                         skipLocked = skipLocked,
-                        freezeDiscEffectsProvider = { showLyrics || isMenuFlipping || menuFlipProgressProvider() > 0.001f },
+                        freezeDiscEffectsProvider = { showDiscLyrics || isMenuFlipping || menuFlipProgressProvider() > 0.001f },
                         onCenterCoverClick = onCenterCoverClick,
                         modifier = Modifier
                             .fillMaxSize()
                             .then(
-                                if (showLyrics && supportsAmbientImageBlur()) {
+                                if (showDiscLyrics && supportsAmbientImageBlur()) {
                                     Modifier.blur(8.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
                                 } else {
                                     Modifier
@@ -1104,7 +1283,7 @@ private fun PlayerDeckStage(
                     if (p <= 0.001f || p >= 0.5f) return@Canvas
                     val discFrac = (p / 0.5f).coerceIn(0f, 1f)
                     val sinT = sin(discFrac * (PI.toFloat() * 0.5f))
-                    val r = minOf(size.width, size.height) * 0.455f
+                    val r = minOf(size.width, size.height) * 0.475f
                     drawCircle(
                         color = Color.Black.copy(alpha = 0.22f * sinT),
                         radius = r,
@@ -1114,7 +1293,7 @@ private fun PlayerDeckStage(
             }
 
             AnimatedVisibility(
-                visible = showLyrics,
+                visible = showDiscLyrics,
                 enter = fadeIn(tween(220)) + scaleIn(
                     initialScale = 0.92f,
                     animationSpec = spring(dampingRatio = 0.88f, stiffness = 380f),
@@ -1424,6 +1603,9 @@ private fun PlayerTransportRow(
     onPrev: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onNext: () -> Unit,
+    onBeginHoldSeek: () -> Boolean = { false },
+    onStepHoldSeek: (Long) -> Long = { 0L },
+    onEndHoldSeek: () -> Unit = {},
     onToggleLike: () -> Unit,
     onFireworkBurst: (isLike: Boolean) -> Unit,
 ) {
@@ -1440,6 +1622,7 @@ private fun PlayerTransportRow(
     val canInteract = track != null && !track.id.startsWith("local_")
     val isDisliked = track?.isDisliked == true
     val glassTint = colorScheme.primary
+    var activeHoldSeekDir by remember(track?.id) { mutableIntStateOf(0) }
 
     val playInteraction = remember { MutableInteractionSource() }
     val playPressed by playInteraction.collectIsPressedAsState()
@@ -1510,15 +1693,20 @@ private fun PlayerTransportRow(
                 }
             }
 
-            GlassCircleButton(
-                onClick = {
-                    if (hapticsEnabled) uiActions.triggerHaptic(PlatterHaptic.LIGHT_TAP)
-                    onPrev()
-                },
+            HoldSeekSkipButton(
+                direction = -1,
                 size = sideBtnSize,
                 enabled = !skipLocked && track != null,
                 tint = glassTint,
-                useContentBackdrop = false,
+                hapticsEnabled = hapticsEnabled,
+                onTap = {
+                    if (hapticsEnabled) uiActions.triggerHaptic(PlatterHaptic.LIGHT_TAP)
+                    onPrev()
+                },
+                onBeginHoldSeek = onBeginHoldSeek,
+                onStepHoldSeek = onStepHoldSeek,
+                onEndHoldSeek = onEndHoldSeek,
+                onHoldActiveChanged = { active -> activeHoldSeekDir = if (active) -1 else if (activeHoldSeekDir == -1) 0 else activeHoldSeekDir },
             ) {
                 Icon(
                     Icons.Rounded.SkipPrevious,
@@ -1627,15 +1815,20 @@ private fun PlayerTransportRow(
                 }
             }
 
-            GlassCircleButton(
-                onClick = {
-                    if (hapticsEnabled) uiActions.triggerHaptic(PlatterHaptic.LIGHT_TAP)
-                    onNext()
-                },
+            HoldSeekSkipButton(
+                direction = 1,
                 size = sideBtnSize,
                 enabled = !skipLocked && playerState.hasNextTrack,
                 tint = glassTint,
-                useContentBackdrop = false,
+                hapticsEnabled = hapticsEnabled,
+                onTap = {
+                    if (hapticsEnabled) uiActions.triggerHaptic(PlatterHaptic.LIGHT_TAP)
+                    onNext()
+                },
+                onBeginHoldSeek = onBeginHoldSeek,
+                onStepHoldSeek = onStepHoldSeek,
+                onEndHoldSeek = onEndHoldSeek,
+                onHoldActiveChanged = { active -> activeHoldSeekDir = if (active) 1 else if (activeHoldSeekDir == 1) 0 else activeHoldSeekDir },
             ) {
                 Icon(
                     Icons.Rounded.SkipNext,
@@ -1686,9 +1879,158 @@ private fun PlayerTransportRow(
             }
         }
 
-        PlayerCurrentTimeLabel(
-            positionMsFlow = positionMsFlow,
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (activeHoldSeekDir < 0) {
+                Text(
+                    text = "⏪ 2x",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = colorScheme.primary,
+                )
+            }
+            PlayerCurrentTimeLabel(
+                positionMsFlow = positionMsFlow,
+            )
+            if (activeHoldSeekDir > 0) {
+                Text(
+                    text = "2x ⏩",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = colorScheme.primary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HoldSeekSkipButton(
+    direction: Int,
+    size: Dp,
+    enabled: Boolean,
+    tint: Color,
+    hapticsEnabled: Boolean,
+    onTap: () -> Unit,
+    onBeginHoldSeek: () -> Boolean,
+    onStepHoldSeek: (Long) -> Long,
+    onEndHoldSeek: () -> Unit,
+    onHoldActiveChanged: (Boolean) -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val deckColors = LocalPlatterDeckColors.current
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val latestOnTap by rememberUpdatedState(onTap)
+    val latestOnBegin by rememberUpdatedState(onBeginHoldSeek)
+    val latestOnStep by rememberUpdatedState(onStepHoldSeek)
+    val latestOnEnd by rememberUpdatedState(onEndHoldSeek)
+    val latestOnHoldActive by rememberUpdatedState(onHoldActiveChanged)
+    var isPressed by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed && enabled) 0.90f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 500f),
+        label = "skipBtnScale",
+    )
+
+    Box(
+        modifier = Modifier
+            .size(size)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                alpha = if (enabled) 1f else 0.42f
+            }
+            .liquidGlass(
+                cornerRadius = size / 2,
+                isDark = deckColors.isDark,
+                tint = tint,
+                useContentBackdrop = false,
+                blurRadius = 0.dp,
+                refractionThickness = 14.dp,
+                dispersion = 4.0f,
+                shapeOverride = CircleShape,
+            )
+            .pointerInput(enabled, direction) {
+                if (!enabled) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    isPressed = true
+                    var holdStarted = false
+                    var holdLoopJob: Job? = null
+                    try {
+                        var cancelled = false
+                        var releasedEarly = false
+                        val wPx = this.size.width.toFloat()
+                        val hPx = this.size.height.toFloat()
+                        val sloppyMargin = 16.dp.toPx()
+                        val waitRes = withTimeoutOrNull(260L) {
+                            while (true) {
+                                val ev = awaitPointerEvent()
+                                val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                val outside = ch.position.x < -sloppyMargin ||
+                                    ch.position.y < -sloppyMargin ||
+                                    ch.position.x > wPx + sloppyMargin ||
+                                    ch.position.y > hPx + sloppyMargin
+                                if (outside) {
+                                    cancelled = true
+                                    break
+                                }
+                                if (!ch.pressed) {
+                                    releasedEarly = true
+                                    ch.consume()
+                                    break
+                                }
+                            }
+                        }
+                        if (waitRes == null && !cancelled && !releasedEarly) {
+                            holdStarted = latestOnBegin()
+                            if (holdStarted) {
+                                down.consume()
+                                latestOnHoldActive(true)
+                                if (hapticsEnabled) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                }
+                                holdLoopJob = scope.launch {
+                                    while (true) {
+                                        latestOnStep(direction * 160L)
+                                        delay(80L)
+                                    }
+                                }
+                                while (true) {
+                                    val ev = awaitPointerEvent()
+                                    val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                    ch.consume()
+                                    if (!ch.pressed) break
+                                }
+                            } else {
+                                while (true) {
+                                    val ev = awaitPointerEvent()
+                                    val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!ch.pressed) {
+                                        latestOnTap()
+                                        break
+                                    }
+                                }
+                            }
+                        } else if (releasedEarly && !cancelled) {
+                            latestOnTap()
+                        }
+                    } finally {
+                        holdLoopJob?.cancel()
+                        if (holdStarted) {
+                            latestOnEnd()
+                            latestOnHoldActive(false)
+                        }
+                        isPressed = false
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
     }
 }
 

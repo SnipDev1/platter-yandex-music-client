@@ -2,6 +2,8 @@ package com.platter.music.playback
 
 import android.content.ComponentName
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -14,13 +16,22 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.CacheWriter
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.platter.music.PlatterApp
 import com.platter.music.platform.PlaybackBackend
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class AndroidMedia3PlaybackBackend(
     private val app: PlatterApp,
@@ -278,6 +289,55 @@ class AndroidMedia3PlaybackBackend(
 
     override fun setPlaybackParams(speed: Float, pitch: Float) {
         mediaController?.playbackParameters = PlaybackParameters(speed, pitch)
+    }
+
+    override fun isMeteredConnection(): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        return !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    }
+
+    @OptIn(UnstableApi::class)
+    override suspend fun preloadAudioStream(url: String, cacheKey: String?) {
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return
+        val cleanKey = cacheKey?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        val cache = app.mediaSimpleCache
+        val alreadyBuffered = runCatching {
+            val cachedBytes = cache.getCachedBytes(cleanKey, 0L, Long.MAX_VALUE)
+            val totalLen = androidx.media3.datasource.cache.ContentMetadata.getContentLength(cache.getContentMetadata(cleanKey))
+            cachedBytes > 0L && (totalLen <= 0L && cachedBytes >= 256L * 1024L || totalLen > 0L && cachedBytes >= totalLen)
+        }.getOrDefault(false)
+        if (alreadyBuffered) return
+
+        withContext(Dispatchers.IO) {
+            val cancelFlag = AtomicBoolean(false)
+            val streamClient = app.container.api.httpClient.newBuilder()
+                .retryOnConnectionFailure(true)
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
+                .build()
+            val upstream = DefaultDataSource.Factory(context, OkHttpDataSource.Factory(streamClient))
+            val cacheDataSource = CacheDataSource.Factory()
+                .setCache(cache)
+                .setUpstreamDataSourceFactory(upstream)
+                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                .createDataSource()
+            val dataSpec = DataSpec.Builder()
+                .setUri(Uri.parse(url))
+                .setKey(cleanKey)
+                .build()
+            val writer = CacheWriter(cacheDataSource, dataSpec, ByteArray(64 * 1024), null)
+            try {
+                writer.cache()
+            } catch (ce: CancellationException) {
+                cancelFlag.set(true)
+                writer.cancel()
+                throw ce
+            } catch (_: Throwable) {
+                if (cancelFlag.get()) throw CancellationException()
+            }
+        }
     }
 
     @OptIn(UnstableApi::class)

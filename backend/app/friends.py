@@ -34,6 +34,7 @@ from app.models import (
     FriendTopTrackOut,
     HANDLE_RE,
     PlaybackTrackIn,
+    UserPublicProfileResponse,
 )
 from app.playback_sync import UserPlaybackSyncHub
 from app.rooms import CODE_ALPHABET, RoomManager, clean_nickname, public_base_url
@@ -730,6 +731,7 @@ async def build_friend_detail_profile(
     streak_days = 0
     top_artists: list[ArtistStatsOut] = []
     top_tracks: list[FriendTopTrackOut] = []
+    top_albums: list[AlbumStatsOut] = []
     common_tracks_out: list[CommonTrackOut] = []
     wave_seeds: list[str] = []
 
@@ -769,12 +771,13 @@ async def build_friend_detail_profile(
                 my_track_ids=set(my_summary.track_stats.keys()),
                 friend_track_ids=set(friend_summary.track_stats.keys()),
             )
-            top_artists = friend_summary.top_artists[:8]
+            top_artists = friend_summary.top_artists[:25]
             total_plays = sum(ts.all_time_count for ts in friend_summary.track_stats.values())
             all_period = friend_summary.period_analytics.get("ALL_TIME") or friend_summary.period_analytics.get("MONTH")
             if all_period is not None:
                 streak_days = all_period.current_streak_days
-            for tid, ts in sorted_track_stats[:8]:
+                top_albums = list(all_period.top_albums[:50])
+            for tid, ts in sorted_track_stats[:50]:
                 meta = queue_meta.get(tid) or {}
                 top_tracks.append(
                     FriendTopTrackOut(
@@ -843,9 +846,54 @@ async def build_friend_detail_profile(
         current_streak_days=streak_days,
         top_artists=top_artists,
         top_tracks=top_tracks,
+        top_albums=top_albums,
         common_tracks=common_tracks_out,
         playlists=visible_playlists,
         wave_seeds=wave_seeds,
+    )
+
+
+async def build_user_public_profile(
+    pool: asyncpg.Pool,
+    viewer_uid: int,
+    target_uid: int,
+    hub: UserPlaybackSyncHub,
+) -> UserPublicProfileResponse:
+    async with _acquire_conn(pool) as conn:
+        user_row = await conn.fetchrow(
+            """
+            SELECT uid, login, display_name, handle, avatar_url, last_seen_at_ms
+            FROM users WHERE uid = $1
+            """,
+            target_uid,
+        )
+        if user_row is None:
+            raise HTTPException(status_code=404, detail="user_not_found")
+        if viewer_uid == target_uid:
+            status = "self"
+        else:
+            a, b = _pair_key(viewer_uid, target_uid)
+            rel_row = await conn.fetchrow(
+                "SELECT status, requester_uid FROM friendships WHERE uid_a = $1 AND uid_b = $2",
+                a,
+                b,
+            )
+            if rel_row is None:
+                status = "none"
+            elif rel_row["status"] == "accepted":
+                status = "accepted"
+            elif int(rel_row["requester_uid"] or 0) == viewer_uid:
+                status = "outgoing"
+            else:
+                status = "incoming"
+    return UserPublicProfileResponse(
+        uid=target_uid,
+        display_name=_display_name_from_row(user_row),
+        handle=user_row["handle"] or None,
+        avatar_url=user_row["avatar_url"] or None,
+        is_online=hub.is_uid_online(target_uid),
+        last_seen_at_ms=int(user_row["last_seen_at_ms"] or 0),
+        friendship_status=status,
     )
 
 

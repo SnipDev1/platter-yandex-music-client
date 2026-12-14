@@ -125,6 +125,8 @@ interface PlaybackBackend {
 
     fun resetTimeline(positionMs: Long)
     fun setPlaybackParams(speed: Float, pitch: Float)
+    fun isMeteredConnection(): Boolean = false
+    suspend fun preloadAudioStream(url: String, cacheKey: String?) = Unit
 
     interface Listener {
         fun onIsPlayingChanged(isPlaying: Boolean)

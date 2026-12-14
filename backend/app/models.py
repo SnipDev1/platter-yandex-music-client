@@ -558,7 +558,10 @@ class WavePresetsResponse(BaseModel):
 
 HANDLE_RE = re.compile(r"^[A-Za-z0-9_]{3,24}$")
 FRIEND_CODE_RE = re.compile(r"^[A-Za-z0-9]{6,12}$")
-ALLOWED_FRIEND_REACTIONS = ("🔥", "❤️", "🎧", "✨", "👏", "😭", "🤘", "💎")
+ALLOWED_FRIEND_REACTIONS = (
+    "🔥", "❤️", "🎧", "✨", "👏", "😭", "🤘", "💎",
+    "🤯", "⚡", "😂", "😮", "🎉", "👍", "👎", "🙏", "🥳", "💜",
+)
 
 
 class FriendPrivacyModel(BaseModel):
@@ -778,9 +781,20 @@ class FriendDetailProfileResponse(BaseModel):
     current_streak_days: int = 0
     top_artists: list[ArtistStatsOut] = Field(default_factory=list)
     top_tracks: list[FriendTopTrackOut] = Field(default_factory=list)
+    top_albums: list[AlbumStatsOut] = Field(default_factory=list)
     common_tracks: list[CommonTrackOut] = Field(default_factory=list)
     playlists: list[FriendPlaylistOut] = Field(default_factory=list)
     wave_seeds: list[str] = Field(default_factory=list)
+
+
+class UserPublicProfileResponse(BaseModel):
+    uid: int
+    display_name: str
+    handle: str | None = None
+    avatar_url: str | None = None
+    is_online: bool = False
+    last_seen_at_ms: int = 0
+    friendship_status: Literal["self", "accepted", "incoming", "outgoing", "none"] = "none"
 
 
 class FriendShareTrackRequest(BaseModel):

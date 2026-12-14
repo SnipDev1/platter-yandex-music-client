@@ -5,6 +5,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
@@ -100,10 +101,12 @@ import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.PlatformBackHandler
 import com.platter.music.ui.MiniQueueTrackRow
 import com.platter.music.ui.components.trackTextInputFocus
+import com.platter.music.ui.theme.LocalModerateGlass
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.glassSheetScrimColor
 import com.platter.music.ui.theme.liquidGlass
+import com.platter.music.ui.theme.modalGlassContainerColor
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
@@ -815,6 +818,344 @@ fun PlayerQueueIslandOverlay(
                                 )
                             }
                         }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Non-modal desktop queue panel rendered inline over the desktop right-column lyrics/meta slot.
+ * Never installs a fullscreen scrim so controls outside the panel stay clickable at all times.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun DesktopInlineQueueCard(
+    crate: Crate,
+    tracks: List<Track>,
+    currentIndex: Int,
+    personalTopTrackIds: Set<String>,
+    playStatsPeriod: PlayStatsPeriod,
+    listeningStats: ListeningStatsSnapshot,
+    hapticsEnabled: Boolean,
+    queueEditLocked: Boolean,
+    isShuffleEnabled: Boolean,
+    isReverseOrderEnabled: Boolean,
+    audioEnergyProvider: () -> Float,
+    coverTint: Color,
+    onSelectQueueIndex: (Int) -> Unit,
+    onMoveQueueTrack: (Int, Int) -> Unit,
+    onRemoveQueueIndex: (Int) -> Unit,
+    onOpenTrackMenu: (Int, Track) -> Unit,
+    onShuffleQueue: () -> Unit,
+    onReverseQueue: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
+    val strings = LocalPlatterStrings.current
+    val animationsActive = LocalPlatterAnimationsActive.current
+    var isSearchOpen by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    val searchFocusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val initialIdx = if (currentIndex in tracks.indices) (currentIndex - 1).coerceAtLeast(0) else 0
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIdx)
+
+    LaunchedEffect(isSearchOpen) {
+        if (isSearchOpen) searchFocusRequester.requestFocus()
+    }
+
+    val playingSourceTitle = strings.crateTitle(crate).trim().takeIf { it.isNotBlank() }
+    val activeAlbumTitle = tracks.getOrNull(currentIndex)?.albumTitle?.trim()?.takeIf { it.isNotBlank() }
+    val sourceHeader = when {
+        playingSourceTitle != null &&
+            activeAlbumTitle != null &&
+            !playingSourceTitle.equals(activeAlbumTitle, ignoreCase = true) -> {
+            "$playingSourceTitle · $activeAlbumTitle"
+        }
+        playingSourceTitle != null -> playingSourceTitle
+        activeAlbumTitle != null -> activeAlbumTitle
+        else -> strings.crateTitle(crate)
+    }
+
+    val indexedTracks = remember(tracks, searchQuery) {
+        if (searchQuery.isBlank()) {
+            tracks.mapIndexed { idx, track -> idx to track }
+        } else {
+            val q = searchQuery.trim().lowercase()
+            tracks.mapIndexedNotNull { idx, track ->
+                if (track.title.lowercase().contains(q) || track.artists.lowercase().contains(q)) {
+                    idx to track
+                } else {
+                    null
+                }
+            }
+        }
+    }
+    val canReorder = !queueEditLocked && tracks.size > 1 && searchQuery.isBlank()
+    val cardShape = remember { RoundedCornerShape(22.dp) }
+    val moderateGlass = LocalModerateGlass.current
+    val cardBg = modalGlassContainerColor(deckColors.isDark, moderateGlass = moderateGlass, tint = coverTint).copy(
+        alpha = if (deckColors.isDark) 0.88f else 0.90f,
+    )
+    val cardBorder = Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.56f)
+
+    Surface(
+        modifier = modifier
+            .liquidGlass(
+                cornerRadius = 22.dp,
+                isDark = deckColors.isDark,
+                tint = coverTint,
+                strong = true,
+                useContentBackdrop = false,
+                blurRadius = 0.dp,
+                refractionThickness = 16.dp,
+                dispersion = 4.2f,
+                shapeOverride = cardShape,
+            ),
+        shape = cardShape,
+        color = cardBg,
+        contentColor = colorScheme.onSurface,
+        border = BorderStroke(1.dp, cardBorder),
+        shadowElevation = 0.dp,
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (isSearchOpen) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = colorScheme.primary,
+                        modifier = Modifier.size(19.dp),
+                    )
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        if (searchQuery.isEmpty()) {
+                            Text(
+                                text = strings.searchTracksPlaceholder,
+                                fontSize = 13.5.sp,
+                                color = colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                maxLines = 1,
+                            )
+                        }
+                        BasicTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            singleLine = true,
+                            textStyle = TextStyle(color = colorScheme.onSurface, fontSize = 13.5.sp),
+                            cursorBrush = SolidColor(colorScheme.primary),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { keyboardController?.hide() }),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(searchFocusRequester)
+                                .trackTextInputFocus(),
+                        )
+                    }
+                    QueueActionChipButton(
+                        onClick = {
+                            searchQuery = ""
+                            isSearchOpen = false
+                        },
+                        active = false,
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = strings.close,
+                            tint = colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            } else {
+                val modeSuffix = when {
+                    isReverseOrderEnabled -> " · ${strings.reverseOrderBadge}"
+                    isShuffleEnabled -> " · ${strings.shuffleOrderBadge}"
+                    else -> ""
+                }
+                val sublineText = strings.queuePositionSubline(currentIndex, tracks.size) + modeSuffix
+                val sublineColor = if (isReverseOrderEnabled || isShuffleEnabled) {
+                    colorScheme.primary
+                } else {
+                    colorScheme.onSurfaceVariant
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = sourceHeader,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colorScheme.onSurface,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .basicMarquee(iterations = if (animationsActive) Int.MAX_VALUE else 0),
+                        )
+                        Text(
+                            text = sublineText,
+                            fontSize = 11.sp,
+                            color = sublineColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    if (!queueEditLocked && tracks.size > 1) {
+                        QueueActionChipButton(
+                            onClick = onShuffleQueue,
+                            active = isShuffleEnabled,
+                            modifier = Modifier.size(34.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Shuffle,
+                                contentDescription = strings.shuffleListLabel,
+                                tint = if (isShuffleEnabled) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        QueueActionChipButton(
+                            onClick = onReverseQueue,
+                            active = isReverseOrderEnabled,
+                            modifier = Modifier.size(34.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SwapVert,
+                                contentDescription = strings.reverseOrderLabel,
+                                tint = if (isReverseOrderEnabled) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                    }
+                    QueueActionChipButton(
+                        onClick = { isSearchOpen = true },
+                        active = false,
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = strings.searchDesc,
+                            tint = colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    QueueActionChipButton(
+                        onClick = onDismiss,
+                        active = false,
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = strings.close,
+                            tint = colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(colorScheme.outline.copy(alpha = 0.16f)),
+            )
+
+            VerticalQueueReorderContainer(
+                indexedTracks = indexedTracks,
+                listState = listState,
+                canReorder = canReorder,
+                hapticsEnabled = hapticsEnabled,
+                handleStartOffsetFromRight = 84.dp,
+                handleEndOffsetFromRight = 38.dp,
+                overlayHorizontalPadding = 0.dp,
+                onMove = onMoveQueueTrack,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                overlayContent = { overlayIdx, overlayTrack ->
+                    MiniQueueTrackRow(
+                        origIndex = overlayIdx,
+                        track = overlayTrack,
+                        isCurrent = overlayIdx == currentIndex,
+                        isDragging = true,
+                        canReorder = canReorder,
+                        animateFire = false,
+                        personalTopTrackIds = personalTopTrackIds,
+                        playStatsPeriod = playStatsPeriod,
+                        listeningStats = listeningStats,
+                        audioEnergyProvider = audioEnergyProvider,
+                        onOpenTrackMenu = {},
+                        onSelect = {},
+                        onRemove = {},
+                    )
+                },
+            ) { previewEntries, draggedKey ->
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(vertical = 4.dp),
+                    userScrollEnabled = draggedKey == null,
+                ) {
+                    itemsIndexed(
+                        items = previewEntries,
+                        key = { _, entry -> entry.key },
+                        contentType = { _, _ -> "queueIslandRow" },
+                    ) { _, entry ->
+                        val isDraggingRow = draggedKey == entry.key
+                        val rowMod = if (isDraggingRow) {
+                            Modifier.fillMaxWidth().alpha(0f)
+                        } else {
+                            Modifier.fillMaxWidth().animateItem(
+                                fadeInSpec = tween(160),
+                                fadeOutSpec = tween(140),
+                                placementSpec = spring(
+                                    dampingRatio = 0.88f,
+                                    stiffness = Spring.StiffnessMediumLow,
+                                ),
+                            )
+                        }
+                        Box(modifier = rowMod) {
+                            MiniQueueTrackRow(
+                                origIndex = entry.origIndex,
+                                track = entry.track,
+                                isCurrent = entry.origIndex == currentIndex,
+                                isDragging = false,
+                                canReorder = canReorder,
+                                animateFire = false,
+                                personalTopTrackIds = personalTopTrackIds,
+                                playStatsPeriod = playStatsPeriod,
+                                listeningStats = listeningStats,
+                                audioEnergyProvider = audioEnergyProvider,
+                                onOpenTrackMenu = {
+                                    if (draggedKey == null) onOpenTrackMenu(entry.origIndex, entry.track)
+                                },
+                                onSelect = {
+                                    if (draggedKey == null) onSelectQueueIndex(entry.origIndex)
+                                },
+                                onRemove = {
+                                    if (draggedKey == null) onRemoveQueueIndex(entry.origIndex)
+                                },
+                            )
+                        }
+                    }
                 }
             }
         }

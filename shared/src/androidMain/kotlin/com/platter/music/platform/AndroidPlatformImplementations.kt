@@ -424,10 +424,36 @@ class AndroidLocalAudioCoverFetcher(
         val w = options.size.width.pxOrElse { 400 }.coerceIn(64, 600)
         val h = options.size.height.pxOrElse { 400 }.coerceIn(64, 600)
         val bitmap = withContext(Dispatchers.IO) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                appContext.contentResolver.loadThumbnail(contentUri, AndroidSize(w, h), null)
+            val thumb = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                runCatching {
+                    appContext.contentResolver.loadThumbnail(contentUri, AndroidSize(w, h), null)
+                }.getOrNull()
             } else {
-                error("loadThumbnail requires API 29+")
+                null
+            }
+            thumb ?: run {
+                val retriever = android.media.MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(appContext, contentUri)
+                    val artBytes = retriever.embeddedPicture
+                        ?: error("No embedded artwork for $contentUri")
+                    val opts = android.graphics.BitmapFactory.Options().apply {
+                        inJustDecodeBounds = true
+                    }
+                    android.graphics.BitmapFactory.decodeByteArray(artBytes, 0, artBytes.size, opts)
+                    var sample = 1
+                    val reqMax = maxOf(w, h)
+                    while (opts.outWidth / (sample * 2) >= reqMax && opts.outHeight / (sample * 2) >= reqMax) {
+                        sample *= 2
+                    }
+                    val decodeOpts = android.graphics.BitmapFactory.Options().apply {
+                        inSampleSize = sample
+                    }
+                    android.graphics.BitmapFactory.decodeByteArray(artBytes, 0, artBytes.size, decodeOpts)
+                        ?: error("Failed to decode embedded artwork")
+                } finally {
+                    runCatching { retriever.release() }
+                }
             }
         }
         return ImageFetchResult(

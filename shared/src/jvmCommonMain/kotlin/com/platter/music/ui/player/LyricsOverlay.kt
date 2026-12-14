@@ -149,15 +149,32 @@ fun LyricsOverlay(
             }
     } else {
         modifier
-            .fillMaxWidth(0.96f)
-            .fillMaxHeight(0.92f)
+            .liquidGlass(
+                cornerRadius = 22.dp,
+                isDark = deckColors.isDark,
+                tint = resolvedTint,
+                strong = false,
+                useContentBackdrop = false,
+                blurRadius = 0.dp,
+                refractionThickness = 14.dp,
+                dispersion = 3.2f,
+                shapeOverride = RoundedCornerShape(22.dp),
+            )
     }
 
     Surface(
         modifier = surfaceMod,
-        shape = if (circular) CircleShape else RoundedCornerShape(26.dp),
-        color = if (circular) Color.Transparent else resolvedContainerColor,
-        border = if (circular) null else BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.65f)),
+        shape = if (circular) CircleShape else RoundedCornerShape(22.dp),
+        color = if (circular) {
+            Color.Transparent
+        } else {
+            if (deckColors.isDark) Color(0xFF0E121B).copy(alpha = 0.56f) else Color.White.copy(alpha = 0.54f)
+        },
+        border = if (circular) {
+            null
+        } else {
+            BorderStroke(0.9.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.52f))
+        },
         shadowElevation = 0.dp,
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {

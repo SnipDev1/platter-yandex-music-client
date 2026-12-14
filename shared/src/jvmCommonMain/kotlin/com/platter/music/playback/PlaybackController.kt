@@ -14,6 +14,7 @@ import com.platter.music.data.api.YnisonRemoteState
 import com.platter.music.data.api.YnisonSyncClient
 import com.platter.music.data.api.toCloudPlaybackDto
 import com.platter.music.data.local.AppPreferences
+import com.platter.music.data.local.OfflineDownloadManager
 import com.platter.music.data.local.PlaybackResumeSnapshot
 import com.platter.music.data.repository.MusicRepository
 import com.platter.music.domain.ListeningStatsCalculator
@@ -26,6 +27,7 @@ import com.platter.music.domain.model.Track
 import com.platter.music.domain.model.WaveTuning
 import com.platter.music.platform.AppConfig
 import com.platter.music.platform.CoverAccentExtractor
+import com.platter.music.platform.CoverThemePalette
 import com.platter.music.platform.PlaybackBackend
 import com.platter.music.ui.theme.PlatterStrings
 import com.platter.music.ui.theme.resolveStrings
@@ -76,6 +78,12 @@ data class PlayerState(
     val coverSecondaryArgb: Int? = null,
     val coverIsLight: Boolean? = null,
     val coverWhiteness: Float = 0f,
+    val nextCoverPrimaryArgb: Int? = null,
+    val nextCoverSecondaryArgb: Int? = null,
+    val nextCoverWhiteness: Float = 0f,
+    val prevCoverPrimaryArgb: Int? = null,
+    val prevCoverSecondaryArgb: Int? = null,
+    val prevCoverWhiteness: Float = 0f,
     val errorMessage: String? = null,
     val recordSwapEpoch: Int = 0,
     val previousCoverUrl: String? = null,
@@ -274,7 +282,14 @@ class PlaybackController(
     private var paletteJob: Job? = null
     private var prefetchJob: Job? = null
     private var prefetchNextJob: Job? = null
+    private var preloadUpcomingJob: Job? = null
+    private var neighborPaletteJob: Job? = null
     private var waveAdvanceJob: Job? = null
+    private val paletteCacheLock = Any()
+    private val coverPaletteCache = object : LinkedHashMap<String, CoverThemePalette>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CoverThemePalette>?): Boolean =
+            size > 64
+    }
     private var retryPlaybackJob: Job? = null
     private var autoRetryCount: Int = 0
     private var lastSyncedServiceTuple: List<Any?>? = null
@@ -1734,6 +1749,39 @@ class PlaybackController(
 
     private var lastScrubPositionMs = 0L
 
+    fun beginSilentHoldSeek(): Boolean {
+        if (!guardRoomPermission(RoomPermission.PLAYBACK)) return false
+        if (!backend.isConnected) return false
+        if (_state.value.currentTrack == null) return false
+        val curPos = livePositionMs()
+        grainBurstJob?.cancel()
+        vinylSound.stopScrubAudio()
+        wasPlayingBeforeScrub = backend.isPlaying
+        volumeBeforeScrub = backend.volume
+        lastScrubPositionMs = curPos
+        if (wasPlayingBeforeScrub) {
+            backend.volume = 0f
+            backend.pause()
+        }
+        _positionMs.value = curPos
+        _state.update { it.copy(isScrubbing = true) }
+        updateCracklePlayback()
+        return true
+    }
+
+    fun stepSilentHoldSeek(deltaMs: Long): Long {
+        val s = _state.value
+        val dur = s.durationMs.takeIf { it > 0L } ?: s.currentTrack?.durationMs ?: 0L
+        val next = (lastScrubPositionMs + deltaMs).coerceIn(0L, dur.coerceAtLeast(0L))
+        lastScrubPositionMs = next
+        _positionMs.value = next
+        return next
+    }
+
+    fun endSilentHoldSeek() {
+        endPlatterScrub(lastScrubPositionMs)
+    }
+
     fun beginPlatterScrub() {
         if (!guardRoomPermission(RoomPermission.PLAYBACK)) return
         if (!backend.isConnected) return
@@ -2473,10 +2521,13 @@ class PlaybackController(
 
     private fun schedulePrefetchNextTrack() {
         prefetchNextJob?.cancel()
+        preloadUpcomingJob?.cancel()
         val snapshot = _state.value
         val curTrack = snapshot.currentTrack ?: return
-        if (isRoomParticipant || snapshot.isRemoteMirror || snapshot.repeatMode == RepeatMode.ONE || _sleepTimer.value.untilTrackEnd) return
+        if (isRoomParticipant || snapshot.isRemoteMirror) return
         val expectedCurId = curTrack.id
+        schedulePreloadUpcomingQueue(snapshot, expectedCurId)
+        if (snapshot.repeatMode == RepeatMode.ONE || _sleepTimer.value.untilTrackEnd) return
         val nextIdx = snapshot.nextTrackIndex()
         if (nextIdx != null && nextIdx != snapshot.currentIndex) {
             pendingAutoWave = null
@@ -2564,6 +2615,64 @@ class PlaybackController(
                 artworkUrl = firstTrack.coverUrl(200),
                 cacheKey = streamCacheKeyFor(firstTrack),
             )
+            // Warm auto-wave covers & palettes and prebuffer first tracks into rolling stream cache.
+            val wavePreload = pending.tracks.take(prefs.settings.value.autoPreloadTrackCount.coerceIn(1, 10))
+            for (t in wavePreload) {
+                repository.warmTrackCover(t)
+                getOrExtractCoverPalette(t.coverUrl(300))
+            }
+            if (prefs.settings.value.autoPreloadQueueEnabled &&
+                (!prefs.settings.value.autoPreloadWifiOnly || !backend.isMeteredConnection())
+            ) {
+                runPlaybackCatching { backend.preloadAudioStream(source.url, streamCacheKeyFor(firstTrack)) }
+            }
+        }
+    }
+
+    private fun schedulePreloadUpcomingQueue(snapshot: PlayerState, expectedCurId: String) {
+        preloadUpcomingJob?.cancel()
+        val preloadCount = prefs.settings.value.autoPreloadTrackCount.coerceIn(1, 15)
+        val upcoming = snapshot.upcomingTracks(maxCount = preloadCount).map { it.second }
+        val prevTrack = snapshot.prevTrackIndex()?.let { snapshot.queue.getOrNull(it) }
+        val neighborsToWarm = buildList {
+            if (prevTrack != null) add(prevTrack)
+            addAll(upcoming)
+        }.distinctBy { it.id }
+
+        if (neighborsToWarm.isEmpty()) return
+        preloadUpcomingJob = scope.launch {
+            // 1. Always pre-warm covers (200/300/600) & extract cover color palettes ahead of swipes.
+            for (tr in neighborsToWarm.take(4)) {
+                repository.warmTrackCover(tr)
+            }
+            withContext(Dispatchers.IO) {
+                for (tr in neighborsToWarm) {
+                    if (_state.value.currentTrack?.id != expectedCurId) return@withContext
+                    getOrExtractCoverPalette(tr.coverUrl(300))
+                }
+            }
+            syncNeighborPalettesIntoState()
+
+            // 2. Sequentially preload audio streams into rolling media cache for signal-free metro rides.
+            val settings = prefs.settings.value
+            if (!settings.autoPreloadQueueEnabled || _state.value.currentTrack?.id != expectedCurId) return@launch
+            if (settings.autoPreloadWifiOnly && backend.isMeteredConnection()) return@launch
+            delay(1_100L)
+            for (tr in upcoming) {
+                val live = _state.value
+                if (isRoomParticipant || live.isRemoteMirror || live.currentTrack?.id != expectedCurId) break
+                if (tr.id.startsWith("local_") || !tr.localUri.isNullOrBlank()) continue
+                val src = runPlaybackCatching {
+                    getValidPrefetchedSource(tr) ?: repository.resolvePlayableSource(tr).also {
+                        cachePrefetchedSource(tr, it)
+                    }
+                }.getOrNull() ?: continue
+                if (!src.isOffline && (src.url.startsWith("http://") || src.url.startsWith("https://"))) {
+                    runPlaybackCatching {
+                        backend.preloadAudioStream(src.url, streamCacheKeyFor(tr))
+                    }
+                }
+            }
         }
     }
 
@@ -2653,6 +2762,7 @@ class PlaybackController(
         lastFlushedPlayedMs = 0L
 
         val prevCover = prevTrack?.coverUrl(600)
+        val cachedCurPalette = getCachedCoverPalette(nextTrack.coverUrl(300))
         _positionMs.value = 0L
         _state.update {
             it.copy(
@@ -2673,11 +2783,16 @@ class PlaybackController(
                 remoteDeviceType = null,
                 errorMessage = null,
                 previousCoverUrl = prevCover,
+                coverPrimaryArgb = cachedCurPalette?.primaryArgb ?: it.coverPrimaryArgb,
+                coverSecondaryArgb = cachedCurPalette?.secondaryArgb ?: it.coverSecondaryArgb,
+                coverIsLight = cachedCurPalette?.isLightCover ?: it.coverIsLight,
+                coverWhiteness = cachedCurPalette?.coverWhiteness ?: it.coverWhiteness,
                 recordSwapDirection = 1,
                 recordSwapEpoch = it.recordSwapEpoch + 1,
                 streamBadge = cachedSource?.let { src -> formatStreamBadge(src.codec, src.bitrate, src.isOffline) } ?: "",
             )
         }
+        syncNeighborPalettesIntoState()
         syncServiceTrackState()
         if (!nextTrack.id.startsWith("local_")) {
             fetchLyricsForTrack(nextTrack.id)
@@ -2744,6 +2859,7 @@ class PlaybackController(
         }
         retryPlaybackJob?.cancel()
         prefetchNextJob?.cancel()
+        preloadUpcomingJob?.cancel()
         currentPlayId = UUID.randomUUID().toString()
         milestoneScrobbleSent = false
         accumulatedPlayedMs = 0L
@@ -2757,6 +2873,7 @@ class PlaybackController(
         scrubAudioBuffer.reset(track.id)
         backend.resetTimeline(0L)
         _positionMs.value = initialPositionMs.coerceAtLeast(0L)
+        val cachedCurPalette = getCachedCoverPalette(track.coverUrl(300))
         _state.update {
             it.copy(
                 queue = trimmedQueue,
@@ -2773,10 +2890,15 @@ class PlaybackController(
                 remoteDeviceType = null,
                 errorMessage = null,
                 previousCoverUrl = prevCover,
+                coverPrimaryArgb = cachedCurPalette?.primaryArgb ?: it.coverPrimaryArgb,
+                coverSecondaryArgb = cachedCurPalette?.secondaryArgb ?: it.coverSecondaryArgb,
+                coverIsLight = cachedCurPalette?.isLightCover ?: it.coverIsLight,
+                coverWhiteness = cachedCurPalette?.coverWhiteness ?: it.coverWhiteness,
                 recordSwapDirection = direction,
                 recordSwapEpoch = if (animateSwap) it.recordSwapEpoch + 1 else it.recordSwapEpoch,
             )
         }
+        syncNeighborPalettesIntoState()
         syncServiceTrackState()
         repository.warmTrackCover(track)
 
@@ -3119,15 +3241,69 @@ class PlaybackController(
         }
     }
 
+    private fun paletteCacheKey(coverUrl: String): String =
+        OfflineDownloadManager.canonicalCoverKey(coverUrl) ?: coverUrl
+
+    private fun getCachedCoverPalette(coverUrl: String?): CoverThemePalette? {
+        if (coverUrl.isNullOrBlank()) return null
+        val key = paletteCacheKey(coverUrl)
+        return synchronized(paletteCacheLock) { coverPaletteCache[key] }
+    }
+
+    private suspend fun getOrExtractCoverPalette(coverUrl: String?): CoverThemePalette? {
+        if (coverUrl.isNullOrBlank()) return null
+        getCachedCoverPalette(coverUrl)?.let { return it }
+        val extracted = runPlaybackCatching { coverAccentExtractor.extractPalette(coverUrl) }.getOrNull()
+        if (extracted != null) {
+            val key = paletteCacheKey(coverUrl)
+            synchronized(paletteCacheLock) {
+                coverPaletteCache[key] = extracted
+            }
+        }
+        return extracted
+    }
+
+    private fun syncNeighborPalettesIntoState() {
+        val snap = _state.value
+        val nextUrl = snap.nextTrackIndex()?.let { snap.queue.getOrNull(it)?.coverUrl(300) }
+        val prevUrl = snap.prevTrackIndex()?.let { snap.queue.getOrNull(it)?.coverUrl(300) }
+        val nextPal = getCachedCoverPalette(nextUrl)
+        val prevPal = getCachedCoverPalette(prevUrl)
+        _state.update {
+            it.copy(
+                nextCoverPrimaryArgb = nextPal?.primaryArgb,
+                nextCoverSecondaryArgb = nextPal?.secondaryArgb,
+                nextCoverWhiteness = nextPal?.coverWhiteness ?: 0f,
+                prevCoverPrimaryArgb = prevPal?.primaryArgb,
+                prevCoverSecondaryArgb = prevPal?.secondaryArgb,
+                prevCoverWhiteness = prevPal?.coverWhiteness ?: 0f,
+            )
+        }
+    }
+
     private fun extractCoverAccent(coverUrl: String?) {
         paletteJob?.cancel()
+        neighborPaletteJob?.cancel()
         if (coverUrl == null) {
             _state.update { it.copy(coverPrimaryArgb = null, coverSecondaryArgb = null, coverIsLight = null, coverWhiteness = 0f) }
+            syncNeighborPalettesIntoState()
+            return
+        }
+        getCachedCoverPalette(coverUrl)?.let { cached ->
+            _state.update {
+                it.copy(
+                    coverPrimaryArgb = cached.primaryArgb,
+                    coverSecondaryArgb = cached.secondaryArgb,
+                    coverIsLight = cached.isLightCover,
+                    coverWhiteness = cached.coverWhiteness,
+                )
+            }
+            syncNeighborPalettesIntoState()
             return
         }
         paletteJob = scope.launch {
             val palette = withContext(Dispatchers.IO) {
-                runPlaybackCatching { coverAccentExtractor.extractPalette(coverUrl) }.getOrNull()
+                getOrExtractCoverPalette(coverUrl)
             }
             if (matchesTrackCoverUrl(_state.value.currentTrack, coverUrl)) {
                 _state.update {
@@ -3137,6 +3313,25 @@ class PlaybackController(
                         coverIsLight = palette?.isLightCover,
                         coverWhiteness = palette?.coverWhiteness ?: 0f,
                     )
+                }
+            }
+            // Ensure immediate neighbor palettes are extracted promptly so live swipe gradients match right away.
+            val snap = _state.value
+            val nextTrack = snap.nextTrackIndex()?.let { snap.queue.getOrNull(it) }
+            val prevTrack = snap.prevTrackIndex()?.let { snap.queue.getOrNull(it) }
+            if (nextTrack != null || prevTrack != null) {
+                neighborPaletteJob = scope.launch {
+                    withContext(Dispatchers.IO) {
+                        nextTrack?.let {
+                            repository.warmTrackCover(it)
+                            getOrExtractCoverPalette(it.coverUrl(300))
+                        }
+                        prevTrack?.let {
+                            repository.warmTrackCover(it)
+                            getOrExtractCoverPalette(it.coverUrl(300))
+                        }
+                    }
+                    syncNeighborPalettesIntoState()
                 }
             }
         }

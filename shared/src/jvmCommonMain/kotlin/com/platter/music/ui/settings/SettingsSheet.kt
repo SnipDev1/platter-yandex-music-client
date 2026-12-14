@@ -87,6 +87,9 @@ fun SettingsScreen(
     onToggleBpmDiscSpeed: (Boolean) -> Unit = {},
     onToggleAutoSyncDevices: (Boolean) -> Unit = {},
     onToggleCloudStats: (Boolean) -> Unit = {},
+    onToggleAutoPreloadQueue: (Boolean) -> Unit = {},
+    onSelectAutoPreloadCount: (Int) -> Unit = {},
+    onToggleAutoPreloadWifiOnly: (Boolean) -> Unit = {},
     fckCensorStatus: FckCensorStatus = FckCensorStatus(),
     onToggleFckCensor: (Boolean) -> Unit = {},
     onRefreshFckCensor: () -> Unit = {},
@@ -663,6 +666,78 @@ fun SettingsScreen(
             }
         }
 
+        // Metro Auto-Preload Queue Settings
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = Color.Transparent,
+            shadowElevation = 0.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .liquidGlass(
+                    cornerRadius = 22.dp,
+                    isDark = deckColors.isDark,
+                    useContentBackdrop = false,
+                    refractionThickness = 14.dp,
+                ),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                SettingToggleRow(
+                    title = strings.autoPreloadTitle,
+                    subtitle = strings.autoPreloadSubtitle(settings.autoPreloadTrackCount),
+                    checked = settings.autoPreloadQueueEnabled,
+                    onCheckedChange = onToggleAutoPreloadQueue,
+                )
+                if (settings.autoPreloadQueueEnabled) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = strings.autoPreloadCountLabel,
+                            fontSize = 13.sp,
+                            color = colorScheme.onSurfaceVariant,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(3, 5, 10).forEach { count ->
+                                val selected = settings.autoPreloadTrackCount == count
+                                Surface(
+                                    onClick = { onSelectAutoPreloadCount(count) },
+                                    shape = CircleShape,
+                                    color = if (selected) {
+                                        colorScheme.primary.copy(alpha = 0.22f)
+                                    } else {
+                                        Color.Transparent
+                                    },
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (selected) colorScheme.primary else colorScheme.outline.copy(alpha = 0.45f),
+                                    ),
+                                ) {
+                                    Text(
+                                        text = "$count",
+                                        fontSize = 12.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (selected) colorScheme.primary else colorScheme.onSurface,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    SettingToggleRow(
+                        title = strings.autoPreloadWifiOnlyLabel,
+                        subtitle = "",
+                        checked = settings.autoPreloadWifiOnly,
+                        onCheckedChange = onToggleAutoPreloadWifiOnly,
+                    )
+                }
+            }
+        }
+
         // Offline Storage
         val mb = offlineBytes / (1024.0 * 1024.0)
         Row(
@@ -899,7 +974,9 @@ private fun SettingToggleRow(
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
             Text(title, fontSize = 14.sp, color = colorScheme.onSurface)
-            Text(subtitle, fontSize = 12.sp, color = colorScheme.onSurfaceVariant)
+            if (subtitle.isNotBlank()) {
+                Text(subtitle, fontSize = 12.sp, color = colorScheme.onSurfaceVariant)
+            }
         }
         Switch(
             checked = checked,

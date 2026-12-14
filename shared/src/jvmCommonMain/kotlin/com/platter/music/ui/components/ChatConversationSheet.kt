@@ -662,7 +662,22 @@ fun ChatConversationSheet(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     chatPage.members.forEach { m ->
+                        val canOpen = m.uid != myUid
                         Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .then(
+                                    if (canOpen) {
+                                        Modifier.clickable {
+                                            showMembersDialog = false
+                                            onOpenFriendProfile(m.uid, m.displayName, m.handle)
+                                        }
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {

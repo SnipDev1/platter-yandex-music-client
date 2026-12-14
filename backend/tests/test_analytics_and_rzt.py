@@ -59,6 +59,26 @@ def test_stats_summary_computes_week_streaks_skips_sessions_and_top_albums() -> 
     assert week_pa.top_albums[0].plays == 3
 
 
+def test_stats_summary_keeps_up_to_50_top_albums() -> None:
+    now = datetime(2026, 12, 10, 18, 0, tzinfo=timezone.utc)
+    artist = (StoredArtistRef(id=1, name="Artist"),)
+    events = [
+        StoredPlayEvent(f"t{i}", _ms(2026, 12, 10, 12), "platter", artist, f"cov{i}", album_id=f"alb{i}", listened_ms=120_000)
+        for i in range(30)
+    ]
+    summary = compute_stats_summary(
+        uid=99,
+        events=events,
+        baselines={},
+        artist_avatars={},
+        artist_names_lookup={1: "Artist"},
+        hidden_map={},
+        tz_name="UTC",
+        now_dt=now,
+    )
+    assert len(summary.period_analytics["ALL_TIME"].top_albums) == 30
+
+
 def test_rzt_helpers_detect_captcha_and_parse_release() -> None:
     assert normalize_query("Test Artist (feat. Someone) - Song!") == "test artist song"
     assert detect_smartcaptcha(302, "https://risazatvorchestvo.com/tmgrdfrend/showcaptcha", {}, "")

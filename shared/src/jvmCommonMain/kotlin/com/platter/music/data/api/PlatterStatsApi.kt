@@ -155,11 +155,13 @@ data class CloudTrackStatsDto(
 @Serializable
 data class CloudAlbumStatsDto(
     @SerialName("album_id") val albumId: String,
+    val title: String? = null,
     @SerialName("cover_uri") val coverUri: String? = null,
     val plays: Int = 0,
 ) {
     fun toDomain(): AlbumListeningStats = AlbumListeningStats(
         albumId = albumId,
+        title = title,
         coverUri = coverUri,
         plays = plays,
     )

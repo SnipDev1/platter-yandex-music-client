@@ -1,8 +1,6 @@
 package com.platter.music.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -28,21 +26,15 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
-import com.platter.music.domain.model.formatYandexCoverUrl
 import com.platter.music.playback.IncomingReactionBurst
 import com.platter.music.platform.LocalPlatterAnimationsActive
-import com.platter.music.platform.platformAmbientBlur
-import com.platter.music.platform.supportsAmbientImageBlur
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.liquidGlass
@@ -162,11 +154,8 @@ fun IncomingReactionBackgroundOverlay(
 
     ReactionParticlesField(
         state = state,
-        bubbleSizeDp = 64,
-        avatarSizeDp = 52,
-        emojiBadgeDp = 26,
-        emojiFontSizeSp = 15,
-        blurBubbles = supportsAmbientImageBlur(),
+        bubbleSizeDp = 76,
+        emojiFontSizeSp = 48,
         modifier = modifier.fillMaxSize(),
     )
 }
@@ -191,10 +180,8 @@ fun IncomingReactionToastOverlay(
         if (showFallbackParticles && animationsActive && state.particles.isNotEmpty()) {
             ReactionParticlesField(
                 state = state,
-                bubbleSizeDp = 54,
-                avatarSizeDp = 44,
-                emojiBadgeDp = 22,
-                emojiFontSizeSp = 12,
+                bubbleSizeDp = 64,
+                emojiFontSizeSp = 38,
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -244,38 +231,23 @@ fun IncomingReactionToastOverlay(
 private fun ReactionParticlesField(
     state: IncomingReactionState,
     bubbleSizeDp: Int,
-    avatarSizeDp: Int,
-    emojiBadgeDp: Int,
     emojiFontSizeSp: Int,
-    blurBubbles: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val deckColors = LocalPlatterDeckColors.current
-    val colorScheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
-    val padDp = if (blurBubbles) 16 else 0
-    val containerSizeDp = bubbleSizeDp + padDp * 2
 
     BoxWithConstraints(modifier = modifier) {
         val widthPx = with(density) { maxWidth.toPx() }
         val heightPx = with(density) { maxHeight.toPx() }
         val halfBubblePx = with(density) { (bubbleSizeDp * 0.5f).dp.toPx() }
-        val padPx = with(density) { padDp.dp.toPx() }
 
         state.particles.forEach { p ->
             key(p.id) {
                 val swayMaxPx = with(density) { p.swayDp.dp.toPx() }
-                val formattedAvatar = remember(p.avatarUrl) {
-                    p.avatarUrl?.let { raw ->
-                        if (raw.startsWith("http", ignoreCase = true)) raw else formatYandexCoverUrl(raw, 200)
-                    }
-                }
-                val outerBorderColor = Color.White.copy(alpha = if (deckColors.isDark) 0.58f else 0.85f)
-                val badgeBg = if (deckColors.isDark) Color(0xFF1A1E2B) else Color.White
 
                 Box(
                     modifier = Modifier
-                        .size(containerSizeDp.dp)
+                        .size(bubbleSizeDp.dp)
                         .graphicsLayer {
                             // Sample frame clock inside graphicsLayer so particle motion never recomposes nodes.
                             val currentClockNanos = state.frameNanosState.longValue
@@ -290,64 +262,18 @@ private fun ReactionParticlesField(
                             val fadeOut = ((1f - progress) / 0.25f).coerceIn(0f, 1f)
                             val scale = p.scaleBase * (0.76f + 0.28f * fadeIn)
                             val swayPx = sin(elapsed * p.swayFreq * PI.toFloat()) * swayMaxPx
-                            translationX = (widthPx * p.xFrac + swayPx - halfBubblePx).coerceIn(0f, widthPx) - padPx
-                            translationY = heightPx * (0.90f - progress * 0.72f) - padPx
+                            translationX = (widthPx * p.xFrac + swayPx - halfBubblePx).coerceIn(0f, widthPx)
+                            translationY = heightPx * (0.90f - progress * 0.72f)
                             scaleX = scale
                             scaleY = scale
                             alpha = (fadeIn * fadeOut).coerceIn(0f, 1f)
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    // Blur sits on the static inner bubble so HWUI keeps the blurred bitmap cached across frames.
-                    Box(
-                        modifier = if (blurBubbles) {
-                            Modifier.fillMaxSize().platformAmbientBlur(10.dp)
-                        } else {
-                            Modifier.fillMaxSize()
-                        },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Box(modifier = Modifier.size(bubbleSizeDp.dp)) {
-                            Box(
-                                modifier = Modifier
-                                    .size(avatarSizeDp.dp)
-                                    .align(Alignment.Center)
-                                    .clip(CircleShape)
-                                    .background(colorScheme.primary.copy(alpha = 0.34f))
-                                    .border(1.6.dp, outerBorderColor, CircleShape),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (formattedAvatar != null) {
-                                    AsyncImage(
-                                        model = formattedAvatar,
-                                        contentDescription = p.fromName,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                } else {
-                                    Text(
-                                        text = p.fromName.firstOrNull()?.uppercaseChar()?.toString() ?: "?",
-                                        fontSize = (avatarSizeDp / 3).sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White,
-                                    )
-                                }
-                            }
-                            Surface(
-                                shape = CircleShape,
-                                color = badgeBg,
-                                border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.65f)),
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .offset(x = (-1).dp, y = (-1).dp)
-                                    .size(emojiBadgeDp.dp),
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(text = p.emoji, fontSize = emojiFontSizeSp.sp)
-                                }
-                            }
-                        }
-                    }
+                    Text(
+                        text = p.emoji,
+                        fontSize = emojiFontSizeSp.sp,
+                    )
                 }
             }
         }

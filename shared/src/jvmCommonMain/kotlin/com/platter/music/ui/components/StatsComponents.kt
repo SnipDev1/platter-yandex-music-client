@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -80,6 +81,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.platter.music.domain.AlbumListeningStats
 import com.platter.music.domain.ArtistListeningStats
 import com.platter.music.domain.ListeningStatsCalculator
 import com.platter.music.domain.ListeningStatsSnapshot
@@ -87,6 +89,7 @@ import com.platter.music.domain.MonthlyBucket
 import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.domain.TrackDetailedAnalytics
 import com.platter.music.domain.TrackListeningStats
+import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.Track
 import java.time.Instant
 import java.time.LocalDate
@@ -1138,6 +1141,421 @@ fun AllTopArtistsSheet(
                         onOpenArtist = {
                             onDismiss()
                             onOpenArtist(artist.artistId, artist.name)
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+private data class ResolvedTopTrack(
+    val trackId: String,
+    val title: String,
+    val artists: String,
+    val coverUrl: String?,
+    val plays: Int,
+    val track: Track?,
+)
+
+private fun buildTopTrackEntries(
+    snapshot: ListeningStatsSnapshot,
+    period: PlayStatsPeriod,
+    tracksById: Map<String, Track>,
+    limit: Int = 50,
+): List<ResolvedTopTrack> {
+    if (snapshot.trackStats.isEmpty()) return emptyList()
+    return snapshot.trackStats.values
+        .map { it to it.countFor(period).coerceAtLeast(if (period == PlayStatsPeriod.ALL_TIME) it.allTimeCount else 0) }
+        .filter { it.second > 0 }
+        .sortedWith(compareByDescending<Pair<TrackListeningStats, Int>> { it.second }.thenByDescending { it.first.allTimeCount })
+        .take(limit)
+        .mapNotNull { (st, plays) ->
+            val tr = tracksById[st.trackId] ?: return@mapNotNull null
+            ResolvedTopTrack(
+                trackId = st.trackId,
+                title = tr.title,
+                artists = tr.artists,
+                coverUrl = tr.coverUrl(200),
+                plays = plays,
+                track = tr,
+            )
+        }
+}
+
+private data class ResolvedTopAlbum(
+    val albumId: String,
+    val title: String,
+    val subtitle: String,
+    val coverUrl: String?,
+    val plays: Int,
+)
+
+private fun buildTopAlbumEntries(
+    snapshot: ListeningStatsSnapshot,
+    period: PlayStatsPeriod,
+    tracksByAlbumId: Map<String, Track>,
+    savedAlbumsById: Map<String, Crate> = emptyMap(),
+    limit: Int = 50,
+): List<ResolvedTopAlbum> {
+    val raw = snapshot.periodAnalytics[period]?.topAlbums?.takeIf { it.isNotEmpty() }
+        ?: snapshot.periodAnalytics[PlayStatsPeriod.YEAR]?.topAlbums?.takeIf { it.isNotEmpty() }
+        ?: snapshot.periodAnalytics[PlayStatsPeriod.ALL_TIME]?.topAlbums.orEmpty()
+    if (raw.isEmpty()) return emptyList()
+    return raw.take(limit).map { a: AlbumListeningStats ->
+        val savedCrate = savedAlbumsById[a.albumId]
+        val sample = tracksByAlbumId[a.albumId]
+        val rawCover = a.coverUri ?: savedCrate?.coverUri ?: sample?.coverUri
+        val cover = rawCover?.let { uri ->
+            val sized = uri.replace("%%", "200x200")
+            if (sized.startsWith("http")) sized else "https://$sized"
+        }
+        ResolvedTopAlbum(
+            albumId = a.albumId,
+            title = a.title?.takeIf { it.isNotBlank() }
+                ?: savedCrate?.title?.takeIf { it.isNotBlank() }
+                ?: sample?.albumTitle?.takeIf { it.isNotBlank() }
+                ?: "Альбом #${a.albumId}",
+            subtitle = savedCrate?.subtitle?.takeIf { it.isNotBlank() }
+                ?: sample?.artists?.takeIf { it.isNotBlank() }
+                ?: "",
+            coverUrl = cover,
+            plays = a.plays,
+        )
+    }
+}
+
+@Composable
+private fun StatsShowAllChip(
+    totalCount: Int,
+    onClick: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
+    val strings = LocalPlatterStrings.current
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = Color.White.copy(alpha = if (deckColors.isDark) 0.08f else 0.44f),
+        border = BorderStroke(0.8.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.54f)),
+        shadowElevation = 0.dp,
+    ) {
+        Text(
+            text = "${strings.allCountPrefix} ($totalCount)",
+            color = colorScheme.primary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+        )
+    }
+}
+
+@Composable
+fun TopTracksSection(
+    snapshot: ListeningStatsSnapshot,
+    period: PlayStatsPeriod,
+    tracksById: Map<String, Track>,
+    personalTopTrackIds: Set<String> = emptySet(),
+    onPlayTrack: (Track, List<Track>) -> Unit,
+    onShowAll: () -> Unit,
+) {
+    val entries = remember(snapshot, period, tracksById) { buildTopTrackEntries(snapshot, period, tracksById, limit = 50) }
+    if (entries.isEmpty()) return
+    val playableList = remember(entries) { entries.mapNotNull { it.track } }
+    val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
+    val strings = LocalPlatterStrings.current
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .liquidGlass(
+                cornerRadius = 26.dp,
+                isDark = deckColors.isDark,
+                tint = colorScheme.primary,
+                strong = false,
+                useContentBackdrop = false,
+                blurRadius = 0.dp,
+                refractionThickness = 18.dp,
+                dispersion = 4.4f,
+            ),
+        shape = RoundedCornerShape(26.dp),
+        color = Color.Transparent,
+        border = BorderStroke(0.9.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.50f)),
+        shadowElevation = 0.dp,
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(strings.statsCaps, style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
+                    Text(strings.topTracksTitle, fontSize = 19.sp, fontWeight = FontWeight.Bold, color = colorScheme.onSurface)
+                }
+                if (entries.size > 5) {
+                    StatsShowAllChip(totalCount = entries.size, onClick = onShowAll)
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            entries.take(5).forEachIndexed { idx, entry ->
+                TopTrackStatRow(
+                    rank = idx + 1,
+                    entry = entry,
+                    period = period,
+                    isPersonalTop = personalTopTrackIds.contains(entry.trackId),
+                    onClick = {
+                        entry.track?.let { onPlayTrack(it, playableList.ifEmpty { listOf(it) }) }
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TopTrackStatRow(
+    rank: Int,
+    entry: ResolvedTopTrack,
+    period: PlayStatsPeriod,
+    isPersonalTop: Boolean,
+    onClick: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(enabled = entry.track != null, onClick = onClick)
+            .padding(vertical = 6.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "$rank",
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            color = if (rank == 1) colorScheme.primary else colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(26.dp),
+        )
+        VinylTrackCover(
+            coverUrl = entry.coverUrl,
+            size = 40.dp,
+            isPopular = entry.track?.isPopular == true,
+            isPersonalTop = isPersonalTop,
+            playCount = entry.plays,
+            playStatsPeriod = period,
+            showCornerRibbon = false,
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(entry.title, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(entry.artists, fontSize = 12.sp, color = colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Text("${entry.plays}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colorScheme.primary)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AllTopTracksSheet(
+    snapshot: ListeningStatsSnapshot,
+    period: PlayStatsPeriod,
+    tracksById: Map<String, Track>,
+    personalTopTrackIds: Set<String> = emptySet(),
+    onPlayTrack: (Track, List<Track>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val entries = remember(snapshot, period, tracksById) { buildTopTrackEntries(snapshot, period, tracksById, limit = 50) }
+    val playableList = remember(entries) { entries.mapNotNull { it.track } }
+    val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colorScheme.surface,
+        contentColor = colorScheme.onSurface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.88f)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp),
+        ) {
+            Text(strings.statsCaps, style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
+            Text(strings.topTracksTitle, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = colorScheme.onSurface)
+            Spacer(modifier = Modifier.height(10.dp))
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 24.dp),
+            ) {
+                itemsIndexed(entries, key = { _, e -> e.trackId }) { idx, entry ->
+                    TopTrackStatRow(
+                        rank = idx + 1,
+                        entry = entry,
+                        period = period,
+                        isPersonalTop = personalTopTrackIds.contains(entry.trackId),
+                        onClick = {
+                            entry.track?.let {
+                                onDismiss()
+                                onPlayTrack(it, playableList.ifEmpty { listOf(it) })
+                            }
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun TopAlbumsSection(
+    snapshot: ListeningStatsSnapshot,
+    period: PlayStatsPeriod,
+    tracksByAlbumId: Map<String, Track>,
+    savedAlbumsById: Map<String, Crate> = emptyMap(),
+    onOpenAlbum: (String) -> Unit,
+    onShowAll: () -> Unit,
+) {
+    val entries = remember(snapshot, period, tracksByAlbumId, savedAlbumsById) {
+        buildTopAlbumEntries(snapshot, period, tracksByAlbumId, savedAlbumsById, limit = 50)
+    }
+    if (entries.isEmpty()) return
+    val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
+    val strings = LocalPlatterStrings.current
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .liquidGlass(
+                cornerRadius = 26.dp,
+                isDark = deckColors.isDark,
+                tint = colorScheme.primary,
+                strong = false,
+                useContentBackdrop = false,
+                blurRadius = 0.dp,
+                refractionThickness = 18.dp,
+                dispersion = 4.4f,
+            ),
+        shape = RoundedCornerShape(26.dp),
+        color = Color.Transparent,
+        border = BorderStroke(0.9.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.50f)),
+        shadowElevation = 0.dp,
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(strings.statsCaps, style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
+                    Text(strings.topAlbumsTitle, fontSize = 19.sp, fontWeight = FontWeight.Bold, color = colorScheme.onSurface)
+                }
+                if (entries.size > 5) {
+                    StatsShowAllChip(totalCount = entries.size, onClick = onShowAll)
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            entries.take(5).forEachIndexed { idx, album ->
+                TopAlbumStatRow(rank = idx + 1, album = album, onClick = { onOpenAlbum(album.albumId) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun TopAlbumStatRow(
+    rank: Int,
+    album: ResolvedTopAlbum,
+    onClick: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "$rank",
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            color = if (rank == 1) colorScheme.primary else colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(26.dp),
+        )
+        Box(
+            modifier = Modifier.size(40.dp).clip(RoundedCornerShape(9.dp)).background(colorScheme.surfaceVariant),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Rounded.Album, contentDescription = null, tint = colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+            if (!album.coverUrl.isNullOrBlank()) {
+                AsyncImage(model = album.coverUrl, contentDescription = album.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            }
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(album.title, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (album.subtitle.isNotBlank()) {
+                Text(album.subtitle, fontSize = 12.sp, color = colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Text("${album.plays}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colorScheme.primary)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AllTopAlbumsSheet(
+    snapshot: ListeningStatsSnapshot,
+    period: PlayStatsPeriod,
+    tracksByAlbumId: Map<String, Track>,
+    savedAlbumsById: Map<String, Crate> = emptyMap(),
+    onOpenAlbum: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val entries = remember(snapshot, period, tracksByAlbumId, savedAlbumsById) {
+        buildTopAlbumEntries(snapshot, period, tracksByAlbumId, savedAlbumsById, limit = 50)
+    }
+    val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colorScheme.surface,
+        contentColor = colorScheme.onSurface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.88f)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp),
+        ) {
+            Text(strings.statsCaps, style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
+            Text(strings.topAlbumsTitle, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = colorScheme.onSurface)
+            Spacer(modifier = Modifier.height(10.dp))
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 24.dp),
+            ) {
+                itemsIndexed(entries, key = { _, a -> a.albumId }) { idx, album ->
+                    TopAlbumStatRow(
+                        rank = idx + 1,
+                        album = album,
+                        onClick = {
+                            onDismiss()
+                            onOpenAlbum(album.albumId)
                         },
                     )
                 }

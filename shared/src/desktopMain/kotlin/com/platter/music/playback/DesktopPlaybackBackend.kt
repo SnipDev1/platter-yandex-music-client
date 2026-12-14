@@ -74,7 +74,7 @@ class DesktopPlaybackBackend(
         private const val OUTPUT_SAMPLE_RATE = 44_100
         private const val OUTPUT_CHANNELS = 2
         private const val AVIO_BUFFER_SIZE = 64 * 1024
-        private const val MAX_CACHE_BYTES = 256L * 1024L * 1024L
+        private const val MAX_CACHE_BYTES = 512L * 1024L * 1024L
         private const val PREOPEN_LEAD_MS = 12_000L
         private const val SEEK_SET = 0
         private const val SEEK_CUR = 1
@@ -608,6 +608,58 @@ class DesktopPlaybackBackend(
     override fun setPlaybackParams(speed: Float, pitch: Float) {
         speedState = speed.coerceIn(0.5f, 2.0f)
         pitchState = pitch.coerceIn(0.5f, 2.0f)
+    }
+
+    override suspend fun preloadAudioStream(url: String, cacheKey: String?) {
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return
+        val effectiveKey = cacheKey?.trim()?.takeIf { it.isNotEmpty() } ?: url
+        val sha = MessageDigest.getInstance("SHA-256")
+            .digest(effectiveKey.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        val existingMeta = File(mediaCacheDir, "$sha.meta")
+        val existingBin = File(mediaCacheDir, "$sha.bin")
+        val expectedLen = existingMeta.takeIf { it.isFile }?.readText()?.trim()?.toLongOrNull() ?: -1L
+        if (expectedLen > 0L && existingBin.isFile && existingBin.length() == expectedLen) return
+
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            mediaCacheDir.mkdirs()
+            val stopped = AtomicBoolean(false)
+            val source = runCatching {
+                HttpBlockCachedSource(
+                    url = url,
+                    cacheKey = cacheKey,
+                    httpClient = httpClient,
+                    cacheDir = mediaCacheDir,
+                    callTag = -1L,
+                    prefetchExecutor = sharedPrefetchExecutor,
+                    activeKeys = activeCacheKeys,
+                    shouldStop = { stopped.get() },
+                )
+            }.getOrNull() ?: return@withContext
+            try {
+                val buf = ByteArray(128 * 1024)
+                var offset = 0L
+                while (true) {
+                    val active = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive ?: true
+                    if (!active) {
+                        stopped.set(true)
+                        return@withContext
+                    }
+                    val total = source.totalSize()
+                    if (total > 0L && offset >= total) break
+                    val read = source.readAt(offset, buf, buf.size)
+                    if (read <= 0) break
+                    offset += read
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                stopped.set(true)
+                throw ce
+            } catch (_: Throwable) {
+            } finally {
+                stopped.set(true)
+                runCatching { source.close() }
+            }
+        }
     }
 
     fun release() {
