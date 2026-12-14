@@ -111,7 +111,7 @@ private fun formatRibbonCount(count: Int): String = when {
 private fun ribbonColorsForCount(count: Int): Triple<Color, Color, Color> = when {
     count >= 100 -> Triple(Color(0xFFB46BFF), Color(0xFF6929B0), Color.White) // Royal Amethyst
     count >= 40 -> Triple(Color(0xFFFF5252), Color(0xFFA31515), Color.White)  // Ruby Crimson
-    count >= 15 -> Triple(Color(0xFFF6CB47), Color(0xFFB37D0D), Color(0xFF1D1402)) // Metallic Gold
+    count >= 15 -> Triple(Color(0xFFE5F6FF), Color(0xFF72C5F2), Color(0xFF0A2036)) // Faceted Diamond
     count >= 5 -> Triple(Color(0xFFAEC0D4), Color(0xFF5C6C7E), Color(0xFF0E141B))  // Brushed Silver
     count >= 1 -> Triple(Color(0xFFC98A54), Color(0xFF7D4B24), Color.White)   // Warm Bronze
     else -> Triple(Color(0xFF4A4A54), Color(0xFF2D2D34), Color(0xFFD0D0DA))   // Graphite
@@ -269,7 +269,40 @@ fun PlayCountCornerRibbon(
                         lineTo(mx(w), innerEdge)
                         close()
                     }
-                    val ribbonBrush = Brush.linearGradient(colors = listOf(topCol, botCol))
+                    val isDiamondRibbon = count in 15..39
+                    val ribbonBrush = if (isDiamondRibbon) {
+                        Brush.linearGradient(
+                            0.00f to Color(0xFF8BE0FF),
+                            0.24f to Color(0xFFFFFFFF),
+                            0.50f to Color(0xFFDCEBFF),
+                            0.74f to Color(0xFFF6D9FF),
+                            1.00f to Color(0xFF6AC0EC),
+                            start = Offset.Zero,
+                            end = Offset(w, w),
+                        )
+                    } else {
+                        Brush.linearGradient(colors = listOf(topCol, botCol))
+                    }
+                    val diamondFacetA = if (isDiamondRibbon) {
+                        Path().apply {
+                            moveTo(mx(w - innerEdge), 0f)
+                            lineTo(mx(w - (outerEdge + innerEdge) * 0.5f), 0f)
+                            lineTo(mx(w - outerEdge * 0.6f), innerEdge * 0.62f)
+                            close()
+                        }
+                    } else {
+                        null
+                    }
+                    val diamondFacetB = if (isDiamondRibbon) {
+                        Path().apply {
+                            moveTo(mx(w - outerEdge), 0f)
+                            lineTo(mx(w), outerEdge)
+                            lineTo(mx(w - (outerEdge + innerEdge) * 0.42f), (outerEdge + innerEdge) * 0.42f)
+                            close()
+                        }
+                    } else {
+                        null
+                    }
                     val midOffset = (outerEdge + innerEdge) * 0.5f
                     val cx = mx(w - midOffset * 0.5f)
                     val cy = midOffset * 0.5f
@@ -347,6 +380,10 @@ fun PlayCountCornerRibbon(
 
                         clipPath(ribbonPath) {
                             drawPath(path = ribbonPath, brush = ribbonBrush)
+                            if (diamondFacetA != null && diamondFacetB != null) {
+                                drawPath(path = diamondFacetA, color = Color.White.copy(alpha = 0.34f))
+                                drawPath(path = diamondFacetB, color = Color(0xFF67E8F9).copy(alpha = 0.24f))
+                            }
                             if (isPressed) {
                                 drawPath(path = ribbonPath, color = Color.White.copy(alpha = 0.24f))
                             }

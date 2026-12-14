@@ -66,10 +66,13 @@ class DesktopShadersTest {
         val spAlb = DesktopVinylTextureCache.shader("textures/spindle_albedo.png")!!
         val spNorm = DesktopVinylTextureCache.shader("textures/spindle_normal.png")!!
         val medalShaders = mapOf(
-            0f to vAlb,
-            1f to DesktopVinylTextureCache.shader(DesktopVinylTextureCache.ringPath(DiscMedalStyle.BRONZE))!!,
-            2f to DesktopVinylTextureCache.shader(DesktopVinylTextureCache.ringPath(DiscMedalStyle.SILVER))!!,
-            3f to DesktopVinylTextureCache.shader(DesktopVinylTextureCache.ringPath(DiscMedalStyle.GOLD))!!,
+            0f to (vAlb to rNorm),
+            1f to (DesktopVinylTextureCache.shader(DesktopVinylTextureCache.ringPath(DiscMedalStyle.BRONZE))!! to rNorm),
+            2f to (DesktopVinylTextureCache.shader(DesktopVinylTextureCache.ringPath(DiscMedalStyle.SILVER))!! to rNorm),
+            3f to (
+                DesktopVinylTextureCache.shader(DesktopVinylTextureCache.ringPath(DiscMedalStyle.DIAMOND))!! to
+                    DesktopVinylTextureCache.shader(DesktopVinylTextureCache.ringNormalPath(DiscMedalStyle.DIAMOND))!!
+                ),
         )
 
         Surface.makeRasterN32Premul(96, 96).use { surface ->
@@ -78,12 +81,13 @@ class DesktopShadersTest {
                 val ringPixels = HashMap<Float, Int>()
                 val vinylBuilder = RuntimeShaderBuilder(vinylEffect)
                 try {
-                    for ((mode, ringShader) in medalShaders) {
+                    for ((mode, shaders) in medalShaders) {
+                        val (ringShader, ringNormShader) = shaders
                         surface.canvas.clear(0)
                         vinylBuilder.child("uVinylAlbedo", vAlb)
                         vinylBuilder.child("uVinylNormal", vNorm)
                         vinylBuilder.child("uRingAlbedo", ringShader)
-                        vinylBuilder.child("uRingNormal", rNorm)
+                        vinylBuilder.child("uRingNormal", ringNormShader)
                         vinylBuilder.uniform("uCenter", 48f, 48f)
                         vinylBuilder.uniform("uRadius", 40f)
                         vinylBuilder.uniform("uTexSize", DesktopVinylTextureCache.TEX_SIZE)
@@ -175,6 +179,43 @@ class DesktopShadersTest {
                     rfWhiteOffPx,
                     rfWhiteRainbowPx,
                 )
+
+                // Verify monolithic faceted diamond ring renders in refract shader with tilt-reactive prism dispersion
+                fun renderDiamondRefractRingSample(tiltX: Float): Int {
+                    val dAlb = DesktopVinylTextureCache.shader(DesktopVinylTextureCache.ringPath(DiscMedalStyle.DIAMOND))!!
+                    val dNorm = DesktopVinylTextureCache.shader(DesktopVinylTextureCache.ringNormalPath(DiscMedalStyle.DIAMOND))!!
+                    val refractDiamond = RuntimeShaderBuilder(vinylRefractEffect).apply {
+                        child("uVinylAlbedo", vAlb)
+                        child("uVinylNormal", vNorm)
+                        child("uRingAlbedo", dAlb)
+                        child("uRingNormal", dNorm)
+                        uniform("u_resolution", 96f, 96f)
+                        uniform("uCenter", 48f, 48f)
+                        uniform("uRadius", 40f)
+                        uniform("uTexSize", DesktopVinylTextureCache.TEX_SIZE)
+                        uniform("uAngleRad", 0.35f)
+                        uniform("uLightTilt", tiltX, -0.05f)
+                        uniform("uRingMode", 3f)
+                        uniform("uIsDark", 1f)
+                        uniform("uEnvPrimary", 0.35f, 0.72f, 0.98f)
+                        uniform("uEnvSecondary", 0.92f, 0.38f, 0.78f)
+                        uniform("uWhiteRainbow", 0f)
+                    }
+                    val rfFilter = ImageFilter.makeRuntimeShader(refractDiamond, "u_bg", null)
+                    val rfPaint = Paint().apply { imageFilter = rfFilter }
+                    surface.canvas.clear(0xFF1F2D46.toInt())
+                    surface.canvas.drawRect(Rect.makeWH(96f, 96f), rfPaint)
+                    rfPaint.close()
+                    rfFilter.close()
+                    refractDiamond.close()
+                    assertTrue(surface.readPixels(bitmap, 0, 0))
+                    return bitmap.getColor(48 + 38, 48)
+                }
+
+                val diamondTiltLeft = renderDiamondRefractRingSample(-0.35f)
+                val diamondTiltRight = renderDiamondRefractRingSample(0.35f)
+                assertTrue("Diamond refract ring should have full coverage", ((diamondTiltLeft ushr 24) and 0xFF) > 220)
+                assertNotEquals("Diamond facets should shift dispersion and sparkle with tilt", diamondTiltLeft, diamondTiltRight)
 
                 // Verify spindle normal-mapped pin renders opaque center pixels
                 val spindleBuilder = RuntimeShaderBuilder(spindleEffect)

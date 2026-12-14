@@ -611,8 +611,24 @@ fun VinylTrackCover(
                                 center = c,
                                 style = rimStroke,
                             )
+                            if (medalStyle == DiscMedalStyle.DIAMOND) {
+                                drawCircle(
+                                    brush = Brush.sweepGradient(
+                                        0.00f to Color(0x5567E8F9),
+                                        0.22f to Color(0x5CA78BFA),
+                                        0.44f to Color(0x55F472B6),
+                                        0.68f to Color(0x4CFDE047),
+                                        0.86f to Color(0x556EE7B7),
+                                        1.00f to Color(0x5567E8F9),
+                                        center = c,
+                                    ),
+                                    radius = r - rimWidth * 0.5f,
+                                    center = c,
+                                    style = rimStroke,
+                                )
+                            }
                             drawCircle(
-                                color = if (medalStyle == DiscMedalStyle.GOLD) Color(0xD8FFF2B8) else Color.White.copy(alpha = 0.36f),
+                                color = if (medalStyle == DiscMedalStyle.DIAMOND) Color(0xEEFFFFFF) else Color.White.copy(alpha = 0.36f),
                                 radius = r - rimBevelStroke.width * 0.5f,
                                 center = c,
                                 style = rimBevelStroke,

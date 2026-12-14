@@ -1009,7 +1009,7 @@ private fun VinylDiscVisual(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Recessed 360° circular engraving ("ARTIST ★ TRACK ★ ♪ N ★") on Gold / Silver / Platinum rim
+        // Recessed 360° circular engraving ("ARTIST ★ TRACK ★ ♪ N ★") on Bronze / Silver / Diamond rim
         if (medalStyle != null && engravingUnit.isNotBlank() && platterRadius > 1f) {
             EngravedRingTextOverlay(
                 unitText = engravingUnit,
@@ -1088,8 +1088,9 @@ private fun EngravedRingTextOverlay(
     modifier: Modifier = Modifier,
 ) {
     val textMeasurer = rememberTextMeasurer(cacheSize = 96)
-    val inkColor = medalEngravingInkColor(medalStyle).copy(alpha = 0.86f)
-    val highlightColor = Color.White.copy(alpha = 0.36f)
+    val isDiamond = medalStyle == DiscMedalStyle.DIAMOND
+    val inkColor = medalEngravingInkColor(medalStyle).copy(alpha = if (isDiamond) 0.58f else 0.86f)
+    val highlightColor = if (isDiamond) Color(0xFF0C1826).copy(alpha = 0.28f) else Color.White.copy(alpha = 0.36f)
     val engravingLayer = rememberGraphicsLayer().apply {
         compositingStrategy = CompositingStrategy.Offscreen
     }

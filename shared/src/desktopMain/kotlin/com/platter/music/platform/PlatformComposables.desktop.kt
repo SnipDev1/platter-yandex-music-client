@@ -687,16 +687,20 @@ internal object DesktopVinylTextureCache {
     fun ringPath(style: DiscMedalStyle): String = when (style) {
         DiscMedalStyle.BRONZE -> "textures/ring_bronze.png"
         DiscMedalStyle.SILVER -> "textures/ring_silver.png"
-        DiscMedalStyle.GOLD -> "textures/ring_gold.png"
+        DiscMedalStyle.DIAMOND -> "textures/ring_diamond.png"
     }
+
+    fun ringNormalPath(style: DiscMedalStyle?): String =
+        if (style == DiscMedalStyle.DIAMOND) "textures/ring_diamond_normal.png" else "textures/ring_normal.png"
 
     val hasFullShaders: Boolean
         get() = shader("textures/vinyl_albedo.png") != null &&
             shader("textures/vinyl_normal.png") != null &&
             shader("textures/ring_normal.png") != null &&
+            shader("textures/ring_diamond_normal.png") != null &&
             shader("textures/ring_bronze.png") != null &&
             shader("textures/ring_silver.png") != null &&
-            shader("textures/ring_gold.png") != null
+            shader("textures/ring_diamond.png") != null
 
     val hasSpindleShaders: Boolean
         get() = shader("textures/spindle_albedo.png") != null &&
@@ -779,7 +783,7 @@ actual fun PlatformVinylDiscSurface(
     val ringMode = when (medalStyle) {
         DiscMedalStyle.BRONZE -> 1f
         DiscMedalStyle.SILVER -> 2f
-        DiscMedalStyle.GOLD -> 3f
+        DiscMedalStyle.DIAMOND -> 3f
         null -> 0f
     }
 
@@ -796,7 +800,7 @@ actual fun PlatformVinylDiscSurface(
         if (w <= 1 || h <= 1 || platterRadius <= 1f) return@Canvas
         val vAlb = DesktopVinylTextureCache.shader("textures/vinyl_albedo.png") ?: return@Canvas
         val vNorm = DesktopVinylTextureCache.shader("textures/vinyl_normal.png") ?: return@Canvas
-        val rNorm = DesktopVinylTextureCache.shader("textures/ring_normal.png") ?: return@Canvas
+        val rNorm = DesktopVinylTextureCache.shader(DesktopVinylTextureCache.ringNormalPath(medalStyle)) ?: return@Canvas
         val rAlb = medalStyle?.let { DesktopVinylTextureCache.shader(DesktopVinylTextureCache.ringPath(it)) } ?: vAlb
 
         val angleRad = Math.toRadians(platterAngleProvider().toDouble()).toFloat()

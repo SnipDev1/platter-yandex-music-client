@@ -171,10 +171,10 @@ class QueueModesTest {
     }
 
     @Test
-    fun `resolveDiscMedalStyle distinguishes bronze, silver, gold, and plain discs`() {
+    fun `resolveDiscMedalStyle distinguishes bronze, silver, diamond, and plain discs`() {
         assertEquals(DiscMedalStyle.BRONZE, resolveDiscMedalStyle(isPopular = true, isPersonalTop = false))
         assertEquals(DiscMedalStyle.SILVER, resolveDiscMedalStyle(isPopular = false, isPersonalTop = true))
-        assertEquals(DiscMedalStyle.GOLD, resolveDiscMedalStyle(isPopular = true, isPersonalTop = true))
+        assertEquals(DiscMedalStyle.DIAMOND, resolveDiscMedalStyle(isPopular = true, isPersonalTop = true))
         assertEquals(null, resolveDiscMedalStyle(isPopular = false, isPersonalTop = false))
     }
 

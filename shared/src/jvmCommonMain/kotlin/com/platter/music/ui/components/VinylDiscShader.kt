@@ -17,14 +17,14 @@ import org.intellij.lang.annotations.Language
 enum class DiscMedalStyle {
     BRONZE,
     SILVER,
-    GOLD,
+    DIAMOND,
 }
 
 fun resolveDiscMedalStyle(
     isPopular: Boolean,
     isPersonalTop: Boolean,
 ): DiscMedalStyle? = when {
-    isPopular && isPersonalTop -> DiscMedalStyle.GOLD
+    isPopular && isPersonalTop -> DiscMedalStyle.DIAMOND
     isPersonalTop -> DiscMedalStyle.SILVER
     isPopular -> DiscMedalStyle.BRONZE
     else -> null
@@ -87,13 +87,13 @@ private fun clipEngravingPart(raw: String, maxChars: Int): String {
 internal fun medalRingBaseColor(style: DiscMedalStyle): Color = when (style) {
     DiscMedalStyle.BRONZE -> Color(0xFFB87444)
     DiscMedalStyle.SILVER -> Color(0xFFA8B0B8)
-    DiscMedalStyle.GOLD -> Color(0xFFE3B84F)
+    DiscMedalStyle.DIAMOND -> Color(0xFFDCEFFF)
 }
 
 internal fun medalEngravingInkColor(style: DiscMedalStyle): Color = when (style) {
     DiscMedalStyle.BRONZE -> Color(0xFF2D1607)
     DiscMedalStyle.SILVER -> Color(0xFF232830)
-    DiscMedalStyle.GOLD -> Color(0xFF3E2605)
+    DiscMedalStyle.DIAMOND -> Color(0xFFF2F9FF)
 }
 
 internal fun medalMetallicBrush(
@@ -119,12 +119,12 @@ internal fun medalMetallicBrush(
         start = start,
         end = end,
     )
-    DiscMedalStyle.GOLD -> Brush.linearGradient(
-        0.00f to Color(0xFF8A5E14),
-        0.24f to Color(0xFFFFE58A),
-        0.48f to Color(0xFFD29E38),
-        0.74f to Color(0xFFFFF3BA),
-        1.00f to Color(0xFF7B5210),
+    DiscMedalStyle.DIAMOND -> Brush.linearGradient(
+        0.00f to Color(0xFF7EC8F2),
+        0.22f to Color(0xFFFFFFFF),
+        0.48f to Color(0xFFC8E4FF),
+        0.72f to Color(0xFFF5D8FF),
+        1.00f to Color(0xFF6BBCE8),
         start = start,
         end = end,
     )
@@ -255,7 +255,7 @@ internal fun DrawScope.drawFallbackVinylDisc(
         val specColor = when (medalStyle) {
             DiscMedalStyle.BRONZE -> Color(0xFFEBB486).copy(alpha = 0.25f)
             DiscMedalStyle.SILVER -> Color(0xFFFFFFFF).copy(alpha = 0.24f)
-            DiscMedalStyle.GOLD -> Color(0xFFFFF2B8).copy(alpha = 0.34f)
+            DiscMedalStyle.DIAMOND -> Color(0xFFEFF9FF).copy(alpha = 0.44f)
         }
         drawCircle(
             brush = Brush.sweepGradient(
@@ -272,13 +272,30 @@ internal fun DrawScope.drawFallbackVinylDisc(
             center = platterCenter,
             style = Stroke(width = ringWidth),
         )
+        if (medalStyle == DiscMedalStyle.DIAMOND) {
+            val firePhase = ((lightTilt.x - lightTilt.y) * 0.16f).coerceIn(-0.18f, 0.18f)
+            drawCircle(
+                brush = Brush.sweepGradient(
+                    0.00f to Color(0xFF67E8F9).copy(alpha = 0.34f),
+                    (0.18f + firePhase).coerceIn(0.02f, 0.96f) to Color(0xFFA78BFA).copy(alpha = 0.38f),
+                    (0.36f + firePhase).coerceIn(0.04f, 0.96f) to Color(0xFFF472B6).copy(alpha = 0.34f),
+                    (0.56f + firePhase).coerceIn(0.06f, 0.96f) to Color(0xFFFDE047).copy(alpha = 0.30f),
+                    (0.78f + firePhase).coerceIn(0.08f, 0.96f) to Color(0xFF6EE7B7).copy(alpha = 0.34f),
+                    1.00f to Color(0xFF67E8F9).copy(alpha = 0.34f),
+                    center = platterCenter,
+                ),
+                radius = platterRadius * 0.948f,
+                center = platterCenter,
+                style = Stroke(width = ringWidth),
+            )
+        }
     }
 }
 
 /**
  * Single-pass AGSL / SkSL fragment shader rendering a translucent frosted glass vinyl LP
  * (used when Moderate Glass is active or without a captured background), computing 3 light sources
- * reacting to live cover primary/secondary colors and tilt, plus optional Bronze / Silver / Gold medal rings.
+ * reacting to live cover primary/secondary colors and tilt, plus optional Bronze / Silver / Diamond crystal rings.
  */
 @Language("AGSL")
 const val VINYL_DISC_AGSL_SHADER = """
@@ -418,31 +435,48 @@ half4 main(float2 fragCoord) {
             float3 rnTex = float3(uRingNormal.eval(uv).rgb) * 2.0 - 1.0;
             rnTex.y = -rnTex.y;
             float2 rnRot = float2(rnTex.x * c - rnTex.y * s, rnTex.x * s + rnTex.y * c);
-            float3 Nr = normalize(float3(rnRot.x * 1.15, rnRot.y * 1.15, max(rnTex.z, 0.35)));
-
-            float rDiff = 0.66 + 0.24 * max(dot(Nr, L1), 0.0) + 0.10 * max(dot(Nr, L2), 0.0);
-            float specExp = (uRingMode > 2.5) ? 56.0 : ((uRingMode > 1.5) ? 38.0 : 32.0);
-            float specAmp = (uRingMode > 2.5) ? 0.42 : ((uRingMode > 1.5) ? 0.24 : 0.22);
-            float rSpec1 = pow(max(dot(Nr, H1), 0.0), specExp) * specAmp;
-            float rSpec2 = pow(max(dot(Nr, H2), 0.0), 30.0) * ((uRingMode > 2.5) ? 0.22 : 0.12);
-
-            float ringAngle = atan(p.y, p.x);
-            float anisoPhase = ringAngle - (0.62 - uLightTilt.x * 0.85 + uLightTilt.y * 0.45);
-            float anisoBand = 0.5 + 0.5 * cos(2.0 * anisoPhase);
-            float anisoTight = pow(anisoBand, (uRingMode > 2.5) ? 3.5 : 2.4);
-
-            float3 baseMetal = float3(rAlb.rgb) / max(rAlpha, 0.004);
-            float3 specTint = (uRingMode > 2.5)
-                ? float3(1.00, 0.92, 0.62)
-                : ((uRingMode > 1.5) ? float3(0.95, 0.97, 1.00) : float3(0.95, 0.72, 0.52));
-            float3 anisoBoost = specTint * anisoTight * ((uRingMode > 2.5) ? 0.22 : ((uRingMode > 1.5) ? 0.13 : 0.12));
+            float normalScale = (uRingMode > 2.5) ? 1.35 : 1.15;
+            float minNz = (uRingMode > 2.5) ? 0.24 : 0.35;
+            float3 Nr = normalize(float3(rnRot.x * normalScale, rnRot.y * normalScale, max(rnTex.z, minNz)));
 
             if (uRingMode > 2.5) {
-                float goldGlint = pow(max(0.0, 1.0 - abs(dot(safeP, normalize(float2(-0.65, 0.75))) - uLightTilt.x * 0.4)), 5.0);
-                baseMetal = mix(baseMetal, float3(0.98, 0.82, 0.36), 0.18) + float3(0.10, 0.08, 0.02) * goldGlint;
+                float ndotv = clamp(Nr.z, 0.0, 1.0);
+                float fresnel = pow(1.0 - ndotv, 2.0);
+                float rSpec1 = pow(max(dot(Nr, H1), 0.0), 96.0) * 1.15;
+                float rSpec2 = pow(max(dot(Nr, H2), 0.0), 68.0) * 0.82;
+                float rSpec3 = pow(max(dot(Nr, H3), 0.0), 64.0) * 0.72;
+
+                float ringAngle = atan(p.y, p.x);
+                float firePhase = dot(Nr.xy, float2(5.4, -4.6)) + dot(Nr, H1) * 4.2 + (uLightTilt.x - uLightTilt.y) * 5.2 + ringAngle * 1.5;
+                float3 firePrism = 0.50 + 0.50 * cos(firePhase + float3(0.0, 2.094, 4.188));
+                float facetContrast = clamp(0.45 + 0.55 * max(dot(Nr, L1), 0.0), 0.0, 1.0);
+
+                float3 baseCrystal = float3(rAlb.rgb) / max(rAlpha, 0.004);
+                float3 virtualPavilion = mix(float3(0.76, 0.88, 1.00), colEnv1 * 0.65 + colEnv2 * 0.45, 0.45) * (0.42 + 0.58 * facetContrast);
+                float3 crystalBody = mix(virtualPavilion, baseCrystal * (0.64 + 0.36 * max(dot(Nr, L1), 0.0)), 0.50);
+                float3 fireGlow = firePrism * (0.36 + 0.48 * fresnel + (rSpec2 + rSpec3) * 0.22);
+                float3 sparkle = colKey * rSpec1 + mix(float3(1.0), firePrism, 0.52) * (rSpec2 + rSpec3);
+                float3 diamondCol = clamp(crystalBody + fireGlow + sparkle, 0.0, 1.0);
+                rAlpha = clamp(max(rAlpha, min(rAlpha * 1.06, 0.96)), 0.0, 1.0);
+                outCol = mix(outCol, diamondCol, rAlpha);
+            } else {
+                float rDiff = 0.66 + 0.24 * max(dot(Nr, L1), 0.0) + 0.10 * max(dot(Nr, L2), 0.0);
+                float specExp = (uRingMode > 1.5) ? 38.0 : 32.0;
+                float specAmp = (uRingMode > 1.5) ? 0.24 : 0.22;
+                float rSpec1 = pow(max(dot(Nr, H1), 0.0), specExp) * specAmp;
+                float rSpec2 = pow(max(dot(Nr, H2), 0.0), 30.0) * 0.12;
+
+                float ringAngle = atan(p.y, p.x);
+                float anisoPhase = ringAngle - (0.62 - uLightTilt.x * 0.85 + uLightTilt.y * 0.45);
+                float anisoBand = 0.5 + 0.5 * cos(2.0 * anisoPhase);
+                float anisoTight = pow(anisoBand, 2.4);
+
+                float3 baseMetal = float3(rAlb.rgb) / max(rAlpha, 0.004);
+                float3 specTint = (uRingMode > 1.5) ? float3(0.95, 0.97, 1.00) : float3(0.95, 0.72, 0.52);
+                float3 anisoBoost = specTint * anisoTight * ((uRingMode > 1.5) ? 0.13 : 0.12);
+                float3 ringCol = clamp(baseMetal * rDiff + anisoBoost + specTint * (rSpec1 + rSpec2) + colEnv1 * (rSpec2 * 0.22), 0.0, 1.0);
+                outCol = mix(outCol, ringCol, rAlpha);
             }
-            float3 ringCol = clamp(baseMetal * rDiff + anisoBoost + specTint * (rSpec1 + rSpec2) + colEnv1 * (rSpec2 * 0.22), 0.0, 1.0);
-            outCol = mix(outCol, ringCol, rAlpha);
         }
     }
 
@@ -602,31 +636,61 @@ half4 main(float2 fragCoord) {
             float3 rnTex = float3(uRingNormal.eval(uv).rgb) * 2.0 - 1.0;
             rnTex.y = -rnTex.y;
             float2 rnRot = float2(rnTex.x * c - rnTex.y * s, rnTex.x * s + rnTex.y * c);
-            float3 Nr = normalize(float3(rnRot.x * 1.15, rnRot.y * 1.15, max(rnTex.z, 0.35)));
-
-            float rDiff = 0.66 + 0.24 * max(dot(Nr, L1), 0.0) + 0.10 * max(dot(Nr, L2), 0.0);
-            float specExp = (uRingMode > 2.5) ? 56.0 : ((uRingMode > 1.5) ? 38.0 : 32.0);
-            float specAmp = (uRingMode > 2.5) ? 0.42 : ((uRingMode > 1.5) ? 0.24 : 0.22);
-            float rSpec1 = pow(max(dot(Nr, H1), 0.0), specExp) * specAmp;
-            float rSpec2 = pow(max(dot(Nr, H2), 0.0), 30.0) * ((uRingMode > 2.5) ? 0.22 : 0.12);
-
-            float ringAngle = atan(p.y, p.x);
-            float anisoPhase = ringAngle - (0.62 - uLightTilt.x * 0.85 + uLightTilt.y * 0.45);
-            float anisoBand = 0.5 + 0.5 * cos(2.0 * anisoPhase);
-            float anisoTight = pow(anisoBand, (uRingMode > 2.5) ? 3.5 : 2.4);
-
-            float3 baseMetal = float3(rAlb.rgb) / max(rAlpha, 0.004);
-            float3 specTint = (uRingMode > 2.5)
-                ? float3(1.00, 0.92, 0.62)
-                : ((uRingMode > 1.5) ? float3(0.95, 0.97, 1.00) : float3(0.95, 0.72, 0.52));
-            float3 anisoBoost = specTint * anisoTight * ((uRingMode > 2.5) ? 0.22 : ((uRingMode > 1.5) ? 0.13 : 0.12));
+            float normalScale = (uRingMode > 2.5) ? 1.35 : 1.15;
+            float minNz = (uRingMode > 2.5) ? 0.24 : 0.35;
+            float3 Nr = normalize(float3(rnRot.x * normalScale, rnRot.y * normalScale, max(rnTex.z, minNz)));
 
             if (uRingMode > 2.5) {
-                float goldGlint = pow(max(0.0, 1.0 - abs(dot(safeP, normalize(float2(-0.65, 0.75))) - uLightTilt.x * 0.4)), 5.0);
-                baseMetal = mix(baseMetal, float3(0.98, 0.82, 0.36), 0.18) + float3(0.10, 0.08, 0.02) * goldGlint;
+                // Monolithic faceted crystal refraction + chromatic RGB backdrop dispersion
+                float2 refractOffset = Nr.xy * (rSafe * 0.088);
+                float2 dispShift = Nr.xy * (rSafe * 0.024) + float2(-Nr.y, Nr.x) * (rSafe * 0.010);
+                float refrR = float(u_bg.eval(clamp(fragCoord + refractOffset + dispShift, float2(1.0), maxCoord)).r);
+                float refrG = float(u_bg.eval(clamp(fragCoord + refractOffset, float2(1.0), maxCoord)).g);
+                float refrB = float(u_bg.eval(clamp(fragCoord + refractOffset - dispShift, float2(1.0), maxCoord)).b);
+                float3 refractedBg = float3(refrR, refrG, refrB);
+
+                float ndotv = clamp(Nr.z, 0.0, 1.0);
+                float fresnel = pow(1.0 - ndotv, 2.0);
+                float rSpec1 = pow(max(dot(Nr, H1), 0.0), 96.0) * 1.15;
+                float rSpec2 = pow(max(dot(Nr, H2), 0.0), 68.0) * 0.82;
+                float rSpec3 = pow(max(dot(Nr, H3), 0.0), 64.0) * 0.72;
+
+                float ringAngle = atan(p.y, p.x);
+                float firePhase = dot(Nr.xy, float2(5.4, -4.6)) + dot(Nr, H1) * 4.2 + (uLightTilt.x - uLightTilt.y) * 5.2 + ringAngle * 1.5;
+                float3 firePrism = 0.50 + 0.50 * cos(firePhase + float3(0.0, 2.094, 4.188));
+                float facetEdgeBoost = clamp((rAlpha - 0.82) * 4.8, 0.0, 1.0);
+
+                float3 baseCrystal = float3(rAlb.rgb) / max(rAlpha, 0.004);
+                float3 crystalBody = mix(
+                    refractedBg * float3(0.95, 0.985, 1.04),
+                    baseCrystal * (0.64 + 0.36 * max(dot(Nr, L1), 0.0)),
+                    0.34
+                );
+                float3 envBounce = (colEnv1 * (0.28 + 0.45 * max(dot(Nr, L2), 0.0)) + colEnv2 * (0.24 + 0.42 * max(dot(Nr, L3), 0.0))) * (0.28 + 0.54 * fresnel);
+                float3 fireGlow = firePrism * (0.34 + 0.48 * fresnel + facetEdgeBoost * 0.24);
+                float3 sparkle = colKey * rSpec1 + mix(float3(1.0), firePrism, 0.55) * (rSpec2 + rSpec3);
+
+                float3 diamondCol = clamp(crystalBody + envBounce + fireGlow + sparkle, 0.0, 1.0);
+                float crystalCover = clamp(rAlpha * 1.14, 0.0, 1.0);
+                outCol = mix(outCol, diamondCol, crystalCover);
+            } else {
+                float rDiff = 0.66 + 0.24 * max(dot(Nr, L1), 0.0) + 0.10 * max(dot(Nr, L2), 0.0);
+                float specExp = (uRingMode > 1.5) ? 38.0 : 32.0;
+                float specAmp = (uRingMode > 1.5) ? 0.24 : 0.22;
+                float rSpec1 = pow(max(dot(Nr, H1), 0.0), specExp) * specAmp;
+                float rSpec2 = pow(max(dot(Nr, H2), 0.0), 30.0) * 0.12;
+
+                float ringAngle = atan(p.y, p.x);
+                float anisoPhase = ringAngle - (0.62 - uLightTilt.x * 0.85 + uLightTilt.y * 0.45);
+                float anisoBand = 0.5 + 0.5 * cos(2.0 * anisoPhase);
+                float anisoTight = pow(anisoBand, 2.4);
+
+                float3 baseMetal = float3(rAlb.rgb) / max(rAlpha, 0.004);
+                float3 specTint = (uRingMode > 1.5) ? float3(0.95, 0.97, 1.00) : float3(0.95, 0.72, 0.52);
+                float3 anisoBoost = specTint * anisoTight * ((uRingMode > 1.5) ? 0.13 : 0.12);
+                float3 ringCol = clamp(baseMetal * rDiff + anisoBoost + specTint * (rSpec1 + rSpec2) + colEnv1 * (rSpec2 * 0.22), 0.0, 1.0);
+                outCol = mix(outCol, ringCol, rAlpha);
             }
-            float3 ringCol = clamp(baseMetal * rDiff + anisoBoost + specTint * (rSpec1 + rSpec2) + colEnv1 * (rSpec2 * 0.22), 0.0, 1.0);
-            outCol = mix(outCol, ringCol, rAlpha);
         }
     }
 
