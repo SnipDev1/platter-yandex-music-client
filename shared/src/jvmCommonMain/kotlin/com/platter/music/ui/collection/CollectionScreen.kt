@@ -2027,11 +2027,11 @@ fun CollectionCard(
     val glassCardShape = RoundedCornerShape(22.dp)
     val coverShape = RoundedCornerShape(15.dp)
     val glassFill = if (deckColors.isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.36f)
-    val bronzeBorderBrush = remember { medalMetallicBrush(DiscMedalStyle.BRONZE) }
+    val goldBorderBrush = remember { medalMetallicBrush(DiscMedalStyle.GOLD) }
     val cardBorder = remember(isPulsingLiked, isPopular, deckColors.isDark) {
         when {
             isPulsingLiked -> null
-            isPopular -> BorderStroke(1.5.dp, bronzeBorderBrush)
+            isPopular -> BorderStroke(1.5.dp, goldBorderBrush)
             else -> BorderStroke(0.9.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.50f))
         }
     }
@@ -2094,7 +2094,7 @@ fun CollectionCard(
                             .padding(7.dp)
                             .size(10.dp)
                             .clip(CircleShape)
-                            .background(bronzeBorderBrush)
+                            .background(goldBorderBrush)
                             .border(0.8.dp, Color.White.copy(alpha = 0.45f), CircleShape),
                     )
                 }

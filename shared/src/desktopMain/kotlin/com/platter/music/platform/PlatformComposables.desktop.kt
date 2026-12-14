@@ -685,7 +685,7 @@ internal object DesktopVinylTextureCache {
     }
 
     fun ringPath(style: DiscMedalStyle): String = when (style) {
-        DiscMedalStyle.BRONZE -> "textures/ring_bronze.png"
+        DiscMedalStyle.GOLD -> "textures/ring_gold.png"
         DiscMedalStyle.SILVER -> "textures/ring_silver.png"
         DiscMedalStyle.DIAMOND -> "textures/ring_diamond.png"
     }
@@ -698,7 +698,7 @@ internal object DesktopVinylTextureCache {
             shader("textures/vinyl_normal.png") != null &&
             shader("textures/ring_normal.png") != null &&
             shader("textures/ring_diamond_normal.png") != null &&
-            shader("textures/ring_bronze.png") != null &&
+            shader("textures/ring_gold.png") != null &&
             shader("textures/ring_silver.png") != null &&
             shader("textures/ring_diamond.png") != null
 
@@ -781,7 +781,7 @@ actual fun PlatformVinylDiscSurface(
     }
 
     val ringMode = when (medalStyle) {
-        DiscMedalStyle.BRONZE -> 1f
+        DiscMedalStyle.GOLD -> 1f
         DiscMedalStyle.SILVER -> 2f
         DiscMedalStyle.DIAMOND -> 3f
         null -> 0f

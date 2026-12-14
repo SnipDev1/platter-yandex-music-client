@@ -1009,7 +1009,7 @@ private fun VinylDiscVisual(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Recessed 360° circular engraving ("ARTIST ★ TRACK ★ ♪ N ★") on Bronze / Silver / Diamond rim
+        // Recessed 360° circular engraving ("ARTIST ★ TRACK ★ ♪ N ★") on Gold / Silver / Diamond rim
         if (medalStyle != null && engravingUnit.isNotBlank() && platterRadius > 1f) {
             EngravedRingTextOverlay(
                 unitText = engravingUnit,

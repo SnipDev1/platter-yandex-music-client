@@ -67,7 +67,7 @@ class DesktopShadersTest {
         val spNorm = DesktopVinylTextureCache.shader("textures/spindle_normal.png")!!
         val medalShaders = mapOf(
             0f to (vAlb to rNorm),
-            1f to (DesktopVinylTextureCache.shader(DesktopVinylTextureCache.ringPath(DiscMedalStyle.BRONZE))!! to rNorm),
+            1f to (DesktopVinylTextureCache.shader(DesktopVinylTextureCache.ringPath(DiscMedalStyle.GOLD))!! to rNorm),
             2f to (DesktopVinylTextureCache.shader(DesktopVinylTextureCache.ringPath(DiscMedalStyle.SILVER))!! to rNorm),
             3f to (
                 DesktopVinylTextureCache.shader(DesktopVinylTextureCache.ringPath(DiscMedalStyle.DIAMOND))!! to
@@ -180,11 +180,15 @@ class DesktopShadersTest {
                     rfWhiteRainbowPx,
                 )
 
-                // Verify monolithic faceted diamond ring renders in refract shader with tilt-reactive prism dispersion
-                fun renderDiamondRefractRingSample(tiltX: Float): Int {
+                // Verify optical crystal ring reacts strongly to surrounding cover/environment colors and tilt
+                fun renderCrystalRefractSample(
+                    tiltX: Float,
+                    envPrimary: Triple<Float, Float, Float>,
+                    envSecondary: Triple<Float, Float, Float>,
+                ): Int {
                     val dAlb = DesktopVinylTextureCache.shader(DesktopVinylTextureCache.ringPath(DiscMedalStyle.DIAMOND))!!
                     val dNorm = DesktopVinylTextureCache.shader(DesktopVinylTextureCache.ringNormalPath(DiscMedalStyle.DIAMOND))!!
-                    val refractDiamond = RuntimeShaderBuilder(vinylRefractEffect).apply {
+                    val refractCrystal = RuntimeShaderBuilder(vinylRefractEffect).apply {
                         child("uVinylAlbedo", vAlb)
                         child("uVinylNormal", vNorm)
                         child("uRingAlbedo", dAlb)
@@ -197,25 +201,27 @@ class DesktopShadersTest {
                         uniform("uLightTilt", tiltX, -0.05f)
                         uniform("uRingMode", 3f)
                         uniform("uIsDark", 1f)
-                        uniform("uEnvPrimary", 0.35f, 0.72f, 0.98f)
-                        uniform("uEnvSecondary", 0.92f, 0.38f, 0.78f)
+                        uniform("uEnvPrimary", envPrimary.first, envPrimary.second, envPrimary.third)
+                        uniform("uEnvSecondary", envSecondary.first, envSecondary.second, envSecondary.third)
                         uniform("uWhiteRainbow", 0f)
                     }
-                    val rfFilter = ImageFilter.makeRuntimeShader(refractDiamond, "u_bg", null)
+                    val rfFilter = ImageFilter.makeRuntimeShader(refractCrystal, "u_bg", null)
                     val rfPaint = Paint().apply { imageFilter = rfFilter }
                     surface.canvas.clear(0xFF1F2D46.toInt())
                     surface.canvas.drawRect(Rect.makeWH(96f, 96f), rfPaint)
                     rfPaint.close()
                     rfFilter.close()
-                    refractDiamond.close()
+                    refractCrystal.close()
                     assertTrue(surface.readPixels(bitmap, 0, 0))
                     return bitmap.getColor(48 + 38, 48)
                 }
 
-                val diamondTiltLeft = renderDiamondRefractRingSample(-0.35f)
-                val diamondTiltRight = renderDiamondRefractRingSample(0.35f)
-                assertTrue("Diamond refract ring should have full coverage", ((diamondTiltLeft ushr 24) and 0xFF) > 220)
-                assertNotEquals("Diamond facets should shift dispersion and sparkle with tilt", diamondTiltLeft, diamondTiltRight)
+                val crystalCool = renderCrystalRefractSample(-0.30f, Triple(0.15f, 0.72f, 0.98f), Triple(0.20f, 0.45f, 0.92f))
+                val crystalWarm = renderCrystalRefractSample(-0.30f, Triple(0.96f, 0.32f, 0.25f), Triple(0.95f, 0.72f, 0.20f))
+                val crystalTilt = renderCrystalRefractSample(0.30f, Triple(0.15f, 0.72f, 0.98f), Triple(0.20f, 0.45f, 0.92f))
+                assertTrue("Crystal refract ring should have full coverage", ((crystalCool ushr 24) and 0xFF) > 220)
+                assertNotEquals("Crystal ring must react to surrounding ambient colors", crystalCool, crystalWarm)
+                assertNotEquals("Crystal ring should shift light sheen with tilt", crystalCool, crystalTilt)
 
                 // Verify spindle normal-mapped pin renders opaque center pixels
                 val spindleBuilder = RuntimeShaderBuilder(spindleEffect)
