@@ -11,7 +11,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
+import coil3.PlatformContext
 import coil3.request.ImageRequest
+import coil3.request.crossfade
 import com.platter.music.ui.components.DiscMedalStyle
 import com.platter.music.ui.theme.LiquidGlassBackdrop
 
@@ -39,6 +41,18 @@ expect fun Modifier.platformAmbientBlur(radius: Dp): Modifier
 expect fun ImageRequest.Builder.platformDisableRgb565(): ImageRequest.Builder
 
 expect fun ImageRequest.Builder.platformAmbientCoverBlur(radiusPx: Int = 12): ImageRequest.Builder
+
+/** Shared 160px blurred ambient backdrop request used identically by cover pre-warmers and Player background. */
+fun buildAmbientCoverImageRequest(
+    context: PlatformContext,
+    url: String,
+): ImageRequest = ImageRequest.Builder(context)
+    .data(url)
+    .size(160)
+    .platformDisableRgb565()
+    .platformAmbientCoverBlur(12)
+    .crossfade(false)
+    .build()
 
 /**
  * Fast 3-pass separable clamped box blur for small ambient artwork bitmaps (approximates Gaussian
@@ -202,9 +216,8 @@ expect fun PlatformLivingLightAuroraCanvas(
     energyProvider: () -> Float,
     intensityProvider: () -> Float,
     originPxProvider: () -> Offset,
-    primaryColor: Color,
-    secondaryColor: Color,
-    highlightColor: Color,
+    primaryColorProvider: () -> Color,
+    secondaryColorProvider: () -> Color,
     isDark: Boolean,
     coverWhiteness: Float,
     modifier: Modifier,

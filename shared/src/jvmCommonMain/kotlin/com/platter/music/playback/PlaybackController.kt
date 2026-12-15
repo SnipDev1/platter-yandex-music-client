@@ -2860,6 +2860,8 @@ class PlaybackController(
         retryPlaybackJob?.cancel()
         prefetchNextJob?.cancel()
         preloadUpcomingJob?.cancel()
+        lyricsJob?.cancel()
+        val switchStartedMs = monotonicMs()
         currentPlayId = UUID.randomUUID().toString()
         milestoneScrobbleSent = false
         accumulatedPlayedMs = 0L
@@ -2874,8 +2876,9 @@ class PlaybackController(
         backend.resetTimeline(0L)
         _positionMs.value = initialPositionMs.coerceAtLeast(0L)
         val cachedCurPalette = getCachedCoverPalette(track.coverUrl(300))
+        val hasLyricsCandidate = !track.id.startsWith("local_")
         _state.update {
-            it.copy(
+            val baseUpdated = it.copy(
                 queue = trimmedQueue,
                 currentIndex = safeLoadIdx,
                 currentTrack = track,
@@ -2884,6 +2887,8 @@ class PlaybackController(
                 isPlaying = false,
                 isScrubbing = false,
                 isTonearmOnRecord = true,
+                isLyricsLoading = hasLyricsCandidate,
+                lyricsResult = LyricsResult.Unavailable,
                 isRemoteMirror = false,
                 isRemotePlaying = false,
                 remoteDeviceName = null,
@@ -2897,8 +2902,21 @@ class PlaybackController(
                 recordSwapDirection = direction,
                 recordSwapEpoch = if (animateSwap) it.recordSwapEpoch + 1 else it.recordSwapEpoch,
             )
+            val nextPal = baseUpdated.nextTrackIndex()?.let { idx ->
+                getCachedCoverPalette(baseUpdated.queue.getOrNull(idx)?.coverUrl(300))
+            }
+            val prevPal = baseUpdated.prevTrackIndex()?.let { idx ->
+                getCachedCoverPalette(baseUpdated.queue.getOrNull(idx)?.coverUrl(300))
+            }
+            baseUpdated.copy(
+                nextCoverPrimaryArgb = nextPal?.primaryArgb,
+                nextCoverSecondaryArgb = nextPal?.secondaryArgb,
+                nextCoverWhiteness = nextPal?.coverWhiteness ?: 0f,
+                prevCoverPrimaryArgb = prevPal?.primaryArgb,
+                prevCoverSecondaryArgb = prevPal?.secondaryArgb,
+                prevCoverWhiteness = prevPal?.coverWhiteness ?: 0f,
+            )
         }
-        syncNeighborPalettesIntoState()
         syncServiceTrackState()
         repository.warmTrackCover(track)
 
@@ -2911,15 +2929,6 @@ class PlaybackController(
             if (playNeedleDrop && prefs.settings.value.needleSoundEnabled) {
                 vinylSound.playNeedleDrop()
             }
-
-            if (!track.id.startsWith("local_")) {
-                fetchLyricsForTrack(track.id)
-            } else {
-                _state.update { it.copy(isLyricsLoading = false, lyricsResult = LyricsResult.Unavailable) }
-            }
-            extractCoverAccent(track.coverUrl(300))
-            maybePrefetchWave(safeLoadIdx)
-            persistPlaybackSnapshot(pushRemote = true, debounceMs = 600L)
 
             val useBarrier = isRoomHost && _roomState.value.onlineCount > 1
             if (isRoomHost) {
@@ -2960,9 +2969,6 @@ class PlaybackController(
                 controller.prepare()
 
                 val badge = formatStreamBadge(source.codec, source.bitrate, source.isOffline)
-                _state.update { it.copy(streamBadge = badge) }
-                syncServiceTrackState()
-                schedulePrefetchNextTrack()
 
                 if (useBarrier && isRoomHost) {
                     awaitMediaControllerReady(track.id)
@@ -3016,6 +3022,19 @@ class PlaybackController(
                         batchId = _state.value.waveBatchId,
                     )
                 }
+
+                // Wait out the disc swipe/swap settle window before launching background chores so
+                // SQLite/Coil/palette/UI recompositions never collide with the final landing frames.
+                val settleGuardMs = if (!animateSwap) 300L else 220L
+                val remainingSettleMs = settleGuardMs - (monotonicMs() - switchStartedMs)
+                if (remainingSettleMs > 0L) {
+                    delay(remainingSettleMs)
+                }
+                if (_state.value.streamBadge != badge) {
+                    _state.update { it.copy(streamBadge = badge) }
+                    syncServiceTrackState()
+                }
+                schedulePrefetchNextTrack()
             }.onFailure { err ->
                 pendingHostBarrierPlay = false
                 _state.update {
@@ -3026,6 +3045,22 @@ class PlaybackController(
                         errorMessage = err.localizedMessage ?: currentStrings().streamLoadFailedMsg,
                     )
                 }
+            }
+
+            if (_state.value.currentTrack?.id == track.id) {
+                val settleGuardMs = if (!animateSwap) 300L else 220L
+                val remainingSettleMs = settleGuardMs - (monotonicMs() - switchStartedMs)
+                if (remainingSettleMs > 0L) {
+                    delay(remainingSettleMs)
+                }
+                if (hasLyricsCandidate) {
+                    fetchLyricsForTrack(track.id, resetFirst = false)
+                }
+                if (cachedCurPalette == null) {
+                    extractCoverAccent(track.coverUrl(300))
+                }
+                maybePrefetchWave(safeLoadIdx)
+                persistPlaybackSnapshot(pushRemote = true, debounceMs = 600L)
             }
         }
     }
@@ -3229,10 +3264,15 @@ class PlaybackController(
         }
     }
 
-    private fun fetchLyricsForTrack(trackId: String) {
+    private fun fetchLyricsForTrack(
+        trackId: String,
+        resetFirst: Boolean = true,
+    ) {
         lyricsJob?.cancel()
         lyricsJob = scope.launch {
-            _state.update { it.copy(isLyricsLoading = true, lyricsResult = LyricsResult.Unavailable) }
+            if (resetFirst) {
+                _state.update { it.copy(isLyricsLoading = true, lyricsResult = LyricsResult.Unavailable) }
+            }
             val result = runPlaybackCatching { repository.fetchLyrics(trackId) }
                 .getOrDefault(LyricsResult.Unavailable)
             if (_state.value.currentTrack?.id == trackId) {
@@ -3269,14 +3309,29 @@ class PlaybackController(
         val prevUrl = snap.prevTrackIndex()?.let { snap.queue.getOrNull(it)?.coverUrl(300) }
         val nextPal = getCachedCoverPalette(nextUrl)
         val prevPal = getCachedCoverPalette(prevUrl)
+        val nextPrimary = nextPal?.primaryArgb
+        val nextSecondary = nextPal?.secondaryArgb
+        val nextWhiteness = nextPal?.coverWhiteness ?: 0f
+        val prevPrimary = prevPal?.primaryArgb
+        val prevSecondary = prevPal?.secondaryArgb
+        val prevWhiteness = prevPal?.coverWhiteness ?: 0f
+        if (snap.nextCoverPrimaryArgb == nextPrimary &&
+            snap.nextCoverSecondaryArgb == nextSecondary &&
+            snap.nextCoverWhiteness == nextWhiteness &&
+            snap.prevCoverPrimaryArgb == prevPrimary &&
+            snap.prevCoverSecondaryArgb == prevSecondary &&
+            snap.prevCoverWhiteness == prevWhiteness
+        ) {
+            return
+        }
         _state.update {
             it.copy(
-                nextCoverPrimaryArgb = nextPal?.primaryArgb,
-                nextCoverSecondaryArgb = nextPal?.secondaryArgb,
-                nextCoverWhiteness = nextPal?.coverWhiteness ?: 0f,
-                prevCoverPrimaryArgb = prevPal?.primaryArgb,
-                prevCoverSecondaryArgb = prevPal?.secondaryArgb,
-                prevCoverWhiteness = prevPal?.coverWhiteness ?: 0f,
+                nextCoverPrimaryArgb = nextPrimary,
+                nextCoverSecondaryArgb = nextSecondary,
+                nextCoverWhiteness = nextWhiteness,
+                prevCoverPrimaryArgb = prevPrimary,
+                prevCoverSecondaryArgb = prevSecondary,
+                prevCoverWhiteness = prevWhiteness,
             )
         }
     }

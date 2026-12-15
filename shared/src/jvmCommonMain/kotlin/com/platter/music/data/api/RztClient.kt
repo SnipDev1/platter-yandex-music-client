@@ -136,6 +136,15 @@ class RztClient(
         cache.clear()
     }
 
+    fun peekCached(track: Track): RztLookupState? {
+        if (track.id.startsWith("local_") || (track.title.isBlank() && track.albumTitle.isNullOrBlank())) {
+            return RztLookupState.NotFound(buildPreferredWebUrl(track))
+        }
+        val key = "${normalizeQuery(track.artists)}|${normalizeQuery(track.title)}|${normalizeQuery(track.albumTitle)}"
+        val userCookie = cookieReader()?.takeIf { it.isNotBlank() }
+        return cache[key]?.takeUnless { it is RztLookupState.CaptchaRequired && userCookie != null }
+    }
+
     suspend fun lookupTrack(
         track: Track,
         forceRefresh: Boolean = false,

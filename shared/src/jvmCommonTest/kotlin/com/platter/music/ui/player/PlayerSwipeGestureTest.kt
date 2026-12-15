@@ -1,5 +1,6 @@
 package com.platter.music.ui.player
 
+import com.platter.music.ui.resolveAmbientSwipeCrossfadeAlphas
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -87,5 +88,33 @@ class PlayerSwipeGestureTest {
                 minFlingDistancePx = 28f,
             ),
         )
+    }
+
+    @Test
+    fun `resolveAmbientSwipeCrossfadeAlphas preserves exact base cover opacity without dips or edge fade`() {
+        val base = 0.44f
+        val (cur0, prev0, next0) = resolveAmbientSwipeCrossfadeAlphas(0f, hasPrevCover = true, hasNextCover = true, baseAlpha = base)
+        assertEquals(base, cur0, 1e-4f)
+        assertEquals(0f, prev0, 1e-4f)
+        assertEquals(0f, next0, 1e-4f)
+
+        // Rubber-band swipe past edge without neighbor must not fade out current cover
+        val (curEdge, prevEdge, nextEdge) = resolveAmbientSwipeCrossfadeAlphas(0.16f, hasPrevCover = false, hasNextCover = true, baseAlpha = base)
+        assertEquals(base, curEdge, 1e-4f)
+        assertEquals(0f, prevEdge, 1e-4f)
+        assertEquals(0f, nextEdge, 1e-4f)
+
+        // Mid-drag left (-0.4 on A -> B) matches settled handoff (+0.6 on B -> A): 0.6*A + 0.4*B
+        val (curA, prevA, nextB) = resolveAmbientSwipeCrossfadeAlphas(-0.4f, hasPrevCover = true, hasNextCover = true, baseAlpha = base)
+        assertEquals(0f, prevA, 1e-4f)
+        val effCurA = curA * (1f - nextB)
+        assertEquals(0.6f * base, effCurA, 1e-4f)
+        assertEquals(0.4f * base, nextB, 1e-4f)
+
+        val (curB, prevA2, nextC) = resolveAmbientSwipeCrossfadeAlphas(0.6f, hasPrevCover = true, hasNextCover = true, baseAlpha = base)
+        assertEquals(0f, nextC, 1e-4f)
+        val effCurB = curB * (1f - prevA2)
+        assertEquals(0.4f * base, effCurB, 1e-4f)
+        assertEquals(0.6f * base, prevA2, 1e-4f)
     }
 }

@@ -84,6 +84,7 @@ import com.platter.music.ui.components.LIVING_LIGHT_AURORA_AGSL_SHADER
 import com.platter.music.ui.components.VINYL_DISC_AGSL_SHADER
 import com.platter.music.ui.components.VINYL_DISC_REFRACT_AGSL_SHADER
 import com.platter.music.ui.components.VINYL_SPINDLE_AGSL_SHADER
+import com.platter.music.ui.components.computeAuroraHighlightColor
 import com.platter.music.ui.components.drawFallbackVinylDisc
 import com.platter.music.ui.components.drawFallbackVinylSpindle
 import com.platter.music.ui.components.smoothExp
@@ -987,9 +988,8 @@ actual fun PlatformLivingLightAuroraCanvas(
     energyProvider: () -> Float,
     intensityProvider: () -> Float,
     originPxProvider: () -> Offset,
-    primaryColor: Color,
-    secondaryColor: Color,
-    highlightColor: Color,
+    primaryColorProvider: () -> Color,
+    secondaryColorProvider: () -> Color,
     isDark: Boolean,
     coverWhiteness: Float,
     modifier: Modifier,
@@ -1006,9 +1006,8 @@ actual fun PlatformLivingLightAuroraCanvas(
             energyProvider = energyProvider,
             intensityProvider = intensityProvider,
             originPxProvider = originPxProvider,
-            primaryColor = primaryColor,
-            secondaryColor = secondaryColor,
-            highlightColor = highlightColor,
+            primaryColorProvider = primaryColorProvider,
+            secondaryColorProvider = secondaryColorProvider,
             isDark = isDark,
             coverWhiteness = coverWhiteness,
             modifier = modifier,
@@ -1040,6 +1039,9 @@ actual fun PlatformLivingLightAuroraCanvas(
         val tick = frameTickProvider()
         val intensity = intensityProvider()
         if (intensity <= 0.008f || size.width <= 1f || size.height <= 1f) return@Canvas
+        val primaryColor = primaryColorProvider()
+        val secondaryColor = secondaryColorProvider()
+        val highlightColor = computeAuroraHighlightColor(primaryColor, secondaryColor, isDark, coverWhiteness)
 
         // Low-res analytic nebula aurora blurred softly over the full viewport
         val downscale = 0.125f

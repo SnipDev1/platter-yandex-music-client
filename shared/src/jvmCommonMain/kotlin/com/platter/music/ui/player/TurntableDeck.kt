@@ -80,6 +80,7 @@ import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.PlatterDeckColors
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.PI
@@ -209,7 +210,10 @@ fun TurntableDeck(
     val liveSwipeOffset = remember { Animatable(0f) }
     val manualDragPxState = remember { mutableFloatStateOf(0f) }
     var swipeSnapJob by remember { mutableStateOf<Job?>(null) }
+    var swipeSnapEpoch by remember { mutableIntStateOf(0) }
     var settleUsesPreviousCover by remember { mutableStateOf(false) }
+    var settleDirection by remember { mutableIntStateOf(0) }
+    var postSettleBlurHold by remember { mutableStateOf(false) }
     var settlingOutgoingSnap by remember { mutableStateOf<SettlingDiscSnapshot?>(null) }
     val latestCurrentSnap by rememberUpdatedState(
         SettlingDiscSnapshot(
@@ -232,7 +236,71 @@ fun TurntableDeck(
         latestFreezeDiscEffects() ||
             dragMode == DragMode.TRACK_SWIPE ||
             settleUsesPreviousCover ||
+            postSettleBlurHold ||
             liveSwipeOffset.value != 0f
+    }
+
+    fun launchSwipeSettle(
+        startPos: Float,
+        initialVelocityPxPerSec: Float,
+        slideStepPx: Float,
+        commitDirection: Int,
+        stiffness: Float,
+        dampingRatio: Float,
+    ) {
+        val prevEpochJob = swipeSnapJob
+        prevEpochJob?.cancel()
+        val epoch = ++swipeSnapEpoch
+        val isCommit = commitDirection != 0
+        if (isCommit) {
+            settlingOutgoingSnap = latestCurrentSnap
+            if (commitDirection > 0) latestOnCommitLiveSwipeNext() else latestOnCommitLiveSwipePrev()
+            settleDirection = commitDirection
+            settleUsesPreviousCover = true
+        } else {
+            settleDirection = 0
+            settleUsesPreviousCover = false
+        }
+        postSettleBlurHold = false
+        swipeSnapJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                liveSwipeOffset.snapTo(startPos)
+                swipeFractionState?.floatValue = (startPos / slideStepPx).coerceIn(-1f, 1f)
+                liveSwipeOffset.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(
+                        dampingRatio = dampingRatio,
+                        stiffness = stiffness,
+                        visibilityThreshold = 0.75f,
+                    ),
+                    initialVelocity = initialVelocityPxPerSec,
+                ) {
+                    swipeFractionState?.floatValue = (value / slideStepPx).coerceIn(-1f, 1f)
+                }
+                if (swipeSnapEpoch == epoch) {
+                    liveSwipeOffset.snapTo(0f)
+                    if (isCommit) {
+                        // Hold blurred-backdrop recapture just past landing so the final settle frame stays light.
+                        postSettleBlurHold = true
+                    }
+                    settleUsesPreviousCover = false
+                    settleDirection = 0
+                    settlingOutgoingSnap = null
+                    swipeFractionState?.floatValue = 0f
+                    if (isCommit) {
+                        delay(95L)
+                    }
+                }
+            } finally {
+                if (swipeSnapEpoch == epoch) {
+                    settleUsesPreviousCover = false
+                    settleDirection = 0
+                    settlingOutgoingSnap = null
+                    postSettleBlurHold = false
+                    swipeFractionState?.floatValue = 0f
+                }
+            }
+        }
     }
 
     // Programmatic button-triggered two-disc swap animation (only runs once per epoch, never on offscreen tab)
@@ -521,54 +589,24 @@ fun TurntableDeck(
                                     val commitNext = (clamped < -slideStepPx * 0.22f || vx < -swipeVelThresholdPx) && canSwipeNext
                                     val commitPrev = (clamped > slideStepPx * 0.22f || vx > swipeVelThresholdPx) && canSwipePrev
                                     dragMode = DragMode.NONE
-                                    swipeSnapJob?.cancel()
                                     when {
-                                        commitNext -> {
-                                            settlingOutgoingSnap = latestCurrentSnap
-                                            latestOnCommitLiveSwipeNext()
-                                            settleUsesPreviousCover = true
-                                            val startPos = (clamped + slideStepPx).coerceIn(0f, slideStepPx)
-                                            swipeSnapJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                                try {
-                                                    liveSwipeOffset.snapTo(startPos)
-                                                    swipeFractionState?.floatValue = (startPos / slideStepPx).coerceIn(-1f, 1f)
-                                                    liveSwipeOffset.animateTo(
-                                                        targetValue = 0f,
-                                                        animationSpec = spring(dampingRatio = 0.88f, stiffness = 520f),
-                                                        initialVelocity = vx.coerceAtMost(-snapInitVelPx),
-                                                    ) {
-                                                        swipeFractionState?.floatValue = (value / slideStepPx).coerceIn(-1f, 1f)
-                                                    }
-                                                } finally {
-                                                    settleUsesPreviousCover = false
-                                                    settlingOutgoingSnap = null
-                                                    swipeFractionState?.floatValue = 0f
-                                                }
-                                            }
-                                        }
-                                        commitPrev -> {
-                                            settlingOutgoingSnap = latestCurrentSnap
-                                            latestOnCommitLiveSwipePrev()
-                                            settleUsesPreviousCover = true
-                                            val startPos = (clamped - slideStepPx).coerceIn(-slideStepPx, 0f)
-                                            swipeSnapJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                                try {
-                                                    liveSwipeOffset.snapTo(startPos)
-                                                    swipeFractionState?.floatValue = (startPos / slideStepPx).coerceIn(-1f, 1f)
-                                                    liveSwipeOffset.animateTo(
-                                                        targetValue = 0f,
-                                                        animationSpec = spring(dampingRatio = 0.88f, stiffness = 520f),
-                                                        initialVelocity = vx.coerceAtLeast(snapInitVelPx),
-                                                    ) {
-                                                        swipeFractionState?.floatValue = (value / slideStepPx).coerceIn(-1f, 1f)
-                                                    }
-                                                } finally {
-                                                    settleUsesPreviousCover = false
-                                                    settlingOutgoingSnap = null
-                                                    swipeFractionState?.floatValue = 0f
-                                                }
-                                            }
-                                        }
+                                        commitNext -> launchSwipeSettle(
+                                            startPos = (clamped + slideStepPx).coerceIn(0f, slideStepPx),
+                                            initialVelocityPxPerSec = vx.coerceAtMost(-snapInitVelPx),
+                                            slideStepPx = slideStepPx,
+                                            commitDirection = 1,
+                                            stiffness = 620f,
+                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                        )
+                                        commitPrev -> launchSwipeSettle(
+                                            startPos = (clamped - slideStepPx).coerceIn(-slideStepPx, 0f),
+                                            initialVelocityPxPerSec = vx.coerceAtLeast(snapInitVelPx),
+                                            slideStepPx = slideStepPx,
+                                            commitDirection = -1,
+                                            stiffness = 620f,
+                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                        )
+                                        else -> swipeSnapJob?.cancel()
                                     }
                                     return@awaitEachGesture
                                 }
@@ -578,9 +616,13 @@ fun TurntableDeck(
                                 return@awaitEachGesture
                             }
 
-                            if (enteredSwipe) {
+                                if (enteredSwipe) {
                                 dragMode = DragMode.TRACK_SWIPE
                                 settleUsesPreviousCover = false
+                                settleDirection = 0
+                                postSettleBlurHold = false
+                                swipeSnapEpoch++
+                                swipeSnapJob?.cancel()
                                 val velocityTracker = VelocityTracker().apply {
                                     addPosition(down.uptimeMillis, down.position)
                                     addPosition(initialMoveChange.uptimeMillis, initialMoveChange.position)
@@ -593,7 +635,6 @@ fun TurntableDeck(
                                 var trackedDx = 0f
                                 manualDragPxState.floatValue = 0f
                                 swipeFractionState?.floatValue = 0f
-                                swipeSnapJob?.cancel()
 
                                 while (true) {
                                     val event = awaitPointerEvent()
@@ -607,81 +648,31 @@ fun TurntableDeck(
                                             canSwipePrev
 
                                         dragMode = DragMode.NONE
-                                        swipeSnapJob?.cancel()
                                         when {
-                                            commitNext -> {
-                                                // Capture outgoing disc look & spin angle and commit synchronously so rapid swipes never drop tracks.
-                                                settlingOutgoingSnap = latestCurrentSnap
-                                                latestOnCommitLiveSwipeNext()
-                                                settleUsesPreviousCover = true
-                                                val startPos = (currentOffset + slideStepPx).coerceIn(0f, slideStepPx)
-                                                swipeSnapJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                                    try {
-                                                        liveSwipeOffset.snapTo(startPos)
-                                                        swipeFractionState?.floatValue = (startPos / slideStepPx).coerceIn(-1f, 1f)
-                                                        liveSwipeOffset.animateTo(
-                                                            targetValue = 0f,
-                                                            animationSpec = spring(
-                                                                dampingRatio = 0.88f,
-                                                                stiffness = 520f,
-                                                            ),
-                                                            initialVelocity = vxPxPerSec.coerceAtMost(-snapInitVelPx),
-                                                        ) {
-                                                            swipeFractionState?.floatValue = (value / slideStepPx).coerceIn(-1f, 1f)
-                                                        }
-                                                    } finally {
-                                                        settleUsesPreviousCover = false
-                                                        settlingOutgoingSnap = null
-                                                        swipeFractionState?.floatValue = 0f
-                                                    }
-                                                }
-                                            }
-                                            commitPrev -> {
-                                                settlingOutgoingSnap = latestCurrentSnap
-                                                latestOnCommitLiveSwipePrev()
-                                                settleUsesPreviousCover = true
-                                                val startPos = (currentOffset - slideStepPx).coerceIn(-slideStepPx, 0f)
-                                                swipeSnapJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                                    try {
-                                                        liveSwipeOffset.snapTo(startPos)
-                                                        swipeFractionState?.floatValue = (startPos / slideStepPx).coerceIn(-1f, 1f)
-                                                        liveSwipeOffset.animateTo(
-                                                            targetValue = 0f,
-                                                            animationSpec = spring(
-                                                                dampingRatio = 0.88f,
-                                                                stiffness = 520f,
-                                                            ),
-                                                            initialVelocity = vxPxPerSec.coerceAtLeast(snapInitVelPx),
-                                                        ) {
-                                                            swipeFractionState?.floatValue = (value / slideStepPx).coerceIn(-1f, 1f)
-                                                        }
-                                                    } finally {
-                                                        settleUsesPreviousCover = false
-                                                        settlingOutgoingSnap = null
-                                                        swipeFractionState?.floatValue = 0f
-                                                    }
-                                                }
-                                            }
-                                            else -> {
-                                                settleUsesPreviousCover = false
-                                                swipeSnapJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                                    try {
-                                                        liveSwipeOffset.snapTo(currentOffset)
-                                                        liveSwipeOffset.animateTo(
-                                                            targetValue = 0f,
-                                                            animationSpec = spring(
-                                                                dampingRatio = 0.82f,
-                                                                stiffness = 420f,
-                                                            ),
-                                                            initialVelocity = vxPxPerSec,
-                                                        ) {
-                                                            swipeFractionState?.floatValue = (value / slideStepPx).coerceIn(-1f, 1f)
-                                                        }
-                                                    } finally {
-                                                        swipeFractionState?.floatValue = 0f
-                                                    }
-                                                }
-                                            }
+                                            commitNext -> launchSwipeSettle(
+                                                startPos = (currentOffset + slideStepPx).coerceIn(0f, slideStepPx),
+                                                initialVelocityPxPerSec = vxPxPerSec.coerceAtMost(-snapInitVelPx),
+                                                slideStepPx = slideStepPx,
+                                                commitDirection = 1,
+                                                stiffness = 620f,
+                                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                            )
+                                            commitPrev -> launchSwipeSettle(
+                                                startPos = (currentOffset - slideStepPx).coerceIn(-slideStepPx, 0f),
+                                                initialVelocityPxPerSec = vxPxPerSec.coerceAtLeast(snapInitVelPx),
+                                                slideStepPx = slideStepPx,
+                                                commitDirection = -1,
+                                                stiffness = 620f,
+                                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                            )
+                                            else -> launchSwipeSettle(
+                                                startPos = currentOffset,
+                                                initialVelocityPxPerSec = vxPxPerSec,
+                                                slideStepPx = slideStepPx,
+                                                commitDirection = 0,
+                                                stiffness = 460f,
+                                                dampingRatio = 0.96f,
+                                            )
                                         }
                                         break
                                     }
@@ -853,10 +844,10 @@ fun TurntableDeck(
                 derivedStateOf { swapProgress.value < 0.999f && recordSwapEpoch > 0 }
             }
             val showPeekNext by remember {
-                derivedStateOf { activeSwipePx() < -1f }
+                derivedStateOf { activeSwipePx() < -1.5f }
             }
             val showPeekPrev by remember {
-                derivedStateOf { activeSwipePx() > 1f }
+                derivedStateOf { activeSwipePx() > 1.5f }
             }
 
             Box(modifier = Modifier.fillMaxSize()) {
@@ -889,7 +880,9 @@ fun TurntableDeck(
                 }
 
                 // Live swipe peeking NEXT disc (or outgoing old disc when settling after commitPrev)
-                val showRightDisc = showPeekNext && ((dragMode == DragMode.NONE && settleUsesPreviousCover) || nextCoverUrl != null)
+                val showRightDisc = showPeekNext &&
+                    settleDirection <= 0 &&
+                    ((dragMode == DragMode.NONE && settleUsesPreviousCover) || nextCoverUrl != null)
                 if (showRightDisc) {
                     val isSettlingPrev = dragMode == DragMode.NONE && settleUsesPreviousCover
                     val outSnap = if (isSettlingPrev) settlingOutgoingSnap else null
@@ -923,7 +916,9 @@ fun TurntableDeck(
                 }
 
                 // Live swipe peeking PREVIOUS disc (or outgoing old disc when settling after commitNext)
-                val showLeftDisc = showPeekPrev && ((dragMode == DragMode.NONE && settleUsesPreviousCover) || prevQueueCoverUrl != null)
+                val showLeftDisc = showPeekPrev &&
+                    settleDirection >= 0 &&
+                    ((dragMode == DragMode.NONE && settleUsesPreviousCover) || prevQueueCoverUrl != null)
                 if (showLeftDisc) {
                     val isSettlingNext = dragMode == DragMode.NONE && settleUsesPreviousCover
                     val outSnap = if (isSettlingNext) settlingOutgoingSnap else null

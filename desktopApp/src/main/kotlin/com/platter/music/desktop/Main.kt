@@ -40,6 +40,7 @@ import com.platter.music.playback.DesktopPlaybackBackend
 import com.platter.music.playback.DesktopTrackMetadata
 import com.platter.music.playback.DesktopVinylAudioOutput
 import com.platter.music.playback.ScrubAudioBuffer
+import com.platter.music.platform.buildAmbientCoverImageRequest
 import com.platter.music.platform.DesktopBackDispatcher
 import com.platter.music.platform.DesktopCoverAccentExtractor
 import com.platter.music.platform.DesktopKeyValueStore
@@ -212,6 +213,9 @@ fun main(args: Array<String>) {
                     .diskCachePolicy(CachePolicy.ENABLED)
                     .build(),
             )
+        }
+        urls.firstOrNull()?.let { ambientUrl ->
+            loader.enqueue(buildAmbientCoverImageRequest(PlatformContext.INSTANCE, ambientUrl))
         }
     }
 

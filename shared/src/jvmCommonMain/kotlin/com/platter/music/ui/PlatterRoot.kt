@@ -203,9 +203,8 @@ import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.platform.PlatformBackHandler
 import com.platter.music.platform.PlatformUiActions
 import com.platter.music.platform.PlatterHaptic
+import com.platter.music.platform.buildAmbientCoverImageRequest
 import com.platter.music.platform.platformAmbientBlur
-import com.platter.music.platform.platformAmbientCoverBlur
-import com.platter.music.platform.platformDisableRgb565
 import com.platter.music.platform.supportsAmbientImageBlur
 import com.platter.music.platform.updatePlatformStaticAmbientBackdrop
 import com.platter.music.platform.usesLiveAmbientCoverBlur
@@ -1320,18 +1319,10 @@ fun PlatterRoot(
         }
     }
     val hasTrackBackdrop = !showRecap && activeRztTrack == null && playerState.currentTrack != null
-    val currentTrackRztState by produceState<RztLookupState>(
-        initialValue = RztLookupState.Idle,
-        key1 = playerState.currentTrack?.id,
-        key2 = rztRefreshEpoch,
-    ) {
-        val tr = playerState.currentTrack
-        if (tr == null) {
-            value = RztLookupState.Idle
-            return@produceState
-        }
-        value = RztLookupState.Loading
-        value = app.rztClient.lookupTrack(tr)
+    LaunchedEffect(playerState.currentTrack?.id, rztRefreshEpoch) {
+        val tr = playerState.currentTrack ?: return@LaunchedEffect
+        delay(700L)
+        app.rztClient.lookupTrack(tr)
     }
     val bgIntensityState = animateFloatAsState(
         targetValue = if (hasTrackBackdrop) 1f else 0f,
@@ -1386,19 +1377,16 @@ fun PlatterRoot(
     val bgBackdrop = rememberLiquidGlassBackdrop()
     val discBackdrop = rememberLiquidGlassBackdrop()
     val contentBackdrop = rememberLiquidGlassBackdrop()
-    val ambientCoverUrl = playerState.currentTrack?.coverUrl(200)
     val platformContext = LocalPlatformContext.current
-    val ambientCoverRequest = remember(ambientCoverUrl, platformContext) {
-        ambientCoverUrl?.let { url ->
-            ImageRequest.Builder(platformContext)
-                .data(url)
-                .size(160)
-                .platformDisableRgb565()
-                .platformAmbientCoverBlur(12)
-                .crossfade(false)
-                .build()
-        }
-    }
+    val ambientCoverRequest = rememberAmbientCoverRequest(playerState.currentTrack?.coverUrl(200), platformContext)
+    val nextAmbientCoverRequest = rememberAmbientCoverRequest(
+        playerState.nextTrackIndex()?.let { playerState.queue.getOrNull(it)?.coverUrl(200) },
+        platformContext,
+    )
+    val prevAmbientCoverRequest = rememberAmbientCoverRequest(
+        playerState.prevTrackIndex()?.let { playerState.queue.getOrNull(it)?.coverUrl(200) },
+        platformContext,
+    )
 
     val activeSheetCrate = openedCrate ?: if (showQueueSheet) playerState.activeCrate else null
     val showingQueueSheet = openedCrate == null && showQueueSheet && playerState.activeCrate != null
@@ -2034,38 +2022,48 @@ fun PlatterRoot(
                     ambientCoverImage = null
                 }
             }
-            LaunchedEffect(
-                bgBackdrop,
-                hasTrackBackdrop,
-                deckColors.isDark,
-                baseDeckColors.isDark,
-                colorScheme.background,
-                ambientCoverImage,
-                bgBackdropSize,
-            ) {
+            val latestHasTrackBackdrop by rememberUpdatedState(hasTrackBackdrop)
+            val latestIsDark by rememberUpdatedState(deckColors.isDark)
+            val latestBaseIsDark by rememberUpdatedState(baseDeckColors.isDark)
+            val latestBackgroundColor by rememberUpdatedState(colorScheme.background)
+            LaunchedEffect(bgBackdrop, bgBackdropSize) {
                 if (bgBackdropSize.width <= 1 || bgBackdropSize.height <= 1) return@LaunchedEffect
                 var first = true
                 snapshotFlow {
-                    Triple(bgTopColorAnim.value, bgMidColorAnim.value, bgIntensityState.value)
+                    StaticBackdropState(
+                        topColor = bgTopColorAnim.value,
+                        midColor = bgMidColorAnim.value,
+                        intensity = bgIntensityState.value,
+                        backgroundColor = latestBackgroundColor,
+                        isDark = latestIsDark,
+                        baseIsDark = latestBaseIsDark,
+                        coverImage = ambientCoverImage,
+                        hasTrackBackdrop = latestHasTrackBackdrop,
+                        settled = kotlin.math.abs(discSwipeFractionState.floatValue) <= 0.001f,
+                    )
                 }
+                    .distinctUntilChanged()
                     .conflate()
-                    .collect { (topC, midC, intensity) ->
-                        if (!first) {
-                            delay(32L)
+                    .collect { snap ->
+                        if (!snap.settled) {
+                            snapshotFlow { kotlin.math.abs(discSwipeFractionState.floatValue) <= 0.001f }.first { it }
+                            delay(110L)
+                        } else if (!first) {
+                            delay(72L)
                         }
                         first = false
                         updatePlatformStaticAmbientBackdrop(
                             backdrop = bgBackdrop,
                             sourceWidthPx = bgBackdropSize.width.toFloat(),
                             sourceHeightPx = bgBackdropSize.height.toFloat(),
-                            backgroundColor = colorScheme.background,
-                            topColor = topC,
-                            midColor = midC,
-                            intensity = intensity,
-                            isDark = deckColors.isDark,
-                            baseIsDark = baseDeckColors.isDark,
+                            backgroundColor = latestBackgroundColor,
+                            topColor = bgTopColorAnim.value,
+                            midColor = bgMidColorAnim.value,
+                            intensity = bgIntensityState.value,
+                            isDark = latestIsDark,
+                            baseIsDark = latestBaseIsDark,
                             coverImage = ambientCoverImage,
-                            hasTrackBackdrop = hasTrackBackdrop,
+                            hasTrackBackdrop = latestHasTrackBackdrop,
                         )
                     }
             }
@@ -2078,25 +2076,77 @@ fun PlatterRoot(
                     .liquidGlassBackdropSource(bgBackdrop, enabled = !showRecap && activeRztTrack == null)
                     .background(colorScheme.background),
             ) {
-                if (hasTrackBackdrop && ambientCoverRequest != null) {
+                if (hasTrackBackdrop && (ambientCoverRequest != null || prevAmbientCoverRequest != null || nextAmbientCoverRequest != null)) {
                     if (supportsAmbientImageBlur()) {
-                        AsyncImage(
-                            model = ambientCoverRequest,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            onSuccess = { ambientCoverImage = it.result.image },
-                            onError = { ambientCoverImage = null },
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    scaleX = 1.18f
-                                    scaleY = 1.18f
-                                    alpha = (if (deckColors.isDark) 0.44f else 0.30f) * bgIntensityState.value
-                                }
-                                .then(
-                                    if (usesLiveAmbientCoverBlur()) Modifier.platformAmbientBlur(34.dp) else Modifier,
-                                ),
-                        )
+                        val coverModifier = if (usesLiveAmbientCoverBlur()) {
+                            Modifier.fillMaxSize().platformAmbientBlur(34.dp)
+                        } else {
+                            Modifier.fillMaxSize()
+                        }
+                        Box(modifier = coverModifier) {
+                            if (ambientCoverRequest != null) {
+                                AsyncImage(
+                                    model = ambientCoverRequest,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    onSuccess = { ambientCoverImage = it.result.image },
+                                    onError = { ambientCoverImage = null },
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            scaleX = 1.18f
+                                            scaleY = 1.18f
+                                            val base = (if (deckColors.isDark) 0.44f else 0.30f) * bgIntensityState.value
+                                            alpha = resolveAmbientSwipeCrossfadeAlphas(
+                                                swipeFraction = discSwipeFractionState.floatValue,
+                                                hasPrevCover = prevAmbientCoverRequest != null,
+                                                hasNextCover = nextAmbientCoverRequest != null,
+                                                baseAlpha = base,
+                                            ).first
+                                        },
+                                )
+                            }
+                            if (prevAmbientCoverRequest != null) {
+                                AsyncImage(
+                                    model = prevAmbientCoverRequest,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            scaleX = 1.18f
+                                            scaleY = 1.18f
+                                            val base = (if (deckColors.isDark) 0.44f else 0.30f) * bgIntensityState.value
+                                            alpha = resolveAmbientSwipeCrossfadeAlphas(
+                                                swipeFraction = discSwipeFractionState.floatValue,
+                                                hasPrevCover = true,
+                                                hasNextCover = false,
+                                                baseAlpha = base,
+                                            ).second
+                                        },
+                                )
+                            }
+                            if (nextAmbientCoverRequest != null) {
+                                AsyncImage(
+                                    model = nextAmbientCoverRequest,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            scaleX = 1.18f
+                                            scaleY = 1.18f
+                                            val base = (if (deckColors.isDark) 0.44f else 0.30f) * bgIntensityState.value
+                                            alpha = resolveAmbientSwipeCrossfadeAlphas(
+                                                swipeFraction = discSwipeFractionState.floatValue,
+                                                hasPrevCover = false,
+                                                hasNextCover = true,
+                                                baseAlpha = base,
+                                            ).third
+                                        },
+                                )
+                            }
+                        }
                     } else {
                         Spacer(
                             modifier = Modifier
@@ -2236,14 +2286,22 @@ fun PlatterRoot(
                     modifier = Modifier.fillMaxSize(),
                 )
                 if (hasTrackBackdrop && !mainAreaOccluded && openedCrate == null && !showRecap && activeRztTrack == null && isPlayerVisibleInPager) {
-                    val auroraPrimary = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary
-                    val auroraSecondary = playerState.coverSecondaryArgb?.let(::Color) ?: colorScheme.secondary
+                    val auroraFallbackPrimary = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary
+                    val auroraFallbackSecondary = playerState.coverSecondaryArgb?.let(::Color) ?: colorScheme.secondary
                     LivingLightAuroraBackground(
                         isPlaying = playerState.isPlaying,
                         rhythmProvider = rhythmProvider,
                         originPxProvider = discOriginPxProvider,
-                        primaryColor = auroraPrimary,
-                        secondaryColor = auroraSecondary,
+                        primaryColor = auroraFallbackPrimary,
+                        secondaryColor = auroraFallbackSecondary,
+                        primaryColorProvider = {
+                            val frac = if (settings.coverAccentEnabled) discSwipeFractionState.floatValue else 0f
+                            lerpSwipeBgColor(bgTopColorAnim.value, frac, playerState.nextCoverPrimaryArgb, playerState.prevCoverPrimaryArgb)
+                        },
+                        secondaryColorProvider = {
+                            val frac = if (settings.coverAccentEnabled) discSwipeFractionState.floatValue else 0f
+                            lerpSwipeBgColor(bgMidColorAnim.value, frac, playerState.nextCoverSecondaryArgb, playerState.prevCoverSecondaryArgb)
+                        },
                         isDark = deckColors.isDark,
                         coverWhiteness = playerState.coverWhiteness,
                         intensityMultiplier = if (discLyricsOccluded) 0.45f else 1f,
@@ -3128,15 +3186,13 @@ fun PlatterRoot(
             }
             val showModePills = playerState.currentTrack?.id == liveMenuTrack.id
             val menuTrackRztState by produceState<RztLookupState>(
-                initialValue = if (liveMenuTrack.id == playerState.currentTrack?.id) currentTrackRztState else RztLookupState.Loading,
+                initialValue = app.rztClient.peekCached(liveMenuTrack) ?: RztLookupState.Loading,
                 key1 = liveMenuTrack.id,
-                key2 = currentTrackRztState,
-                key3 = rztRefreshEpoch,
+                key2 = rztRefreshEpoch,
             ) {
-                if (liveMenuTrack.id == playerState.currentTrack?.id &&
-                    currentTrackRztState !is RztLookupState.Idle
-                ) {
-                    value = currentTrackRztState
+                val cached = app.rztClient.peekCached(liveMenuTrack)
+                if (cached != null) {
+                    value = cached
                 } else {
                     value = RztLookupState.Loading
                     if (activeMenuFromDisc) delay(360L)
@@ -3280,13 +3336,7 @@ fun PlatterRoot(
 
         activeRztTrack?.let { rztTarget ->
             var rztOverlayState by remember(rztTarget.id) {
-                mutableStateOf(
-                    if (rztTarget.id == playerState.currentTrack?.id) {
-                        currentTrackRztState
-                    } else {
-                        RztLookupState.Loading
-                    },
-                )
+                mutableStateOf(app.rztClient.peekCached(rztTarget) ?: RztLookupState.Loading)
             }
             LaunchedEffect(rztTarget.id, rztRefreshEpoch) {
                 rztOverlayState = app.rztClient.lookupTrack(rztTarget)
@@ -3502,6 +3552,49 @@ fun PlatterRoot(
     }
         }
     }
+}
+
+private data class StaticBackdropState(
+    val topColor: Color,
+    val midColor: Color,
+    val intensity: Float,
+    val backgroundColor: Color,
+    val isDark: Boolean,
+    val baseIsDark: Boolean,
+    val coverImage: coil3.Image?,
+    val hasTrackBackdrop: Boolean,
+    val settled: Boolean,
+)
+
+@Composable
+private fun rememberAmbientCoverRequest(
+    url: String?,
+    platformContext: coil3.PlatformContext,
+): ImageRequest? = remember(url, platformContext) {
+    url?.let { buildAmbientCoverImageRequest(platformContext, it) }
+}
+
+/**
+ * Closed-form linear crossfade alphas `(current, prev, next)` for leaf ambient cover layers so
+ * `prev`/`next` blend linearly over `current` against the backdrop with no container offscreen saveLayer.
+ */
+internal fun resolveAmbientSwipeCrossfadeAlphas(
+    swipeFraction: Float,
+    hasPrevCover: Boolean,
+    hasNextCover: Boolean,
+    baseAlpha: Float,
+): Triple<Float, Float, Float> {
+    val clampedBase = baseAlpha.coerceIn(0f, 0.99f)
+    val prevWeight = if (hasPrevCover) swipeFraction.coerceIn(0f, 1f) else 0f
+    val nextWeight = if (hasNextCover) (-swipeFraction).coerceIn(0f, 1f) else 0f
+    val overlayWeight = maxOf(prevWeight, nextWeight)
+    val overlayAlpha = overlayWeight * clampedBase
+    val curAlpha = if (overlayWeight > 0.001f) {
+        ((1f - overlayWeight) * clampedBase / (1f - overlayAlpha).coerceAtLeast(0.01f)).coerceIn(0f, 1f)
+    } else {
+        clampedBase
+    }
+    return Triple(curAlpha, prevWeight * clampedBase, nextWeight * clampedBase)
 }
 
 private fun lerpSwipeBgColor(

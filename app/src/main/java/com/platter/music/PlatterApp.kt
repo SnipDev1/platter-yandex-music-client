@@ -45,6 +45,7 @@ import com.platter.music.platform.AndroidVinylAudioOutput
 import com.platter.music.platform.PlatformUiActions
 import com.platter.music.platform.PlatterHaptic
 import com.platter.music.platform.ShareOutcome
+import com.platter.music.platform.buildAmbientCoverImageRequest
 import com.platter.music.ui.theme.PlatterStrings
 import java.io.File
 import com.google.firebase.FirebaseApp
@@ -509,6 +510,9 @@ class PlatterApp : Application() {
                         .diskCachePolicy(CachePolicy.ENABLED)
                         .build(),
                 )
+            }
+            urls.firstOrNull()?.let { ambientUrl ->
+                loader.enqueue(buildAmbientCoverImageRequest(this, ambientUrl))
             }
         }
 

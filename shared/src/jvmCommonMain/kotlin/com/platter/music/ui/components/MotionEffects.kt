@@ -526,6 +526,8 @@ fun LivingLightAuroraBackground(
     originPxProvider: () -> Offset,
     primaryColor: Color,
     secondaryColor: Color,
+    primaryColorProvider: (() -> Color)? = null,
+    secondaryColorProvider: (() -> Color)? = null,
     isDark: Boolean,
     coverWhiteness: Float,
     intensityMultiplier: Float = 1f,
@@ -535,6 +537,10 @@ fun LivingLightAuroraBackground(
     val latestIsPlaying by rememberUpdatedState(isPlaying)
     val latestRhythmProvider by rememberUpdatedState(rhythmProvider)
     val latestOriginPxProvider by rememberUpdatedState(originPxProvider)
+    val latestPrimaryColor by rememberUpdatedState(primaryColor)
+    val latestSecondaryColor by rememberUpdatedState(secondaryColor)
+    val latestPrimaryColorProvider by rememberUpdatedState(primaryColorProvider)
+    val latestSecondaryColorProvider by rememberUpdatedState(secondaryColorProvider)
     val latestIntensityMultiplier by rememberUpdatedState(intensityMultiplier.coerceIn(0f, 1f))
 
     val timeSecRef = remember { floatArrayOf(0f) }
@@ -546,15 +552,6 @@ fun LivingLightAuroraBackground(
     val intensityRef = remember { floatArrayOf(0f) }
     var hasActiveSurface by remember { mutableStateOf(false) }
     var frameTick by remember { mutableIntStateOf(0) }
-
-    val highlightColor = remember(primaryColor, secondaryColor, isDark, coverWhiteness) {
-        val mixed = lerp(primaryColor, secondaryColor, 0.48f)
-        if (!isDark || coverWhiteness > 0.55f) {
-            lerp(mixed, primaryColor, 0.35f)
-        } else {
-            lerp(mixed, Color.White, 0.34f)
-        }
-    }
 
     LaunchedEffect(animationsActive, latestIsPlaying) {
         if (!animationsActive) {
@@ -620,13 +617,26 @@ fun LivingLightAuroraBackground(
         energyProvider = { energyRef[0] },
         intensityProvider = { intensityRef[0] },
         originPxProvider = { latestOriginPxProvider() },
-        primaryColor = primaryColor,
-        secondaryColor = secondaryColor,
-        highlightColor = highlightColor,
+        primaryColorProvider = { latestPrimaryColorProvider?.invoke() ?: latestPrimaryColor },
+        secondaryColorProvider = { latestSecondaryColorProvider?.invoke() ?: latestSecondaryColor },
         isDark = isDark,
         coverWhiteness = coverWhiteness,
         modifier = modifier.fillMaxSize(),
     )
+}
+
+internal fun computeAuroraHighlightColor(
+    primaryColor: Color,
+    secondaryColor: Color,
+    isDark: Boolean,
+    coverWhiteness: Float,
+): Color {
+    val mixed = lerp(primaryColor, secondaryColor, 0.48f)
+    return if (!isDark || coverWhiteness > 0.55f) {
+        lerp(mixed, primaryColor, 0.35f)
+    } else {
+        lerp(mixed, Color.White, 0.34f)
+    }
 }
 
 @Composable
@@ -640,9 +650,8 @@ internal fun FallbackLivingLightAuroraCanvas(
     energyProvider: () -> Float,
     intensityProvider: () -> Float,
     originPxProvider: () -> Offset,
-    primaryColor: Color,
-    secondaryColor: Color,
-    highlightColor: Color,
+    primaryColorProvider: () -> Color,
+    secondaryColorProvider: () -> Color,
     isDark: Boolean,
     coverWhiteness: Float,
     modifier: Modifier = Modifier,
@@ -652,6 +661,9 @@ internal fun FallbackLivingLightAuroraCanvas(
         val tick = frameTickProvider()
         val intensity = intensityProvider()
         if (intensity <= 0.008f || size.width <= 1f || size.height <= 1f) return@Canvas
+        val primaryColor = primaryColorProvider()
+        val secondaryColor = secondaryColorProvider()
+        val highlightColor = computeAuroraHighlightColor(primaryColor, secondaryColor, isDark, coverWhiteness)
         val minDim = minOf(size.width, size.height)
         val center = originPxProvider()
         val t = timeSecProvider()
