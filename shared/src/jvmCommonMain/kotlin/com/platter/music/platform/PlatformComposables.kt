@@ -160,6 +160,12 @@ expect fun updatePlatformStaticAmbientBackdrop(
     baseIsDark: Boolean,
     coverImage: Any?,
     hasTrackBackdrop: Boolean,
+    coverAlpha: Float = if (isDark) 0.44f else 0.30f,
+    overlayCoverImage: Any? = null,
+    overlayCoverAlpha: Float = 0f,
+    topGradAlpha: Float = if (baseIsDark) 0.66f else 0.46f,
+    midGradAlpha: Float = if (baseIsDark) 0.42f else 0.28f,
+    lowGradAlpha: Float = if (baseIsDark) 0.16f else 0.10f,
 )
 
 @Composable

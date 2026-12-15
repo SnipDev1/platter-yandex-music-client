@@ -803,16 +803,14 @@ fun OrbitalSpectrumHalo(
     var hasActiveHalo by remember { mutableStateOf(false) }
     var frameTick by remember { mutableIntStateOf(0) }
 
+    val liveAccentProvider = com.platter.music.ui.theme.LocalPlatterLiveAccentProvider.current
     val adaptedColors = remember(primaryColor, secondaryColor, isDark, coverWhiteness) {
-        val contrastTint = if (!isDark || coverWhiteness > 0.55f) 0.45f else 0f
-        val c1 = lerp(primaryColor, Color(0xFF1F2433), contrastTint * 0.45f)
-        val c2 = lerp(secondaryColor, Color(0xFF1E2B44), contrastTint * 0.40f)
-        val c3 = if (!isDark || coverWhiteness > 0.55f) {
-            lerp(lerp(c1, c2, 0.5f), Color.White, 0.25f)
-        } else {
-            lerp(lerp(c1, c2, 0.5f), Color.White, 0.56f)
-        }
-        Triple(c1, c2, c3)
+        adaptOrbitalHaloColors(
+            primaryColor = primaryColor,
+            secondaryColor = secondaryColor,
+            darkMix = if (isDark) 1f else 0f,
+            coverWhiteness = coverWhiteness,
+        )
     }
     val density = LocalDensity.current
     val ribbonStrokes = remember(density.density) {
@@ -900,7 +898,17 @@ fun OrbitalSpectrumHalo(
         val highP = highPulseRef[0]
         val coronaRadius = (discR * 1.15f).coerceAtLeast(1f)
         val centerOffset = Offset(cx, cy)
-        val (colPrimary, colSecondary, colHighlight) = adaptedColors
+        val liveAccent = liveAccentProvider?.invoke()
+        val (colPrimary, colSecondary, colHighlight) = if (liveAccent != null) {
+            adaptOrbitalHaloColors(
+                primaryColor = liveAccent.primary,
+                secondaryColor = liveAccent.secondary,
+                darkMix = liveAccent.darkMix,
+                coverWhiteness = liveAccent.coverWhiteness,
+            )
+        } else {
+            adaptedColors
+        }
         if (brushCache.cx != cx ||
             brushCache.cy != cy ||
             brushCache.discR != discR ||
@@ -1088,3 +1096,19 @@ private class OrbitalBrushCache(
     val glowBrushes: Array<Brush?> = arrayOfNulls(3),
     val coreBrushes: Array<Brush?> = arrayOfNulls(3),
 )
+
+private fun adaptOrbitalHaloColors(
+    primaryColor: Color,
+    secondaryColor: Color,
+    darkMix: Float,
+    coverWhiteness: Float,
+): Triple<Color, Color, Color> {
+    val whiteRamp = ((coverWhiteness - 0.50f) / 0.15f).coerceIn(0f, 1f)
+    val lightExposure = maxOf((1f - darkMix).coerceIn(0f, 1f), whiteRamp)
+    val contrastTint = 0.45f * lightExposure
+    val c1 = lerp(primaryColor, Color(0xFF1F2433), contrastTint * 0.45f)
+    val c2 = lerp(secondaryColor, Color(0xFF1E2B44), contrastTint * 0.40f)
+    val whiteHighlight = 0.56f + (0.25f - 0.56f) * lightExposure
+    val c3 = lerp(lerp(c1, c2, 0.5f), Color.White, whiteHighlight)
+    return Triple(c1, c2, c3)
+}

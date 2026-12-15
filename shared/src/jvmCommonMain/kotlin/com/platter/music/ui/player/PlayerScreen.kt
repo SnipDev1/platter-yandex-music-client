@@ -1545,6 +1545,7 @@ private fun PlayerSeekSection(
             },
         contentAlignment = Alignment.Center,
     ) {
+        val liveAccentProvider = com.platter.music.ui.theme.LocalPlatterLiveAccentProvider.current
         Canvas(modifier = Modifier.fillMaxSize()) {
             val resolvedPosMs = livePositionState.value
             val fraction = when {
@@ -1556,16 +1557,23 @@ private fun PlayerSeekSection(
             val yTop = (size.height - barH) * 0.5f
             val corner = CornerRadius(barH * 0.5f, barH * 0.5f)
             val fillW = (size.width * fraction).coerceIn(0f, size.width)
+            val live = liveAccentProvider?.invoke()
+            val trackBgColor = if (live != null) {
+                androidx.compose.ui.graphics.lerp(Color(0xFF14161A), Color(0xFFF6F7FA), live.darkMix)
+            } else {
+                colorScheme.onSurface
+            }
+            val barPrimary = live?.primary ?: colorScheme.primary
 
             drawRoundRect(
-                color = colorScheme.onSurface.copy(alpha = 0.20f),
+                color = trackBgColor.copy(alpha = 0.20f),
                 topLeft = Offset(0f, yTop),
                 size = Size(size.width, barH),
                 cornerRadius = corner,
             )
             if (fillW > 0f) {
                 drawRoundRect(
-                    color = colorScheme.primary,
+                    color = barPrimary,
                     topLeft = Offset(0f, yTop),
                     size = Size(fillW, barH),
                     cornerRadius = corner,
@@ -1640,12 +1648,8 @@ private fun PlayerTransportRow(
             1f to Color.White.copy(alpha = 0.06f),
         )
     }
-    val playSheenBrush = remember(colorScheme.primary, deckColors.isDark) {
-        Brush.radialGradient(
-            0.0f to colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.44f else 0.76f),
-            1.0f to colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.18f else 0.54f),
-        )
-    }
+    val liveAccentProvider = com.platter.music.ui.theme.LocalPlatterLiveAccentProvider.current
+    val playSheenCache = remember { PlaySheenBrushCache() }
     val playGlyphColor = if (deckColors.isDark) Color.White else colorScheme.onPrimary
 
     Column(
@@ -1742,7 +1746,6 @@ private fun PlayerTransportRow(
                         glareFactor = 0.36f,
                         shapeOverride = playShape,
                     )
-                    .background(brush = playSheenBrush, shape = playShape)
                     .border(border = BorderStroke(1.dp, playRimBrush), shape = playShape)
                     .clickable(
                         interactionSource = playInteraction,
@@ -1756,6 +1759,29 @@ private fun PlayerTransportRow(
                     ),
                 contentAlignment = Alignment.Center,
             ) {
+                val fallbackPrimary = colorScheme.primary
+                val fallbackIsDark = deckColors.isDark
+                Canvas(modifier = Modifier.matchParentSize()) {
+                    val live = liveAccentProvider?.invoke()
+                    val brush = playSheenCache.resolve(
+                        primary = live?.primary ?: fallbackPrimary,
+                        darkMix = live?.darkMix ?: if (fallbackIsDark) 1f else 0f,
+                        size = size,
+                    )
+                    when (val outline = playShape.createOutline(size, layoutDirection, this)) {
+                        is androidx.compose.ui.graphics.Outline.Rectangle ->
+                            drawRect(brush = brush)
+                        is androidx.compose.ui.graphics.Outline.Rounded ->
+                            drawRoundRect(
+                                brush = brush,
+                                topLeft = Offset(outline.roundRect.left, outline.roundRect.top),
+                                size = Size(outline.roundRect.width, outline.roundRect.height),
+                                cornerRadius = outline.roundRect.topLeftCornerRadius,
+                            )
+                        is androidx.compose.ui.graphics.Outline.Generic ->
+                            drawPath(path = outline.path, brush = brush)
+                    }
+                }
                 if (playerState.isBuffering && !playerState.isPlaying) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(playIconSize * 0.85f),
@@ -2854,6 +2880,41 @@ private fun DesktopVolumeBar(
                 textAlign = TextAlign.End,
                 modifier = Modifier.width(if (compact) 34.dp else 38.dp),
             )
+        }
+    }
+}
+
+private class PlaySheenBrushCache {
+    private var lastPrimary: Color = Color.Unspecified
+    private var lastDarkMix: Float = Float.NaN
+    private var lastWidth: Float = Float.NaN
+    private var lastHeight: Float = Float.NaN
+    private var cachedBrush: Brush? = null
+
+    fun resolve(primary: Color, darkMix: Float, size: Size): Brush {
+        val current = cachedBrush
+        if (current != null &&
+            lastPrimary == primary &&
+            kotlin.math.abs(lastDarkMix - darkMix) <= 0.002f &&
+            lastWidth == size.width &&
+            lastHeight == size.height
+        ) {
+            return current
+        }
+        val mix = darkMix.coerceIn(0f, 1f)
+        val centerAlpha = 0.76f + (0.44f - 0.76f) * mix
+        val edgeAlpha = 0.54f + (0.18f - 0.54f) * mix
+        return Brush.radialGradient(
+            0.0f to primary.copy(alpha = centerAlpha),
+            1.0f to primary.copy(alpha = edgeAlpha),
+            center = Offset(size.width * 0.5f, size.height * 0.5f),
+            radius = (maxOf(size.width, size.height) * 0.5f).coerceAtLeast(1f),
+        ).also {
+            lastPrimary = primary
+            lastDarkMix = darkMix
+            lastWidth = size.width
+            lastHeight = size.height
+            cachedBrush = it
         }
     }
 }

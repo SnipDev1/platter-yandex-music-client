@@ -77,7 +77,36 @@ private val LightDeckColors = PlatterDeckColors(
     isDark = false,
 )
 
+/** Live draw-phase theme colors updated at frame rate during swipe/track transitions. */
+data class PlatterLiveAccent(
+    val primary: Color = Color(0xFFF6F7FA),
+    val secondary: Color = Color(0xFFD0D4DE),
+    val effectiveBackdrop: Color = Color(0xFF0A0B0E),
+    val background: Color = Color(0xFF0A0B0E),
+    val darkMix: Float = 1f,
+    val coverWhiteness: Float = 0f,
+)
+
 val LocalPlatterDeckColors = staticCompositionLocalOf { DarkDeckColors }
+
+val LocalPlatterLiveAccentProvider = staticCompositionLocalOf<(() -> PlatterLiveAccent)?> { null }
+
+/** Interpolates effective dark theme blend continuously across live disc swipes. */
+fun resolveLiveSwipeDarkMix(
+    currentIsDark: Boolean,
+    neighborCoverIsLight: Boolean?,
+    autoThemeFromCover: Boolean,
+    swipeFraction: Float,
+    curMixOverride: Float? = null,
+): Float {
+    val startMix = (curMixOverride ?: if (currentIsDark) 1f else 0f).coerceIn(0f, 1f)
+    val targetIsDark = when {
+        autoThemeFromCover && neighborCoverIsLight != null -> !neighborCoverIsLight
+        else -> currentIsDark
+    }
+    val targetMix = if (targetIsDark) 1f else 0f
+    return startMix + (targetMix - startMix) * swipeFraction.coerceIn(0f, 1f)
+}
 
 private val FallbackDarkScheme = darkColorScheme(
     primary = Color(0xFFF4F5F7),
@@ -333,6 +362,34 @@ fun adaptColorSchemeForBackdrop(
         surfaceVariant = surfaceVariant,
         outline = outline,
     ) to darkBackdrop
+}
+
+internal fun platterBaseBackground(isDark: Boolean): Color =
+    if (isDark) FallbackDarkScheme.background else FallbackLightScheme.background
+
+internal fun platterBaseColorScheme(isDark: Boolean): ColorScheme =
+    if (isDark) FallbackDarkScheme else FallbackLightScheme
+
+internal fun lerpColorScheme(a: ColorScheme, b: ColorScheme, t: Float): ColorScheme {
+    val f = t.coerceIn(0f, 1f)
+    if (f <= 0.001f) return a
+    if (f >= 0.999f) return b
+    return a.copy(
+        primary = lerp(a.primary, b.primary, f),
+        onPrimary = lerp(a.onPrimary, b.onPrimary, f),
+        primaryContainer = lerp(a.primaryContainer, b.primaryContainer, f),
+        onPrimaryContainer = lerp(a.onPrimaryContainer, b.onPrimaryContainer, f),
+        secondary = lerp(a.secondary, b.secondary, f),
+        onSecondary = lerp(a.onSecondary, b.onSecondary, f),
+        secondaryContainer = lerp(a.secondaryContainer, b.secondaryContainer, f),
+        background = lerp(a.background, b.background, f),
+        onBackground = lerp(a.onBackground, b.onBackground, f),
+        surface = lerp(a.surface, b.surface, f),
+        onSurface = lerp(a.onSurface, b.onSurface, f),
+        surfaceVariant = lerp(a.surfaceVariant, b.surfaceVariant, f),
+        onSurfaceVariant = lerp(a.onSurfaceVariant, b.onSurfaceVariant, f),
+        outline = lerp(a.outline, b.outline, f),
+    )
 }
 
 @Composable

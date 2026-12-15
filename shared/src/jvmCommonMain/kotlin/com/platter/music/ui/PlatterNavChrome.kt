@@ -311,6 +311,8 @@ internal fun LandscapeNavRail(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Box {
+                    val liveAccentProvider = com.platter.music.ui.theme.LocalPlatterLiveAccentProvider.current
+                    val railPrimaryFallback = colorScheme.primary
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -319,9 +321,15 @@ internal fun LandscapeNavRail(
                                 alpha = railIndicatorAlphaState.value
                                 translationY = (itemHeight + itemSpacing).toPx() * animatedRailIdxState.value
                             }
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(colorScheme.primary.copy(alpha = 0.88f)),
-                    )
+                            .clip(RoundedCornerShape(24.dp)),
+                    ) {
+                        androidx.compose.foundation.Canvas(
+                            modifier = Modifier.fillMaxWidth().height(itemHeight),
+                        ) {
+                            val accent = liveAccentProvider?.invoke()?.primary ?: railPrimaryFallback
+                            drawRect(accent.copy(alpha = 0.88f))
+                        }
+                    }
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(itemSpacing),
@@ -590,6 +598,8 @@ internal fun PortraitBottomNavIsland(
                                 .matchParentSize()
                                 .graphicsLayer { alpha = indicatorAlphaState.value },
                         ) {
+                            val liveAccentProvider = com.platter.music.ui.theme.LocalPlatterLiveAccentProvider.current
+                            val navPrimaryFallback = colorScheme.primary
                             Box(
                                 modifier = Modifier
                                     .fillMaxHeight()
@@ -599,9 +609,15 @@ internal fun PortraitBottomNavIsland(
                                             .coerceIn(0f, (tabCount - 1).toFloat())
                                         translationX = tabWidth.toPx() * livePage
                                     }
-                                    .clip(CircleShape)
-                                    .background(colorScheme.primary.copy(alpha = 0.90f)),
-                            )
+                                    .clip(CircleShape),
+                            ) {
+                                androidx.compose.foundation.Canvas(
+                                    modifier = Modifier.fillMaxHeight().width(tabWidth),
+                                ) {
+                                    val accent = liveAccentProvider?.invoke()?.primary ?: navPrimaryFallback
+                                    drawRect(accent.copy(alpha = 0.90f))
+                                }
+                            }
                         }
                         Row(modifier = Modifier.fillMaxWidth()) {
                             PlatterTab.entries.forEachIndexed { index, tab ->

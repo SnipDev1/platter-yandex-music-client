@@ -87,6 +87,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
@@ -106,6 +107,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -132,6 +134,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -256,16 +259,22 @@ import com.platter.music.ui.theme.LocalGlassContentBackdrop
 import com.platter.music.ui.theme.LocalGlassDiscBackdrop
 import com.platter.music.ui.theme.LocalModerateGlass
 import com.platter.music.ui.theme.LocalPlatterDeckColors
+import com.platter.music.ui.theme.LocalPlatterLiveAccentProvider
 import com.platter.music.ui.theme.LocalPlatterStrings
+import com.platter.music.ui.theme.PlatterLiveAccent
 import com.platter.music.ui.theme.PlatterTheme
 import com.platter.music.ui.theme.adaptColorSchemeForBackdrop
 import com.platter.music.ui.theme.computeEffectiveBackdropColor
 import com.platter.music.ui.theme.deckColorsFor
 import com.platter.music.ui.theme.formatDurationMs
+import com.platter.music.ui.theme.lerpColorScheme
 import com.platter.music.ui.theme.liquidGlass
 import com.platter.music.ui.theme.liquidGlassBackdropSource
+import com.platter.music.ui.theme.platterBaseBackground
+import com.platter.music.ui.theme.platterBaseColorScheme
 import com.platter.music.ui.theme.rememberLiquidGlassBackdrop
 import com.platter.music.ui.theme.resolveEffectiveDarkTheme
+import com.platter.music.ui.theme.resolveLiveSwipeDarkMix
 import kotlin.math.roundToLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -1284,16 +1293,6 @@ fun PlatterRoot(
     }
     val bgTopColorAnim = remember { ColorAnimatable(coverPrimaryTarget) }
     val bgMidColorAnim = remember { ColorAnimatable(coverSecondaryTarget) }
-    LaunchedEffect(coverPrimaryTarget, coverSecondaryTarget, playerState.currentTrack?.id) {
-        if (pendingSwipeBgSnap[0]) {
-            pendingSwipeBgSnap[0] = false
-            bgTopColorAnim.snapTo(coverPrimaryTarget)
-            bgMidColorAnim.snapTo(coverSecondaryTarget)
-        } else {
-            launch { bgTopColorAnim.animateTo(coverPrimaryTarget, tween(700)) }
-            launch { bgMidColorAnim.animateTo(coverSecondaryTarget, tween(700)) }
-        }
-    }
     val statsTracksById by produceState(
         initialValue = emptyMap<String, Track>(),
         key1 = isAuthenticated,
@@ -1329,48 +1328,204 @@ fun PlatterRoot(
         animationSpec = tween(450),
         label = "playerBgIntensity",
     )
-    val targetBackdropIntensity = if (hasTrackBackdrop) 1f else 0f
-    val targetTopAlpha = (if (baseDeckColors.isDark) 0.66f else 0.46f) * targetBackdropIntensity
-    val targetMidAlpha = (if (baseDeckColors.isDark) 0.42f else 0.28f) * targetBackdropIntensity
-    val targetLowAlpha = (if (baseDeckColors.isDark) 0.16f else 0.10f) * targetBackdropIntensity
-
-    val effectiveBackdropColor = remember(
-        baseColorScheme.background,
+    val (targetColorScheme, effectiveIsDark) = remember(
+        baseColorScheme,
+        baseDeckColors.isDark,
         coverPrimaryTarget,
         coverSecondaryTarget,
-        targetTopAlpha,
-        targetMidAlpha,
-        targetLowAlpha,
-    ) {
-        computeEffectiveBackdropColor(
-            baseBackground = baseColorScheme.background,
-            topColor = coverPrimaryTarget,
-            midColor = coverSecondaryTarget,
-            topAlpha = targetTopAlpha,
-            midAlpha = targetMidAlpha,
-            lowAlpha = targetLowAlpha,
-        )
-    }
-    val (colorScheme, effectiveIsDark) = remember(
-        baseColorScheme,
-        effectiveBackdropColor,
         coverAccentOverride,
         coverSecondaryOverride,
+        hasTrackBackdrop,
     ) {
-        adaptColorSchemeForBackdrop(
-            base = baseColorScheme,
-            effectiveBackdrop = effectiveBackdropColor,
+        resolveTrackScheme(
+            baseScheme = baseColorScheme,
+            baseIsDark = baseDeckColors.isDark,
+            primaryTarget = coverPrimaryTarget,
+            secondaryTarget = coverSecondaryTarget,
             accentOverride = coverAccentOverride,
             secondaryOverride = coverSecondaryOverride,
+            hasTrackBackdrop = hasTrackBackdrop,
         )
     }
+    val nextSchemePair = rememberNeighborTrackScheme(
+        coverAccentEnabled = settings.coverAccentEnabled,
+        autoThemeFromCover = settings.autoThemeFromCover,
+        baseColorScheme = baseColorScheme,
+        baseIsDark = baseDeckColors.isDark,
+        hasTrackBackdrop = hasTrackBackdrop,
+        primaryArgb = playerState.nextCoverPrimaryArgb,
+        secondaryArgb = playerState.nextCoverSecondaryArgb,
+        coverIsLight = playerState.nextCoverIsLight,
+    )
+    val prevSchemePair = rememberNeighborTrackScheme(
+        coverAccentEnabled = settings.coverAccentEnabled,
+        autoThemeFromCover = settings.autoThemeFromCover,
+        baseColorScheme = baseColorScheme,
+        baseIsDark = baseDeckColors.isDark,
+        hasTrackBackdrop = hasTrackBackdrop,
+        primaryArgb = playerState.prevCoverPrimaryArgb,
+        secondaryArgb = playerState.prevCoverSecondaryArgb,
+        coverIsLight = playerState.prevCoverIsLight,
+    )
+    val bgDarkMixAnim = remember { Animatable(if (effectiveIsDark) 1f else 0f) }
+    val bgWhitenessAnim = remember { Animatable(playerState.coverWhiteness) }
+    val uiPrimaryAnim = remember { ColorAnimatable(targetColorScheme.primary) }
+    val uiSecondaryAnim = remember { ColorAnimatable(targetColorScheme.secondary) }
+    val schemeBlendStart = remember { mutableStateOf(targetColorScheme) }
+    val schemeBlendProgress = remember { Animatable(1f) }
+    var displayedScheme by remember { mutableStateOf(targetColorScheme) }
+
+    LaunchedEffect(
+        coverPrimaryTarget,
+        coverSecondaryTarget,
+        targetColorScheme,
+        effectiveIsDark,
+        playerState.coverWhiteness,
+        playerState.currentTrack?.id,
+    ) {
+        if (hasTrackBackdrop &&
+            settings.coverAccentEnabled &&
+            playerState.coverPrimaryArgb == null &&
+            playerState.currentTrack?.coverUrl(200) != null
+        ) {
+            delay(180L)
+        }
+        if (pendingSwipeBgSnap[0]) {
+            pendingSwipeBgSnap[0] = false
+            bgTopColorAnim.snapTo(coverPrimaryTarget)
+            bgMidColorAnim.snapTo(coverSecondaryTarget)
+            bgDarkMixAnim.snapTo(if (effectiveIsDark) 1f else 0f)
+            bgWhitenessAnim.snapTo(playerState.coverWhiteness)
+            uiPrimaryAnim.snapTo(targetColorScheme.primary)
+            uiSecondaryAnim.snapTo(targetColorScheme.secondary)
+            schemeBlendStart.value = targetColorScheme
+            schemeBlendProgress.snapTo(1f)
+            displayedScheme = targetColorScheme
+        } else {
+            schemeBlendStart.value = displayedScheme
+            schemeBlendProgress.snapTo(0f)
+            val floatSpec = tween<Float>(460, easing = FastOutSlowInEasing)
+            val colorSpec = tween<Color>(460, easing = FastOutSlowInEasing)
+            launch { bgTopColorAnim.animateTo(coverPrimaryTarget, colorSpec) }
+            launch { bgMidColorAnim.animateTo(coverSecondaryTarget, colorSpec) }
+            launch { bgDarkMixAnim.animateTo(if (effectiveIsDark) 1f else 0f, floatSpec) }
+            launch { bgWhitenessAnim.animateTo(playerState.coverWhiteness, floatSpec) }
+            launch { uiPrimaryAnim.animateTo(targetColorScheme.primary, colorSpec) }
+            launch { uiSecondaryAnim.animateTo(targetColorScheme.secondary, colorSpec) }
+            launch { schemeBlendProgress.animateTo(1f, floatSpec) }
+        }
+    }
+
+    val latestTargetColorScheme by rememberUpdatedState(targetColorScheme)
+    val latestNextScheme by rememberUpdatedState(nextSchemePair.first)
+    val latestPrevScheme by rememberUpdatedState(prevSchemePair.first)
+    val latestHasNextAccent by rememberUpdatedState(playerState.nextCoverPrimaryArgb != null || !settings.coverAccentEnabled)
+    val latestHasPrevAccent by rememberUpdatedState(playerState.prevCoverPrimaryArgb != null || !settings.coverAccentEnabled)
+    LaunchedEffect(Unit) {
+        snapshotFlow {
+            val curBlended = lerpColorScheme(
+                schemeBlendStart.value,
+                latestTargetColorScheme,
+                schemeBlendProgress.value,
+            )
+            val rawFrac = discSwipeFractionState.floatValue
+            when {
+                rawFrac < -0.001f && latestHasNextAccent -> {
+                    val q = ((-rawFrac).coerceIn(0f, 1f) * 5f).roundToInt() / 5f
+                    lerpColorScheme(curBlended, latestNextScheme, q)
+                }
+                rawFrac > 0.001f && latestHasPrevAccent -> {
+                    val q = (rawFrac.coerceIn(0f, 1f) * 5f).roundToInt() / 5f
+                    lerpColorScheme(curBlended, latestPrevScheme, q)
+                }
+                else -> curBlended
+            }
+        }
+            .distinctUntilChanged()
+            .conflate()
+            .collect { nextUiScheme ->
+                if (displayedScheme != nextUiScheme) {
+                    displayedScheme = nextUiScheme
+                    if (kotlin.math.abs(discSwipeFractionState.floatValue) > 0.001f) {
+                        delay(56L)
+                    } else {
+                        delay(44L)
+                    }
+                }
+            }
+    }
+
+    val colorScheme = displayedScheme
+    val displayedIsDark = colorScheme.background.luminance() < 0.22f
     val navGlassTint = colorScheme.primary.copy(
         alpha = if (settings.coverAccentEnabled && playerState.coverPrimaryArgb != null) 0.90f else 0.35f,
     )
-    val deckColors = deckColorsFor(effectiveIsDark)
+    val deckColors = deckColorsFor(displayedIsDark)
     LaunchedEffect(effectiveIsDark) {
         onEffectiveDarkChanged(effectiveIsDark)
     }
+
+    val liveAccentEvaluator = {
+        val rawFrac = discSwipeFractionState.floatValue
+        val accentFrac = if (settings.coverAccentEnabled) rawFrac else 0f
+        val curDarkMix = bgDarkMixAnim.value
+        val liveTop = lerpSwipeBgColor(bgTopColorAnim.value, accentFrac, playerState.nextCoverPrimaryArgb, playerState.prevCoverPrimaryArgb)
+        val liveMid = lerpSwipeBgColor(bgMidColorAnim.value, accentFrac, playerState.nextCoverSecondaryArgb, playerState.prevCoverSecondaryArgb)
+        val liveDarkMix = when {
+            rawFrac < -0.001f -> resolveLiveSwipeDarkMix(
+                currentIsDark = curDarkMix >= 0.5f,
+                neighborCoverIsLight = playerState.nextCoverIsLight,
+                autoThemeFromCover = settings.autoThemeFromCover,
+                swipeFraction = (-rawFrac).coerceIn(0f, 1f),
+                curMixOverride = curDarkMix,
+            )
+            rawFrac > 0.001f -> resolveLiveSwipeDarkMix(
+                currentIsDark = curDarkMix >= 0.5f,
+                neighborCoverIsLight = playerState.prevCoverIsLight,
+                autoThemeFromCover = settings.autoThemeFromCover,
+                swipeFraction = rawFrac.coerceIn(0f, 1f),
+                curMixOverride = curDarkMix,
+            )
+            else -> curDarkMix
+        }
+        val lightBg = if (!baseDeckColors.isDark) baseColorScheme.background else platterBaseBackground(false)
+        val darkBg = if (baseDeckColors.isDark) baseColorScheme.background else platterBaseBackground(true)
+        val liveBg = lerp(lightBg, darkBg, liveDarkMix)
+        val intensity = bgIntensityState.value
+        val topA = (0.46f + (0.66f - 0.46f) * liveDarkMix) * intensity
+        val midA = (0.28f + (0.42f - 0.28f) * liveDarkMix) * intensity
+        val lowA = (0.10f + (0.16f - 0.10f) * liveDarkMix) * intensity
+        val effectiveBackdrop = computeEffectiveBackdropColor(
+            baseBackground = liveBg,
+            topColor = liveTop,
+            midColor = liveMid,
+            topAlpha = topA,
+            midAlpha = midA,
+            lowAlpha = lowA,
+        )
+        val livePrimary = lerpSwipeColor(
+            base = uiPrimaryAnim.value,
+            swipeFrac = rawFrac,
+            nextColor = if (playerState.nextCoverPrimaryArgb != null || !settings.coverAccentEnabled) nextSchemePair.first.primary else null,
+            prevColor = if (playerState.prevCoverPrimaryArgb != null || !settings.coverAccentEnabled) prevSchemePair.first.primary else null,
+        )
+        val liveSecondary = lerpSwipeColor(
+            base = uiSecondaryAnim.value,
+            swipeFrac = rawFrac,
+            nextColor = if (playerState.nextCoverSecondaryArgb != null || playerState.nextCoverPrimaryArgb != null || !settings.coverAccentEnabled) nextSchemePair.first.secondary else null,
+            prevColor = if (playerState.prevCoverSecondaryArgb != null || playerState.prevCoverPrimaryArgb != null || !settings.coverAccentEnabled) prevSchemePair.first.secondary else null,
+        )
+        PlatterLiveAccent(
+            primary = livePrimary,
+            secondary = liveSecondary,
+            effectiveBackdrop = effectiveBackdrop,
+            background = liveBg,
+            darkMix = liveDarkMix,
+            coverWhiteness = bgWhitenessAnim.value,
+        )
+    }
+    val latestLiveAccentEvaluator by rememberUpdatedState(liveAccentEvaluator)
+    val stableLiveAccentProvider = remember { { latestLiveAccentEvaluator() } }
 
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -1378,15 +1533,9 @@ fun PlatterRoot(
     val discBackdrop = rememberLiquidGlassBackdrop()
     val contentBackdrop = rememberLiquidGlassBackdrop()
     val platformContext = LocalPlatformContext.current
-    val ambientCoverRequest = rememberAmbientCoverRequest(playerState.currentTrack?.coverUrl(200), platformContext)
-    val nextAmbientCoverRequest = rememberAmbientCoverRequest(
-        playerState.nextTrackIndex()?.let { playerState.queue.getOrNull(it)?.coverUrl(200) },
-        platformContext,
-    )
-    val prevAmbientCoverRequest = rememberAmbientCoverRequest(
-        playerState.prevTrackIndex()?.let { playerState.queue.getOrNull(it)?.coverUrl(200) },
-        platformContext,
-    )
+    val curAmbientUrl = playerState.currentTrack?.coverUrl(200)
+    val nextAmbientUrl = playerState.nextTrackIndex()?.let { playerState.queue.getOrNull(it)?.coverUrl(200) }
+    val prevAmbientUrl = playerState.prevTrackIndex()?.let { playerState.queue.getOrNull(it)?.coverUrl(200) }
 
     val activeSheetCrate = openedCrate ?: if (showQueueSheet) playerState.activeCrate else null
     val showingQueueSheet = openedCrate == null && showQueueSheet && playerState.activeCrate != null
@@ -1438,6 +1587,7 @@ fun PlatterRoot(
         CompositionLocalProvider(
             LocalContentColor provides colorScheme.onBackground,
             LocalPlatterDeckColors provides deckColors,
+            LocalPlatterLiveAccentProvider provides stableLiveAccentProvider,
             LocalGlassBgBackdrop provides bgBackdrop,
             LocalGlassDiscBackdrop provides discBackdrop,
             LocalGlassContentBackdrop provides contentBackdrop,
@@ -2015,55 +2165,112 @@ fun PlatterRoot(
                 .liquidGlassBackdropSource(contentBackdrop, enabled = needsContentBackdrop),
         ) {
             val mainAreaOccluded = showSearch || openedArtistId != null || showSettings || showRecap || activeRztTrack != null
-            var ambientCoverImage by remember { mutableStateOf<coil3.Image?>(null) }
-            var bgBackdropSize by remember { mutableStateOf(IntSize.Zero) }
-            LaunchedEffect(hasTrackBackdrop, ambientCoverRequest) {
-                if (!hasTrackBackdrop || ambientCoverRequest == null) {
-                    ambientCoverImage = null
-                }
+            val visibleAmbientUrls = remember(curAmbientUrl, prevAmbientUrl, nextAmbientUrl) {
+                listOfNotNull(curAmbientUrl, prevAmbientUrl, nextAmbientUrl).distinct()
             }
+            val ambientCoverImages = remember { mutableStateMapOf<String, coil3.Image?>() }
+            LaunchedEffect(visibleAmbientUrls) {
+                ambientCoverImages.keys.retainAll(visibleAmbientUrls.toSet())
+            }
+            var bgBackdropSize by remember { mutableStateOf(IntSize.Zero) }
             val latestHasTrackBackdrop by rememberUpdatedState(hasTrackBackdrop)
-            val latestIsDark by rememberUpdatedState(deckColors.isDark)
             val latestBaseIsDark by rememberUpdatedState(baseDeckColors.isDark)
-            val latestBackgroundColor by rememberUpdatedState(colorScheme.background)
+            val latestCurAmbientUrl by rememberUpdatedState(curAmbientUrl)
+            val latestPrevAmbientUrl by rememberUpdatedState(prevAmbientUrl)
+            val latestNextAmbientUrl by rememberUpdatedState(nextAmbientUrl)
+            val latestNextPrimaryArgb by rememberUpdatedState(playerState.nextCoverPrimaryArgb)
+            val latestPrevPrimaryArgb by rememberUpdatedState(playerState.prevCoverPrimaryArgb)
+            val latestNextSecondaryArgb by rememberUpdatedState(playerState.nextCoverSecondaryArgb)
+            val latestPrevSecondaryArgb by rememberUpdatedState(playerState.prevCoverSecondaryArgb)
+            val latestCoverAccentEnabled by rememberUpdatedState(settings.coverAccentEnabled)
             LaunchedEffect(bgBackdrop, bgBackdropSize) {
                 if (bgBackdropSize.width <= 1 || bgBackdropSize.height <= 1) return@LaunchedEffect
                 var first = true
                 snapshotFlow {
+                    val live = latestLiveAccentEvaluator()
+                    val intensity = bgIntensityState.value
+                    val rawFrac = discSwipeFractionState.floatValue
+                    val accentFrac = if (latestCoverAccentEnabled) rawFrac else 0f
+                    val curUrl = latestCurAmbientUrl
+                    val prevUrl = latestPrevAmbientUrl
+                    val nextUrl = latestNextAmbientUrl
+                    val baseAlpha = 0.30f + (0.44f - 0.30f) * live.darkMix
+                    val alphas = resolveAmbientSwipeCrossfadeAlphas(
+                        swipeFraction = rawFrac,
+                        hasPrevCover = prevUrl != null,
+                        hasNextCover = nextUrl != null,
+                        baseAlpha = baseAlpha,
+                    )
+                    val curImg = curUrl?.let { ambientCoverImages[it] }
+                    val prevImg = prevUrl?.let { ambientCoverImages[it] }
+                    val nextImg = nextUrl?.let { ambientCoverImages[it] }
+                    val overlayImg: coil3.Image?
+                    val overlayAlpha: Float
+                    val primaryAlpha: Float
+                    when {
+                        rawFrac < -0.001f && nextImg != null && nextUrl != curUrl -> {
+                            primaryAlpha = alphas.first
+                            overlayImg = nextImg
+                            overlayAlpha = alphas.third
+                        }
+                        rawFrac > 0.001f && prevImg != null && prevUrl != curUrl -> {
+                            primaryAlpha = alphas.first
+                            overlayImg = prevImg
+                            overlayAlpha = alphas.second
+                        }
+                        else -> {
+                            primaryAlpha = if ((rawFrac < -0.001f && nextUrl == curUrl) || (rawFrac > 0.001f && prevUrl == curUrl)) {
+                                baseAlpha
+                            } else {
+                                alphas.first
+                            }
+                            overlayImg = null
+                            overlayAlpha = 0f
+                        }
+                    }
                     StaticBackdropState(
-                        topColor = bgTopColorAnim.value,
-                        midColor = bgMidColorAnim.value,
-                        intensity = bgIntensityState.value,
-                        backgroundColor = latestBackgroundColor,
-                        isDark = latestIsDark,
+                        topColor = lerpSwipeBgColor(bgTopColorAnim.value, accentFrac, latestNextPrimaryArgb, latestPrevPrimaryArgb),
+                        midColor = lerpSwipeBgColor(bgMidColorAnim.value, accentFrac, latestNextSecondaryArgb, latestPrevSecondaryArgb),
+                        intensity = intensity,
+                        backgroundColor = live.background,
+                        darkMix = live.darkMix,
+                        isDark = live.darkMix >= 0.5f,
                         baseIsDark = latestBaseIsDark,
-                        coverImage = ambientCoverImage,
+                        coverImage = curImg,
+                        coverAlpha = primaryAlpha,
+                        overlayCoverImage = overlayImg,
+                        overlayCoverAlpha = overlayAlpha,
+                        topGradAlpha = 0.46f + (0.66f - 0.46f) * live.darkMix,
+                        midGradAlpha = 0.28f + (0.42f - 0.28f) * live.darkMix,
+                        lowGradAlpha = 0.10f + (0.16f - 0.10f) * live.darkMix,
                         hasTrackBackdrop = latestHasTrackBackdrop,
-                        settled = kotlin.math.abs(discSwipeFractionState.floatValue) <= 0.001f,
                     )
                 }
                     .distinctUntilChanged()
                     .conflate()
                     .collect { snap ->
-                        if (!snap.settled) {
-                            snapshotFlow { kotlin.math.abs(discSwipeFractionState.floatValue) <= 0.001f }.first { it }
-                            delay(110L)
-                        } else if (!first) {
-                            delay(72L)
+                        if (!first) {
+                            delay(44L)
                         }
                         first = false
                         updatePlatformStaticAmbientBackdrop(
                             backdrop = bgBackdrop,
                             sourceWidthPx = bgBackdropSize.width.toFloat(),
                             sourceHeightPx = bgBackdropSize.height.toFloat(),
-                            backgroundColor = latestBackgroundColor,
-                            topColor = bgTopColorAnim.value,
-                            midColor = bgMidColorAnim.value,
-                            intensity = bgIntensityState.value,
-                            isDark = latestIsDark,
-                            baseIsDark = latestBaseIsDark,
-                            coverImage = ambientCoverImage,
-                            hasTrackBackdrop = latestHasTrackBackdrop,
+                            backgroundColor = snap.backgroundColor,
+                            topColor = snap.topColor,
+                            midColor = snap.midColor,
+                            intensity = snap.intensity,
+                            isDark = snap.isDark,
+                            baseIsDark = snap.baseIsDark,
+                            coverImage = snap.coverImage,
+                            hasTrackBackdrop = snap.hasTrackBackdrop,
+                            coverAlpha = snap.coverAlpha,
+                            overlayCoverImage = snap.overlayCoverImage,
+                            overlayCoverAlpha = snap.overlayCoverAlpha,
+                            topGradAlpha = snap.topGradAlpha,
+                            midGradAlpha = snap.midGradAlpha,
+                            lowGradAlpha = snap.lowGradAlpha,
                         )
                     }
             }
@@ -2074,9 +2281,11 @@ fun PlatterRoot(
                     .onSizeChanged { bgBackdropSize = it }
                     .graphicsLayer {}
                     .liquidGlassBackdropSource(bgBackdrop, enabled = !showRecap && activeRztTrack == null)
-                    .background(colorScheme.background),
+                    .drawBehind {
+                        drawRect(stableLiveAccentProvider().background)
+                    },
             ) {
-                if (hasTrackBackdrop && (ambientCoverRequest != null || prevAmbientCoverRequest != null || nextAmbientCoverRequest != null)) {
+                if (hasTrackBackdrop && visibleAmbientUrls.isNotEmpty()) {
                     if (supportsAmbientImageBlur()) {
                         val coverModifier = if (usesLiveAmbientCoverBlur()) {
                             Modifier.fillMaxSize().platformAmbientBlur(34.dp)
@@ -2084,67 +2293,40 @@ fun PlatterRoot(
                             Modifier.fillMaxSize()
                         }
                         Box(modifier = coverModifier) {
-                            if (ambientCoverRequest != null) {
-                                AsyncImage(
-                                    model = ambientCoverRequest,
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    onSuccess = { ambientCoverImage = it.result.image },
-                                    onError = { ambientCoverImage = null },
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .graphicsLayer {
-                                            scaleX = 1.18f
-                                            scaleY = 1.18f
-                                            val base = (if (deckColors.isDark) 0.44f else 0.30f) * bgIntensityState.value
-                                            alpha = resolveAmbientSwipeCrossfadeAlphas(
-                                                swipeFraction = discSwipeFractionState.floatValue,
-                                                hasPrevCover = prevAmbientCoverRequest != null,
-                                                hasNextCover = nextAmbientCoverRequest != null,
-                                                baseAlpha = base,
-                                            ).first
-                                        },
-                                )
-                            }
-                            if (prevAmbientCoverRequest != null) {
-                                AsyncImage(
-                                    model = prevAmbientCoverRequest,
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .graphicsLayer {
-                                            scaleX = 1.18f
-                                            scaleY = 1.18f
-                                            val base = (if (deckColors.isDark) 0.44f else 0.30f) * bgIntensityState.value
-                                            alpha = resolveAmbientSwipeCrossfadeAlphas(
-                                                swipeFraction = discSwipeFractionState.floatValue,
-                                                hasPrevCover = true,
-                                                hasNextCover = false,
-                                                baseAlpha = base,
-                                            ).second
-                                        },
-                                )
-                            }
-                            if (nextAmbientCoverRequest != null) {
-                                AsyncImage(
-                                    model = nextAmbientCoverRequest,
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .graphicsLayer {
-                                            scaleX = 1.18f
-                                            scaleY = 1.18f
-                                            val base = (if (deckColors.isDark) 0.44f else 0.30f) * bgIntensityState.value
-                                            alpha = resolveAmbientSwipeCrossfadeAlphas(
-                                                swipeFraction = discSwipeFractionState.floatValue,
-                                                hasPrevCover = false,
-                                                hasNextCover = true,
-                                                baseAlpha = base,
-                                            ).third
-                                        },
-                                )
+                            visibleAmbientUrls.forEach { url ->
+                                key(url) {
+                                    val req = rememberAmbientCoverRequest(url, platformContext)
+                                    AsyncImage(
+                                        model = req,
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        onSuccess = { ambientCoverImages[url] = it.result.image },
+                                        onError = { ambientCoverImages.remove(url) },
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .graphicsLayer {
+                                                scaleX = 1.18f
+                                                scaleY = 1.18f
+                                                val darkMix = stableLiveAccentProvider().darkMix
+                                                val base = (0.30f + (0.44f - 0.30f) * darkMix) * bgIntensityState.value
+                                                val rawFrac = discSwipeFractionState.floatValue
+                                                val alphas = resolveAmbientSwipeCrossfadeAlphas(
+                                                    swipeFraction = rawFrac,
+                                                    hasPrevCover = prevAmbientUrl != null,
+                                                    hasNextCover = nextAmbientUrl != null,
+                                                    baseAlpha = base,
+                                                )
+                                                alpha = when {
+                                                    url == curAmbientUrl && ((rawFrac < -0.001f && url == nextAmbientUrl) || (rawFrac > 0.001f && url == prevAmbientUrl)) -> base
+                                                    else -> (
+                                                        (if (url == curAmbientUrl) alphas.first else 0f) +
+                                                            (if (url == prevAmbientUrl) alphas.second else 0f) +
+                                                            (if (url == nextAmbientUrl) alphas.third else 0f)
+                                                        ).coerceIn(0f, 1f)
+                                                }
+                                            },
+                                    )
+                                }
                             }
                         }
                     } else {
@@ -2157,14 +2339,17 @@ fun PlatterRoot(
                                     val c2 = Offset(size.width * 0.78f, size.height * 0.62f)
                                     val r2 = (maxOf(size.width, size.height) * 0.62f).coerceAtLeast(1f)
                                     onDrawBehind {
+                                        val live = stableLiveAccentProvider()
                                         val frac = if (settings.coverAccentEnabled) discSwipeFractionState.floatValue else 0f
                                         val currentTop = lerpSwipeBgColor(bgTopColorAnim.value, frac, playerState.nextCoverPrimaryArgb, playerState.prevCoverPrimaryArgb)
                                         val currentMid = lerpSwipeBgColor(bgMidColorAnim.value, frac, playerState.nextCoverSecondaryArgb, playerState.prevCoverSecondaryArgb)
                                         val intensity = bgIntensityState.value
+                                        val topA = (0.30f + (0.45f - 0.30f) * live.darkMix) * intensity
+                                        val midA = (0.26f + (0.38f - 0.26f) * live.darkMix) * intensity
                                         drawCircle(
                                             brush = Brush.radialGradient(
                                                 colors = listOf(
-                                                    currentTop.copy(alpha = (if (deckColors.isDark) 0.45f else 0.30f) * intensity),
+                                                    currentTop.copy(alpha = topA),
                                                     Color.Transparent,
                                                 ),
                                                 center = c1,
@@ -2174,7 +2359,7 @@ fun PlatterRoot(
                                         drawCircle(
                                             brush = Brush.radialGradient(
                                                 colors = listOf(
-                                                    currentMid.copy(alpha = (if (deckColors.isDark) 0.38f else 0.26f) * intensity),
+                                                    currentMid.copy(alpha = midA),
                                                     Color.Transparent,
                                                 ),
                                                 center = c2,
@@ -2189,24 +2374,23 @@ fun PlatterRoot(
                 Spacer(
                     modifier = Modifier
                         .fillMaxSize()
-                        .drawWithCache {
-                            val topA = if (baseDeckColors.isDark) 0.66f else 0.46f
-                            val midA = if (baseDeckColors.isDark) 0.42f else 0.28f
-                            val lowA = if (baseDeckColors.isDark) 0.16f else 0.10f
-                            onDrawBehind {
-                                val frac = if (settings.coverAccentEnabled) discSwipeFractionState.floatValue else 0f
-                                val currentTop = lerpSwipeBgColor(bgTopColorAnim.value, frac, playerState.nextCoverPrimaryArgb, playerState.prevCoverPrimaryArgb)
-                                val currentMid = lerpSwipeBgColor(bgMidColorAnim.value, frac, playerState.nextCoverSecondaryArgb, playerState.prevCoverSecondaryArgb)
-                                val intensity = bgIntensityState.value
-                                drawRect(
-                                    brush = Brush.verticalGradient(
-                                        0.00f to currentTop.copy(alpha = topA * intensity),
-                                        0.38f to currentMid.copy(alpha = midA * intensity),
-                                        0.76f to currentMid.copy(alpha = lowA * intensity),
-                                        1.00f to colorScheme.background.copy(alpha = 0.82f),
-                                    ),
-                                )
-                            }
+                        .drawBehind {
+                            val live = stableLiveAccentProvider()
+                            val frac = if (settings.coverAccentEnabled) discSwipeFractionState.floatValue else 0f
+                            val currentTop = lerpSwipeBgColor(bgTopColorAnim.value, frac, playerState.nextCoverPrimaryArgb, playerState.prevCoverPrimaryArgb)
+                            val currentMid = lerpSwipeBgColor(bgMidColorAnim.value, frac, playerState.nextCoverSecondaryArgb, playerState.prevCoverSecondaryArgb)
+                            val intensity = bgIntensityState.value
+                            val topA = (0.46f + (0.66f - 0.46f) * live.darkMix) * intensity
+                            val midA = (0.28f + (0.42f - 0.28f) * live.darkMix) * intensity
+                            val lowA = (0.10f + (0.16f - 0.10f) * live.darkMix) * intensity
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    0.00f to currentTop.copy(alpha = topA),
+                                    0.38f to currentMid.copy(alpha = midA),
+                                    0.76f to currentMid.copy(alpha = lowA),
+                                    1.00f to live.background.copy(alpha = 0.82f),
+                                ),
+                            )
                         },
                 )
             }
@@ -3559,11 +3743,17 @@ private data class StaticBackdropState(
     val midColor: Color,
     val intensity: Float,
     val backgroundColor: Color,
+    val darkMix: Float,
     val isDark: Boolean,
     val baseIsDark: Boolean,
     val coverImage: coil3.Image?,
+    val coverAlpha: Float,
+    val overlayCoverImage: coil3.Image?,
+    val overlayCoverAlpha: Float,
+    val topGradAlpha: Float,
+    val midGradAlpha: Float,
+    val lowGradAlpha: Float,
     val hasTrackBackdrop: Boolean,
-    val settled: Boolean,
 )
 
 @Composable
@@ -3597,20 +3787,96 @@ internal fun resolveAmbientSwipeCrossfadeAlphas(
     return Triple(curAlpha, prevWeight * clampedBase, nextWeight * clampedBase)
 }
 
+private fun resolveTrackScheme(
+    baseScheme: ColorScheme,
+    baseIsDark: Boolean,
+    primaryTarget: Color,
+    secondaryTarget: Color,
+    accentOverride: Color?,
+    secondaryOverride: Color?,
+    hasTrackBackdrop: Boolean,
+): Pair<ColorScheme, Boolean> {
+    val intensity = if (hasTrackBackdrop) 1f else 0f
+    val topA = (if (baseIsDark) 0.66f else 0.46f) * intensity
+    val midA = (if (baseIsDark) 0.42f else 0.28f) * intensity
+    val lowA = (if (baseIsDark) 0.16f else 0.10f) * intensity
+    val effectiveBackdrop = computeEffectiveBackdropColor(
+        baseBackground = baseScheme.background,
+        topColor = primaryTarget,
+        midColor = secondaryTarget,
+        topAlpha = topA,
+        midAlpha = midA,
+        lowAlpha = lowA,
+    )
+    return adaptColorSchemeForBackdrop(
+        base = baseScheme,
+        effectiveBackdrop = effectiveBackdrop,
+        accentOverride = accentOverride,
+        secondaryOverride = secondaryOverride,
+    )
+}
+
+@Composable
+private fun rememberNeighborTrackScheme(
+    coverAccentEnabled: Boolean,
+    autoThemeFromCover: Boolean,
+    baseColorScheme: ColorScheme,
+    baseIsDark: Boolean,
+    hasTrackBackdrop: Boolean,
+    primaryArgb: Int?,
+    secondaryArgb: Int?,
+    coverIsLight: Boolean?,
+): Pair<ColorScheme, Boolean> = remember(
+    coverAccentEnabled,
+    autoThemeFromCover,
+    baseColorScheme,
+    baseIsDark,
+    hasTrackBackdrop,
+    primaryArgb,
+    secondaryArgb,
+    coverIsLight,
+) {
+    val accent = if (coverAccentEnabled) primaryArgb?.let(::Color) else null
+    val secondary = if (coverAccentEnabled) secondaryArgb?.let(::Color) else null
+    val neighborBaseDark = if (autoThemeFromCover && coverIsLight != null) !coverIsLight else baseIsDark
+    val neighborBaseScheme = if (neighborBaseDark == baseIsDark) baseColorScheme else platterBaseColorScheme(neighborBaseDark)
+    resolveTrackScheme(
+        baseScheme = neighborBaseScheme,
+        baseIsDark = neighborBaseDark,
+        primaryTarget = accent ?: neighborBaseScheme.primary,
+        secondaryTarget = secondary ?: neighborBaseScheme.secondaryContainer,
+        accentOverride = accent,
+        secondaryOverride = secondary,
+        hasTrackBackdrop = hasTrackBackdrop,
+    )
+}
+
+private fun lerpSwipeColor(
+    base: Color,
+    swipeFrac: Float,
+    nextColor: Color?,
+    prevColor: Color?,
+): Color {
+    if (swipeFrac < -0.001f && nextColor != null) {
+        return lerp(base, nextColor, (-swipeFrac).coerceIn(0f, 1f))
+    }
+    if (swipeFrac > 0.001f && prevColor != null) {
+        return lerp(base, prevColor, swipeFrac.coerceIn(0f, 1f))
+    }
+    return base
+}
+
 private fun lerpSwipeBgColor(
     base: Color,
     swipeFrac: Float,
     nextArgb: Int?,
     prevArgb: Int?,
-): Color {
-    if (swipeFrac < -0.001f && nextArgb != null) {
-        return lerp(base, Color(nextArgb), (-swipeFrac).coerceIn(0f, 1f))
-    }
-    if (swipeFrac > 0.001f && prevArgb != null) {
-        return lerp(base, Color(prevArgb), swipeFrac.coerceIn(0f, 1f))
-    }
-    return base
-}
+): Color = lerpSwipeColor(
+    base = base,
+    swipeFrac = swipeFrac,
+    nextColor = nextArgb?.let(::Color),
+    prevColor = prevArgb?.let(::Color),
+)
 
 @Composable
 private fun PlatterSettingsOverlay(

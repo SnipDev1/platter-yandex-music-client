@@ -78,6 +78,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.request.ImageRequest
 import com.platter.music.ui.auth.extractTokenFromOAuthRedirect
+import com.platter.music.ui.components.DISC_RING_MID_FRAC
+import com.platter.music.ui.components.DISC_RING_WIDTH_FRAC
 import com.platter.music.ui.components.DiscMedalStyle
 import com.platter.music.ui.components.FallbackLivingLightAuroraCanvas
 import com.platter.music.ui.components.LIVING_LIGHT_AURORA_AGSL_SHADER
@@ -274,6 +276,12 @@ actual fun updatePlatformStaticAmbientBackdrop(
     baseIsDark: Boolean,
     coverImage: Any?,
     hasTrackBackdrop: Boolean,
+    coverAlpha: Float,
+    overlayCoverImage: Any?,
+    overlayCoverAlpha: Float,
+    topGradAlpha: Float,
+    midGradAlpha: Float,
+    lowGradAlpha: Float,
 ) {
     if (sourceWidthPx <= 1f || sourceHeightPx <= 1f) return
     val bw = 160
@@ -283,48 +291,48 @@ actual fun updatePlatformStaticAmbientBackdrop(
         val canvas = surface.canvas
         canvas.clear(backgroundColor.toArgb())
 
-        if (hasTrackBackdrop) {
-            val skiaBmp = (coverImage as? coil3.BitmapImage)?.bitmap
-            if (skiaBmp != null && skiaBmp.width > 1 && skiaBmp.height > 1) {
-                val img = SkiaImage.makeFromBitmap(skiaBmp)
-                try {
-                    val srcW = img.width.toFloat()
-                    val srcH = img.height.toFloat()
-                    val cropScale = maxOf(bw / srcW, bh / srcH) * 1.18f
-                    val drawW = srcW * cropScale
-                    val drawH = srcH * cropScale
-                    val left = (bw - drawW) * 0.5f
-                    val top = (bh - drawH) * 0.5f
-                    val alpha = ((if (isDark) 0.44f else 0.30f) * intensity).coerceIn(0f, 1f)
-                    val sigma = (34f * (bw / sourceWidthPx)).coerceIn(2f, 18f)
-                    val blur = ImageFilter.makeBlur(sigma, sigma, FilterTileMode.CLAMP, null, null)
-                    val p = SkiaPaint().apply {
-                        this.alpha = (alpha * 255f).roundToInt().coerceIn(0, 255)
-                        imageFilter = blur
-                    }
-                    canvas.drawImageRect(
-                        img,
-                        SkiaRect.makeWH(srcW, srcH),
-                        SkiaRect.makeXYWH(left, top, drawW, drawH),
-                        SamplingMode.LINEAR,
-                        p,
-                        false,
-                    )
-                    p.close()
-                    blur.close()
-                } finally {
-                    img.close()
+        fun drawScaledBlurCover(imgAny: Any?, alphaVal: Float) {
+            val skiaBmp = (imgAny as? coil3.BitmapImage)?.bitmap ?: return
+            if (skiaBmp.width <= 1 || skiaBmp.height <= 1 || alphaVal <= 0.002f) return
+            val img = SkiaImage.makeFromBitmap(skiaBmp)
+            try {
+                val srcW = img.width.toFloat()
+                val srcH = img.height.toFloat()
+                val cropScale = maxOf(bw / srcW, bh / srcH) * 1.18f
+                val drawW = srcW * cropScale
+                val drawH = srcH * cropScale
+                val left = (bw - drawW) * 0.5f
+                val top = (bh - drawH) * 0.5f
+                val sigma = (34f * (bw / sourceWidthPx)).coerceIn(2f, 18f)
+                val blur = ImageFilter.makeBlur(sigma, sigma, FilterTileMode.CLAMP, null, null)
+                val p = SkiaPaint().apply {
+                    this.alpha = (alphaVal * 255f).roundToInt().coerceIn(0, 255)
+                    imageFilter = blur
                 }
+                canvas.drawImageRect(
+                    img,
+                    SkiaRect.makeWH(srcW, srcH),
+                    SkiaRect.makeXYWH(left, top, drawW, drawH),
+                    SamplingMode.LINEAR,
+                    p,
+                    false,
+                )
+                p.close()
+                blur.close()
+            } finally {
+                img.close()
             }
         }
 
-        val topA = if (baseIsDark) 0.66f else 0.46f
-        val midA = if (baseIsDark) 0.42f else 0.28f
-        val lowA = if (baseIsDark) 0.16f else 0.10f
+        if (hasTrackBackdrop) {
+            drawScaledBlurCover(coverImage, coverAlpha * intensity)
+            drawScaledBlurCover(overlayCoverImage, overlayCoverAlpha * intensity)
+        }
+
         val gradColors = intArrayOf(
-            topColor.copy(alpha = (topA * intensity).coerceIn(0f, 1f)).toArgb(),
-            midColor.copy(alpha = (midA * intensity).coerceIn(0f, 1f)).toArgb(),
-            midColor.copy(alpha = (lowA * intensity).coerceIn(0f, 1f)).toArgb(),
+            topColor.copy(alpha = (topGradAlpha * intensity).coerceIn(0f, 1f)).toArgb(),
+            midColor.copy(alpha = (midGradAlpha * intensity).coerceIn(0f, 1f)).toArgb(),
+            midColor.copy(alpha = (lowGradAlpha * intensity).coerceIn(0f, 1f)).toArgb(),
             backgroundColor.copy(alpha = 0.82f).toArgb(),
         )
         val gradShader = SkiaShader.makeLinearGradient(
@@ -1117,12 +1125,13 @@ actual fun PlatformEngravedRingText(
     androidx.compose.runtime.key(unitText, inkColor.toArgb(), reliefColor.toArgb(), isDark, isDiamond) {
         Spacer(
             modifier = modifier.drawWithCache {
-                val ringRadius = platterRadius * 0.948f
+                val ringRadius = platterRadius * DISC_RING_MID_FRAC
+                val ringThicknessPx = platterRadius * DISC_RING_WIDTH_FRAC
                 val circumference = (2.0 * kotlin.math.PI * ringRadius).toFloat().coerceAtLeast(1f)
-                val minFontPx = 8.dp.toPx()
-                val maxFontPx = 22.dp.toPx()
-                var fontPx = (platterRadius * 0.050f).coerceIn(minFontPx, maxFontPx)
-                val baseSpacing = fontPx * (if (isDiamond) 0.18f else 0.14f)
+                val minFontPx = minOf(6.dp.toPx(), ringThicknessPx * 0.30f)
+                val maxFontPx = minOf(18.dp.toPx(), ringThicknessPx * 0.44f)
+                var fontPx = minOf(platterRadius * 0.044f, maxFontPx).coerceAtLeast(minFontPx)
+                val baseSpacing = fontPx * (if (isDiamond) 0.14f else 0.11f)
                 val cycleGraphemes = splitGraphemes("$unitText ★ ")
 
                 data class GlyphLayouts(
@@ -1153,8 +1162,8 @@ actual fun PlatformEngravedRingText(
                 var glyphs = measureUnique(fontPx)
                 var singleCycleRawW = cycleGraphemes.sumOf { glyphs[it]!!.fill.size.width.toDouble() }.toFloat()
                 var singleCycleTotalW = singleCycleRawW + baseSpacing * cycleGraphemes.size
-                if (singleCycleTotalW > circumference * 0.95f && singleCycleTotalW > 1f) {
-                    fontPx = (fontPx * (circumference * 0.90f / singleCycleTotalW)).coerceAtLeast(7.dp.toPx())
+                if (singleCycleTotalW > circumference * 0.90f && singleCycleTotalW > 1f) {
+                    fontPx = (fontPx * (circumference * 0.86f / singleCycleTotalW)).coerceAtLeast(minFontPx)
                     glyphs = measureUnique(fontPx)
                     singleCycleRawW = cycleGraphemes.sumOf { glyphs[it]!!.fill.size.width.toDouble() }.toFloat()
                     singleCycleTotalW = singleCycleRawW + (fontPx * 0.10f) * cycleGraphemes.size

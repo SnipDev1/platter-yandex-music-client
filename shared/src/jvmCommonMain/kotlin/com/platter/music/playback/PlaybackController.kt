@@ -80,9 +80,11 @@ data class PlayerState(
     val coverWhiteness: Float = 0f,
     val nextCoverPrimaryArgb: Int? = null,
     val nextCoverSecondaryArgb: Int? = null,
+    val nextCoverIsLight: Boolean? = null,
     val nextCoverWhiteness: Float = 0f,
     val prevCoverPrimaryArgb: Int? = null,
     val prevCoverSecondaryArgb: Int? = null,
+    val prevCoverIsLight: Boolean? = null,
     val prevCoverWhiteness: Float = 0f,
     val errorMessage: String? = null,
     val recordSwapEpoch: Int = 0,
@@ -2911,9 +2913,11 @@ class PlaybackController(
             baseUpdated.copy(
                 nextCoverPrimaryArgb = nextPal?.primaryArgb,
                 nextCoverSecondaryArgb = nextPal?.secondaryArgb,
+                nextCoverIsLight = nextPal?.isLightCover,
                 nextCoverWhiteness = nextPal?.coverWhiteness ?: 0f,
                 prevCoverPrimaryArgb = prevPal?.primaryArgb,
                 prevCoverSecondaryArgb = prevPal?.secondaryArgb,
+                prevCoverIsLight = prevPal?.isLightCover,
                 prevCoverWhiteness = prevPal?.coverWhiteness ?: 0f,
             )
         }
@@ -2922,6 +2926,23 @@ class PlaybackController(
 
         loadJob?.cancel()
         loadJob = scope.launch {
+            if (cachedCurPalette == null) {
+                launch {
+                    val palette = withContext(Dispatchers.IO) {
+                        getOrExtractCoverPalette(track.coverUrl(300))
+                    }
+                    if (matchesTrackCoverUrl(_state.value.currentTrack, track.coverUrl(300))) {
+                        _state.update {
+                            it.copy(
+                                coverPrimaryArgb = palette?.primaryArgb,
+                                coverSecondaryArgb = palette?.secondaryArgb,
+                                coverIsLight = palette?.isLightCover,
+                                coverWhiteness = palette?.coverWhiteness ?: 0f,
+                            )
+                        }
+                    }
+                }
+            }
             cloudQueueId?.let { qid ->
                 launch { repository.updateQueuePosition(qid, safeLoadIdx) }
             }
@@ -3055,9 +3076,6 @@ class PlaybackController(
                 }
                 if (hasLyricsCandidate) {
                     fetchLyricsForTrack(track.id, resetFirst = false)
-                }
-                if (cachedCurPalette == null) {
-                    extractCoverAccent(track.coverUrl(300))
                 }
                 maybePrefetchWave(safeLoadIdx)
                 persistPlaybackSnapshot(pushRemote = true, debounceMs = 600L)
@@ -3311,15 +3329,19 @@ class PlaybackController(
         val prevPal = getCachedCoverPalette(prevUrl)
         val nextPrimary = nextPal?.primaryArgb
         val nextSecondary = nextPal?.secondaryArgb
+        val nextIsLight = nextPal?.isLightCover
         val nextWhiteness = nextPal?.coverWhiteness ?: 0f
         val prevPrimary = prevPal?.primaryArgb
         val prevSecondary = prevPal?.secondaryArgb
+        val prevIsLight = prevPal?.isLightCover
         val prevWhiteness = prevPal?.coverWhiteness ?: 0f
         if (snap.nextCoverPrimaryArgb == nextPrimary &&
             snap.nextCoverSecondaryArgb == nextSecondary &&
+            snap.nextCoverIsLight == nextIsLight &&
             snap.nextCoverWhiteness == nextWhiteness &&
             snap.prevCoverPrimaryArgb == prevPrimary &&
             snap.prevCoverSecondaryArgb == prevSecondary &&
+            snap.prevCoverIsLight == prevIsLight &&
             snap.prevCoverWhiteness == prevWhiteness
         ) {
             return
@@ -3328,9 +3350,11 @@ class PlaybackController(
             it.copy(
                 nextCoverPrimaryArgb = nextPrimary,
                 nextCoverSecondaryArgb = nextSecondary,
+                nextCoverIsLight = nextIsLight,
                 nextCoverWhiteness = nextWhiteness,
                 prevCoverPrimaryArgb = prevPrimary,
                 prevCoverSecondaryArgb = prevSecondary,
+                prevCoverIsLight = prevIsLight,
                 prevCoverWhiteness = prevWhiteness,
             )
         }

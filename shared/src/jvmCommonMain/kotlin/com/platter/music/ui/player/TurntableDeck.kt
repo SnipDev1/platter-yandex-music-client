@@ -72,6 +72,8 @@ import com.platter.music.platform.PlatformEngravedRingText
 import com.platter.music.platform.PlatformVinylDiscSurface
 import com.platter.music.platform.PlatformVinylSpindleOverlay
 import com.platter.music.platform.rememberPlatformTiltLightOffset
+import com.platter.music.ui.components.DISC_LABEL_RADIUS_FRAC
+import com.platter.music.ui.components.DISC_RING_OUTER_FRAC
 import com.platter.music.ui.components.DiscMedalStyle
 import com.platter.music.ui.components.buildEngravingRingUnit
 import com.platter.music.ui.components.resolveEngravingPalette
@@ -80,7 +82,6 @@ import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.PlatterDeckColors
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.PI
@@ -89,10 +90,9 @@ import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.roundToLong
 
-private const val DISC_LABEL_RADIUS_FRAC = 0.352f
 private const val DISC_SPINDLE_RADIUS_FRAC = 0.032f
-private const val DISC_INNER_GROOVE_FRAC = 0.385f
-private const val DISC_OUTER_GROOVE_FRAC = 0.892f
+private const val DISC_INNER_GROOVE_FRAC = DISC_RING_OUTER_FRAC + 0.004f
+private const val DISC_OUTER_GROOVE_FRAC = 0.960f
 
 private enum class DragMode {
     NONE,
@@ -213,7 +213,6 @@ fun TurntableDeck(
     var swipeSnapEpoch by remember { mutableIntStateOf(0) }
     var settleUsesPreviousCover by remember { mutableStateOf(false) }
     var settleDirection by remember { mutableIntStateOf(0) }
-    var postSettleBlurHold by remember { mutableStateOf(false) }
     var settlingOutgoingSnap by remember { mutableStateOf<SettlingDiscSnapshot?>(null) }
     val latestCurrentSnap by rememberUpdatedState(
         SettlingDiscSnapshot(
@@ -236,7 +235,6 @@ fun TurntableDeck(
         latestFreezeDiscEffects() ||
             dragMode == DragMode.TRACK_SWIPE ||
             settleUsesPreviousCover ||
-            postSettleBlurHold ||
             liveSwipeOffset.value != 0f
     }
 
@@ -261,7 +259,6 @@ fun TurntableDeck(
             settleDirection = 0
             settleUsesPreviousCover = false
         }
-        postSettleBlurHold = false
         swipeSnapJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 liveSwipeOffset.snapTo(startPos)
@@ -279,24 +276,12 @@ fun TurntableDeck(
                 }
                 if (swipeSnapEpoch == epoch) {
                     liveSwipeOffset.snapTo(0f)
-                    if (isCommit) {
-                        // Hold blurred-backdrop recapture just past landing so the final settle frame stays light.
-                        postSettleBlurHold = true
-                    }
-                    settleUsesPreviousCover = false
-                    settleDirection = 0
-                    settlingOutgoingSnap = null
-                    swipeFractionState?.floatValue = 0f
-                    if (isCommit) {
-                        delay(95L)
-                    }
                 }
             } finally {
                 if (swipeSnapEpoch == epoch) {
                     settleUsesPreviousCover = false
                     settleDirection = 0
                     settlingOutgoingSnap = null
-                    postSettleBlurHold = false
                     swipeFractionState?.floatValue = 0f
                 }
             }
@@ -620,7 +605,6 @@ fun TurntableDeck(
                                 dragMode = DragMode.TRACK_SWIPE
                                 settleUsesPreviousCover = false
                                 settleDirection = 0
-                                postSettleBlurHold = false
                                 swipeSnapEpoch++
                                 swipeSnapJob?.cancel()
                                 val velocityTracker = VelocityTracker().apply {

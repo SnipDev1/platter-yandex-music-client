@@ -14,6 +14,12 @@ import java.util.Locale
 import kotlin.math.roundToInt
 import org.intellij.lang.annotations.Language
 
+internal const val DISC_LABEL_RADIUS_FRAC = 0.348f
+internal const val DISC_RING_INNER_FRAC = 0.348f
+internal const val DISC_RING_OUTER_FRAC = 0.468f
+internal const val DISC_RING_MID_FRAC = (DISC_RING_INNER_FRAC + DISC_RING_OUTER_FRAC) * 0.5f
+internal const val DISC_RING_WIDTH_FRAC = DISC_RING_OUTER_FRAC - DISC_RING_INNER_FRAC
+
 enum class DiscMedalStyle {
     GOLD,
     SILVER,
@@ -280,45 +286,37 @@ internal fun DrawScope.drawFallbackVinylDisc(
             center = platterCenter,
         )
     }
-    if (medalStyle == null) {
-        drawCircle(
-            color = Color.Black.copy(alpha = 0.16f),
-            radius = platterRadius * 0.992f,
-            center = platterCenter,
-            style = Stroke(width = (platterRadius * 0.010f).coerceAtLeast(1.0f)),
-        )
-    }
+    drawCircle(
+        color = Color.Black.copy(alpha = 0.16f),
+        radius = platterRadius * 0.992f,
+        center = platterCenter,
+        style = Stroke(width = (platterRadius * 0.010f).coerceAtLeast(1.0f)),
+    )
 
     if (medalStyle != null) {
-        val ringWidth = platterRadius * 0.099f
+        val ringWidth = platterRadius * DISC_RING_WIDTH_FRAC
+        val ringMidR = platterRadius * DISC_RING_MID_FRAC
         drawCircle(
-            color = Color.Black.copy(alpha = 0.45f),
-            radius = platterRadius * 0.896f,
+            color = Color.Black.copy(alpha = 0.40f),
+            radius = platterRadius * DISC_RING_OUTER_FRAC,
             center = platterCenter,
             style = Stroke(width = platterRadius * 0.010f),
         )
-        if (ringBitmap != null) {
-            rotate(degrees = angleDeg, pivot = platterCenter) {
-                drawImage(
-                    image = ringBitmap,
-                    dstOffset = dstOffset,
-                    dstSize = dstSize,
-                    filterQuality = FilterQuality.High,
-                    alpha = if (medalStyle == DiscMedalStyle.DIAMOND) 0.44f else 1.0f,
-                )
-            }
-        } else {
-            drawCircle(
-                color = medalRingBaseColor(medalStyle),
-                radius = platterRadius * 0.948f,
-                center = platterCenter,
-                style = Stroke(width = ringWidth),
-            )
-        }
+        drawCircle(
+            brush = medalMetallicBrush(
+                style = medalStyle,
+                start = platterCenter - Offset(ringMidR, ringMidR),
+                end = platterCenter + Offset(ringMidR, ringMidR),
+            ),
+            radius = ringMidR,
+            center = platterCenter,
+            alpha = if (medalStyle == DiscMedalStyle.DIAMOND) 0.46f else 1.0f,
+            style = Stroke(width = ringWidth),
+        )
         val specColor = when (medalStyle) {
-            DiscMedalStyle.GOLD -> Color(0xFFFFF2B8).copy(alpha = 0.34f)
-            DiscMedalStyle.SILVER -> Color(0xFFFFFFFF).copy(alpha = 0.24f)
-            DiscMedalStyle.DIAMOND -> Color(0xFFF2F8FF).copy(alpha = 0.42f)
+            DiscMedalStyle.GOLD -> Color(0xFFFFF2B8).copy(alpha = 0.32f)
+            DiscMedalStyle.SILVER -> Color(0xFFFFFFFF).copy(alpha = 0.22f)
+            DiscMedalStyle.DIAMOND -> Color(0xFFF2F8FF).copy(alpha = if (isDark) 0.22f else 0.38f)
         }
         drawCircle(
             brush = Brush.sweepGradient(
@@ -331,26 +329,27 @@ internal fun DrawScope.drawFallbackVinylDisc(
                 1.00f to Color.Transparent,
                 center = platterCenter,
             ),
-            radius = platterRadius * 0.948f,
+            radius = ringMidR,
             center = platterCenter,
             style = Stroke(width = ringWidth),
         )
         if (medalStyle == DiscMedalStyle.DIAMOND) {
             val firePhase = ((lightTilt.x - lightTilt.y) * 0.14f).coerceIn(-0.18f, 0.18f)
+            val fireGain = if (isDark) 0.65f else 1.0f
             drawCircle(
                 brush = Brush.sweepGradient(
                     0.00f to Color.Transparent,
-                    (0.10f + firePhase).coerceIn(0.02f, 0.96f) to envColor.copy(alpha = 0.24f),
-                    (0.20f + firePhase).coerceIn(0.03f, 0.96f) to Color(0xFF93C5FD).copy(alpha = 0.14f),
-                    (0.30f + firePhase).coerceIn(0.05f, 0.96f) to Color(0xFFC4B5FD).copy(alpha = 0.14f),
+                    (0.10f + firePhase).coerceIn(0.02f, 0.96f) to envColor.copy(alpha = 0.22f * fireGain),
+                    (0.20f + firePhase).coerceIn(0.03f, 0.96f) to Color(0xFF93C5FD).copy(alpha = 0.14f * fireGain),
+                    (0.30f + firePhase).coerceIn(0.05f, 0.96f) to Color(0xFFC4B5FD).copy(alpha = 0.14f * fireGain),
                     (0.42f + firePhase).coerceIn(0.06f, 0.96f) to Color.Transparent,
-                    (0.58f + firePhase).coerceIn(0.08f, 0.96f) to envSecondaryColor.copy(alpha = 0.22f),
-                    (0.68f + firePhase).coerceIn(0.09f, 0.96f) to Color(0xFFFDE68A).copy(alpha = 0.12f),
-                    (0.78f + firePhase).coerceIn(0.11f, 0.96f) to Color(0xFF99F6E4).copy(alpha = 0.14f),
+                    (0.58f + firePhase).coerceIn(0.08f, 0.96f) to envSecondaryColor.copy(alpha = 0.20f * fireGain),
+                    (0.68f + firePhase).coerceIn(0.09f, 0.96f) to Color(0xFFFDE68A).copy(alpha = 0.12f * fireGain),
+                    (0.78f + firePhase).coerceIn(0.11f, 0.96f) to Color(0xFF99F6E4).copy(alpha = 0.14f * fireGain),
                     1.00f to Color.Transparent,
                     center = platterCenter,
                 ),
-                radius = platterRadius * 0.948f,
+                radius = ringMidR,
                 center = platterCenter,
                 style = Stroke(width = ringWidth),
             )
@@ -388,10 +387,17 @@ half4 main(float2 fragCoord) {
         return half4(0.0);
     }
 
+    float hasRing = step(0.5, uRingMode);
+    float grooveStart = mix(0.348, 0.468, hasRing);
+
     float c = cos(uAngleRad);
     float s = sin(uAngleRad);
     float2 pRot = float2(p.x * c + p.y * s, -p.x * s + p.y * c);
-    float2 uv = (pRot * 0.5 + 0.5) * uTexSize;
+    float2 safePRot = (r > 0.001) ? (pRot / r) : float2(1.0, 0.0);
+    float grooveU = (r >= grooveStart && r <= 1.0)
+        ? mix(0.352, 0.96, clamp((r - grooveStart) / (1.0 - grooveStart), 0.0, 1.0))
+        : r;
+    float2 uv = (mix(pRot, safePRot * grooveU, hasRing) * 0.5 + 0.5) * uTexSize;
 
     half4 vAlb = uVinylAlbedo.eval(uv);
     float vAlpha = float(vAlb.a);
@@ -433,7 +439,7 @@ half4 main(float2 fragCoord) {
     float spec3 = nh3_16 * nh3_16 * 0.22;
 
     float2 safeP = (r > 0.001) ? (p / r) : float2(1.0, 0.0);
-    float grooveZone = smoothstep(0.35, 0.43, r) * (1.0 - smoothstep(0.88, 0.92, r));
+    float grooveZone = smoothstep(grooveStart - 0.005, grooveStart + 0.045, r) * (1.0 - smoothstep(0.955, 0.985, r));
     float2 axis1 = normalize(float2(0.74 - uLightTilt.x * 0.55, -0.67 - uLightTilt.y * 0.55));
     float2 axis2 = normalize(float2(-0.62 + uLightTilt.x * 0.45, 0.78 + uLightTilt.y * 0.45));
     float2 axis3 = normalize(float2(-0.78 - uLightTilt.x * 0.40, -0.62 + uLightTilt.y * 0.40));
@@ -457,7 +463,7 @@ half4 main(float2 fragCoord) {
     float rimKey = rimMask * pow(max(0.0, dot(safeP, L1dir)), 2.6);
     float rimEnv1 = rimMask * pow(max(0.0, dot(safeP, L2dir)), 2.2);
     float rimEnv2 = rimMask * pow(max(0.0, dot(safeP, L3dir)), 2.2);
-    float labelEdge = smoothstep(0.340, 0.356, r) * (1.0 - smoothstep(0.356, 0.384, r))
+    float labelEdge = smoothstep(grooveStart - 0.010, grooveStart + 0.006, r) * (1.0 - smoothstep(grooveStart + 0.006, grooveStart + 0.032, r))
         * (0.45 + 0.55 * max(0.0, dot(safeP, L1dir)));
 
     float3 envWash = colEnv1 * (0.28 + 0.42 * max(0.0, dot(safeP, L2dir)))
@@ -488,17 +494,21 @@ half4 main(float2 fragCoord) {
         vinylAlpha = max(vinylAlpha, clamp((groovePrism * 0.24 + rimPrism * 0.28) * uWhiteRainbow * bodyMask, 0.0, 0.82));
     }
 
-    float hasRing = step(0.5, uRingMode);
-    float innerShadow = smoothstep(0.884, 0.896, r) * (1.0 - smoothstep(0.896, 0.902, r));
-    vinylCol *= mix(1.0, 1.0 - 0.55 * innerShadow, hasRing);
+    float innerShadow = smoothstep(0.464, 0.472, r) * (1.0 - smoothstep(0.472, 0.486, r));
+    vinylCol *= mix(1.0, 1.0 - 0.50 * innerShadow, hasRing);
 
     float3 outCol = clamp(vinylCol, 0.0, 1.0);
     float rAlpha = 0.0;
-    if (hasRing > 0.5 && r > 0.892) {
-        half4 rAlb = uRingAlbedo.eval(uv);
-        rAlpha = float(rAlb.a);
+    if (hasRing > 0.5 && r >= 0.344 && r <= 0.472) {
+        float uRing = clamp((r - 0.348) / 0.120, 0.0, 1.0);
+        float rTex = mix(0.8965, 0.9987, uRing);
+        float2 uvRing = (safePRot * rTex * 0.5 + 0.5) * uTexSize;
+        half4 rAlb = uRingAlbedo.eval(uvRing);
+        float aaIn = smoothstep(0.345, 0.351, r);
+        float aaOut = 1.0 - smoothstep(0.465, 0.471, r);
+        rAlpha = float(rAlb.a) * aaIn * aaOut;
         if (rAlpha > 0.004) {
-            float3 rnTex = float3(uRingNormal.eval(uv).rgb) * 2.0 - 1.0;
+            float3 rnTex = float3(uRingNormal.eval(uvRing).rgb) * 2.0 - 1.0;
             rnTex.y = -rnTex.y;
             float2 rnRot = float2(rnTex.x * c - rnTex.y * s, rnTex.x * s + rnTex.y * c);
             float3 Nr = normalize(float3(rnRot.x * 1.20, rnRot.y * 1.20, max(rnTex.z, 0.30)));
@@ -521,46 +531,47 @@ half4 main(float2 fragCoord) {
                 float rAniso2 = pow(abs(dot(safeP, axis2)), 2.5);
                 float rAniso3 = pow(abs(dot(safeP, axis3)), 2.5);
 
-                float uRing = clamp((r - 0.8965) / 0.1023, 0.0, 1.0);
                 float lensLip = smoothstep(0.14, 0.20, uRing) * (1.0 - smoothstep(0.20, 0.28, uRing))
                     + smoothstep(0.72, 0.80, uRing) * (1.0 - smoothstep(0.80, 0.86, uRing));
-                float ringCrevice = smoothstep(0.894, 0.908, r);
-                float glassShade = (1.0 - ringCrevice) * 0.28 + darkEdge * 0.18;
+                float ringCrevice = smoothstep(0.0, 0.12, uRing) * (1.0 - smoothstep(0.88, 1.0, uRing));
+                float glassShade = (1.0 - ringCrevice) * 0.24 + darkEdge * 0.12;
 
-                float3 baseCrystal = float3(rAlb.rgb) / max(rAlpha, 0.004);
+                float3 baseCrystal = float3(rAlb.rgb) / max(float(rAlb.a), 0.004);
                 float3 envGlass = mix(
-                    float3(0.22, 0.28, 0.38),
-                    colEnv1 * (0.45 + 0.55 * rimCatch2) + colEnv2 * (0.40 + 0.50 * rimCatch3),
-                    0.62
+                    float3(0.18, 0.24, 0.34),
+                    colEnv1 * (0.42 + 0.52 * rimCatch2) + colEnv2 * (0.38 + 0.46 * rimCatch3),
+                    0.58
                 );
-                float3 glassTint = mix(envGlass, baseCrystal * dDiff, (uIsDark > 0.5) ? 0.32 : 0.56)
+                float3 glassTint = mix(envGlass, baseCrystal * dDiff, (uIsDark > 0.5) ? 0.30 : 0.56)
                     * (0.76 + 0.24 * ringCrevice);
 
                 float ringAngle = atan(p.y, p.x);
                 float auraPhase = ringAngle * 2.0 + r * 6.0 + uAngleRad * 0.7 + (uLightTilt.x - uLightTilt.y) * 3.8 + dot(rnRot, L1.xy) * 2.2;
                 float3 auraCol = mix(colEnv1, colEnv2, 0.5 + 0.5 * cos(auraPhase));
-                float auraAmp = 0.24 + 0.44 * rAniso1 + 0.36 * fresnel + 0.38 * rSpec1;
+                float auraAmp = 0.24 + 0.40 * rAniso1 + 0.32 * fresnel + 0.32 * rSpec1;
 
-                float gainFactor = mix(0.58, 0.92, uIsDark);
-                float3 liquidAura = auraCol * ((auraAmp * 0.40 + lensLip * 0.26) * gainFactor);
+                // Tame dark-theme edge & bevel highlights so Liquid Sapphire reads glassy without blowing out
+                float gainFactor = mix(0.58, 0.54, uIsDark);
+                float rimSoft = mix(1.0, 0.40, uIsDark);
+                float3 liquidAura = auraCol * ((auraAmp * 0.36 + lensLip * 0.14 * rimSoft) * gainFactor);
                 float3 diamondPrism = 0.58 + 0.42 * cos(auraPhase * 1.15 + Nd.x * 2.6 + float3(0.0, 2.094, 4.188));
-                float prismMask = clamp(0.22 * fresnel + 0.36 * rSpec1 + 0.28 * lensLip + 0.12 * rAniso1, 0.0, 0.85);
-                float3 prismWash = diamondPrism * (prismMask * mix(0.17, 0.27, uIsDark));
-                float3 envWash = (colEnv1 * (0.24 * rAniso2 + 0.32 * rSpec2 + 0.14 * rimCatch2)
-                    + colEnv2 * (0.20 * rAniso3 + 0.26 * rSpec3 + 0.12 * rimCatch3)) * (0.48 * gainFactor);
-                float3 keyHighlight = colKey * ((0.22 * rAniso1 + 0.50 * rSpec1 + 0.22 * fresnel * rimCatch1) * gainFactor);
+                float prismMask = clamp(0.18 * fresnel * rimSoft + 0.30 * rSpec1 + 0.18 * lensLip * rimSoft + 0.12 * rAniso1, 0.0, 0.78);
+                float3 prismWash = diamondPrism * (prismMask * mix(0.17, 0.17, uIsDark));
+                float3 envWash = (colEnv1 * (0.24 * rAniso2 + 0.30 * rSpec2 + 0.12 * rimCatch2)
+                    + colEnv2 * (0.20 * rAniso3 + 0.24 * rSpec3 + 0.10 * rimCatch3)) * (0.46 * gainFactor);
+                float3 keyHighlight = colKey * ((0.20 * rAniso1 + 0.38 * rSpec1 + 0.14 * fresnel * rimCatch1 * rimSoft) * gainFactor);
                 float nhKnife = max(dot(Nd, H1), 0.0);
-                float knifeSpec = (nhKnife > 0.88) ? (pow(nhKnife, 96.0) * 0.50) : 0.0;
-                float3 knifeEdge = colKey * ((lensLip * 0.22 * rimCatch1 + knifeSpec) * mix(0.72, 1.00, uIsDark));
+                float knifeSpec = (nhKnife > 0.89) ? (pow(nhKnife, 96.0) * 0.40 * rimSoft) : 0.0;
+                float3 knifeEdge = colKey * ((lensLip * 0.12 * rimCatch1 * rimSoft + knifeSpec) * mix(0.72, 0.48, uIsDark));
 
                 float3 lightTotal = liquidAura + prismWash + envWash + keyHighlight + knifeEdge;
                 float lightMag = max(lightTotal.r, max(lightTotal.g, lightTotal.b));
-                float glassAlpha = clamp(0.16 + glassShade * 0.45 + lensLip * 0.10 + (uIsDark > 0.5 ? 0.0 : 0.10), 0.14, 0.54);
-                float crystalAlpha = clamp(rAlpha * clamp(glassAlpha + lightMag * 0.65, 0.18, 0.90), 0.0, 0.92);
+                float glassAlpha = clamp(0.16 + glassShade * 0.45 + lensLip * 0.08 * rimSoft + (uIsDark > 0.5 ? 0.0 : 0.10), 0.14, 0.54);
+                float crystalAlpha = clamp(rAlpha * clamp(glassAlpha + lightMag * 0.60, 0.18, 0.88), 0.0, 0.90);
                 float3 diamondCol = clamp((glassTint * glassAlpha + lightTotal) / max(crystalAlpha, 0.18), 0.0, 1.0);
-                float ringMask = smoothstep(0.892, 0.900, r) * rAlpha;
-                rAlpha = mix(rAlpha, crystalAlpha, step(0.01, ringMask));
-                outCol = mix(outCol, diamondCol, smoothstep(0.892, 0.900, r));
+                float crystalMask = aaIn * aaOut * float(rAlb.a);
+                rAlpha = mix(rAlpha, crystalAlpha, step(0.01, crystalMask));
+                outCol = mix(outCol, diamondCol, crystalMask);
             } else {
                 // Tier 1 = Gold (uRingMode <= 1.5), Tier 2 = Silver (1.5 < uRingMode <= 2.5)
                 float isSilver = step(1.5, uRingMode);
@@ -574,7 +585,7 @@ half4 main(float2 fragCoord) {
                 float anisoPhase = ringAngle - (0.62 - uLightTilt.x * 0.85 + uLightTilt.y * 0.45);
                 float anisoTight = pow(0.5 + 0.5 * cos(2.0 * anisoPhase), 2.4);
 
-                float3 baseMetal = float3(rAlb.rgb) / max(rAlpha, 0.004);
+                float3 baseMetal = float3(rAlb.rgb) / max(float(rAlb.a), 0.004);
                 float3 specTint = mix(float3(1.00, 0.90, 0.56), float3(0.95, 0.97, 1.00), isSilver);
                 float3 anisoBoost = specTint * anisoTight * mix(0.18, 0.14, isSilver);
                 float3 envRefl = (colEnv1 * (0.18 * rimCatch2 + 0.28 * rSpec2)
@@ -623,10 +634,17 @@ half4 main(float2 fragCoord) {
         return half4(0.0);
     }
 
+    float hasRing = step(0.5, uRingMode);
+    float grooveStart = mix(0.348, 0.468, hasRing);
+
     float c = cos(uAngleRad);
     float s = sin(uAngleRad);
     float2 pRot = float2(p.x * c + p.y * s, -p.x * s + p.y * c);
-    float2 uv = (pRot * 0.5 + 0.5) * uTexSize;
+    float2 safePRot = (r > 0.001) ? (pRot / r) : float2(1.0, 0.0);
+    float grooveU = (r >= grooveStart && r <= 1.0)
+        ? mix(0.352, 0.96, clamp((r - grooveStart) / (1.0 - grooveStart), 0.0, 1.0))
+        : r;
+    float2 uv = (mix(pRot, safePRot * grooveU, hasRing) * 0.5 + 0.5) * uTexSize;
 
     half4 vAlb = uVinylAlbedo.eval(uv);
     float vAlpha = float(vAlb.a);
@@ -679,7 +697,7 @@ half4 main(float2 fragCoord) {
     float spec3 = nh3_16 * nh3_16 * 0.20;
 
     float2 safeP = (r > 0.001) ? (p / r) : float2(1.0, 0.0);
-    float grooveZone = smoothstep(0.35, 0.43, r) * (1.0 - smoothstep(0.88, 0.92, r));
+    float grooveZone = smoothstep(grooveStart - 0.005, grooveStart + 0.045, r) * (1.0 - smoothstep(0.955, 0.985, r));
     float2 axis1 = normalize(float2(0.74 - uLightTilt.x * 0.55, -0.67 - uLightTilt.y * 0.55));
     float2 axis2 = normalize(float2(-0.62 + uLightTilt.x * 0.45, 0.78 + uLightTilt.y * 0.45));
     float2 axis3 = normalize(float2(-0.78 - uLightTilt.x * 0.40, -0.62 + uLightTilt.y * 0.40));
@@ -702,7 +720,7 @@ half4 main(float2 fragCoord) {
     float rimKey = rimMask * pow(max(0.0, dot(safeP, L1dir)), 2.6);
     float rimEnv1 = rimMask * pow(max(0.0, dot(safeP, L2dir)), 2.2);
     float rimEnv2 = rimMask * pow(max(0.0, dot(safeP, L3dir)), 2.2);
-    float labelEdge = smoothstep(0.340, 0.356, r) * (1.0 - smoothstep(0.356, 0.384, r))
+    float labelEdge = smoothstep(grooveStart - 0.010, grooveStart + 0.006, r) * (1.0 - smoothstep(grooveStart + 0.006, grooveStart + 0.032, r))
         * (0.45 + 0.55 * max(0.0, dot(safeP, L1dir)));
 
     // Frosted optical glass body over hardware-blurred [u_bg] + multi-source light reflections
@@ -728,17 +746,21 @@ half4 main(float2 fragCoord) {
         glassCol = mix(glassCol, clamp(glassCol * 0.78 + prism * 0.46, 0.0, 1.0), prismStrength);
     }
 
-    float hasRing = step(0.5, uRingMode);
-    float innerShadow = smoothstep(0.884, 0.896, r) * (1.0 - smoothstep(0.896, 0.902, r));
-    glassCol *= mix(1.0, 1.0 - 0.55 * innerShadow, hasRing);
+    float innerShadow = smoothstep(0.464, 0.472, r) * (1.0 - smoothstep(0.472, 0.486, r));
+    glassCol *= mix(1.0, 1.0 - 0.50 * innerShadow, hasRing);
 
     float3 outCol = clamp(glassCol, 0.0, 1.0);
     float rAlpha = 0.0;
-    if (hasRing > 0.5 && r > 0.892) {
-        half4 rAlb = uRingAlbedo.eval(uv);
-        rAlpha = float(rAlb.a);
+    if (hasRing > 0.5 && r >= 0.344 && r <= 0.472) {
+        float uRing = clamp((r - 0.348) / 0.120, 0.0, 1.0);
+        float rTex = mix(0.8965, 0.9987, uRing);
+        float2 uvRing = (safePRot * rTex * 0.5 + 0.5) * uTexSize;
+        half4 rAlb = uRingAlbedo.eval(uvRing);
+        float aaIn = smoothstep(0.345, 0.351, r);
+        float aaOut = 1.0 - smoothstep(0.465, 0.471, r);
+        rAlpha = float(rAlb.a) * aaIn * aaOut;
         if (rAlpha > 0.004) {
-            float3 rnTex = float3(uRingNormal.eval(uv).rgb) * 2.0 - 1.0;
+            float3 rnTex = float3(uRingNormal.eval(uvRing).rgb) * 2.0 - 1.0;
             rnTex.y = -rnTex.y;
             float2 rnRot = float2(rnTex.x * c - rnTex.y * s, rnTex.x * s + rnTex.y * c);
             float3 Nr = normalize(float3(rnRot.x * 1.20, rnRot.y * 1.20, max(rnTex.z, 0.30)));
@@ -770,34 +792,35 @@ half4 main(float2 fragCoord) {
                     float(u_bg.eval(clamp(fragCoord + refrOff - refrDisp, float2(1.0), maxCoord)).b)
                 );
 
-                float uRing = clamp((r - 0.8965) / 0.1023, 0.0, 1.0);
                 float lensLip = smoothstep(0.14, 0.20, uRing) * (1.0 - smoothstep(0.20, 0.28, uRing))
                     + smoothstep(0.72, 0.80, uRing) * (1.0 - smoothstep(0.80, 0.86, uRing));
-                float ringCrevice = smoothstep(0.894, 0.908, r);
+                float ringCrevice = smoothstep(0.0, 0.12, uRing) * (1.0 - smoothstep(0.88, 1.0, uRing));
 
-                float3 baseCrystal = float3(rAlb.rgb) / max(rAlpha, 0.004);
+                float3 baseCrystal = float3(rAlb.rgb) / max(float(rAlb.a), 0.004);
                 float3 lensBody = mix(
-                    refrBg * mix(float3(0.87, 0.91, 0.98), float3(0.93, 0.97, 1.04), uIsDark),
+                    refrBg * mix(float3(0.87, 0.91, 0.98), float3(0.82, 0.87, 0.95), uIsDark),
                     baseCrystal * dDiff,
-                    mix(0.16, 0.18, uIsDark)
-                ) * (0.74 + 0.26 * ringCrevice);
+                    mix(0.18, 0.22, uIsDark)
+                ) * (0.76 + 0.24 * ringCrevice);
 
                 float ringAngle = atan(p.y, p.x);
                 float auraPhase = ringAngle * 2.0 + r * 6.0 + uAngleRad * 0.7 + (uLightTilt.x - uLightTilt.y) * 3.8 + dot(rnRot, L1.xy) * 2.2;
                 float3 auraCol = mix(colEnv1, colEnv2, 0.5 + 0.5 * cos(auraPhase));
-                float auraAmp = 0.24 + 0.44 * rAniso1 + 0.36 * fresnel + 0.38 * rSpec1;
+                float auraAmp = 0.24 + 0.40 * rAniso1 + 0.32 * fresnel + 0.32 * rSpec1;
 
-                float gainFactor = mix(0.66, 1.00, uIsDark);
-                float3 liquidAura = auraCol * ((auraAmp * 0.42 + lensLip * 0.28) * gainFactor);
+                // Tame dark-theme edge & bevel highlights so Liquid Sapphire reads glassy without blowing out
+                float gainFactor = mix(0.64, 0.56, uIsDark);
+                float rimSoft = mix(1.0, 0.38, uIsDark);
+                float3 liquidAura = auraCol * ((auraAmp * 0.38 + lensLip * 0.14 * rimSoft) * gainFactor);
                 float3 diamondPrism = 0.58 + 0.42 * cos(auraPhase * 1.15 + Nd.x * 2.6 + float3(0.0, 2.094, 4.188));
-                float prismMask = clamp(0.22 * fresnel + 0.36 * rSpec1 + 0.28 * lensLip + 0.12 * rAniso1, 0.0, 0.85);
-                float3 prismWash = diamondPrism * (prismMask * mix(0.18, 0.28, uIsDark));
-                float3 envWash = (colEnv1 * (0.28 * rAniso2 + 0.36 * rSpec2 + 0.16 * rimCatch2)
-                    + colEnv2 * (0.24 * rAniso3 + 0.30 * rSpec3 + 0.14 * rimCatch3)) * (0.45 * gainFactor);
-                float3 keyHighlight = colKey * ((0.26 * rAniso1 + 0.56 * rSpec1 + 0.24 * fresnel * rimCatch1) * gainFactor);
+                float prismMask = clamp(0.18 * fresnel * rimSoft + 0.30 * rSpec1 + 0.18 * lensLip * rimSoft + 0.12 * rAniso1, 0.0, 0.78);
+                float3 prismWash = diamondPrism * (prismMask * mix(0.18, 0.17, uIsDark));
+                float3 envWash = (colEnv1 * (0.26 * rAniso2 + 0.32 * rSpec2 + 0.14 * rimCatch2)
+                    + colEnv2 * (0.22 * rAniso3 + 0.26 * rSpec3 + 0.12 * rimCatch3)) * (0.45 * gainFactor);
+                float3 keyHighlight = colKey * ((0.22 * rAniso1 + 0.42 * rSpec1 + 0.14 * fresnel * rimCatch1 * rimSoft) * gainFactor);
                 float nhKnife = max(dot(Nd, H1), 0.0);
-                float knifeSpec = (nhKnife > 0.88) ? (pow(nhKnife, 96.0) * 0.55) : 0.0;
-                float3 knifeEdge = colKey * ((lensLip * 0.22 * rimCatch1 + knifeSpec) * mix(0.75, 1.00, uIsDark));
+                float knifeSpec = (nhKnife > 0.89) ? (pow(nhKnife, 96.0) * 0.40 * rimSoft) : 0.0;
+                float3 knifeEdge = colKey * ((lensLip * 0.12 * rimCatch1 * rimSoft + knifeSpec) * mix(0.74, 0.48, uIsDark));
 
                 float3 diamondCol = clamp(lensBody + liquidAura + prismWash + envWash + keyHighlight + knifeEdge, 0.0, 1.0);
                 float crystalCover = clamp(max(rAlpha, min(rAlpha * 1.08, 0.98)), 0.0, 1.0);
@@ -815,7 +838,7 @@ half4 main(float2 fragCoord) {
                 float anisoPhase = ringAngle - (0.62 - uLightTilt.x * 0.85 + uLightTilt.y * 0.45);
                 float anisoTight = pow(0.5 + 0.5 * cos(2.0 * anisoPhase), 2.4);
 
-                float3 baseMetal = float3(rAlb.rgb) / max(rAlpha, 0.004);
+                float3 baseMetal = float3(rAlb.rgb) / max(float(rAlb.a), 0.004);
                 float3 specTint = mix(float3(1.00, 0.90, 0.56), float3(0.95, 0.97, 1.00), isSilver);
                 float3 anisoBoost = specTint * anisoTight * mix(0.18, 0.14, isSilver);
                 float3 envRefl = (colEnv1 * (0.18 * rimCatch2 + 0.28 * rSpec2)

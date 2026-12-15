@@ -113,6 +113,8 @@ import coil3.request.transformations
 import coil3.size.Size as CoilSize
 import coil3.transform.Transformation
 import com.platter.music.ui.auth.extractTokenFromOAuthRedirect
+import com.platter.music.ui.components.DISC_RING_MID_FRAC
+import com.platter.music.ui.components.DISC_RING_WIDTH_FRAC
 import com.platter.music.ui.components.DiscMedalStyle
 import com.platter.music.ui.components.FallbackLivingLightAuroraCanvas
 import com.platter.music.ui.components.LIVING_LIGHT_AURORA_AGSL_SHADER
@@ -233,40 +235,57 @@ actual fun updatePlatformStaticAmbientBackdrop(
     baseIsDark: Boolean,
     coverImage: Any?,
     hasTrackBackdrop: Boolean,
+    coverAlpha: Float,
+    overlayCoverImage: Any?,
+    overlayCoverAlpha: Float,
+    topGradAlpha: Float,
+    midGradAlpha: Float,
+    lowGradAlpha: Float,
 ) {
     if (sourceWidthPx <= 1f || sourceHeightPx <= 1f) return
     val bw = 160
     val bh = (bw * sourceHeightPx / sourceWidthPx).roundToInt().coerceIn(160, 400)
-    val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+    val existing = backdrop.staticBitmap as? Bitmap
+    val bmp = if (existing != null &&
+        !existing.isRecycled &&
+        existing.isMutable &&
+        existing.width == bw &&
+        existing.height == bh &&
+        existing.config == Bitmap.Config.ARGB_8888
+    ) {
+        existing
+    } else {
+        Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+    }
     val canvas = AndroidCanvas(bmp)
     canvas.drawColor(backgroundColor.toArgb())
 
-    if (hasTrackBackdrop) {
-        val coverBmp = (coverImage as? coil3.BitmapImage)?.bitmap
-        if (coverBmp != null && !coverBmp.isRecycled && coverBmp.width > 1 && coverBmp.height > 1) {
-            val srcW = coverBmp.width.toFloat()
-            val srcH = coverBmp.height.toFloat()
-            val cropScale = maxOf(bw / srcW, bh / srcH) * 1.18f
-            val drawW = srcW * cropScale
-            val drawH = srcH * cropScale
-            val left = (bw - drawW) * 0.5f
-            val top = (bh - drawH) * 0.5f
-            val alpha = ((if (isDark) 0.44f else 0.30f) * intensity * 255f).roundToInt().coerceIn(0, 255)
-            val paint = Paint().apply {
-                isFilterBitmap = true
-                this.alpha = alpha
-            }
-            canvas.drawBitmap(coverBmp, null, RectF(left, top, left + drawW, top + drawH), paint)
+    fun drawScaledCover(img: Any?, alphaVal: Float) {
+        val coverBmp = (img as? coil3.BitmapImage)?.bitmap ?: return
+        if (coverBmp.isRecycled || coverBmp.width <= 1 || coverBmp.height <= 1 || alphaVal <= 0.002f) return
+        val srcW = coverBmp.width.toFloat()
+        val srcH = coverBmp.height.toFloat()
+        val cropScale = maxOf(bw / srcW, bh / srcH) * 1.18f
+        val drawW = srcW * cropScale
+        val drawH = srcH * cropScale
+        val left = (bw - drawW) * 0.5f
+        val top = (bh - drawH) * 0.5f
+        val paint = Paint().apply {
+            isFilterBitmap = true
+            this.alpha = (alphaVal * 255f).roundToInt().coerceIn(0, 255)
         }
+        canvas.drawBitmap(coverBmp, null, RectF(left, top, left + drawW, top + drawH), paint)
     }
 
-    val topA = if (baseIsDark) 0.66f else 0.46f
-    val midA = if (baseIsDark) 0.42f else 0.28f
-    val lowA = if (baseIsDark) 0.16f else 0.10f
+    if (hasTrackBackdrop) {
+        drawScaledCover(coverImage, coverAlpha * intensity)
+        drawScaledCover(overlayCoverImage, overlayCoverAlpha * intensity)
+    }
+
     val gradColors = intArrayOf(
-        topColor.copy(alpha = (topA * intensity).coerceIn(0f, 1f)).toArgb(),
-        midColor.copy(alpha = (midA * intensity).coerceIn(0f, 1f)).toArgb(),
-        midColor.copy(alpha = (lowA * intensity).coerceIn(0f, 1f)).toArgb(),
+        topColor.copy(alpha = (topGradAlpha * intensity).coerceIn(0f, 1f)).toArgb(),
+        midColor.copy(alpha = (midGradAlpha * intensity).coerceIn(0f, 1f)).toArgb(),
+        midColor.copy(alpha = (lowGradAlpha * intensity).coerceIn(0f, 1f)).toArgb(),
         backgroundColor.copy(alpha = 0.82f).toArgb(),
     )
     val gradPaint = Paint().apply {
@@ -943,12 +962,12 @@ actual fun PlatformEngravedRingText(
             modifier = modifier.drawWithCache {
                 val lw = size.width.toInt().coerceAtLeast(1)
                 val lh = size.height.toInt().coerceAtLeast(1)
-                val ringRadius = platterRadius * 0.948f
+                val ringRadius = platterRadius * DISC_RING_MID_FRAC
+                val ringThicknessPx = platterRadius * DISC_RING_WIDTH_FRAC
                 val circumference = (2.0 * Math.PI * ringRadius).toFloat().coerceAtLeast(1f)
-                val minFontPx = with(density) { 7.dp.toPx() }
-                val baseFontPx = with(density) {
-                    (platterRadius * 0.050f).coerceIn(8.dp.toPx(), 21.dp.toPx())
-                }
+                val minFontPx = minOf(with(density) { 6.dp.toPx() }, ringThicknessPx * 0.30f)
+                val maxFontPx = minOf(with(density) { 18.dp.toPx() }, ringThicknessPx * 0.44f)
+                val baseFontPx = minOf(platterRadius * 0.044f, maxFontPx).coerceAtLeast(minFontPx)
                 var fontPx = baseFontPx
                 val cycle = "$unitText ★ "
 
@@ -958,11 +977,11 @@ actual fun PlatformEngravedRingText(
                     ).apply {
                         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                         textSize = fontPx
-                        letterSpacing = if (isDiamond) 0.18f else 0.14f
+                        letterSpacing = if (isDiamond) 0.14f else 0.11f
                     }
                     val cycleW0 = paint.measureText(cycle)
-                    if (cycleW0 > circumference * 0.95f && cycleW0 > 1f) {
-                        fontPx = (fontPx * (circumference * 0.89f / cycleW0)).coerceAtLeast(minFontPx)
+                    if (cycleW0 > circumference * 0.90f && cycleW0 > 1f) {
+                        fontPx = (fontPx * (circumference * 0.86f / cycleW0)).coerceAtLeast(minFontPx)
                         paint.textSize = fontPx
                     }
                     val cycleW = paint.measureText(cycle).coerceAtLeast(1f)
@@ -1166,26 +1185,11 @@ private fun AgslVinylDiscSurface(
                 clipCache[2] = platterRadius
             }
 
-            if (!freezeBackdropProvider() &&
-                activeBackdrop === discBackdrop &&
-                ensureAndroidSharedBlurredBackdrop(discBackdrop, discBlurPx, 80L) &&
-                discBackdrop.blurredSourceWidth > 0 &&
-                discBackdrop.blurredSourceHeight > 0
-            ) {
-                val sx = discBackdrop.blurredWidth.toFloat() / discBackdrop.blurredSourceWidth.toFloat()
-                val sy = discBackdrop.blurredHeight.toFloat() / discBackdrop.blurredSourceHeight.toFloat()
-                clipPath(ringClipPath) {
-                    translate(left = -dx, top = -dy) {
-                        scale(scaleX = 1f / sx, scaleY = 1f / sy, pivot = Offset.Zero) {
-                            drawLayer(discBackdrop.blurredLayer)
-                        }
-                    }
-                }
-            } else {
-                clipPath(ringClipPath) {
-                    translate(left = -dx, top = -dy) {
-                        drawLayer(activeBackdrop.layer)
-                    }
+            // discBackdrop.layer already contains 160px blurred covers, smooth gradient, and 14f-blurred aurora;
+            // drawing it directly avoids both the RenderEffect pass and any blur pop when the disc lands.
+            clipPath(ringClipPath) {
+                translate(left = -dx, top = -dy) {
+                    drawLayer(activeBackdrop.layer)
                 }
             }
         }
