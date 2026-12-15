@@ -346,17 +346,21 @@ actual fun updatePlatformStaticAmbientBackdrop(
         gradShader.close()
 
         val snapshot = surface.makeImageSnapshot()
-        val prev = backdrop.staticBitmap as? SkiaImage
-        backdrop.staticBitmap = snapshot
-        backdrop.staticBitmapWidth = bw
-        backdrop.staticBitmapHeight = bh
-        backdrop.staticSourceWidth = sourceWidthPx
-        backdrop.staticSourceHeight = sourceHeightPx
+        val pool = backdrop.staticBitmapPool
+        val nextSlot = (backdrop.staticBitmapPoolIndex + 1) % pool.size
+        val evicted = pool[nextSlot] as? SkiaImage
+        pool[nextSlot] = snapshot
+        backdrop.staticBitmapPoolIndex = nextSlot
         Snapshot.withoutReadObservation {
+            backdrop.staticBitmap = snapshot
+            backdrop.staticBitmapWidth = bw
+            backdrop.staticBitmapHeight = bh
+            backdrop.staticSourceWidth = sourceWidthPx
+            backdrop.staticSourceHeight = sourceHeightPx
             backdrop.staticBitmapVersion += 1
         }
-        if (prev != null && prev !== snapshot) {
-            runCatching { prev.close() }
+        if (evicted != null && evicted !== snapshot) {
+            runCatching { evicted.close() }
         }
     } finally {
         surface.close()
@@ -1128,9 +1132,9 @@ actual fun PlatformEngravedRingText(
                 val ringRadius = platterRadius * DISC_RING_MID_FRAC
                 val ringThicknessPx = platterRadius * DISC_RING_WIDTH_FRAC
                 val circumference = (2.0 * kotlin.math.PI * ringRadius).toFloat().coerceAtLeast(1f)
-                val minFontPx = minOf(6.dp.toPx(), ringThicknessPx * 0.30f)
-                val maxFontPx = minOf(18.dp.toPx(), ringThicknessPx * 0.44f)
-                var fontPx = minOf(platterRadius * 0.044f, maxFontPx).coerceAtLeast(minFontPx)
+                val minFontPx = minOf(4.dp.toPx(), ringThicknessPx * 0.36f)
+                val maxFontPx = minOf(9.5.dp.toPx(), ringThicknessPx * 0.56f)
+                var fontPx = minOf(platterRadius * 0.023f, maxFontPx).coerceAtLeast(minFontPx)
                 val baseSpacing = fontPx * (if (isDiamond) 0.14f else 0.11f)
                 val cycleGraphemes = splitGraphemes("$unitText ★ ")
 

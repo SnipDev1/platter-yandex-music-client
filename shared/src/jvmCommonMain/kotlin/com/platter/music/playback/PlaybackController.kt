@@ -397,7 +397,7 @@ class PlaybackController(
                 val s = currentStrings()
                 val cur = _state.value
                 val curTrack = cur.currentTrack
-                if (curTrack != null && cur.isTonearmOnRecord && cur.currentIndex in cur.queue.indices && autoRetryCount < 2) {
+                if (curTrack != null && cur.isTonearmOnRecord && cur.currentIndex in cur.queue.indices && autoRetryCount < 3) {
                     val activeMediaId = backend.currentMediaId
                     val mismatchedIdx = if (activeMediaId != null && activeMediaId != curTrack.id) {
                         cur.queue.indexOfFirst { it.id == activeMediaId }.takeIf { it in cur.queue.indices }
@@ -411,11 +411,17 @@ class PlaybackController(
                     }
                     prefetchedSources.remove("${targetTrack.id}:${prefs.settings.value.audioQuality.apiValue}")
                     prefetchedSources.remove("${targetTrack.id}:${prefs.settings.value.audioQuality.apiValue}:fc")
+                    backend.clearUpcomingMediaItems()
                     val attempt = ++autoRetryCount
+                    val delayMs = when (attempt) {
+                        1 -> 800L
+                        2 -> 2_000L
+                        else -> 4_000L
+                    }
                     val resumePos = if (mismatchedIdx != null) 0L else livePositionMs()
                     retryPlaybackJob?.cancel()
                     retryPlaybackJob = scope.launch {
-                        delay(1_200L * attempt)
+                        delay(delayMs)
                         val latest = _state.value
                         if (latest.isTonearmOnRecord && targetIdx in latest.queue.indices && latest.queue[targetIdx].id == targetTrack.id) {
                             if (isRoomParticipant) {
@@ -865,6 +871,9 @@ class PlaybackController(
         val pos = (positionMsOverride ?: livePositionMs()).coerceAtLeast(0L)
         val dur = s.durationMs.takeIf { it > 0L } ?: track.durationMs
         val paused = pausedOverride ?: !s.isPlaying
+        if (!paused) {
+            lastLocalTakeoverWallMs = maxOf(lastLocalTakeoverWallMs, System.currentTimeMillis())
+        }
         if (!track.id.startsWith("local_") && prefs.settings.value.autoSyncAcrossDevices) {
             if (fullQueue) {
                 ynisonClient.publishFullState(
@@ -1043,7 +1052,7 @@ class PlaybackController(
         val curState = _state.value
         val inLocalTakeoverCooldown = (monotonicMs() - lastLocalTakeoverClockMs) < 2_500L
         val isStaleRemote = (curState.isPlaying || curState.isTonearmOnRecord) &&
-            remote.serverMs > 0L && lastLocalTakeoverWallMs > 0L && remote.serverMs <= lastLocalTakeoverWallMs
+            (remote.serverMs <= 0L || (lastLocalTakeoverWallMs > 0L && remote.serverMs <= lastLocalTakeoverWallMs))
         if (isStaleRemote || (inLocalTakeoverCooldown && (curState.isPlaying || curState.isTonearmOnRecord || remote.paused))) {
             return
         }
@@ -1143,7 +1152,7 @@ class PlaybackController(
         }
         val inLocalTakeoverCooldown = (monotonicMs() - lastLocalTakeoverClockMs) < 2_500L
         val isStaleRemote = (curState.isPlaying || curState.isTonearmOnRecord) &&
-            remote.statusTimestampMs > 0L && lastLocalTakeoverWallMs > 0L && remote.statusTimestampMs <= lastLocalTakeoverWallMs
+            (remote.statusTimestampMs <= 0L || (lastLocalTakeoverWallMs > 0L && remote.statusTimestampMs <= lastLocalTakeoverWallMs))
         if (isStaleRemote || (inLocalTakeoverCooldown && (curState.isPlaying || curState.isTonearmOnRecord || remote.paused))) {
             return
         }
@@ -1345,7 +1354,7 @@ class PlaybackController(
         prefetchJob?.cancel()
         prefetchNextJob?.cancel()
         abortScrubIfActive()
-        if (backend.isConnected) {
+        if (backend.isConnected && backend.isPlaying) {
             backend.pause()
         }
         markLocalTakeoverAndClearMirror()
@@ -1528,6 +1537,7 @@ class PlaybackController(
             }
             _state.update { it.copy(isTonearmOnRecord = true) }
             controller.play()
+            schedulePrefetchNextTrack()
             broadcastHostRoomUpdate(positionMs = finalPosMs, isPlaying = true, barrier = false)
             publishPlaybackToRemotes(
                 fullQueue = true,
@@ -1737,6 +1747,7 @@ class PlaybackController(
             )
             return
         }
+        lastLocalTakeoverWallMs = maxOf(lastLocalTakeoverWallMs, System.currentTimeMillis())
         backend.resetTimeline(clamped)
         backend.seekTo(clamped)
         _positionMs.value = clamped
@@ -1864,6 +1875,9 @@ class PlaybackController(
         val dur = s.durationMs.takeIf { it > 0L } ?: s.currentTrack?.durationMs ?: 0L
         val clamped = finalPositionMs.coerceIn(0L, dur.coerceAtLeast(0L))
         backend.setPlaybackParams(1.0f, 1.0f)
+        if (wasPlayingBeforeScrub || s.isTonearmOnRecord) {
+            lastLocalTakeoverWallMs = maxOf(lastLocalTakeoverWallMs, System.currentTimeMillis())
+        }
         backend.resetTimeline(clamped)
         backend.seekTo(clamped)
         backend.volume = volumeBeforeScrub
@@ -2761,6 +2775,7 @@ class PlaybackController(
         accumulatedPlayedMs = 0L
         lastPlayingTickMs = monotonicMs()
         lastYnisonHeartbeatClockMs = lastPlayingTickMs
+        lastLocalTakeoverWallMs = maxOf(lastLocalTakeoverWallMs, System.currentTimeMillis())
         lastFlushedPlayedMs = 0L
 
         val prevCover = prevTrack?.coverUrl(600)
@@ -2871,7 +2886,7 @@ class PlaybackController(
         lastFlushedPlayedMs = 0L
 
         abortScrubIfActive()
-        if (backend.isConnected) {
+        if (backend.isConnected && backend.isPlaying) {
             backend.pause()
         }
         scrubAudioBuffer.reset(track.id)

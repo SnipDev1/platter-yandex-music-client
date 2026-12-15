@@ -180,25 +180,20 @@ class QueueModesTest {
     }
 
     @Test
-    fun `shouldUseGoldDiamondEngraving selects gold for cool covers and silver for warm or neutral ones`() {
-        assertTrue(
-            com.platter.music.ui.components.shouldUseGoldDiamondEngraving(
-                primaryColor = androidx.compose.ui.graphics.Color(0xFF3DA8FF),
-                secondaryColor = androidx.compose.ui.graphics.Color(0xFFB85CFF),
-            ),
+    fun `resolveEngravingPalette uses white text on dark diamond and black text on light diamond`() {
+        val (darkInk, _) = resolveEngravingPalette(
+            medalStyle = DiscMedalStyle.DIAMOND,
+            isDark = true,
         )
-        assertFalse(
-            com.platter.music.ui.components.shouldUseGoldDiamondEngraving(
-                primaryColor = androidx.compose.ui.graphics.Color(0xFFFA703D),
-                secondaryColor = androidx.compose.ui.graphics.Color(0xFFFAC747),
-            ),
+        val darkLuma = darkInk.red * 0.299f + darkInk.green * 0.587f + darkInk.blue * 0.114f
+        assertTrue("Expected white diamond engraving on dark background, got luma=$darkLuma", darkLuma > 0.85f)
+
+        val (lightInk, _) = resolveEngravingPalette(
+            medalStyle = DiscMedalStyle.DIAMOND,
+            isDark = false,
         )
-        assertFalse(
-            com.platter.music.ui.components.shouldUseGoldDiamondEngraving(
-                primaryColor = androidx.compose.ui.graphics.Color(0xFF282D36),
-                secondaryColor = androidx.compose.ui.graphics.Color(0xFF1A1E24),
-            ),
-        )
+        val lightLuma = lightInk.red * 0.299f + lightInk.green * 0.587f + lightInk.blue * 0.114f
+        assertTrue("Expected black diamond engraving on light background, got luma=$lightLuma", lightLuma < 0.15f)
     }
 
     @Test

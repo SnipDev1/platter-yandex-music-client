@@ -107,7 +107,7 @@ class DesktopShadersTest {
 
                         assertTrue(surface.readPixels(bitmap, 0, 0))
                         val groovePx = bitmap.getColor(48 + 30, 48)
-                        val ringPx = bitmap.getColor(48 + 16, 48)
+                        val ringPx = bitmap.getColor(48 + 15, 48)
                         val grooveA = (groovePx ushr 24) and 0xFF
                         val ringA = (ringPx ushr 24) and 0xFF
                         assertTrue("Glass groove pixel should be translucent ($grooveA) for mode $mode", grooveA in 20..220)

@@ -81,6 +81,7 @@ class DesktopPlaybackBackend(
         private const val SEEK_END = 2
         private const val AVSEEK_SIZE = 0x10000
         private const val AVERROR_EOF = -541478725
+        private const val AVERROR_EIO = -5
         private val AVERROR_EAGAIN = if (DesktopOs.current == DesktopOs.MAC) -35 else -11
 
         @Volatile
@@ -116,13 +117,18 @@ class DesktopPlaybackBackend(
                     try {
                         val session = opaque?.address()?.let(avioSessions::get)
                         if (session == null || session.shouldStop() || buf == null || bufSize <= 0) {
-                            -1
+                            AVERROR_EIO
                         } else {
                             val toRead = minOf(bufSize, session.tempBuf.size)
                             val offset = session.positionRef.get()
                             val n = session.source.readAt(offset, session.tempBuf, toRead)
                             if (n <= 0) {
-                                AVERROR_EOF
+                                val total = session.source.totalSize()
+                                if (total > 0L && offset >= total) {
+                                    AVERROR_EOF
+                                } else {
+                                    AVERROR_EIO
+                                }
                             } else {
                                 buf.position(0)
                                 buf.put(session.tempBuf, 0, n)
@@ -131,7 +137,7 @@ class DesktopPlaybackBackend(
                             }
                         }
                     } catch (_: Throwable) {
-                        -1
+                        AVERROR_EIO
                     }
             }
         }
@@ -616,6 +622,7 @@ class DesktopPlaybackBackend(
         val sha = MessageDigest.getInstance("SHA-256")
             .digest(effectiveKey.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
+        if (activeCacheKeys.contains(sha)) return
         val existingMeta = File(mediaCacheDir, "$sha.meta")
         val existingBin = File(mediaCacheDir, "$sha.bin")
         val expectedLen = existingMeta.takeIf { it.isFile }?.readText()?.trim()?.toLongOrNull() ?: -1L
@@ -863,20 +870,21 @@ class DesktopPlaybackBackend(
     ) {
         var activeItem = initialItem
         var activeSeekMs = initialSeekMs
-        var line: SourceDataLine? = null
+        val lineRef = java.util.concurrent.atomic.AtomicReference<SourceDataLine?>(null)
 
         try {
-            line = openStereoOutputLine()
+            val initialLine = openStereoOutputLine()
             val aborted = synchronized(commandLock) {
                 if (localStop.get() || sessionGeneration != gen) {
                     true
                 } else {
-                    activeLine = line
+                    lineRef.set(initialLine)
+                    activeLine = initialLine
                     false
                 }
             }
             if (aborted) {
-                closeLineQuietly(line)
+                closeLineQuietly(initialLine)
                 return
             }
 
@@ -886,7 +894,7 @@ class DesktopPlaybackBackend(
                     initialSeekMs = activeSeekMs,
                     gen = gen,
                     localStop = localStop,
-                    line = line,
+                    lineRef = lineRef,
                 )
                 if (!endedNaturally || localStop.get() || sessionGeneration != gen) {
                     break
@@ -941,12 +949,13 @@ class DesktopPlaybackBackend(
                 listeners.forEach { it.onPlayerError(t.message ?: t.javaClass.simpleName) }
             }
         } finally {
+            val latestLine = lineRef.get()
             synchronized(commandLock) {
-                if (activeLine === line) {
+                if (activeLine === latestLine) {
                     activeLine = null
                 }
             }
-            closeLineQuietly(line)
+            closeLineQuietly(latestLine)
         }
     }
 
@@ -1102,7 +1111,7 @@ class DesktopPlaybackBackend(
         initialSeekMs: Long,
         gen: Long,
         localStop: AtomicBoolean,
-        line: SourceDataLine?,
+        lineRef: java.util.concurrent.atomic.AtomicReference<SourceDataLine?>,
     ): Boolean {
         var decoder: PreparedDecoder? = null
         var packet: AVPacket? = null
@@ -1166,6 +1175,36 @@ class DesktopPlaybackBackend(
 
             var reachedEof = false
             val streamTimeBase = stream.time_base()
+            var syncWallNs = System.nanoTime()
+            var syncWrittenAudioMs = 0.0
+            var fastDrainStreak = 0
+
+            fun resetPacingClock() {
+                syncWallNs = System.nanoTime()
+                syncWrittenAudioMs = 0.0
+                fastDrainStreak = 0
+            }
+
+            fun reopenOutputLine(): SourceDataLine? {
+                val oldLine = lineRef.get()
+                closeLineQuietly(oldLine)
+                val replacement = openStereoOutputLine()
+                val keep = synchronized(commandLock) {
+                    if (localStop.get() || sessionGeneration != gen) {
+                        false
+                    } else {
+                        lineRef.set(replacement)
+                        activeLine = replacement
+                        true
+                    }
+                }
+                if (!keep) {
+                    closeLineQuietly(replacement)
+                    return null
+                }
+                resetPacingClock()
+                return replacement
+            }
 
             fun waitWhilePaused(): Boolean {
                 var wasPaused = false
@@ -1179,12 +1218,12 @@ class DesktopPlaybackBackend(
                             if (!wasPaused) {
                                 wasPaused = true
                                 notifyChanged = updatePlayingFlagLocked(false)
-                                runCatching { line?.stop() }
+                                runCatching { lineRef.get()?.stop() }
                             }
                             runCatching { commandLock.wait(250L) }
                         } else {
                             if (wasPaused && playWhenReadyState) {
-                                runCatching { line?.start() }
+                                runCatching { lineRef.get()?.start() }
                                 notifyChanged = updatePlayingFlagLocked(true)
                             } else if (!playingState && playWhenReadyState) {
                                 notifyChanged = updatePlayingFlagLocked(true)
@@ -1193,7 +1232,10 @@ class DesktopPlaybackBackend(
                         }
                     }
                     notifyChanged?.let { playing -> listeners.forEach { it.onIsPlayingChanged(playing) } }
-                    resultReady?.let { return it }
+                    resultReady?.let { ready ->
+                        if (ready && wasPaused) resetPacingClock()
+                        return ready
+                    }
                 }
             }
 
@@ -1201,19 +1243,20 @@ class DesktopPlaybackBackend(
                 val pending = pendingSeekMs.getAndSet(-1L)
                 if (pending >= 0L) {
                     reachedEof = false
-                    line?.flush()
+                    lineRef.get()?.flush()
                     performSeek(fmtCtx, codecCtx, swrCtx, streamIdx, pending)
                     positionMsState = pending
                     timelineSamples.set((pending * OUTPUT_SAMPLE_RATE) / 1000L)
                     seekSkipTargetMs = pending
                     fractionalFramePos = 0.0
+                    resetPacingClock()
                 }
 
                 if (!waitWhilePaused()) return false
 
                 if (reachedEof) {
                     if (nextItem == null) {
-                        line?.drain()
+                        lineRef.get()?.drain()
                     }
                     return true
                 }
@@ -1404,25 +1447,55 @@ class DesktopPlaybackBackend(
                     prevL = pcmShorts[(convertedFrames - 1) * 2].toInt()
                     prevR = pcmShorts[(convertedFrames - 1) * 2 + 1].toInt()
 
-                    if (line != null && outBytesToWrite > 0) {
-                        var writtenTotal = 0
-                        while (writtenTotal < outBytesToWrite &&
-                            !localStop.get() &&
-                            sessionGeneration == gen &&
-                            pendingSeekMs.get() < 0L
-                        ) {
-                            val written = line.write(writeBuffer, writtenTotal, outBytesToWrite - writtenTotal)
-                            if (written <= 0) {
-                                if (!waitWhilePaused()) return false
-                                if (pendingSeekMs.get() >= 0L) break
-                                Thread.sleep(10L)
-                            } else {
-                                writtenTotal += written
+                    if (outBytesToWrite > 0) {
+                        var currentLine = lineRef.get()
+                        if (currentLine != null) {
+                            var writtenTotal = 0
+                            var stalledWriteMs = 0L
+                            while (writtenTotal < outBytesToWrite &&
+                                !localStop.get() &&
+                                sessionGeneration == gen &&
+                                pendingSeekMs.get() < 0L
+                            ) {
+                                val written = runCatching {
+                                    currentLine!!.write(writeBuffer, writtenTotal, outBytesToWrite - writtenTotal)
+                                }.getOrDefault(-1)
+                                if (written <= 0) {
+                                    if (!waitWhilePaused()) return false
+                                    if (pendingSeekMs.get() >= 0L) break
+                                    stalledWriteMs += 10L
+                                    if (written < 0 || stalledWriteMs >= 400L) {
+                                        currentLine = reopenOutputLine()
+                                        stalledWriteMs = 0L
+                                        if (currentLine == null) break
+                                    } else {
+                                        Thread.sleep(10L)
+                                    }
+                                } else {
+                                    writtenTotal += written
+                                    stalledWriteMs = 0L
+                                }
                             }
                         }
-                    } else if (line == null && outBytesToWrite > 0) {
-                        val sleepMs = (outBytesToWrite * 1000L) / (OUTPUT_SAMPLE_RATE * OUTPUT_CHANNELS * 2L)
-                        if (sleepMs > 0L) Thread.sleep(sleepMs)
+                        val chunkAudioMs = (outBytesToWrite.toDouble() / (OUTPUT_CHANNELS * 2.0) * 1000.0) /
+                            OUTPUT_SAMPLE_RATE.toDouble() / speed.coerceAtLeast(0.5)
+                        if (lineRef.get() == null) {
+                            val sleepMs = chunkAudioMs.toLong()
+                            if (sleepMs > 0L) Thread.sleep(sleepMs)
+                        } else if (chunkAudioMs > 0.0) {
+                            syncWrittenAudioMs += chunkAudioMs
+                            val elapsedWallMs = (System.nanoTime() - syncWallNs) / 1_000_000.0
+                            val aheadMs = syncWrittenAudioMs - elapsedWallMs
+                            if (aheadMs > 450.0) {
+                                fastDrainStreak++
+                                Thread.sleep(((aheadMs - 140.0).toLong()).coerceIn(5L, 120L))
+                                if (fastDrainStreak >= 4) {
+                                    reopenOutputLine()
+                                }
+                            } else if (aheadMs <= 220.0) {
+                                fastDrainStreak = 0
+                            }
+                        }
                     }
                 }
             }
@@ -1671,32 +1744,74 @@ private class HttpBlockCachedSource(
             )
             val avail = minOf(length.toLong(), blockEnd - offset).toInt()
             if (avail <= 0) return 0
+            val fileLen = raf.length()
+            if (offset >= fileLen) {
+                error("Missing audio bytes at offset=$offset fileLen=$fileLen total=$total")
+            }
             raf.seek(offset)
             val read = raf.read(dest, 0, avail)
-            return read.coerceAtLeast(0)
+            if (read <= 0) {
+                error("Short audio cache read at offset=$offset fileLen=$fileLen total=$total")
+            }
+            return read
         }
     }
 
     private fun ensureBlock(blockIdx: Int) {
-        var claimed = false
+        var claimedMask = 0
+        var hasClaim = false
         while (!closed && !shouldStop()) {
             synchronized(lock) {
                 if (closed || completedBlocks.get(blockIdx)) return
                 if (!inFlightBlocks.get(blockIdx)) {
-                    inFlightBlocks.set(blockIdx)
-                    claimed = true
+                    for (i in 0 until FETCH_BLOCKS) {
+                        val b = blockIdx + i
+                        if (!completedBlocks.get(b) && !inFlightBlocks.get(b)) {
+                            inFlightBlocks.set(b)
+                            claimedMask = claimedMask or (1 shl i)
+                        }
+                    }
+                    hasClaim = true
                 } else {
                     runCatching { lock.wait(50L) }
                 }
             }
-            if (claimed) break
+            if (hasClaim) break
         }
-        if (!claimed) return
+        if (!hasClaim) return
         try {
-            fetchBlockRange(startBlock = blockIdx, blockCount = FETCH_BLOCKS)
+            var lastErr: Throwable? = null
+            for (attempt in 0..2) {
+                if (closed || shouldStop()) return
+                val res = runCatching {
+                    fetchBlockRange(startBlock = blockIdx, blockCount = FETCH_BLOCKS)
+                }
+                if (res.isSuccess) {
+                    lastErr = null
+                    break
+                }
+                lastErr = res.exceptionOrNull()
+                if (attempt < 2 && !closed && !shouldStop()) {
+                    runCatching { Thread.sleep(if (attempt == 0) 150L else 450L) }
+                }
+            }
+            if (lastErr != null) throw lastErr
+            if (rangeSupported) {
+                val ok = synchronized(lock) {
+                    val total = totalBytes
+                    completedBlocks.get(blockIdx) || (total in 1L..((blockIdx.toLong() + 1L) * BLOCK_SIZE) && raf.length() > blockIdx.toLong() * BLOCK_SIZE)
+                }
+                if (!ok && !closed && !shouldStop()) {
+                    error("Incomplete audio block $blockIdx after fetch")
+                }
+            }
         } finally {
             synchronized(lock) {
-                inFlightBlocks.clear(blockIdx)
+                for (i in 0 until FETCH_BLOCKS) {
+                    if ((claimedMask and (1 shl i)) != 0) {
+                        inFlightBlocks.clear(blockIdx + i)
+                    }
+                }
                 lock.notifyAll()
             }
         }
@@ -1752,7 +1867,10 @@ private class HttpBlockCachedSource(
 
         httpClient.newCall(req).execute().use { resp ->
             if (resp.code == 416) {
-                return
+                if (knownTotal > 0L && startByte >= knownTotal) {
+                    return
+                }
+                error("HTTP 416 fetching audio range $startByte-$endByte")
             }
             if (!resp.isSuccessful) {
                 error("HTTP ${resp.code} fetching audio range")
@@ -1779,6 +1897,9 @@ private class HttpBlockCachedSource(
                     }
                 }
                 if (closed || shouldStop()) return
+                if (writePos == startByte) {
+                    error("Empty HTTP 206 audio range $startByte-$endByte")
+                }
                 synchronized(lock) {
                     if (closed) return
                     val endWritten = writePos
@@ -1844,7 +1965,14 @@ private class HttpBlockCachedSource(
         if (total <= 0L) return
         val numBlocks = ((total + BLOCK_SIZE - 1) / BLOCK_SIZE).toInt()
         if (completedBlocks.nextClearBit(0) >= numBlocks) {
-            runCatching { metaFile.writeText(total.toString()) }
+            runCatching {
+                val tmp = File(metaFile.parentFile, "${metaFile.name}.tmp")
+                tmp.writeText(total.toString())
+                if (!tmp.renameTo(metaFile)) {
+                    metaFile.writeText(total.toString())
+                    tmp.delete()
+                }
+            }
         }
     }
 

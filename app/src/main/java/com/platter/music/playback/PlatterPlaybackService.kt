@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -52,6 +53,7 @@ class PlatterPlaybackService : MediaSessionService() {
     private var streamClient: OkHttpClient? = null
     private var lastSyncedButtonsKey: Triple<Boolean, Boolean, Int>? = null
     private var playbackWakeLock: PowerManager.WakeLock? = null
+    private var playbackWifiLock: WifiManager.WifiLock? = null
 
     private fun updateWakeLock(shouldHold: Boolean) {
         if (shouldHold) {
@@ -64,9 +66,27 @@ class PlatterPlaybackService : MediaSessionService() {
             if (!wl.isHeld) {
                 runCatching { wl.acquire(2 * 60 * 60 * 1000L) }
             }
+            val wifiLock = playbackWifiLock ?: run {
+                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    @Suppress("DEPRECATION")
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                wm?.createWifiLock(mode, "Platter:PlaybackWifiLock")?.apply {
+                    setReferenceCounted(false)
+                }?.also { playbackWifiLock = it }
+            }
+            if (wifiLock != null && !wifiLock.isHeld) {
+                runCatching { wifiLock.acquire() }
+            }
         } else {
             playbackWakeLock?.let { wl ->
                 if (wl.isHeld) runCatching { wl.release() }
+            }
+            playbackWifiLock?.let { wifi ->
+                if (wifi.isHeld) runCatching { wifi.release() }
             }
         }
     }
@@ -139,11 +159,21 @@ class PlatterPlaybackService : MediaSessionService() {
                 addListener(object : Player.Listener {
                     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                         val state = playbackState
-                        updateWakeLock(playWhenReady && (state == Player.STATE_READY || state == Player.STATE_BUFFERING))
+                        val ctrlState = app.playbackController.state.value
+                        updateWakeLock(
+                            playWhenReady ||
+                                ctrlState.isTonearmOnRecord ||
+                                (state == Player.STATE_READY || state == Player.STATE_BUFFERING),
+                        )
                     }
 
                     override fun onPlaybackStateChanged(playbackState: Int) {
-                        updateWakeLock(playWhenReady && (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING))
+                        val ctrlState = app.playbackController.state.value
+                        updateWakeLock(
+                            playWhenReady ||
+                                (ctrlState.isTonearmOnRecord && playbackState != Player.STATE_ENDED) ||
+                                (playWhenReady && (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING)),
+                        )
                     }
 
                     override fun onPositionDiscontinuity(
@@ -318,6 +348,7 @@ class PlatterPlaybackService : MediaSessionService() {
         app.onServiceTimelineReset = null
         updateWakeLock(false)
         playbackWakeLock = null
+        playbackWifiLock = null
         mediaSession?.run {
             player.release()
             release()

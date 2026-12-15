@@ -149,6 +149,20 @@ object TonearmGeometry {
         return (currentMs + deltaMs).coerceIn(0L, durationMs)
     }
 
+    /** Returns signed 6x platter spin velocity during hold-seek, or 0f at track boundaries. */
+    fun resolveHoldSeekVelocityDegPerSec(
+        holdDir: Int,
+        currentPositionMs: Long,
+        durationMs: Long,
+        speedMultiplier: Float = 6f,
+    ): Float {
+        val dir = holdDir.coerceIn(-1, 1)
+        if (dir == 0) return 0f
+        val hitBoundary = (dir < 0 && currentPositionMs <= 0L) ||
+            (dir > 0 && durationMs > 0L && currentPositionMs >= durationMs)
+        return if (hitBoundary) 0f else RPM_33_DEG_PER_SEC * speedMultiplier * dir.toFloat()
+    }
+
     fun stepInertialScrub(
         velocityDegPerSec: Float,
         dtSec: Float,

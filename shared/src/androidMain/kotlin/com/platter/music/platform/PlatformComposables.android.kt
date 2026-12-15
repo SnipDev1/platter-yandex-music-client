@@ -245,7 +245,9 @@ actual fun updatePlatformStaticAmbientBackdrop(
     if (sourceWidthPx <= 1f || sourceHeightPx <= 1f) return
     val bw = 160
     val bh = (bw * sourceHeightPx / sourceWidthPx).roundToInt().coerceIn(160, 400)
-    val existing = backdrop.staticBitmap as? Bitmap
+    val pool = backdrop.staticBitmapPool
+    val nextSlot = (backdrop.staticBitmapPoolIndex + 1) % pool.size
+    val existing = pool[nextSlot] as? Bitmap
     val bmp = if (existing != null &&
         !existing.isRecycled &&
         existing.isMutable &&
@@ -257,6 +259,8 @@ actual fun updatePlatformStaticAmbientBackdrop(
     } else {
         Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
     }
+    pool[nextSlot] = bmp
+    backdrop.staticBitmapPoolIndex = nextSlot
     val canvas = AndroidCanvas(bmp)
     canvas.drawColor(backgroundColor.toArgb())
 
@@ -300,13 +304,14 @@ actual fun updatePlatformStaticAmbientBackdrop(
         )
     }
     canvas.drawRect(0f, 0f, bw.toFloat(), bh.toFloat(), gradPaint)
+    bmp.prepareToDraw()
 
-    backdrop.staticBitmap = bmp
-    backdrop.staticBitmapWidth = bw
-    backdrop.staticBitmapHeight = bh
-    backdrop.staticSourceWidth = sourceWidthPx
-    backdrop.staticSourceHeight = sourceHeightPx
     Snapshot.withoutReadObservation {
+        backdrop.staticBitmap = bmp
+        backdrop.staticBitmapWidth = bw
+        backdrop.staticBitmapHeight = bh
+        backdrop.staticSourceWidth = sourceWidthPx
+        backdrop.staticSourceHeight = sourceHeightPx
         backdrop.staticBitmapVersion += 1
     }
 }
@@ -965,9 +970,9 @@ actual fun PlatformEngravedRingText(
                 val ringRadius = platterRadius * DISC_RING_MID_FRAC
                 val ringThicknessPx = platterRadius * DISC_RING_WIDTH_FRAC
                 val circumference = (2.0 * Math.PI * ringRadius).toFloat().coerceAtLeast(1f)
-                val minFontPx = minOf(with(density) { 6.dp.toPx() }, ringThicknessPx * 0.30f)
-                val maxFontPx = minOf(with(density) { 18.dp.toPx() }, ringThicknessPx * 0.44f)
-                val baseFontPx = minOf(platterRadius * 0.044f, maxFontPx).coerceAtLeast(minFontPx)
+                val minFontPx = minOf(with(density) { 4.dp.toPx() }, ringThicknessPx * 0.36f)
+                val maxFontPx = minOf(with(density) { 9.5.dp.toPx() }, ringThicknessPx * 0.56f)
+                val baseFontPx = minOf(platterRadius * 0.023f, maxFontPx).coerceAtLeast(minFontPx)
                 var fontPx = baseFontPx
                 val cycle = "$unitText ★ "
 

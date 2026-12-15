@@ -109,4 +109,15 @@ class TonearmGeometryTest {
         assertTrue("Fast spin ($fastSteps) should coast longer than slow ($slowSteps)", fastSteps > slowSteps)
         assertTrue("Reverse spin ($revDeg) should stay negative", revDeg < -80f)
     }
+
+    @Test
+    fun `resolveHoldSeekVelocityDegPerSec returns signed 6x velocity and zeroes at track bounds`() {
+        val fwd = TonearmGeometry.resolveHoldSeekVelocityDegPerSec(holdDir = 1, currentPositionMs = 20_000L, durationMs = 120_000L)
+        val rev = TonearmGeometry.resolveHoldSeekVelocityDegPerSec(holdDir = -1, currentPositionMs = 20_000L, durationMs = 120_000L)
+        assertEquals(TonearmGeometry.RPM_33_DEG_PER_SEC * 6f, fwd, 1e-4f)
+        assertEquals(-TonearmGeometry.RPM_33_DEG_PER_SEC * 6f, rev, 1e-4f)
+        assertEquals(0f, TonearmGeometry.resolveHoldSeekVelocityDegPerSec(holdDir = -1, currentPositionMs = 0L, durationMs = 120_000L), 1e-4f)
+        assertEquals(0f, TonearmGeometry.resolveHoldSeekVelocityDegPerSec(holdDir = 1, currentPositionMs = 120_000L, durationMs = 120_000L), 1e-4f)
+        assertEquals(0f, TonearmGeometry.resolveHoldSeekVelocityDegPerSec(holdDir = 0, currentPositionMs = 20_000L, durationMs = 120_000L), 1e-4f)
+    }
 }

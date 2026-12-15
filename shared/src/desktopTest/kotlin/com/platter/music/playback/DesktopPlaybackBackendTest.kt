@@ -323,6 +323,72 @@ class DesktopPlaybackBackendTest {
         assertEquals(candidates.size, candidates.distinct().size)
     }
 
+    @Test
+    fun `mid-track HTTP range failure triggers onPlayerError instead of false track end or skip`() {
+        val tempDir = Files.createTempDirectory("platter-err-test").toFile()
+        val server = MockWebServer()
+        try {
+            val wavBytes = buildStereoPcmWav(durationMs = 3_500L, freqHz = 440.0)
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val range = request.getHeader("Range").orEmpty()
+                    return if (range.startsWith("bytes=0-")) {
+                        val end = minOf(262_143, wavBytes.size - 1)
+                        val slice = wavBytes.copyOfRange(0, end + 1)
+                        MockResponse()
+                            .setResponseCode(206)
+                            .setHeader("Content-Range", "bytes 0-$end/${wavBytes.size}")
+                            .setBody(Buffer().write(slice))
+                    } else {
+                        MockResponse().setResponseCode(416)
+                    }
+                }
+            }
+            server.start()
+
+            val scrub = ScrubAudioBuffer()
+            val backend = DesktopPlaybackBackend(
+                cacheDir = tempDir,
+                httpClient = OkHttpClient(),
+                scrubAudioBuffer = scrub,
+            )
+            val errorLatch = CountDownLatch(1)
+            val endedOrSkipped = AtomicReference(false)
+            val errors = CopyOnWriteArrayList<String>()
+
+            backend.addListener(object : PlaybackBackend.Listener {
+                override fun onIsPlayingChanged(isPlaying: Boolean) = Unit
+                override fun onPlaybackStateChanged(isBuffering: Boolean, isReady: Boolean, isEnded: Boolean) {
+                    if (isEnded) endedOrSkipped.set(true)
+                }
+                override fun onAutoTransition(mediaId: String) {
+                    endedOrSkipped.set(true)
+                }
+                override fun onPlayerError(message: String) {
+                    errors.add(message)
+                    errorLatch.countDown()
+                }
+            })
+
+            try {
+                val url = server.url("/track.wav").toString()
+                backend.setMediaItem("err-1", url, "Err", "Test", null, null, cacheKey = "err-key-1")
+                backend.setNextMediaItem("err-2", url, "Next", "Test", null, null, cacheKey = "err-key-2")
+                backend.seekTo(2_200L)
+                backend.play()
+
+                assertTrue("Expected onPlayerError on mid-stream 416 failure (errors=$errors)", errorLatch.await(15, TimeUnit.SECONDS))
+                Thread.sleep(250L)
+                assertEquals("Must not report natural EOF or skip next on stream error", false, endedOrSkipped.get())
+            } finally {
+                backend.release()
+            }
+        } finally {
+            runCatching { server.shutdown() }
+            tempDir.deleteRecursively()
+        }
+    }
+
     private fun buildStereoPcmWav(
         sampleRate: Int = 44_100,
         durationMs: Long,

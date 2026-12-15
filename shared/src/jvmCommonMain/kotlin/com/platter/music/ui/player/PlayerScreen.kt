@@ -327,6 +327,7 @@ fun PlayerScreen(
     val track = playerState.currentTrack
     val activeCrate = playerState.activeCrate
     var seekPreviewMs by remember(track?.id) { mutableStateOf<Long?>(null) }
+    val holdSeekDirectionState = remember(track?.id) { mutableIntStateOf(0) }
     val isTrackLiked = track != null && likedTrackIds.contains(track.id)
     val popularTrackIds = LocalPopularTrackIds.current
     val currentMedalStyle = if (track != null) {
@@ -560,6 +561,7 @@ fun PlayerScreen(
                     onDeckCenterChanged = onDeckCenterChanged,
                     menuFlipProgressProvider = menuFlipProgressProvider,
                     swipeFractionState = swipeFractionState,
+                    holdSeekDirectionProvider = { holdSeekDirectionState.intValue },
                     modifier = Modifier
                         .weight(leftWeight)
                         .fillMaxHeight(),
@@ -778,6 +780,7 @@ fun PlayerScreen(
                                 onBeginHoldSeek = onBeginHoldSeek,
                                 onStepHoldSeek = onStepHoldSeek,
                                 onEndHoldSeek = onEndHoldSeek,
+                                onHoldSeekDirectionChanged = { holdSeekDirectionState.intValue = it },
                                 onSeekPreviewMsChanged = { seekPreviewMs = it },
                                 onToggleLike = onToggleLike,
                                 onFireworkBurst = onFireworkBurst,
@@ -906,6 +909,7 @@ fun PlayerScreen(
                     onDeckCenterChanged = onDeckCenterChanged,
                     menuFlipProgressProvider = menuFlipProgressProvider,
                     swipeFractionState = swipeFractionState,
+                    holdSeekDirectionProvider = { holdSeekDirectionState.intValue },
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
@@ -960,6 +964,7 @@ fun PlayerScreen(
                         onBeginHoldSeek = onBeginHoldSeek,
                         onStepHoldSeek = onStepHoldSeek,
                         onEndHoldSeek = onEndHoldSeek,
+                        onHoldSeekDirectionChanged = { holdSeekDirectionState.intValue = it },
                         onSeekPreviewMsChanged = { seekPreviewMs = it },
                         onToggleLike = onToggleLike,
                         onFireworkBurst = onFireworkBurst,
@@ -1029,6 +1034,7 @@ private fun PlayerDeckStage(
     onDeckCenterChanged: ((Offset) -> Unit)? = null,
     menuFlipProgressProvider: () -> Float = { 0f },
     swipeFractionState: MutableFloatState? = null,
+    holdSeekDirectionProvider: () -> Int = { 0 },
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -1246,6 +1252,7 @@ private fun PlayerDeckStage(
                         onCommitLiveSwipeNext = onCommitLiveSwipeNext,
                         onCommitLiveSwipePrev = onCommitLiveSwipePrev,
                         swipeFractionState = swipeFractionState,
+                        holdSeekDirectionProvider = holdSeekDirectionProvider,
                         onWheelSeekDeltaMs = if (uiActions.isDesktop && !controlsLocked && playerState.durationMs > 0L) {
                             { deltaMs ->
                                 val now = System.currentTimeMillis()
@@ -1616,6 +1623,7 @@ private fun PlayerTransportRow(
     onBeginHoldSeek: () -> Boolean = { false },
     onStepHoldSeek: (Long) -> Long = { 0L },
     onEndHoldSeek: () -> Unit = {},
+    onHoldSeekDirectionChanged: (Int) -> Unit = {},
     onSeekPreviewMsChanged: (Long?) -> Unit = {},
     onToggleLike: () -> Unit,
     onFireworkBurst: (isLike: Boolean) -> Unit,
@@ -1712,6 +1720,7 @@ private fun PlayerTransportRow(
                 onBeginHoldSeek = onBeginHoldSeek,
                 onStepHoldSeek = onStepHoldSeek,
                 onEndHoldSeek = onEndHoldSeek,
+                onHoldSeekDirectionChanged = onHoldSeekDirectionChanged,
                 onHoldPreviewMsChanged = onSeekPreviewMsChanged,
             ) {
                 Icon(
@@ -1856,6 +1865,7 @@ private fun PlayerTransportRow(
                 onBeginHoldSeek = onBeginHoldSeek,
                 onStepHoldSeek = onStepHoldSeek,
                 onEndHoldSeek = onEndHoldSeek,
+                onHoldSeekDirectionChanged = onHoldSeekDirectionChanged,
                 onHoldPreviewMsChanged = onSeekPreviewMsChanged,
             ) {
                 Icon(
@@ -1924,6 +1934,7 @@ private fun HoldSeekSkipButton(
     onBeginHoldSeek: () -> Boolean,
     onStepHoldSeek: (Long) -> Long,
     onEndHoldSeek: () -> Unit,
+    onHoldSeekDirectionChanged: (Int) -> Unit,
     onHoldPreviewMsChanged: (Long?) -> Unit,
     content: @Composable () -> Unit,
 ) {
@@ -1934,7 +1945,9 @@ private fun HoldSeekSkipButton(
     val latestOnBegin by rememberUpdatedState(onBeginHoldSeek)
     val latestOnStep by rememberUpdatedState(onStepHoldSeek)
     val latestOnEnd by rememberUpdatedState(onEndHoldSeek)
+    val latestOnHoldDir by rememberUpdatedState(onHoldSeekDirectionChanged)
     val latestOnHoldPreview by rememberUpdatedState(onHoldPreviewMsChanged)
+    val isWindowFocused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
     var isPressed by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
         targetValue = if (isPressed && enabled) 0.90f else 1f,
@@ -1960,8 +1973,8 @@ private fun HoldSeekSkipButton(
                 dispersion = 4.0f,
                 shapeOverride = CircleShape,
             )
-            .pointerInput(enabled, direction) {
-                if (!enabled) return@pointerInput
+            .pointerInput(enabled, direction, isWindowFocused) {
+                if (!enabled || !isWindowFocused) return@pointerInput
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     isPressed = true
@@ -1996,6 +2009,7 @@ private fun HoldSeekSkipButton(
                             holdStarted = latestOnBegin()
                             if (holdStarted) {
                                 down.consume()
+                                latestOnHoldDir(direction)
                                 latestOnHoldPreview(latestOnStep(0L))
                                 if (hapticsEnabled) {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -2029,6 +2043,7 @@ private fun HoldSeekSkipButton(
                     } finally {
                         holdLoopJob?.cancel()
                         if (holdStarted) {
+                            latestOnHoldDir(0)
                             latestOnEnd()
                             latestOnHoldPreview(null)
                         }

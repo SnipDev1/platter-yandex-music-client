@@ -506,14 +506,17 @@ fun VinylTrackCover(
                         this.size.width.roundToInt().coerceAtLeast(1),
                         this.size.height.roundToInt().coerceAtLeast(1),
                     )
-                    val rimWidth = r * 0.085f
+                    val centerLabelR = r * 0.36f
+                    val rimWidth = (r * 0.088f).coerceAtLeast(1.8.dp.toPx())
+                    val rimMidR = centerLabelR + rimWidth * 0.5f
+                    val rimOuterR = centerLabelR + rimWidth
                     val rimStroke = Stroke(width = rimWidth)
-                    val rimBevelStroke = Stroke(width = (0.7.dp.toPx()).coerceAtLeast(1f))
+                    val rimBevelStroke = Stroke(width = (0.65.dp.toPx()).coerceAtLeast(1f))
                     val rimBrush = medalStyle?.let {
                         medalMetallicBrush(
                             style = it,
-                            start = Offset(c.x - r, c.y - r),
-                            end = Offset(c.x + r, c.y + r),
+                            start = Offset(c.x - rimOuterR, c.y - rimOuterR),
+                            end = Offset(c.x + rimOuterR, c.y + rimOuterR),
                         )
                     }
                     val sheenBrush = if (deckColors.isDark) {
@@ -598,16 +601,26 @@ fun VinylTrackCover(
                             radius = r * 0.97f,
                             center = c,
                         )
+                        drawCircle(
+                            color = if (deckColors.isDark) {
+                                Color.White.copy(alpha = 0.14f)
+                            } else {
+                                Color(0xFF4B5D7A).copy(alpha = 0.30f)
+                            },
+                            radius = r,
+                            center = c,
+                            style = outerStroke,
+                        )
                         if (rimBrush != null) {
                             drawCircle(
                                 color = Color.Black.copy(alpha = 0.42f),
-                                radius = r - rimWidth,
+                                radius = rimOuterR,
                                 center = c,
                                 style = rimBevelStroke,
                             )
                             drawCircle(
                                 brush = rimBrush,
-                                radius = r - rimWidth * 0.5f,
+                                radius = rimMidR,
                                 center = c,
                                 style = rimStroke,
                             )
@@ -621,7 +634,7 @@ fun VinylTrackCover(
                                         1.00f to Color(0x22FFFFFF),
                                         center = c,
                                     ),
-                                    radius = r - rimWidth * 0.5f,
+                                    radius = rimMidR,
                                     center = c,
                                     style = rimStroke,
                                 )
@@ -632,20 +645,9 @@ fun VinylTrackCover(
                                     DiscMedalStyle.DIAMOND -> Color(0xE8F5FAFF)
                                     DiscMedalStyle.SILVER -> Color.White.copy(alpha = 0.36f)
                                 },
-                                radius = r - rimBevelStroke.width * 0.5f,
+                                radius = centerLabelR + rimBevelStroke.width * 0.5f,
                                 center = c,
                                 style = rimBevelStroke,
-                            )
-                        } else {
-                            drawCircle(
-                                color = if (deckColors.isDark) {
-                                    Color.White.copy(alpha = 0.14f)
-                                } else {
-                                    Color(0xFF4B5D7A).copy(alpha = 0.30f)
-                                },
-                                radius = r,
-                                center = c,
-                                style = outerStroke,
                             )
                         }
                         if (textLayout != null) {

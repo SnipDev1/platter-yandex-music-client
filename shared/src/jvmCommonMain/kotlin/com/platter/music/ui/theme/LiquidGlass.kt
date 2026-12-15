@@ -72,8 +72,10 @@ class LiquidGlassBackdrop(
     var cachedBlurRadiusPx: Float = -1f
     var cachedBlurComposeEffect: androidx.compose.ui.graphics.RenderEffect? = null
 
-    // Pre-rendered downscaled snapshot for static bgBackdrop (eliminates per-card offscreen FBOs)
+    // Pre-rendered downscaled snapshot for static bgBackdrop (triple-buffered to avoid GPU/CPU races)
     internal var staticBitmap: Any? = null
+    internal val staticBitmapPool: Array<Any?> = arrayOfNulls(3)
+    internal var staticBitmapPoolIndex: Int = 0
     internal var staticBitmapWidth: Int = 0
     internal var staticBitmapHeight: Int = 0
     internal var staticSourceWidth: Float = 0f

@@ -16,7 +16,7 @@ import org.intellij.lang.annotations.Language
 
 internal const val DISC_LABEL_RADIUS_FRAC = 0.348f
 internal const val DISC_RING_INNER_FRAC = 0.348f
-internal const val DISC_RING_OUTER_FRAC = 0.468f
+internal const val DISC_RING_OUTER_FRAC = 0.408f
 internal const val DISC_RING_MID_FRAC = (DISC_RING_INNER_FRAC + DISC_RING_OUTER_FRAC) * 0.5f
 internal const val DISC_RING_WIDTH_FRAC = DISC_RING_OUTER_FRAC - DISC_RING_INNER_FRAC
 
@@ -110,58 +110,33 @@ internal fun medalEngravingInkColor(style: DiscMedalStyle): Color = when (style)
 }
 
 /**
- * Selects Gold (on cool covers) vs Silver (on warm or neutral covers) engraving for the sapphire ring.
- */
-internal fun shouldUseGoldDiamondEngraving(
-    primaryColor: Color,
-    secondaryColor: Color,
-): Boolean {
-    val mixR = primaryColor.red * 0.58f + secondaryColor.red * 0.42f
-    val mixB = primaryColor.blue * 0.58f + secondaryColor.blue * 0.42f
-    return (mixB - mixR) > 0.08f
-}
-
-/**
- * Resolves `(inkColor, reliefColor)` for vinyl rim engraving with high legibility on both
- * Light and Dark themes, including silver/bright covers underneath the translucent diamond ring.
+ * Resolves `(inkColor, reliefColor)` for vinyl rim engraving: Diamond uses crisp white ink on dark
+ * backgrounds and black ink on light backgrounds; Gold/Silver use engraved metallic contrast ink.
  */
 internal fun resolveEngravingPalette(
     medalStyle: DiscMedalStyle,
     isDark: Boolean,
-    envColor: Color,
-    envSecondaryColor: Color,
-    coverWhiteness: Float = 0f,
+    @Suppress("UNUSED_PARAMETER") envColor: Color = Color.Unspecified,
+    @Suppress("UNUSED_PARAMETER") envSecondaryColor: Color = Color.Unspecified,
+    @Suppress("UNUSED_PARAMETER") coverWhiteness: Float = 0f,
 ): Pair<Color, Color> {
-    if (medalStyle != DiscMedalStyle.DIAMOND) {
-        val ink = when {
-            medalStyle == DiscMedalStyle.SILVER && isDark -> Color(0xFF1A2029).copy(alpha = 0.90f)
-            else -> medalEngravingInkColor(medalStyle).copy(alpha = 0.88f)
-        }
-        val relief = if (medalStyle == DiscMedalStyle.SILVER && isDark) {
-            Color.White.copy(alpha = 0.44f)
+    if (medalStyle == DiscMedalStyle.DIAMOND) {
+        return if (isDark) {
+            Color(0xFFF8FAFF).copy(alpha = 0.96f) to Color.Black.copy(alpha = 0.56f)
         } else {
-            Color.White.copy(alpha = 0.36f)
+            Color(0xFF0E1014).copy(alpha = 0.94f) to Color.White.copy(alpha = 0.48f)
         }
-        return ink to relief
     }
-
-    val useGold = shouldUseGoldDiamondEngraving(envColor, envSecondaryColor)
-    val brightRingSurface = !isDark || coverWhiteness >= 0.45f
-    return if (brightRingSurface) {
-        val ink = if (useGold) {
-            Color(0xFF6B4205).copy(alpha = 0.92f)
-        } else {
-            Color(0xFF1E2A38).copy(alpha = 0.92f)
-        }
-        ink to Color.White.copy(alpha = 0.72f)
+    val ink = when {
+        medalStyle == DiscMedalStyle.SILVER && isDark -> Color(0xFF1A2029).copy(alpha = 0.90f)
+        else -> medalEngravingInkColor(medalStyle).copy(alpha = 0.88f)
+    }
+    val relief = if (medalStyle == DiscMedalStyle.SILVER && isDark) {
+        Color.White.copy(alpha = 0.44f)
     } else {
-        val ink = if (useGold) {
-            Color(0xFFFDE9A2).copy(alpha = 0.96f)
-        } else {
-            Color(0xFFF3F7FD).copy(alpha = 0.96f)
-        }
-        ink to Color(0xFF04070D).copy(alpha = 0.76f)
+        Color.White.copy(alpha = 0.36f)
     }
+    return ink to relief
 }
 
 internal fun medalMetallicBrush(
@@ -388,7 +363,7 @@ half4 main(float2 fragCoord) {
     }
 
     float hasRing = step(0.5, uRingMode);
-    float grooveStart = mix(0.348, 0.468, hasRing);
+    float grooveStart = mix(0.348, 0.408, hasRing);
 
     float c = cos(uAngleRad);
     float s = sin(uAngleRad);
@@ -494,18 +469,18 @@ half4 main(float2 fragCoord) {
         vinylAlpha = max(vinylAlpha, clamp((groovePrism * 0.24 + rimPrism * 0.28) * uWhiteRainbow * bodyMask, 0.0, 0.82));
     }
 
-    float innerShadow = smoothstep(0.464, 0.472, r) * (1.0 - smoothstep(0.472, 0.486, r));
+    float innerShadow = smoothstep(0.404, 0.412, r) * (1.0 - smoothstep(0.412, 0.424, r));
     vinylCol *= mix(1.0, 1.0 - 0.50 * innerShadow, hasRing);
 
     float3 outCol = clamp(vinylCol, 0.0, 1.0);
     float rAlpha = 0.0;
-    if (hasRing > 0.5 && r >= 0.344 && r <= 0.472) {
-        float uRing = clamp((r - 0.348) / 0.120, 0.0, 1.0);
+    if (hasRing > 0.5 && r >= 0.344 && r <= 0.412) {
+        float uRing = clamp((r - 0.348) / 0.060, 0.0, 1.0);
         float rTex = mix(0.8965, 0.9987, uRing);
         float2 uvRing = (safePRot * rTex * 0.5 + 0.5) * uTexSize;
         half4 rAlb = uRingAlbedo.eval(uvRing);
         float aaIn = smoothstep(0.345, 0.351, r);
-        float aaOut = 1.0 - smoothstep(0.465, 0.471, r);
+        float aaOut = 1.0 - smoothstep(0.405, 0.411, r);
         rAlpha = float(rAlb.a) * aaIn * aaOut;
         if (rAlpha > 0.004) {
             float3 rnTex = float3(uRingNormal.eval(uvRing).rgb) * 2.0 - 1.0;
@@ -635,7 +610,7 @@ half4 main(float2 fragCoord) {
     }
 
     float hasRing = step(0.5, uRingMode);
-    float grooveStart = mix(0.348, 0.468, hasRing);
+    float grooveStart = mix(0.348, 0.408, hasRing);
 
     float c = cos(uAngleRad);
     float s = sin(uAngleRad);
@@ -746,18 +721,18 @@ half4 main(float2 fragCoord) {
         glassCol = mix(glassCol, clamp(glassCol * 0.78 + prism * 0.46, 0.0, 1.0), prismStrength);
     }
 
-    float innerShadow = smoothstep(0.464, 0.472, r) * (1.0 - smoothstep(0.472, 0.486, r));
+    float innerShadow = smoothstep(0.404, 0.412, r) * (1.0 - smoothstep(0.412, 0.424, r));
     glassCol *= mix(1.0, 1.0 - 0.50 * innerShadow, hasRing);
 
     float3 outCol = clamp(glassCol, 0.0, 1.0);
     float rAlpha = 0.0;
-    if (hasRing > 0.5 && r >= 0.344 && r <= 0.472) {
-        float uRing = clamp((r - 0.348) / 0.120, 0.0, 1.0);
+    if (hasRing > 0.5 && r >= 0.344 && r <= 0.412) {
+        float uRing = clamp((r - 0.348) / 0.060, 0.0, 1.0);
         float rTex = mix(0.8965, 0.9987, uRing);
         float2 uvRing = (safePRot * rTex * 0.5 + 0.5) * uTexSize;
         half4 rAlb = uRingAlbedo.eval(uvRing);
         float aaIn = smoothstep(0.345, 0.351, r);
-        float aaOut = 1.0 - smoothstep(0.465, 0.471, r);
+        float aaOut = 1.0 - smoothstep(0.405, 0.411, r);
         rAlpha = float(rAlb.a) * aaIn * aaOut;
         if (rAlpha > 0.004) {
             float3 rnTex = float3(uRingNormal.eval(uvRing).rgb) * 2.0 - 1.0;

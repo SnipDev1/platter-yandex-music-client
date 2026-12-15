@@ -159,6 +159,7 @@ fun TurntableDeck(
     onCommitLiveSwipeNext: () -> Unit,
     onCommitLiveSwipePrev: () -> Unit,
     swipeFractionState: MutableFloatState? = null,
+    holdSeekDirectionProvider: () -> Int = { 0 },
     onWheelSeekDeltaMs: ((Long) -> Unit)? = null,
     hasNextTrack: Boolean = nextCoverUrl != null,
     hasPrevTrack: Boolean = prevQueueCoverUrl != null,
@@ -177,6 +178,7 @@ fun TurntableDeck(
     val lightTiltState = rememberPlatformTiltLightOffset(enabled = tiltLightingEnabled)
 
     val latestIsPlaying by rememberUpdatedState(isPlaying)
+    val latestHoldSeekDirectionProvider by rememberUpdatedState(holdSeekDirectionProvider)
     val latestFreezeDiscEffects by rememberUpdatedState(freezeDiscEffectsProvider)
     val latestIsTonearmOnRecord by rememberUpdatedState(isTonearmOnRecord)
     val latestBpmDiscSpeedEnabled by rememberUpdatedState(bpmDiscSpeedEnabled)
@@ -348,7 +350,7 @@ fun TurntableDeck(
             angularVelocityRef.value = startVel
         }
         fun shouldTickFrame(): Boolean {
-            if (latestIsPlaying || isCoastingScrub || dragMode != DragMode.NONE) return true
+            if (latestIsPlaying || latestHoldSeekDirectionProvider() != 0 || isCoastingScrub || dragMode != DragMode.NONE) return true
             if (abs(angularVelocityRef.value) > 0.2f) return true
             if (displayEnergy > 0.002f) return true
             return swapProgress.value < 0.999f
@@ -392,27 +394,41 @@ fun TurntableDeck(
                             onEndScrub(scrubPreviewMs)
                         }
                     } else if (dragMode != DragMode.PLATTER) {
-                        val rhythm = latestRhythmProvider()
-                        val desiredSpin = if (latestBpmDiscSpeedEnabled) {
-                            TonearmGeometry.rhythmToPlatterDegPerSec(
-                                bpm = rhythm.estimatedBpm,
-                                confidence = rhythm.bpmConfidence,
-                                energy = rhythm.energy,
-                                dynamism = rhythm.dynamism,
-                                beatPulse = maxOf(rhythm.bassPulse, rhythm.midPulse * 0.7f),
+                        val holdDir = latestHoldSeekDirectionProvider().coerceIn(-1, 1)
+                        if (holdDir != 0) {
+                            val targetHoldVel = TonearmGeometry.resolveHoldSeekVelocityDegPerSec(
+                                holdDir = holdDir,
+                                currentPositionMs = latestPositionMsProvider(),
+                                durationMs = latestDurationMs,
                             )
+                            val holdAccel = if (targetHoldVel == 0f) 10.5f else 9.0f
+                            angularVelocityRef.value += (targetHoldVel - angularVelocityRef.value) * (dt * holdAccel).coerceAtMost(1f)
+                            if (abs(angularVelocityRef.value) > 0.2f) {
+                                platterAngleDeg = (((platterAngleDeg + angularVelocityRef.value * dt) % 360f) + 360f) % 360f
+                            }
                         } else {
-                            TonearmGeometry.RPM_33_DEG_PER_SEC
-                        }
-                        val spinRate = if (desiredSpin > currentSpinDegPerSec) 2.6f else 1.5f
-                        currentSpinDegPerSec = smoothExp(currentSpinDegPerSec, desiredSpin, ratePerSec = spinRate, dtSec = dt)
-                        val targetVel = if (latestIsPlaying) currentSpinDegPerSec else 0f
-                        val accel = if (latestIsPlaying) 3.8f else 2.6f
-                        angularVelocityRef.value += (targetVel - angularVelocityRef.value) * (dt * accel).coerceAtMost(1f)
-                        if (abs(angularVelocityRef.value) > 0.2f) {
-                            platterAngleDeg = (platterAngleDeg + angularVelocityRef.value * dt) % 360f
-                        } else if (!latestIsPlaying) {
-                            angularVelocityRef.value = 0f
+                            val rhythm = latestRhythmProvider()
+                            val desiredSpin = if (latestBpmDiscSpeedEnabled) {
+                                TonearmGeometry.rhythmToPlatterDegPerSec(
+                                    bpm = rhythm.estimatedBpm,
+                                    confidence = rhythm.bpmConfidence,
+                                    energy = rhythm.energy,
+                                    dynamism = rhythm.dynamism,
+                                    beatPulse = maxOf(rhythm.bassPulse, rhythm.midPulse * 0.7f),
+                                )
+                            } else {
+                                TonearmGeometry.RPM_33_DEG_PER_SEC
+                            }
+                            val spinRate = if (desiredSpin > currentSpinDegPerSec) 2.6f else 1.5f
+                            currentSpinDegPerSec = smoothExp(currentSpinDegPerSec, desiredSpin, ratePerSec = spinRate, dtSec = dt)
+                            val targetVel = if (latestIsPlaying) currentSpinDegPerSec else 0f
+                            val accel = if (latestIsPlaying) 3.8f else 2.6f
+                            angularVelocityRef.value += (targetVel - angularVelocityRef.value) * (dt * accel).coerceAtMost(1f)
+                            if (abs(angularVelocityRef.value) > 0.2f) {
+                                platterAngleDeg = (((platterAngleDeg + angularVelocityRef.value * dt) % 360f) + 360f) % 360f
+                            } else if (!latestIsPlaying) {
+                                angularVelocityRef.value = 0f
+                            }
                         }
                     }
 

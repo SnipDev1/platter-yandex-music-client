@@ -228,14 +228,31 @@ class DesktopMediaKeysController(
 
     private var registered = false
 
+    private val lastHandledAtMs = java.util.concurrent.ConcurrentHashMap<Int, Long>()
+
     private val keyListener = object : NativeKeyListener {
         override fun nativeKeyPressed(e: NativeKeyEvent) {
             val ctrl = controllerProvider() ?: return
+            val now = System.currentTimeMillis()
+            val prev = lastHandledAtMs[e.keyCode] ?: 0L
+            if (now - prev < 240L) return
             when (e.keyCode) {
-                NativeKeyEvent.VC_MEDIA_PLAY -> scope.launch { ctrl.togglePlayPause() }
-                NativeKeyEvent.VC_MEDIA_STOP -> scope.launch { ctrl.liftTonearm() }
-                NativeKeyEvent.VC_MEDIA_NEXT -> scope.launch { ctrl.skipNext() }
-                NativeKeyEvent.VC_MEDIA_PREVIOUS -> scope.launch { ctrl.skipPrevious() }
+                NativeKeyEvent.VC_MEDIA_PLAY -> {
+                    lastHandledAtMs[e.keyCode] = now
+                    scope.launch { ctrl.togglePlayPause() }
+                }
+                NativeKeyEvent.VC_MEDIA_STOP -> {
+                    lastHandledAtMs[e.keyCode] = now
+                    scope.launch { ctrl.liftTonearm() }
+                }
+                NativeKeyEvent.VC_MEDIA_NEXT -> {
+                    lastHandledAtMs[e.keyCode] = now
+                    scope.launch { ctrl.skipNext() }
+                }
+                NativeKeyEvent.VC_MEDIA_PREVIOUS -> {
+                    lastHandledAtMs[e.keyCode] = now
+                    scope.launch { ctrl.skipPrevious() }
+                }
             }
         }
     }
