@@ -480,35 +480,36 @@ half4 main(float2 fragCoord) {
         -0.24 * sin(t * 0.54 + 1.1)
     );
 
-    float s1 = 0.24 + 0.14 * u_bass + 0.11 * u_bassPulse;
-    float s2 = 0.25 + 0.13 * u_mid;
-    float s3 = 0.20 + 0.12 * u_high + 0.08 * u_energy;
+    float s1 = 0.56 + 0.22 * u_bass + 0.16 * u_bassPulse;
+    float s2 = 0.58 + 0.20 * u_mid;
+    float s3 = 0.50 + 0.18 * u_high + 0.12 * u_energy;
 
     float d1 = length(p - c1);
     float d2 = length(p - c2);
     float d3 = length(p - c3);
 
-    float g1 = exp(-(d1 * d1) / max(s1 * s1, 0.02)) * (0.28 + 0.38 * u_bass + 0.34 * u_bassPulse);
-    float g2 = exp(-(d2 * d2) / max(s2 * s2, 0.02)) * (0.24 + 0.36 * u_mid);
-    float g3 = exp(-(d3 * d3) / max(s3 * s3, 0.02)) * (0.20 + 0.34 * u_high + 0.18 * u_energy);
+    float g1 = exp(-(d1 * d1) / max(s1 * s1, 0.06)) * (0.24 + 0.30 * u_bass + 0.26 * u_bassPulse);
+    float g2 = exp(-(d2 * d2) / max(s2 * s2, 0.06)) * (0.20 + 0.28 * u_mid);
+    float g3 = exp(-(d3 * d3) / max(s3 * s3, 0.06)) * (0.16 + 0.26 * u_high + 0.14 * u_energy);
 
-    float wave1 = sin(p.x * 3.4 - p.y * 2.3 + t * 0.88 + sin(p.y * 2.6 + t * 0.52) * 0.75);
-    float wave2 = cos(p.y * 3.1 + p.x * 2.1 - t * 0.74);
-    float silk = smoothstep(-0.2, 0.95, 0.5 + 0.30 * wave1 + 0.20 * wave2);
-    float caustic = silk * exp(-dist * 1.25) * (0.12 + 0.24 * u_high + 0.16 * u_energy);
+    // Wide, ultra-soft fluid undulation (no crisp silk bands or sharp caustic lines)
+    float wave1 = sin(p.x * 1.15 - p.y * 0.85 + t * 0.52 + sin(p.y * 0.90 + t * 0.34) * 0.55);
+    float wave2 = cos(p.y * 1.05 + p.x * 0.78 - t * 0.44);
+    float silk = smoothstep(-0.95, 1.0, 0.5 + 0.28 * wave1 + 0.20 * wave2);
+    float caustic = silk * exp(-(dist * dist) * 0.85) * (0.10 + 0.18 * u_high + 0.12 * u_energy);
 
-    float ringDelta = dist - (0.37 + 0.02 * u_bassPulse);
-    float corona = exp(-(ringDelta * ringDelta) * 18.0) * (0.10 + 0.24 * u_bass + 0.22 * u_bassPulse);
+    float ringDelta = dist - (0.42 + 0.03 * u_bassPulse);
+    float corona = exp(-(ringDelta * ringDelta) * 2.4) * (0.08 + 0.18 * u_bass + 0.16 * u_bassPulse);
 
     float lightModeBoost = (u_isDark < 0.5 || u_coverWhiteness > 0.5) ? 1.0 : 0.0;
-    float3 pri = mix(u_primary, u_primary * 0.76, lightModeBoost * 0.55);
-    float3 sec = mix(u_secondary, u_secondary * 0.76, lightModeBoost * 0.55);
+    float3 pri = mix(u_primary, u_primary * 0.78, lightModeBoost * 0.55);
+    float3 sec = mix(u_secondary, u_secondary * 0.78, lightModeBoost * 0.55);
     float3 hi = mix(u_highlight, mix(u_highlight, u_secondary, 0.45), lightModeBoost * 0.65);
 
     float3 rgb = pri * (g1 + corona * 0.75) + sec * (g2 + corona * 0.35) + hi * (g3 + caustic);
-    float rawAlpha = (g1 * 0.52 + g2 * 0.46 + g3 * 0.42 + caustic * 0.48 + corona * 0.44);
-    float baseScale = u_isDark > 0.5 ? 0.82 : 0.64;
-    float outAlpha = clamp(rawAlpha * baseScale * u_intensity, 0.0, 0.72);
+    float rawAlpha = (g1 * 0.42 + g2 * 0.38 + g3 * 0.34 + caustic * 0.36 + corona * 0.32);
+    float baseScale = u_isDark > 0.5 ? 0.68 : 0.52;
+    float outAlpha = clamp(rawAlpha * baseScale * u_intensity, 0.0, 0.52);
     float weightSum = max(g1 + g2 + g3 + caustic + corona, 0.001);
     float3 normRgb = clamp(rgb / weightSum, 0.0, 1.0);
     return half4(clamp(normRgb * outAlpha, 0.0, 1.0), outAlpha);
@@ -659,19 +660,18 @@ internal fun FallbackLivingLightAuroraCanvas(
         val high = highProvider()
         val bassPulse = bassPulseProvider()
         val energy = energyProvider()
-        val alphaBase = (if (isDark) 0.44f else if (coverWhiteness > 0.55f) 0.34f else 0.30f) * intensity
+        val alphaBase = (if (isDark) 0.36f else if (coverWhiteness > 0.55f) 0.28f else 0.24f) * intensity
 
         val c1 = Offset(
             center.x + minDim * (0.24f * cos(t * 0.42f)),
             center.y + minDim * (0.20f * sin(t * 0.35f)),
         )
-        val r1 = (minDim * (0.34f + 0.14f * bass + 0.10f * bassPulse)).coerceAtLeast(1f)
+        val r1 = (minDim * (0.58f + 0.18f * bass + 0.14f * bassPulse)).coerceAtLeast(1f)
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(
-                    primaryColor.copy(alpha = (alphaBase * (0.55f + 0.45f * bassPulse)).coerceIn(0f, 0.72f)),
-                    Color.Transparent,
-                ),
+                0.00f to primaryColor.copy(alpha = (alphaBase * (0.52f + 0.38f * bassPulse)).coerceIn(0f, 0.52f)),
+                0.55f to primaryColor.copy(alpha = (alphaBase * 0.22f).coerceIn(0f, 0.26f)),
+                1.00f to Color.Transparent,
                 center = c1,
                 radius = r1,
             ),
@@ -683,13 +683,12 @@ internal fun FallbackLivingLightAuroraCanvas(
             center.x - minDim * (0.25f * sin(t * 0.33f + 1.4f)),
             center.y + minDim * (0.24f * cos(t * 0.40f + 0.6f)),
         )
-        val r2 = (minDim * (0.34f + 0.13f * mid)).coerceAtLeast(1f)
+        val r2 = (minDim * (0.58f + 0.18f * mid)).coerceAtLeast(1f)
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(
-                    secondaryColor.copy(alpha = (alphaBase * (0.50f + 0.45f * mid)).coerceIn(0f, 0.68f)),
-                    Color.Transparent,
-                ),
+                0.00f to secondaryColor.copy(alpha = (alphaBase * (0.48f + 0.38f * mid)).coerceIn(0f, 0.48f)),
+                0.55f to secondaryColor.copy(alpha = (alphaBase * 0.20f).coerceIn(0f, 0.24f)),
+                1.00f to Color.Transparent,
                 center = c2,
                 radius = r2,
             ),
@@ -701,13 +700,12 @@ internal fun FallbackLivingLightAuroraCanvas(
             center.x + minDim * (0.20f * cos(t * 0.62f + 2.7f)),
             center.y - minDim * (0.22f * sin(t * 0.54f + 1.1f)),
         )
-        val r3 = (minDim * (0.28f + 0.12f * high + 0.08f * energy)).coerceAtLeast(1f)
+        val r3 = (minDim * (0.50f + 0.16f * high + 0.10f * energy)).coerceAtLeast(1f)
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(
-                    highlightColor.copy(alpha = (alphaBase * (0.45f + 0.45f * high)).coerceIn(0f, 0.62f)),
-                    Color.Transparent,
-                ),
+                0.00f to highlightColor.copy(alpha = (alphaBase * (0.42f + 0.36f * high)).coerceIn(0f, 0.44f)),
+                0.55f to highlightColor.copy(alpha = (alphaBase * 0.16f).coerceIn(0f, 0.20f)),
+                1.00f to Color.Transparent,
                 center = c3,
                 radius = r3,
             ),

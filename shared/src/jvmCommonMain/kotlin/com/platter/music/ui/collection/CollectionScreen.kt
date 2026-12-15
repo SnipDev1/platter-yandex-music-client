@@ -416,7 +416,7 @@ fun CollectionScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        item(contentType = "collectionHeader") {
+        item(key = "collection_header", contentType = "collectionHeader") {
             val deckColors = LocalPlatterDeckColors.current
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -567,7 +567,7 @@ fun CollectionScreen(
         }
 
         // Compact Friends Strip (online & listening first)
-        item(contentType = "friendsStrip") {
+        item(key = "friends_strip", contentType = "friendsStrip") {
             val deckColors = LocalPlatterDeckColors.current
             val sortedFriends = remember(friendsState.friends) {
                 friendsState.friends.sortedWith(
@@ -716,13 +716,13 @@ fun CollectionScreen(
         }
 
         // Quick Shelf (Hero Wave card moved into expandable top capsule)
-        item(contentType = "quickShelf") {
+        item(key = "quick_shelf", contentType = "quickShelf") {
             quickShelfBlock(Modifier.fillMaxWidth())
         }
 
         // Smart Playlists (2-column lazy grid on portrait phones so horizontal swipe returns cleanly to Player)
         if (smartPlaylists.isNotEmpty()) {
-            item(contentType = "sectionHeader") {
+            item(key = "smart_header", contentType = "sectionHeader") {
                 SectionTitle(strings.forYouSection)
                 if (isWide) {
                     Spacer(modifier = Modifier.height(10.dp))
@@ -755,7 +755,7 @@ fun CollectionScreen(
         }
 
         // User Playlists + Create
-        item(contentType = "sectionHeaderAction") {
+        item(key = "playlists_header", contentType = "sectionHeaderAction") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -820,7 +820,7 @@ fun CollectionScreen(
 
         // Saved Albums
         if (albums.isNotEmpty()) {
-            item(contentType = "albumsRowSection") {
+            item(key = "albums_header", contentType = "albumsRowSection") {
                 val openAllAlbums = LocalOpenAllAlbumsSheet.current
                 SharedPullToOpenAlbumsSection(
                     title = strings.albumsSection,
@@ -849,7 +849,7 @@ fun CollectionScreen(
 
         // Top Artists analytics card
         if (listeningStats.topArtists.isNotEmpty()) {
-            item(contentType = "topArtistsSection") {
+            item(key = "top_artists_section", contentType = "topArtistsSection") {
                 TopArtistsSection(
                     snapshot = listeningStats,
                     onOpenArtist = onOpenArtist,
@@ -860,7 +860,7 @@ fun CollectionScreen(
         }
 
         if (statsTracksById.isNotEmpty()) {
-            item(contentType = "topTracksSection") {
+            item(key = "top_tracks_section", contentType = "topTracksSection") {
                 TopTracksSection(
                     snapshot = listeningStats,
                     period = playStatsPeriod,
@@ -873,7 +873,7 @@ fun CollectionScreen(
         }
 
         if (listeningStats.periodAnalytics.isNotEmpty()) {
-            item(contentType = "topAlbumsSection") {
+            item(key = "top_albums_section", contentType = "topAlbumsSection") {
                 TopAlbumsSection(
                     snapshot = listeningStats,
                     period = playStatsPeriod,
@@ -887,7 +887,7 @@ fun CollectionScreen(
 
         // Favorite Artists
         if (artists.isNotEmpty()) {
-            item(contentType = "artistsRowSection") {
+            item(key = "artists_header", contentType = "artistsRowSection") {
                 SectionTitle(title = strings.artistsSection, count = artists.size)
                 Spacer(modifier = Modifier.height(10.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -898,7 +898,7 @@ fun CollectionScreen(
             }
         }
 
-        item(contentType = "bottomSpacer") { Spacer(modifier = Modifier.height(24.dp)) }
+        item(key = "bottom_spacer", contentType = "bottomSpacer") { Spacer(modifier = Modifier.height(24.dp)) }
     }
     }
     }

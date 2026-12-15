@@ -734,6 +734,7 @@ actual fun PlatformVinylDiscSurface(
     coverWhiteness: Float,
     translationXProvider: () -> Float,
     freezeBackdropProvider: () -> Boolean,
+    shaderSlot: Int,
     modifier: Modifier,
 ) {
     val effect = DesktopShaderCache.vinylDiscEffect
@@ -1016,8 +1017,14 @@ actual fun PlatformLivingLightAuroraCanvas(
     }
 
     val auroraBuilder = remember(auroraEffect) { RuntimeShaderBuilder(auroraEffect) }
-    val auroraLayer = rememberGraphicsLayer().apply {
-        compositingStrategy = CompositingStrategy.Offscreen
+    val auroraLayer = rememberGraphicsLayer()
+    LaunchedEffect(auroraLayer) {
+        auroraLayer.compositingStrategy = CompositingStrategy.Offscreen
+        auroraLayer.renderEffect = androidx.compose.ui.graphics.BlurEffect(
+            14f,
+            14f,
+            androidx.compose.ui.graphics.TileMode.Clamp,
+        )
     }
     val skiaPaint = remember { SkiaPaint().apply { isAntiAlias = true } }
 
@@ -1034,8 +1041,8 @@ actual fun PlatformLivingLightAuroraCanvas(
         val intensity = intensityProvider()
         if (intensity <= 0.008f || size.width <= 1f || size.height <= 1f) return@Canvas
 
-        // Smooth analytic exp() aurora has zero high-frequency detail; shading at 1/4 resolution cuts ~16x fragment load.
-        val downscale = 0.25f
+        // Low-res analytic nebula aurora blurred softly over the full viewport
+        val downscale = 0.125f
         val dw = (size.width * downscale).roundToInt().coerceAtLeast(2)
         val dh = (size.height * downscale).roundToInt().coerceAtLeast(2)
         val sx = dw.toFloat() / size.width

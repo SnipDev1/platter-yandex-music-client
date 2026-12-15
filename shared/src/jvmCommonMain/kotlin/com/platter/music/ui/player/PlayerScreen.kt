@@ -778,6 +778,7 @@ fun PlayerScreen(
                                 onBeginHoldSeek = onBeginHoldSeek,
                                 onStepHoldSeek = onStepHoldSeek,
                                 onEndHoldSeek = onEndHoldSeek,
+                                onSeekPreviewMsChanged = { seekPreviewMs = it },
                                 onToggleLike = onToggleLike,
                                 onFireworkBurst = onFireworkBurst,
                             )
@@ -959,6 +960,7 @@ fun PlayerScreen(
                         onBeginHoldSeek = onBeginHoldSeek,
                         onStepHoldSeek = onStepHoldSeek,
                         onEndHoldSeek = onEndHoldSeek,
+                        onSeekPreviewMsChanged = { seekPreviewMs = it },
                         onToggleLike = onToggleLike,
                         onFireworkBurst = onFireworkBurst,
                     )
@@ -1606,6 +1608,7 @@ private fun PlayerTransportRow(
     onBeginHoldSeek: () -> Boolean = { false },
     onStepHoldSeek: (Long) -> Long = { 0L },
     onEndHoldSeek: () -> Unit = {},
+    onSeekPreviewMsChanged: (Long?) -> Unit = {},
     onToggleLike: () -> Unit,
     onFireworkBurst: (isLike: Boolean) -> Unit,
 ) {
@@ -1622,7 +1625,6 @@ private fun PlayerTransportRow(
     val canInteract = track != null && !track.id.startsWith("local_")
     val isDisliked = track?.isDisliked == true
     val glassTint = colorScheme.primary
-    var activeHoldSeekDir by remember(track?.id) { mutableIntStateOf(0) }
 
     val playInteraction = remember { MutableInteractionSource() }
     val playPressed by playInteraction.collectIsPressedAsState()
@@ -1706,7 +1708,7 @@ private fun PlayerTransportRow(
                 onBeginHoldSeek = onBeginHoldSeek,
                 onStepHoldSeek = onStepHoldSeek,
                 onEndHoldSeek = onEndHoldSeek,
-                onHoldActiveChanged = { active -> activeHoldSeekDir = if (active) -1 else if (activeHoldSeekDir == -1) 0 else activeHoldSeekDir },
+                onHoldPreviewMsChanged = onSeekPreviewMsChanged,
             ) {
                 Icon(
                     Icons.Rounded.SkipPrevious,
@@ -1828,7 +1830,7 @@ private fun PlayerTransportRow(
                 onBeginHoldSeek = onBeginHoldSeek,
                 onStepHoldSeek = onStepHoldSeek,
                 onEndHoldSeek = onEndHoldSeek,
-                onHoldActiveChanged = { active -> activeHoldSeekDir = if (active) 1 else if (activeHoldSeekDir == 1) 0 else activeHoldSeekDir },
+                onHoldPreviewMsChanged = onSeekPreviewMsChanged,
             ) {
                 Icon(
                     Icons.Rounded.SkipNext,
@@ -1879,30 +1881,9 @@ private fun PlayerTransportRow(
             }
         }
 
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (activeHoldSeekDir < 0) {
-                Text(
-                    text = "⏪ 2x",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = colorScheme.primary,
-                )
-            }
-            PlayerCurrentTimeLabel(
-                positionMsFlow = positionMsFlow,
-            )
-            if (activeHoldSeekDir > 0) {
-                Text(
-                    text = "2x ⏩",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = colorScheme.primary,
-                )
-            }
-        }
+        PlayerCurrentTimeLabel(
+            positionMsFlow = positionMsFlow,
+        )
     }
 }
 
@@ -1917,7 +1898,7 @@ private fun HoldSeekSkipButton(
     onBeginHoldSeek: () -> Boolean,
     onStepHoldSeek: (Long) -> Long,
     onEndHoldSeek: () -> Unit,
-    onHoldActiveChanged: (Boolean) -> Unit,
+    onHoldPreviewMsChanged: (Long?) -> Unit,
     content: @Composable () -> Unit,
 ) {
     val deckColors = LocalPlatterDeckColors.current
@@ -1927,7 +1908,7 @@ private fun HoldSeekSkipButton(
     val latestOnBegin by rememberUpdatedState(onBeginHoldSeek)
     val latestOnStep by rememberUpdatedState(onStepHoldSeek)
     val latestOnEnd by rememberUpdatedState(onEndHoldSeek)
-    val latestOnHoldActive by rememberUpdatedState(onHoldActiveChanged)
+    val latestOnHoldPreview by rememberUpdatedState(onHoldPreviewMsChanged)
     var isPressed by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
         targetValue = if (isPressed && enabled) 0.90f else 1f,
@@ -1989,14 +1970,15 @@ private fun HoldSeekSkipButton(
                             holdStarted = latestOnBegin()
                             if (holdStarted) {
                                 down.consume()
-                                latestOnHoldActive(true)
+                                latestOnHoldPreview(latestOnStep(0L))
                                 if (hapticsEnabled) {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 }
                                 holdLoopJob = scope.launch {
                                     while (true) {
-                                        latestOnStep(direction * 160L)
-                                        delay(80L)
+                                        val nextPos = latestOnStep(direction * 240L)
+                                        latestOnHoldPreview(nextPos)
+                                        delay(40L)
                                     }
                                 }
                                 while (true) {
@@ -2022,7 +2004,7 @@ private fun HoldSeekSkipButton(
                         holdLoopJob?.cancel()
                         if (holdStarted) {
                             latestOnEnd()
-                            latestOnHoldActive(false)
+                            latestOnHoldPreview(null)
                         }
                         isPressed = false
                     }

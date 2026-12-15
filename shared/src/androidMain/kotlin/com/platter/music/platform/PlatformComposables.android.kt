@@ -682,6 +682,7 @@ private object AndroidVinylTextureCache {
     private val bitmapCache = HashMap<String, Bitmap?>()
     private val imageBitmapCache = HashMap<String, ImageBitmap?>()
     private val shaderCache = HashMap<String, BitmapShader?>()
+    private val discRuntimeShaderCache = HashMap<Int, RuntimeShader?>()
 
     @Volatile
     private var preloadedOnce: Boolean = false
@@ -753,6 +754,20 @@ private object AndroidVinylTextureCache {
     fun ringNormalPath(style: DiscMedalStyle?): String =
         if (style == DiscMedalStyle.DIAMOND) "textures/ring_diamond_normal.png" else "textures/ring_normal.png"
 
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    fun discRuntimeShader(slot: Int): RuntimeShader? {
+        synchronized(lock) {
+            if (discRuntimeShaderCache.containsKey(slot)) return discRuntimeShaderCache[slot]
+        }
+        val compiled = runCatching { RuntimeShader(VINYL_DISC_AGSL_SHADER) }.getOrNull()
+        synchronized(lock) {
+            if (!discRuntimeShaderCache.containsKey(slot)) {
+                discRuntimeShaderCache[slot] = compiled
+            }
+            return discRuntimeShaderCache[slot]
+        }
+    }
+
     fun preloadAll() {
         val paths = listOf(
             "textures/vinyl_albedo.png",
@@ -769,6 +784,9 @@ private object AndroidVinylTextureCache {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             for (p in paths) {
                 if (p.endsWith("_mini.png")) imageBitmap(p) else shader(p)
+            }
+            for (slot in 0..2) {
+                discRuntimeShader(slot)
             }
         } else {
             for (p in paths) {
@@ -856,6 +874,7 @@ actual fun PlatformVinylDiscSurface(
     coverWhiteness: Float,
     translationXProvider: () -> Float,
     freezeBackdropProvider: () -> Boolean,
+    shaderSlot: Int,
     modifier: Modifier,
 ) {
     val supportsAgsl = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
@@ -882,6 +901,7 @@ actual fun PlatformVinylDiscSurface(
             coverWhiteness = coverWhiteness,
             translationXProvider = translationXProvider,
             freezeBackdropProvider = freezeBackdropProvider,
+            shaderSlot = shaderSlot,
             modifier = modifier,
         )
     } else if (texturesReady) {
@@ -1046,9 +1066,10 @@ private fun AgslVinylDiscSurface(
     coverWhiteness: Float,
     translationXProvider: () -> Float,
     freezeBackdropProvider: () -> Boolean,
+    shaderSlot: Int,
     modifier: Modifier,
 ) {
-    val shader = remember { runCatching { RuntimeShader(VINYL_DISC_AGSL_SHADER) }.getOrNull() }
+    val shader = remember(shaderSlot) { AndroidVinylTextureCache.discRuntimeShader(shaderSlot) }
     if (shader == null) {
         FallbackAndroidVinylDiscSurface(
             platterCenter = platterCenter,
@@ -1392,8 +1413,14 @@ private fun AgslLivingLightAuroraCanvas(
     modifier: Modifier,
 ) {
     val auroraShader = remember { RuntimeShader(LIVING_LIGHT_AURORA_AGSL_SHADER) }
-    val auroraLayer = rememberGraphicsLayer().apply {
-        compositingStrategy = CompositingStrategy.Offscreen
+    val auroraLayer = rememberGraphicsLayer()
+    LaunchedEffect(auroraLayer) {
+        auroraLayer.compositingStrategy = CompositingStrategy.Offscreen
+        auroraLayer.renderEffect = RenderEffect.createBlurEffect(
+            14f,
+            14f,
+            Shader.TileMode.CLAMP,
+        ).asComposeRenderEffect()
     }
     val nativePaint = remember { Paint() }
 
@@ -1403,8 +1430,8 @@ private fun AgslLivingLightAuroraCanvas(
         val intensity = intensityProvider()
         if (intensity <= 0.008f || size.width <= 1f || size.height <= 1f) return@Canvas
 
-        // Smooth analytic exp() aurora has zero high-frequency detail; shading at 1/4 resolution cuts ~16x fragment load.
-        val scale = 0.25f
+        // Low-res nebula aurora blurred softly over the full viewport
+        val scale = 0.125f
         val dw = (size.width * scale).roundToInt().coerceAtLeast(2)
         val dh = (size.height * scale).roundToInt().coerceAtLeast(2)
         val sx = dw.toFloat() / size.width

@@ -99,6 +99,18 @@ private enum class DragMode {
     TRACK_SWIPE,
 }
 
+private data class SettlingDiscSnapshot(
+    val coverUrl: String?,
+    val accentColor: Color,
+    val secondaryAccentColor: Color,
+    val coverWhiteness: Float,
+    val medalStyle: DiscMedalStyle?,
+    val engravingArtist: String,
+    val engravingTitle: String,
+    val engravingPlayCount: Int,
+    val angleDeg: Float,
+)
+
 @Composable
 fun TurntableDeck(
     coverUrl: String?,
@@ -198,9 +210,30 @@ fun TurntableDeck(
     val manualDragPxState = remember { mutableFloatStateOf(0f) }
     var swipeSnapJob by remember { mutableStateOf<Job?>(null) }
     var settleUsesPreviousCover by remember { mutableStateOf(false) }
+    var settlingOutgoingSnap by remember { mutableStateOf<SettlingDiscSnapshot?>(null) }
+    val latestCurrentSnap by rememberUpdatedState(
+        SettlingDiscSnapshot(
+            coverUrl = coverUrl,
+            accentColor = accentColor,
+            secondaryAccentColor = secondaryAccentColor,
+            coverWhiteness = coverWhiteness,
+            medalStyle = medalStyle,
+            engravingArtist = engravingArtist,
+            engravingTitle = engravingTitle,
+            engravingPlayCount = engravingPlayCount,
+            angleDeg = platterAngleDeg,
+        ),
+    )
 
     fun activeSwipePx(): Float =
         if (dragMode == DragMode.TRACK_SWIPE) manualDragPxState.floatValue else liveSwipeOffset.value
+
+    val freezeSwipeBlur: () -> Boolean = {
+        latestFreezeDiscEffects() ||
+            dragMode == DragMode.TRACK_SWIPE ||
+            settleUsesPreviousCover ||
+            liveSwipeOffset.value != 0f
+    }
 
     // Programmatic button-triggered two-disc swap animation (only runs once per epoch, never on offscreen tab)
     val swapProgress = remember { Animatable(1f) }
@@ -491,6 +524,7 @@ fun TurntableDeck(
                                     swipeSnapJob?.cancel()
                                     when {
                                         commitNext -> {
+                                            settlingOutgoingSnap = latestCurrentSnap
                                             latestOnCommitLiveSwipeNext()
                                             settleUsesPreviousCover = true
                                             val startPos = (clamped + slideStepPx).coerceIn(0f, slideStepPx)
@@ -507,11 +541,13 @@ fun TurntableDeck(
                                                     }
                                                 } finally {
                                                     settleUsesPreviousCover = false
+                                                    settlingOutgoingSnap = null
                                                     swipeFractionState?.floatValue = 0f
                                                 }
                                             }
                                         }
                                         commitPrev -> {
+                                            settlingOutgoingSnap = latestCurrentSnap
                                             latestOnCommitLiveSwipePrev()
                                             settleUsesPreviousCover = true
                                             val startPos = (clamped - slideStepPx).coerceIn(-slideStepPx, 0f)
@@ -528,6 +564,7 @@ fun TurntableDeck(
                                                     }
                                                 } finally {
                                                     settleUsesPreviousCover = false
+                                                    settlingOutgoingSnap = null
                                                     swipeFractionState?.floatValue = 0f
                                                 }
                                             }
@@ -573,7 +610,8 @@ fun TurntableDeck(
                                         swipeSnapJob?.cancel()
                                         when {
                                             commitNext -> {
-                                                // Commit synchronously before animating settle so rapid back-to-back swipes never drop tracks.
+                                                // Capture outgoing disc look & spin angle and commit synchronously so rapid swipes never drop tracks.
+                                                settlingOutgoingSnap = latestCurrentSnap
                                                 latestOnCommitLiveSwipeNext()
                                                 settleUsesPreviousCover = true
                                                 val startPos = (currentOffset + slideStepPx).coerceIn(0f, slideStepPx)
@@ -593,11 +631,13 @@ fun TurntableDeck(
                                                         }
                                                     } finally {
                                                         settleUsesPreviousCover = false
+                                                        settlingOutgoingSnap = null
                                                         swipeFractionState?.floatValue = 0f
                                                     }
                                                 }
                                             }
                                             commitPrev -> {
+                                                settlingOutgoingSnap = latestCurrentSnap
                                                 latestOnCommitLiveSwipePrev()
                                                 settleUsesPreviousCover = true
                                                 val startPos = (currentOffset - slideStepPx).coerceIn(-slideStepPx, 0f)
@@ -617,6 +657,7 @@ fun TurntableDeck(
                                                         }
                                                     } finally {
                                                         settleUsesPreviousCover = false
+                                                        settlingOutgoingSnap = null
                                                         swipeFractionState?.floatValue = 0f
                                                     }
                                                 }
@@ -841,6 +882,8 @@ fun TurntableDeck(
                             accentColor = accentColor,
                             secondaryAccentColor = secondaryAccentColor,
                             translationXProvider = { -dir * slideStepPx * swapProgress.value },
+                            freezeBackdropProvider = freezeSwipeBlur,
+                            shaderSlot = 1,
                         )
                     }
                 }
@@ -849,7 +892,8 @@ fun TurntableDeck(
                 val showRightDisc = showPeekNext && ((dragMode == DragMode.NONE && settleUsesPreviousCover) || nextCoverUrl != null)
                 if (showRightDisc) {
                     val isSettlingPrev = dragMode == DragMode.NONE && settleUsesPreviousCover
-                    val rightCover = if (isSettlingPrev) previousCoverUrl else nextCoverUrl
+                    val outSnap = if (isSettlingPrev) settlingOutgoingSnap else null
+                    val rightCover = if (isSettlingPrev) (outSnap?.coverUrl ?: previousCoverUrl) else nextCoverUrl
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -861,17 +905,19 @@ fun TurntableDeck(
                             coverUrl = rightCover,
                             platterCenter = platterCenter,
                             platterRadius = platterRadius,
-                            platterAngleProvider = { 0f },
+                            platterAngleProvider = { outSnap?.angleDeg ?: 0f },
                             lightTiltProvider = { lightTiltState.value },
-                            medalStyle = if (isSettlingPrev) null else nextMedalStyle,
-                            engravingArtist = if (isSettlingPrev) "" else nextEngravingArtist,
-                            engravingTitle = if (isSettlingPrev) "" else nextEngravingTitle,
-                            engravingPlayCount = if (isSettlingPrev) 0 else nextEngravingPlayCount,
+                            medalStyle = if (isSettlingPrev) outSnap?.medalStyle else nextMedalStyle,
+                            engravingArtist = if (isSettlingPrev) outSnap?.engravingArtist.orEmpty() else nextEngravingArtist,
+                            engravingTitle = if (isSettlingPrev) outSnap?.engravingTitle.orEmpty() else nextEngravingTitle,
+                            engravingPlayCount = if (isSettlingPrev) (outSnap?.engravingPlayCount ?: 0) else nextEngravingPlayCount,
                             deckColors = deckColors,
-                            accentColor = if (isSettlingPrev) accentColor else nextAccentColor,
-                            secondaryAccentColor = if (isSettlingPrev) secondaryAccentColor else nextSecondaryAccentColor,
-                            coverWhiteness = if (isSettlingPrev) coverWhiteness else nextCoverWhiteness,
+                            accentColor = if (isSettlingPrev) (outSnap?.accentColor ?: accentColor) else nextAccentColor,
+                            secondaryAccentColor = if (isSettlingPrev) (outSnap?.secondaryAccentColor ?: secondaryAccentColor) else nextSecondaryAccentColor,
+                            coverWhiteness = if (isSettlingPrev) (outSnap?.coverWhiteness ?: coverWhiteness) else nextCoverWhiteness,
                             translationXProvider = { slideStepPx + activeSwipePx() },
+                            freezeBackdropProvider = freezeSwipeBlur,
+                            shaderSlot = 1,
                         )
                     }
                 }
@@ -880,7 +926,8 @@ fun TurntableDeck(
                 val showLeftDisc = showPeekPrev && ((dragMode == DragMode.NONE && settleUsesPreviousCover) || prevQueueCoverUrl != null)
                 if (showLeftDisc) {
                     val isSettlingNext = dragMode == DragMode.NONE && settleUsesPreviousCover
-                    val leftCover = if (isSettlingNext) previousCoverUrl else prevQueueCoverUrl
+                    val outSnap = if (isSettlingNext) settlingOutgoingSnap else null
+                    val leftCover = if (isSettlingNext) (outSnap?.coverUrl ?: previousCoverUrl) else prevQueueCoverUrl
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -892,17 +939,19 @@ fun TurntableDeck(
                             coverUrl = leftCover,
                             platterCenter = platterCenter,
                             platterRadius = platterRadius,
-                            platterAngleProvider = { 0f },
+                            platterAngleProvider = { outSnap?.angleDeg ?: 0f },
                             lightTiltProvider = { lightTiltState.value },
-                            medalStyle = if (isSettlingNext) null else prevQueueMedalStyle,
-                            engravingArtist = if (isSettlingNext) "" else prevQueueEngravingArtist,
-                            engravingTitle = if (isSettlingNext) "" else prevQueueEngravingTitle,
-                            engravingPlayCount = if (isSettlingNext) 0 else prevQueueEngravingPlayCount,
+                            medalStyle = if (isSettlingNext) outSnap?.medalStyle else prevQueueMedalStyle,
+                            engravingArtist = if (isSettlingNext) outSnap?.engravingArtist.orEmpty() else prevQueueEngravingArtist,
+                            engravingTitle = if (isSettlingNext) outSnap?.engravingTitle.orEmpty() else prevQueueEngravingTitle,
+                            engravingPlayCount = if (isSettlingNext) (outSnap?.engravingPlayCount ?: 0) else prevQueueEngravingPlayCount,
                             deckColors = deckColors,
-                            accentColor = if (isSettlingNext) accentColor else prevQueueAccentColor,
-                            secondaryAccentColor = if (isSettlingNext) secondaryAccentColor else prevQueueSecondaryAccentColor,
-                            coverWhiteness = if (isSettlingNext) coverWhiteness else prevQueueCoverWhiteness,
+                            accentColor = if (isSettlingNext) (outSnap?.accentColor ?: accentColor) else prevQueueAccentColor,
+                            secondaryAccentColor = if (isSettlingNext) (outSnap?.secondaryAccentColor ?: secondaryAccentColor) else prevQueueSecondaryAccentColor,
+                            coverWhiteness = if (isSettlingNext) (outSnap?.coverWhiteness ?: coverWhiteness) else prevQueueCoverWhiteness,
                             translationXProvider = { -slideStepPx + activeSwipePx() },
+                            freezeBackdropProvider = freezeSwipeBlur,
+                            shaderSlot = 2,
                         )
                     }
                 }
@@ -944,7 +993,8 @@ fun TurntableDeck(
                             }
                             progOffset + activeSwipePx()
                         },
-                        freezeBackdropProvider = freezeDiscEffectsProvider,
+                        freezeBackdropProvider = freezeSwipeBlur,
+                        shaderSlot = 0,
                     )
                 }
             }
@@ -993,6 +1043,7 @@ private fun VinylDiscVisual(
     engravingPlayCount: Int = 0,
     translationXProvider: () -> Float = { 0f },
     freezeBackdropProvider: () -> Boolean = { false },
+    shaderSlot: Int = 0,
 ) {
     val density = LocalDensity.current
     val surfaceVariant = MaterialTheme.colorScheme.surfaceVariant
@@ -1030,6 +1081,7 @@ private fun VinylDiscVisual(
             coverWhiteness = coverWhiteness,
             translationXProvider = translationXProvider,
             freezeBackdropProvider = freezeBackdropProvider,
+            shaderSlot = shaderSlot,
             modifier = Modifier.fillMaxSize(),
         )
 

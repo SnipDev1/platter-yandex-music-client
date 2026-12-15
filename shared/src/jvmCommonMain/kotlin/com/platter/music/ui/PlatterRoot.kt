@@ -276,6 +276,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -424,7 +425,7 @@ fun PlatterRoot(
     }
     var showQueueSheet by rememberSaveable { mutableStateOf(false) }
     val discSwipeFractionState = remember { mutableFloatStateOf(0f) }
-    val lastSwipeCommitEpoch = remember { intArrayOf(-1) }
+    val pendingSwipeBgSnap = remember { booleanArrayOf(false) }
 
     // Artist Page stack (supports Artist -> Featured/Related Artist -> Back cleanly)
     var artistStack by remember { mutableStateOf<List<Pair<Long, String>>>(emptyList()) }
@@ -1284,9 +1285,9 @@ fun PlatterRoot(
     }
     val bgTopColorAnim = remember { ColorAnimatable(coverPrimaryTarget) }
     val bgMidColorAnim = remember { ColorAnimatable(coverSecondaryTarget) }
-    LaunchedEffect(coverPrimaryTarget, coverSecondaryTarget) {
-        if (lastSwipeCommitEpoch[0] == playerState.recordSwapEpoch) {
-            lastSwipeCommitEpoch[0] = -1
+    LaunchedEffect(coverPrimaryTarget, coverSecondaryTarget, playerState.currentTrack?.id) {
+        if (pendingSwipeBgSnap[0]) {
+            pendingSwipeBgSnap[0] = false
             bgTopColorAnim.snapTo(coverPrimaryTarget)
             bgMidColorAnim.snapTo(coverSecondaryTarget)
         } else {
@@ -1296,11 +1297,14 @@ fun PlatterRoot(
     }
     val statsTracksById by produceState(
         initialValue = emptyMap<String, Track>(),
-        key1 = listeningStats,
-        key2 = playStatsPeriod,
-        key3 = pagerState.currentPage == PlatterTab.COLLECTION.ordinal,
+        key1 = isAuthenticated,
+        key2 = listeningStats,
+        key3 = playStatsPeriod,
     ) {
-        if (pagerState.currentPage != PlatterTab.COLLECTION.ordinal || listeningStats.trackStats.isEmpty()) return@produceState
+        if (!isAuthenticated || listeningStats.trackStats.isEmpty()) return@produceState
+        if (value.isEmpty() && pagerState.currentPage != PlatterTab.COLLECTION.ordinal) {
+            delay(500L)
+        }
         val topIds = withContext(Dispatchers.Default) {
             listeningStats.trackStats.values
                 .sortedByDescending { it.countFor(playStatsPeriod) }
@@ -1308,7 +1312,11 @@ fun PlatterRoot(
                 .map { it.trackId }
         }
         if (topIds.isNotEmpty()) {
-            value = runUiCatching { app.repository.resolveTracksByIds(topIds, topIds) }.getOrDefault(emptyMap())
+            val resolved = runUiCatching { app.repository.resolveTracksByIds(topIds, topIds) }.getOrDefault(emptyMap())
+            if (pagerState.isScrollInProgress) {
+                snapshotFlow { !pagerState.isScrollInProgress }.first { it }
+            }
+            value = resolved
         }
     }
     val hasTrackBackdrop = !showRecap && activeRztTrack == null && playerState.currentTrack != null
@@ -1424,6 +1432,7 @@ fun PlatterRoot(
         !showRecap &&
         activeRztTrack == null &&
         activeSheetCrate == null &&
+        !pagerState.isScrollInProgress &&
         (pagerState.currentPage == PlatterTab.COLLECTION.ordinal || showSearch || openedArtistId != null)
     val sharedLikedPulseAlpha = rememberSharedLikedPulseAlphaState(enabled = likedPulseNeeded)
     val sharedVinylTextMeasurer = rememberTextMeasurer(cacheSize = 48)
@@ -1612,14 +1621,17 @@ fun PlatterRoot(
                 modifier = areaModifier.onGloballyPositioned { mainPagerSizeRef.value = it.size },
             ) {
                 val pagerContent: @Composable PagerScope.(Int) -> Unit = { page ->
-                    // Keep turntable spinning behind translucent Queue Island & sheets; pause behind opaque fullscreen routes and crate lists.
-                    val isPageVisible = pagerState.currentPage == page &&
-                        !showSearch &&
+                    // Keep Player spinning seamlessly across tab drags; start Collection animations once pager settles.
+                    val overlaysClear = !showSearch &&
                         openedArtistId == null &&
                         openedCrate == null &&
                         !showSettings &&
                         !showRecap &&
                         activeRztTrack == null
+                    val isPageVisible = overlaysClear && when (page) {
+                        PlatterTab.PLAYER.ordinal -> pagerState.currentPage == page || pagerState.isScrollInProgress
+                        else -> pagerState.currentPage == page && !pagerState.isScrollInProgress
+                    }
                     CompositionLocalProvider(
                         LocalPlatterAnimationsActive provides (parentAnimationsActive && isPageVisible),
                     ) {
@@ -1670,14 +1682,12 @@ fun PlatterRoot(
                                     onEndScrub = { ms -> app.playbackController.endPlatterScrub(ms) },
                                     onScrubVelocity = { vel -> app.playbackController.updateScrubVelocity(vel) },
                                     onCommitLiveSwipeNext = {
-                                        val nextEpoch = app.playbackController.state.value.recordSwapEpoch + 1
-                                        lastSwipeCommitEpoch[0] = nextEpoch
+                                        pendingSwipeBgSnap[0] = true
                                         app.playbackController.commitLiveSwipeNext()
                                         lastAnimatedSwapEpoch = app.playbackController.state.value.recordSwapEpoch
                                     },
                                     onCommitLiveSwipePrev = {
-                                        val nextEpoch = app.playbackController.state.value.recordSwapEpoch + 1
-                                        lastSwipeCommitEpoch[0] = nextEpoch
+                                        pendingSwipeBgSnap[0] = true
                                         app.playbackController.commitLiveSwipePrev()
                                         lastAnimatedSwapEpoch = app.playbackController.state.value.recordSwapEpoch
                                     },
@@ -2036,10 +2046,7 @@ fun PlatterRoot(
                 if (bgBackdropSize.width <= 1 || bgBackdropSize.height <= 1) return@LaunchedEffect
                 var first = true
                 snapshotFlow {
-                    val frac = if (settings.coverAccentEnabled) discSwipeFractionState.floatValue else 0f
-                    val topC = lerpSwipeBgColor(bgTopColorAnim.value, frac, playerState.nextCoverPrimaryArgb, playerState.prevCoverPrimaryArgb)
-                    val midC = lerpSwipeBgColor(bgMidColorAnim.value, frac, playerState.nextCoverSecondaryArgb, playerState.prevCoverSecondaryArgb)
-                    Triple(topC, midC, bgIntensityState.value)
+                    Triple(bgTopColorAnim.value, bgMidColorAnim.value, bgIntensityState.value)
                 }
                     .conflate()
                     .collect { (topC, midC, intensity) ->
