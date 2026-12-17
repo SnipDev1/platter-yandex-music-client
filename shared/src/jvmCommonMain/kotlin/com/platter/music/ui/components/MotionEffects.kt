@@ -24,6 +24,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -52,6 +54,7 @@ import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.PlatterHaptic
 import com.platter.music.platform.PlatformLivingLightAuroraCanvas
+import com.platter.music.platform.supportsAmbientImageBlur
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -344,8 +347,13 @@ fun FireworkBurstOverlay(
 
     if (!isBursting || !animationsActive) return
 
-    // Soft radial gradients & feathered halos give the exact bloom glow without a full-screen RenderEffect blur FBO.
-    Canvas(modifier = modifier.fillMaxSize()) {
+    // Gaussian blur on the firework layer diffuses sparks & shockwave into an atmospheric glow behind the disc.
+    val blurModifier = if (supportsAmbientImageBlur()) {
+        Modifier.blur(20.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+    } else {
+        Modifier
+    }
+    Canvas(modifier = modifier.fillMaxSize().then(blurModifier)) {
         val t = progress
         if (t <= 0.001f || t >= 1f) return@Canvas
         val center = originPxProvider?.invoke() ?: Offset(size.width * 0.5f, size.height * 0.46f)
@@ -358,9 +366,9 @@ fun FireworkBurstOverlay(
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = 0.72f * flashAlpha),
-                        burstColor.copy(alpha = 0.96f * flashAlpha),
-                        Color(0xFFFF1E78).copy(alpha = 0.48f * flashAlpha),
+                        Color.White.copy(alpha = 0.64f * flashAlpha),
+                        burstColor.copy(alpha = 0.92f * flashAlpha),
+                        Color(0xFFFF1E78).copy(alpha = 0.50f * flashAlpha),
                         Color.Transparent,
                     ),
                     center = center,
@@ -373,10 +381,10 @@ fun FireworkBurstOverlay(
 
         // Expanding soft feathered shockwave ring
         val waveT = (1f - (1f - t).pow(2.5f))
-        val waveAlpha = (1f - t).pow(1.2f) * 0.82f
+        val waveAlpha = (1f - t).pow(1.2f) * 0.78f
         if (waveAlpha > 0.02f) {
             val ringR = maxR * (0.08f + 0.78f * waveT)
-            val halfWidthPx = (16.dp * (1f - t * 0.4f)).toPx()
+            val halfWidthPx = (20.dp * (1f - t * 0.4f)).toPx()
             val outerRingR = (ringR + halfWidthPx).coerceAtLeast(1f)
             val innerStop = ((ringR - halfWidthPx) / outerRingR).coerceIn(0f, 0.94f)
             val midStop = (ringR / outerRingR).coerceIn(innerStop + 0.01f, 0.98f)
@@ -384,7 +392,7 @@ fun FireworkBurstOverlay(
                 brush = Brush.radialGradient(
                     0.00f to Color.Transparent,
                     innerStop to Color.Transparent,
-                    midStop to lerp(burstColor, Color.White, 0.42f).copy(alpha = waveAlpha),
+                    midStop to lerp(burstColor, Color.White, 0.36f).copy(alpha = waveAlpha),
                     1.00f to Color.Transparent,
                     center = center,
                     radius = outerRingR,
@@ -398,7 +406,7 @@ fun FireworkBurstOverlay(
             val st = ((t - spark.phaseLag) / (1f - spark.phaseLag)).coerceIn(0f, 1f)
             if (st <= 0f || st >= 1f) continue
             val ease = 1f - (1f - st).pow(2.7f)
-            val prevSt = (st - 0.14f).coerceAtLeast(0f)
+            val prevSt = (st - 0.16f).coerceAtLeast(0f)
             val prevEase = 1f - (1f - prevSt).pow(2.7f)
             val dist = maxR * spark.speedFrac * ease
             val prevDist = maxR * spark.speedFrac * prevEase
@@ -406,35 +414,31 @@ fun FireworkBurstOverlay(
             val prevGravY = size.height * spark.gravityFrac * prevSt * prevSt
             val head = Offset(center.x + spark.cosA * dist, center.y + spark.sinA * dist + gravY)
             val tail = Offset(center.x + spark.cosA * prevDist, center.y + spark.sinA * prevDist + prevGravY)
-            val alpha = (1f - st).pow(1.3f)
+            val alpha = (1f - st).pow(1.25f)
             val sizePx = spark.sizeDp.dp.toPx()
             drawLine(
-                color = spark.color.copy(alpha = alpha * 0.28f),
+                brush = Brush.linearGradient(
+                    0f to Color.Transparent,
+                    0.5f to spark.color.copy(alpha = alpha * 0.55f),
+                    1f to spark.color.copy(alpha = alpha * 0.85f),
+                    start = tail,
+                    end = head,
+                ),
                 start = tail,
                 end = head,
-                strokeWidth = sizePx * 2.3f,
+                strokeWidth = sizePx * 2.1f,
                 cap = StrokeCap.Round,
             )
-            drawLine(
-                color = spark.color.copy(alpha = alpha * 0.92f),
-                start = tail,
-                end = head,
-                strokeWidth = sizePx * 1.0f,
-                cap = StrokeCap.Round,
-            )
+            val headGlowR = (sizePx * 3.4f).coerceAtLeast(1f)
             drawCircle(
-                color = spark.color.copy(alpha = alpha * 0.22f),
-                radius = sizePx * 2.8f,
-                center = head,
-            )
-            drawCircle(
-                color = spark.color.copy(alpha = alpha * 0.48f),
-                radius = sizePx * 1.55f,
-                center = head,
-            )
-            drawCircle(
-                color = Color.White.copy(alpha = alpha),
-                radius = sizePx * 0.72f,
+                brush = Brush.radialGradient(
+                    0.00f to lerp(spark.color, Color.White, 0.45f).copy(alpha = alpha * 0.82f),
+                    0.42f to spark.color.copy(alpha = alpha * 0.44f),
+                    1.00f to Color.Transparent,
+                    center = head,
+                    radius = headGlowR,
+                ),
+                radius = headGlowR,
                 center = head,
             )
         }
@@ -480,36 +484,36 @@ half4 main(float2 fragCoord) {
         -0.24 * sin(t * 0.54 + 1.1)
     );
 
-    float s1 = 0.56 + 0.22 * u_bass + 0.16 * u_bassPulse;
-    float s2 = 0.58 + 0.20 * u_mid;
-    float s3 = 0.50 + 0.18 * u_high + 0.12 * u_energy;
+    float s1 = 0.30 + 0.18 * u_bass + 0.14 * u_bassPulse;
+    float s2 = 0.32 + 0.16 * u_mid;
+    float s3 = 0.26 + 0.15 * u_high + 0.10 * u_energy;
 
     float d1 = length(p - c1);
     float d2 = length(p - c2);
     float d3 = length(p - c3);
 
-    float g1 = exp(-(d1 * d1) / max(s1 * s1, 0.06)) * (0.24 + 0.30 * u_bass + 0.26 * u_bassPulse);
-    float g2 = exp(-(d2 * d2) / max(s2 * s2, 0.06)) * (0.20 + 0.28 * u_mid);
-    float g3 = exp(-(d3 * d3) / max(s3 * s3, 0.06)) * (0.16 + 0.26 * u_high + 0.14 * u_energy);
+    float g1 = exp(-(d1 * d1) / max(s1 * s1, 0.03)) * (0.14 + 0.44 * u_bass + 0.40 * u_bassPulse);
+    float g2 = exp(-(d2 * d2) / max(s2 * s2, 0.03)) * (0.12 + 0.42 * u_mid);
+    float g3 = exp(-(d3 * d3) / max(s3 * s3, 0.03)) * (0.10 + 0.38 * u_high + 0.20 * u_energy);
 
-    // Wide, ultra-soft fluid undulation (no crisp silk bands or sharp caustic lines)
-    float wave1 = sin(p.x * 1.15 - p.y * 0.85 + t * 0.52 + sin(p.y * 0.90 + t * 0.34) * 0.55);
-    float wave2 = cos(p.y * 1.05 + p.x * 0.78 - t * 0.44);
-    float silk = smoothstep(-0.95, 1.0, 0.5 + 0.28 * wave1 + 0.20 * wave2);
-    float caustic = silk * exp(-(dist * dist) * 0.85) * (0.10 + 0.18 * u_high + 0.12 * u_energy);
+    // Fluid audio-reactive silk undulation + beat-pulsing corona around the platter
+    float wave1 = sin(p.x * 2.4 - p.y * 1.7 + t * 0.72 + sin(p.y * 1.9 + t * 0.46) * 0.65);
+    float wave2 = cos(p.y * 2.1 + p.x * 1.5 - t * 0.60);
+    float silk = smoothstep(-0.45, 0.95, 0.5 + 0.30 * wave1 + 0.22 * wave2);
+    float caustic = silk * exp(-(dist * dist) * 1.05) * (0.08 + 0.24 * u_high + 0.16 * u_energy);
 
-    float ringDelta = dist - (0.42 + 0.03 * u_bassPulse);
-    float corona = exp(-(ringDelta * ringDelta) * 2.4) * (0.08 + 0.18 * u_bass + 0.16 * u_bassPulse);
+    float ringDelta = dist - (0.40 + 0.03 * u_bassPulse);
+    float corona = exp(-(ringDelta * ringDelta) * 8.5) * (0.06 + 0.28 * u_bass + 0.30 * u_bassPulse);
 
-    float lightModeBoost = (u_isDark < 0.5 || u_coverWhiteness > 0.5) ? 1.0 : 0.0;
-    float3 pri = mix(u_primary, u_primary * 0.78, lightModeBoost * 0.55);
-    float3 sec = mix(u_secondary, u_secondary * 0.78, lightModeBoost * 0.55);
+    float lightModeBoost = clamp(max(1.0 - u_isDark, smoothstep(0.25, 0.75, u_coverWhiteness)), 0.0, 1.0);
+    float3 pri = mix(u_primary, u_primary * 0.76, lightModeBoost * 0.55);
+    float3 sec = mix(u_secondary, u_secondary * 0.76, lightModeBoost * 0.55);
     float3 hi = mix(u_highlight, mix(u_highlight, u_secondary, 0.45), lightModeBoost * 0.65);
 
     float3 rgb = pri * (g1 + corona * 0.75) + sec * (g2 + corona * 0.35) + hi * (g3 + caustic);
-    float rawAlpha = (g1 * 0.42 + g2 * 0.38 + g3 * 0.34 + caustic * 0.36 + corona * 0.32);
-    float baseScale = u_isDark > 0.5 ? 0.68 : 0.52;
-    float outAlpha = clamp(rawAlpha * baseScale * u_intensity, 0.0, 0.52);
+    float rawAlpha = (g1 * 0.48 + g2 * 0.44 + g3 * 0.40 + caustic * 0.44 + corona * 0.42);
+    float baseScale = mix(0.62, 0.78, u_isDark);
+    float outAlpha = clamp(rawAlpha * baseScale * u_intensity, 0.0, 0.68);
     float weightSum = max(g1 + g2 + g3 + caustic + corona, 0.001);
     float3 normRgb = clamp(rgb / weightSum, 0.0, 1.0);
     return half4(clamp(normRgb * outAlpha, 0.0, 1.0), outAlpha);
@@ -531,6 +535,7 @@ fun LivingLightAuroraBackground(
     isDark: Boolean,
     coverWhiteness: Float,
     intensityMultiplier: Float = 1f,
+    onFrameTick: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val animationsActive = LocalPlatterAnimationsActive.current
@@ -542,6 +547,7 @@ fun LivingLightAuroraBackground(
     val latestPrimaryColorProvider by rememberUpdatedState(primaryColorProvider)
     val latestSecondaryColorProvider by rememberUpdatedState(secondaryColorProvider)
     val latestIntensityMultiplier by rememberUpdatedState(intensityMultiplier.coerceIn(0f, 1f))
+    val latestOnFrameTick by rememberUpdatedState(onFrameTick)
 
     val timeSecRef = remember { floatArrayOf(0f) }
     val bassRef = remember { floatArrayOf(0f) }
@@ -600,6 +606,7 @@ fun LivingLightAuroraBackground(
                 }
                 if (active) {
                     frameTick++
+                    latestOnFrameTick()
                 }
             }
         }
@@ -672,17 +679,17 @@ internal fun FallbackLivingLightAuroraCanvas(
         val high = highProvider()
         val bassPulse = bassPulseProvider()
         val energy = energyProvider()
-        val alphaBase = (if (isDark) 0.36f else if (coverWhiteness > 0.55f) 0.28f else 0.24f) * intensity
+        val alphaBase = (if (isDark) 0.42f else if (coverWhiteness > 0.55f) 0.34f else 0.28f) * intensity
 
         val c1 = Offset(
             center.x + minDim * (0.24f * cos(t * 0.42f)),
             center.y + minDim * (0.20f * sin(t * 0.35f)),
         )
-        val r1 = (minDim * (0.58f + 0.18f * bass + 0.14f * bassPulse)).coerceAtLeast(1f)
+        val r1 = (minDim * (0.36f + 0.16f * bass + 0.12f * bassPulse)).coerceAtLeast(1f)
         drawCircle(
             brush = Brush.radialGradient(
-                0.00f to primaryColor.copy(alpha = (alphaBase * (0.52f + 0.38f * bassPulse)).coerceIn(0f, 0.52f)),
-                0.55f to primaryColor.copy(alpha = (alphaBase * 0.22f).coerceIn(0f, 0.26f)),
+                0.00f to primaryColor.copy(alpha = (alphaBase * (0.45f + 0.52f * bassPulse)).coerceIn(0f, 0.68f)),
+                0.55f to primaryColor.copy(alpha = (alphaBase * 0.22f).coerceIn(0f, 0.30f)),
                 1.00f to Color.Transparent,
                 center = c1,
                 radius = r1,
@@ -695,11 +702,11 @@ internal fun FallbackLivingLightAuroraCanvas(
             center.x - minDim * (0.25f * sin(t * 0.33f + 1.4f)),
             center.y + minDim * (0.24f * cos(t * 0.40f + 0.6f)),
         )
-        val r2 = (minDim * (0.58f + 0.18f * mid)).coerceAtLeast(1f)
+        val r2 = (minDim * (0.36f + 0.15f * mid)).coerceAtLeast(1f)
         drawCircle(
             brush = Brush.radialGradient(
-                0.00f to secondaryColor.copy(alpha = (alphaBase * (0.48f + 0.38f * mid)).coerceIn(0f, 0.48f)),
-                0.55f to secondaryColor.copy(alpha = (alphaBase * 0.20f).coerceIn(0f, 0.24f)),
+                0.00f to secondaryColor.copy(alpha = (alphaBase * (0.42f + 0.50f * mid)).coerceIn(0f, 0.64f)),
+                0.55f to secondaryColor.copy(alpha = (alphaBase * 0.20f).coerceIn(0f, 0.28f)),
                 1.00f to Color.Transparent,
                 center = c2,
                 radius = r2,
@@ -712,11 +719,11 @@ internal fun FallbackLivingLightAuroraCanvas(
             center.x + minDim * (0.20f * cos(t * 0.62f + 2.7f)),
             center.y - minDim * (0.22f * sin(t * 0.54f + 1.1f)),
         )
-        val r3 = (minDim * (0.50f + 0.16f * high + 0.10f * energy)).coerceAtLeast(1f)
+        val r3 = (minDim * (0.32f + 0.14f * high + 0.10f * energy)).coerceAtLeast(1f)
         drawCircle(
             brush = Brush.radialGradient(
-                0.00f to highlightColor.copy(alpha = (alphaBase * (0.42f + 0.36f * high)).coerceIn(0f, 0.44f)),
-                0.55f to highlightColor.copy(alpha = (alphaBase * 0.16f).coerceIn(0f, 0.20f)),
+                0.00f to highlightColor.copy(alpha = (alphaBase * (0.38f + 0.48f * high)).coerceIn(0f, 0.58f)),
+                0.55f to highlightColor.copy(alpha = (alphaBase * 0.16f).coerceIn(0f, 0.24f)),
                 1.00f to Color.Transparent,
                 center = c3,
                 radius = r3,
@@ -778,6 +785,7 @@ fun OrbitalSpectrumHalo(
     secondaryColor: Color,
     isDark: Boolean,
     coverWhiteness: Float,
+    discDiameterFraction: Float = 1f,
     menuFlipProgressProvider: () -> Float = { 0f },
     modifier: Modifier = Modifier,
 ) {
@@ -813,9 +821,15 @@ fun OrbitalSpectrumHalo(
         )
     }
     val density = LocalDensity.current
-    val ribbonStrokes = remember(density.density) {
-        val specs = floatArrayOf(8.5f, 2.1f, 6.2f, 1.7f, 3.6f, 1.15f)
-        Array(6) { idx ->
+    val canBlur = remember { supportsAmbientImageBlur() }
+    val ribbonStrokes = remember(density.density, canBlur) {
+        val specs = if (canBlur) {
+            floatArrayOf(15.0f, 6.2f, 11.5f, 4.6f, 8.0f, 3.2f)
+        } else {
+            // Triple feathered strokes when RenderEffect blur is unavailable: outer, mid, soft core
+            floatArrayOf(18.0f, 9.5f, 4.8f, 14.0f, 7.2f, 3.6f, 10.0f, 5.2f, 2.6f)
+        }
+        Array(specs.size) { idx ->
             Stroke(
                 width = with(density) { specs[idx].dp.toPx() },
                 cap = StrokeCap.Round,
@@ -880,23 +894,30 @@ fun OrbitalSpectrumHalo(
 
     if (!hasActiveHalo) return
 
-    Canvas(modifier = modifier) {
+    val canvasMod = if (canBlur) {
+        modifier.blur(radius = 12.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+    } else {
+        modifier
+    }
+
+    Canvas(modifier = canvasMod) {
         @Suppress("UNUSED_VARIABLE")
         val tick = frameTick
-        val flipFade = (1f - (menuFlipProgressProvider().coerceIn(0f, 1f) / 0.35f).coerceIn(0f, 1f))
-        val alpha = (haloAlphaRef[0] * flipFade).coerceIn(0f, 1f)
+        val flipP = menuFlipProgressProvider().coerceIn(0f, 1f)
+        if (flipP >= 0.5f) return@Canvas
+        val alpha = haloAlphaRef[0].coerceIn(0f, 1f)
         if (alpha <= 0.006f || size.width <= 1f || size.height <= 1f) return@Canvas
 
         val cx = size.width * 0.5f
         val cy = size.height * 0.5f
-        val discR = minOf(size.width, size.height) * 0.475f
+        val discR = minOf(size.width, size.height) * discDiameterFraction * 0.475f
         val baseR = discR * 1.008f
         val t = timeSecRef[0]
         val energy = energyRef[0]
         val bassP = bassPulseRef[0]
         val midP = midPulseRef[0]
         val highP = highPulseRef[0]
-        val coronaRadius = (discR * 1.15f).coerceAtLeast(1f)
+        val coronaRadius = (discR * 1.24f).coerceAtLeast(1f)
         val centerOffset = Offset(cx, cy)
         val liveAccent = liveAccentProvider?.invoke()
         val (colPrimary, colSecondary, colHighlight) = if (liveAccent != null) {
@@ -916,12 +937,14 @@ fun OrbitalSpectrumHalo(
             brushCache.c2 != colSecondary ||
             brushCache.c3 != colHighlight
         ) {
-            val innerStop = (discR * 0.96f / coronaRadius).coerceIn(0f, 0.92f)
-            val peakStop = (discR * 1.025f / coronaRadius).coerceIn(innerStop + 0.01f, 0.97f)
+            val innerStop = (discR * 0.96f / coronaRadius).coerceIn(0f, 0.88f)
+            val peakStop = (discR * 1.03f / coronaRadius).coerceIn(innerStop + 0.01f, 0.92f)
+            val midStop = ((peakStop + 1f) * 0.5f).coerceIn(peakStop + 0.01f, 0.97f)
             brushCache.coronaBrush = Brush.radialGradient(
                 0.00f to Color.Transparent,
                 innerStop to Color.Transparent,
                 peakStop to colPrimary,
+                midStop to colPrimary.copy(alpha = 0.28f),
                 1.00f to Color.Transparent,
                 center = centerOffset,
                 radius = coronaRadius,
@@ -975,7 +998,12 @@ fun OrbitalSpectrumHalo(
             brushCache.c2 = colSecondary
             brushCache.c3 = colHighlight
         }
-        val lightBoost = if (!isDark || coverWhiteness > 0.55f) 1.15f else 1.0f
+        val effDarkMix = liveAccent?.darkMix ?: if (isDark) 1f else 0f
+        val effWhiteness = liveAccent?.coverWhiteness ?: coverWhiteness
+        val lightBoost = 1f + 0.15f * maxOf(
+            (1f - effDarkMix).coerceIn(0f, 1f),
+            ((effWhiteness - 0.50f) / 0.15f).coerceIn(0f, 1f),
+        )
 
         // Subtle radial aura hugging the outside of the crystal disc
         val coronaAlpha = (alpha * (0.14f + 0.22f * energy + 0.16f * bassP) * lightBoost).coerceIn(0f, 0.44f)
@@ -1024,23 +1052,26 @@ fun OrbitalSpectrumHalo(
             }
             path.close()
 
-            val gAlpha = (glowAlpha * alpha * lightBoost).coerceIn(0f, 0.7f)
-            val cAlpha = (coreAlpha * alpha * lightBoost).coerceIn(0f, 0.92f)
-            brushCache.glowBrushes[ribbonIdx]?.let { gBrush ->
-                drawPath(
-                    path = path,
-                    brush = gBrush,
-                    alpha = gAlpha,
-                    style = ribbonStrokes[ribbonIdx * 2],
-                )
-            }
-            brushCache.coreBrushes[ribbonIdx]?.let { cBrush ->
-                drawPath(
-                    path = path,
-                    brush = cBrush,
-                    alpha = cAlpha,
-                    style = ribbonStrokes[ribbonIdx * 2 + 1],
-                )
+            val gAlpha = (glowAlpha * alpha * lightBoost).coerceIn(0f, 0.72f)
+            val cAlpha = (coreAlpha * alpha * lightBoost).coerceIn(0f, 0.85f)
+            val gBrush = brushCache.glowBrushes[ribbonIdx]
+            val cBrush = brushCache.coreBrushes[ribbonIdx]
+            if (canBlur) {
+                if (gBrush != null) {
+                    drawPath(path = path, brush = gBrush, alpha = gAlpha, style = ribbonStrokes[ribbonIdx * 2])
+                }
+                if (cBrush != null) {
+                    drawPath(path = path, brush = cBrush, alpha = cAlpha, style = ribbonStrokes[ribbonIdx * 2 + 1])
+                }
+            } else {
+                val base = ribbonIdx * 3
+                if (gBrush != null) {
+                    drawPath(path = path, brush = gBrush, alpha = (gAlpha * 0.36f).coerceIn(0f, 0.40f), style = ribbonStrokes[base])
+                    drawPath(path = path, brush = gBrush, alpha = (gAlpha * 0.62f).coerceIn(0f, 0.55f), style = ribbonStrokes[base + 1])
+                }
+                if (cBrush != null) {
+                    drawPath(path = path, brush = cBrush, alpha = (cAlpha * 0.72f).coerceIn(0f, 0.70f), style = ribbonStrokes[base + 2])
+                }
             }
         }
 
@@ -1053,8 +1084,8 @@ fun OrbitalSpectrumHalo(
             pulseBoost = bassP,
             maxDispFrac = 0.086f,
             baseOffsetFrac = 0.006f,
-            glowAlpha = 0.24f + 0.16f * bassP,
-            coreAlpha = 0.58f + 0.26f * bassP,
+            glowAlpha = 0.36f + 0.16f * bassP,
+            coreAlpha = 0.44f + 0.20f * bassP,
         )
 
         // 2. Mid vocal / melody silk ribbon (counter-clockwise drift)
@@ -1066,8 +1097,8 @@ fun OrbitalSpectrumHalo(
             pulseBoost = midP,
             maxDispFrac = 0.064f,
             baseOffsetFrac = 0.004f,
-            glowAlpha = 0.20f + 0.16f * midP,
-            coreAlpha = 0.54f + 0.28f * midP,
+            glowAlpha = 0.32f + 0.16f * midP,
+            coreAlpha = 0.40f + 0.20f * midP,
         )
 
         // 3. Inner treble filament hugging the crystal rim
@@ -1079,8 +1110,8 @@ fun OrbitalSpectrumHalo(
             pulseBoost = highP,
             maxDispFrac = 0.042f,
             baseOffsetFrac = 0.002f,
-            glowAlpha = 0.16f + 0.14f * highP,
-            coreAlpha = 0.48f + 0.34f * highP,
+            glowAlpha = 0.26f + 0.14f * highP,
+            coreAlpha = 0.34f + 0.22f * highP,
         )
     }
 }

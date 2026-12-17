@@ -8,6 +8,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateFloatAsState
@@ -64,6 +65,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerScope
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.VerticalPager
@@ -101,6 +103,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -141,6 +144,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
@@ -195,8 +199,11 @@ import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.RepeatMode
 import com.platter.music.domain.model.ThemeMode
 import com.platter.music.domain.model.Track
+import com.platter.music.domain.model.WavePreset
 import com.platter.music.domain.model.formatYandexCoverUrl
 import com.platter.music.playback.AudioRhythmSnapshot
+import com.platter.music.playback.FriendsUiState
+import com.platter.music.playback.ListeningRoomState
 import com.platter.music.playback.PlayerState
 import com.platter.music.playback.RoomNoticeType
 import com.platter.music.playback.RoomPermissions
@@ -222,9 +229,12 @@ import com.platter.music.ui.components.CrossedHeartIcon
 import com.platter.music.ui.components.FireworkBurstOverlay
 import com.platter.music.ui.components.HoldReactionButton
 import com.platter.music.ui.components.IncomingReactionBackgroundOverlay
+import com.platter.music.ui.components.IncomingReactionState
 import com.platter.music.ui.components.IncomingReactionToastOverlay
 import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.LivingLightAuroraBackground
+import com.platter.music.ui.components.QuickTrackCommentDialog
+import com.platter.music.ui.components.TrackCommentsSheet
 import com.platter.music.ui.components.rememberIncomingReactionState
 import com.platter.music.ui.components.ListeningRecapOverlay
 import com.platter.music.ui.components.LocalLikedPulseAlpha
@@ -257,7 +267,19 @@ import com.platter.music.ui.theme.LiquidGlassBackdrop
 import com.platter.music.ui.theme.LocalGlassBgBackdrop
 import com.platter.music.ui.theme.LocalGlassContentBackdrop
 import com.platter.music.ui.theme.LocalGlassDiscBackdrop
+import com.platter.music.ui.theme.LocalLiquidGlassDecorator
 import com.platter.music.ui.theme.LocalModerateGlass
+import com.platter.music.ui.holiday.HolidayBlizzardTransitionOverlay
+import com.platter.music.ui.holiday.HolidayLikeBlizzardOverlay
+import com.platter.music.ui.holiday.HolidayProductionBackdropLayer
+import com.platter.music.ui.holiday.HolidayRecap2026Overlay
+import com.platter.music.ui.holiday.HolidaySnowDepthSlot
+import com.platter.music.ui.holiday.HolidaySnowPlaneFullCanvas
+import com.platter.music.ui.holiday.HolidayTopGarlandOverlay
+import com.platter.music.ui.holiday.LocalHolidayDiscFrostEnabled
+import com.platter.music.ui.holiday.LocalHolidaySnowfallState
+import com.platter.music.ui.holiday.rememberHolidaySnowfallState
+import com.platter.music.ui.holiday.rememberProductionHolidayGlassDecorator
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterLiveAccentProvider
 import com.platter.music.ui.theme.LocalPlatterStrings
@@ -311,12 +333,17 @@ fun PlatterAppScreen(
             .map { it.coverIsLight }
             .distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = null)
-    val isDarkTheme = resolveEffectiveDarkTheme(
-        themeMode = settings.themeMode,
-        systemDark = systemDark,
-        autoThemeFromCover = settings.autoThemeFromCover,
-        coverIsLight = coverIsLight,
-    )
+    var forceDarkForHolidayRecap by remember { mutableStateOf(false) }
+    val isDarkTheme = if (forceDarkForHolidayRecap) {
+        true
+    } else {
+        resolveEffectiveDarkTheme(
+            themeMode = settings.themeMode,
+            systemDark = systemDark,
+            autoThemeFromCover = settings.autoThemeFromCover,
+            coverIsLight = coverIsLight,
+        )
+    }
     var effectiveDark by remember { mutableStateOf(isDarkTheme) }
     LaunchedEffect(isDarkTheme) {
         effectiveDark = isDarkTheme
@@ -334,6 +361,7 @@ fun PlatterAppScreen(
             PlatterRoot(
                 app = container,
                 onEffectiveDarkChanged = { effectiveDark = it },
+                onForceDarkRecapChanged = { forceDarkForHolidayRecap = it },
             )
         }
     }
@@ -344,6 +372,7 @@ fun PlatterAppScreen(
 fun PlatterRoot(
     app: PlatterContainer,
     onEffectiveDarkChanged: (Boolean) -> Unit = {},
+    onForceDarkRecapChanged: (Boolean) -> Unit = {},
 ) {
     val uiActions = LocalPlatformUiActions.current
     val scope = rememberCoroutineScope()
@@ -360,6 +389,15 @@ fun PlatterRoot(
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showWaveTuner by rememberSaveable { mutableStateOf(false) }
     var showRecap by rememberSaveable { mutableStateOf(false) }
+    var showHolidayRecap by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(showHolidayRecap) {
+        onForceDarkRecapChanged(showHolidayRecap)
+    }
+    var preloadHolidayRecap by remember { mutableStateOf(false) }
+    val blizzardProgress = remember { Animatable(0f) }
+    var blizzardActive by remember { mutableStateOf(false) }
+    var blizzardTapOrigin by remember { mutableStateOf(Offset(0.5f, 0.5f)) }
+    var blizzardPassedSwap by remember { mutableStateOf(false) }
     var showListeningRoom by rememberSaveable { mutableStateOf(false) }
     var socialHubInitialTab by rememberSaveable { mutableIntStateOf(0) }
     var socialInitialRoute by remember { mutableStateOf<SocialDrawerRoute>(SocialDrawerRoute.Home) }
@@ -371,6 +409,7 @@ fun PlatterRoot(
     var isMiniQueueExpanded by remember { mutableStateOf(false) }
     var fireworkBurstEpoch by remember { mutableIntStateOf(0) }
     var fireworkBurstIsLike by remember { mutableStateOf(true) }
+    var likeBlizzardEpoch by remember { mutableIntStateOf(0) }
     var discEffectFrameTick by remember { mutableIntStateOf(0) }
     val incomingReactionState = rememberIncomingReactionState(
         reactionBursts = app.friendsController.reactionBursts,
@@ -403,6 +442,9 @@ fun PlatterRoot(
     var statsTrack by remember { mutableStateOf<Track?>(null) }
     var activeRztTrack by remember { mutableStateOf<Track?>(null) }
     var rztRefreshEpoch by remember { mutableIntStateOf(0) }
+    var quickCommentTrack by remember { mutableStateOf<Track?>(null) }
+    var commentsSheetTrack by remember { mutableStateOf<Track?>(null) }
+    var isLoadingTrackComments by remember { mutableStateOf(false) }
     var playStatsPeriod by remember { mutableStateOf(PlayStatsPeriod.MONTH) }
     var isSyncing by remember { mutableStateOf(false) }
     var lastAnimatedSwapEpoch by remember { mutableIntStateOf(0) }
@@ -434,6 +476,10 @@ fun PlatterRoot(
     var showQueueSheet by rememberSaveable { mutableStateOf(false) }
     val discSwipeFractionState = remember { mutableFloatStateOf(0f) }
     val pendingSwipeBgSnap = remember { booleanArrayOf(false) }
+    val pendingSwipeCommitIndex = remember { intArrayOf(Int.MIN_VALUE) }
+    val pendingSwipeCommitTrackId = remember { arrayOfNulls<String>(1) }
+    val pendingSwipeCommitDir = remember { intArrayOf(0) }
+    var swipeSnapTriggerEpoch by remember { mutableIntStateOf(0) }
 
     // Artist Page stack (supports Artist -> Featured/Related Artist -> Back cleanly)
     var artistStack by remember { mutableStateOf<List<Pair<Long, String>>>(emptyList()) }
@@ -479,6 +525,33 @@ fun PlatterRoot(
     val roomState by app.playbackController.roomState.collectAsStateWithLifecycle()
     val pendingRoomJoinCode by app.playbackController.pendingRoomJoinCode.collectAsStateWithLifecycle()
     val friendsState by app.friendsController.state.collectAsStateWithLifecycle()
+    val currentTrackHasComments = remember(playerState.currentTrack?.id, friendsState.trackCommentsByTrackId) {
+        val tid = playerState.currentTrack?.id
+        !tid.isNullOrBlank() && friendsState.trackCommentsByTrackId[tid].orEmpty().isNotEmpty()
+    }
+    LaunchedEffect(playerState.currentTrack?.id, isAuthenticated) {
+        val tid = playerState.currentTrack?.id
+        if (isAuthenticated && !tid.isNullOrBlank() && !tid.startsWith("local_")) {
+            app.friendsController.loadTrackComments(tid, silent = true)
+        }
+    }
+    LaunchedEffect(activeMenuTrack?.id, isAuthenticated) {
+        val tid = activeMenuTrack?.id
+        if (isAuthenticated && !tid.isNullOrBlank() && !tid.startsWith("local_")) {
+            app.friendsController.loadTrackComments(tid, silent = true)
+        }
+    }
+    LaunchedEffect(commentsSheetTrack?.id, isAuthenticated) {
+        val tid = commentsSheetTrack?.id
+        if (isAuthenticated && !tid.isNullOrBlank() && !tid.startsWith("local_")) {
+            isLoadingTrackComments = true
+            try {
+                app.friendsController.loadTrackComments(tid, silent = false)
+            } finally {
+                isLoadingTrackComments = false
+            }
+        }
+    }
     val pendingFriendInviteCode by app.playbackController.pendingFriendInviteCode.collectAsStateWithLifecycle()
     val pendingOpenChatId by app.playbackController.pendingOpenChatId.collectAsStateWithLifecycle()
     val pendingOpenFriendsHub by app.playbackController.pendingOpenFriendsHub.collectAsStateWithLifecycle()
@@ -633,8 +706,9 @@ fun PlatterRoot(
         }
     }
 
-    LaunchedEffect(showRecap, recapPeriod, listeningStats, personalTopTrackIds, recapReloadTick) {
-        if (!showRecap) {
+    val needRecapLoad = showRecap || showHolidayRecap || preloadHolidayRecap
+    LaunchedEffect(needRecapLoad, recapPeriod, listeningStats, personalTopTrackIds, recapReloadTick) {
+        if (!needRecapLoad) {
             currentRecap = null
             isRecapLoading = false
             recapErrorMessage = null
@@ -673,6 +747,46 @@ fun PlatterRoot(
     fun openRecap(initialPeriod: PlayStatsPeriod = playStatsPeriod) {
         recapPeriod = initialPeriod
         showRecap = true
+    }
+
+    fun triggerHolidayBlizzard(originNorm: Offset) {
+        if (blizzardActive) return
+        blizzardTapOrigin = originNorm
+        blizzardActive = true
+        blizzardPassedSwap = false
+        recapPeriod = PlayStatsPeriod.YEAR
+        preloadHolidayRecap = true
+        scope.launch {
+            app.vinylSound.playBlizzardTransition()
+            val hapticJob = if (settings.hapticsEnabled) {
+                launch {
+                    uiActions.triggerHaptic(PlatterHaptic.MEDIUM_CLICK)
+                    delay(620L)
+                    uiActions.vibrateHoldStep(0.38f)
+                    delay(820L)
+                    uiActions.vibrateHoldStep(0.75f)
+                    delay(760L)
+                    uiActions.vibrateHoldStep(0.45f)
+                    delay(620L)
+                    uiActions.triggerHaptic(PlatterHaptic.SUCCESS)
+                }
+            } else {
+                null
+            }
+            try {
+                blizzardProgress.snapTo(0f)
+                blizzardProgress.animateTo(0.56f, animationSpec = tween(durationMillis = 2350, easing = LinearEasing))
+                blizzardPassedSwap = true
+                app.preferences.setHolidayBlizzardIntroSeen(true)
+                showHolidayRecap = true
+                blizzardProgress.animateTo(1f, animationSpec = tween(durationMillis = 1850, easing = LinearEasing))
+            } finally {
+                hapticJob?.cancel()
+                blizzardActive = false
+                preloadHolidayRecap = false
+                runCatching { blizzardProgress.snapTo(0f) }
+            }
+        }
     }
 
     fun requestAudioPermissionAndMaybeOpen() {
@@ -734,6 +848,7 @@ fun PlatterRoot(
         showLyrics = false
         showWaveTuner = false
         showRecap = false
+        showHolidayRecap = false
         showListeningRoom = false
         socialInitialRoute = SocialDrawerRoute.Home
         shareChatAttachment = null
@@ -1106,6 +1221,7 @@ fun PlatterRoot(
             !showSearch &&
             !showSettings &&
             !showRecap &&
+            !showHolidayRecap &&
             activeRztTrack == null &&
             pagerState.currentPage == PlatterTab.PLAYER.ordinal
         activeMenuFromDisc = discVisible
@@ -1317,7 +1433,7 @@ fun PlatterRoot(
             value = resolved
         }
     }
-    val hasTrackBackdrop = !showRecap && activeRztTrack == null && playerState.currentTrack != null
+    val hasTrackBackdrop = !showRecap && !showHolidayRecap && activeRztTrack == null && playerState.currentTrack != null
     LaunchedEffect(playerState.currentTrack?.id, rztRefreshEpoch) {
         val tr = playerState.currentTrack ?: return@LaunchedEffect
         delay(700L)
@@ -1382,8 +1498,10 @@ fun PlatterRoot(
         effectiveIsDark,
         playerState.coverWhiteness,
         playerState.currentTrack?.id,
+        swipeSnapTriggerEpoch,
     ) {
-        if (hasTrackBackdrop &&
+        if (!pendingSwipeBgSnap[0] &&
+            hasTrackBackdrop &&
             settings.coverAccentEnabled &&
             playerState.coverPrimaryArgb == null &&
             playerState.currentTrack?.coverUrl(200) != null
@@ -1391,16 +1509,21 @@ fun PlatterRoot(
             delay(180L)
         }
         if (pendingSwipeBgSnap[0]) {
-            pendingSwipeBgSnap[0] = false
-            bgTopColorAnim.snapTo(coverPrimaryTarget)
-            bgMidColorAnim.snapTo(coverSecondaryTarget)
-            bgDarkMixAnim.snapTo(if (effectiveIsDark) 1f else 0f)
-            bgWhitenessAnim.snapTo(playerState.coverWhiteness)
-            uiPrimaryAnim.snapTo(targetColorScheme.primary)
-            uiSecondaryAnim.snapTo(targetColorScheme.secondary)
-            schemeBlendStart.value = targetColorScheme
-            schemeBlendProgress.snapTo(1f)
-            displayedScheme = targetColorScheme
+            try {
+                bgTopColorAnim.snapTo(coverPrimaryTarget)
+                bgMidColorAnim.snapTo(coverSecondaryTarget)
+                bgDarkMixAnim.snapTo(if (effectiveIsDark) 1f else 0f)
+                bgWhitenessAnim.snapTo(playerState.coverWhiteness)
+                uiPrimaryAnim.snapTo(targetColorScheme.primary)
+                uiSecondaryAnim.snapTo(targetColorScheme.secondary)
+                schemeBlendStart.value = targetColorScheme
+                schemeBlendProgress.snapTo(1f)
+            } finally {
+                pendingSwipeBgSnap[0] = false
+                pendingSwipeCommitIndex[0] = Int.MIN_VALUE
+                pendingSwipeCommitTrackId[0] = null
+                pendingSwipeCommitDir[0] = 0
+            }
         } else {
             schemeBlendStart.value = displayedScheme
             schemeBlendProgress.snapTo(0f)
@@ -1421,36 +1544,47 @@ fun PlatterRoot(
     val latestPrevScheme by rememberUpdatedState(prevSchemePair.first)
     val latestHasNextAccent by rememberUpdatedState(playerState.nextCoverPrimaryArgb != null || !settings.coverAccentEnabled)
     val latestHasPrevAccent by rememberUpdatedState(playerState.prevCoverPrimaryArgb != null || !settings.coverAccentEnabled)
+    val latestSchemeCurrentIndex by rememberUpdatedState(playerState.currentIndex)
+    val latestSchemeCurrentTrackId by rememberUpdatedState(playerState.currentTrack?.id)
     LaunchedEffect(Unit) {
         snapshotFlow {
-            val curBlended = lerpColorScheme(
-                schemeBlendStart.value,
-                latestTargetColorScheme,
-                schemeBlendProgress.value,
+            val phase = resolveSwipeTransitionPhase(
+                rawFrac = discSwipeFractionState.floatValue,
+                pendingSnap = pendingSwipeBgSnap[0],
+                pendingCommitDir = pendingSwipeCommitDir[0],
+                hasCommittedTrackChanged = latestSchemeCurrentIndex != pendingSwipeCommitIndex[0] ||
+                    latestSchemeCurrentTrackId != pendingSwipeCommitTrackId[0],
             )
-            val rawFrac = discSwipeFractionState.floatValue
+            val curBlended = if (phase.useTargetValues) {
+                latestTargetColorScheme
+            } else {
+                lerpColorScheme(
+                    schemeBlendStart.value,
+                    latestTargetColorScheme,
+                    schemeBlendProgress.value,
+                )
+            }
+            val rawFrac = phase.effectiveRawFrac
             when {
                 rawFrac < -0.001f && latestHasNextAccent -> {
-                    val q = ((-rawFrac).coerceIn(0f, 1f) * 5f).roundToInt() / 5f
+                    val q = ((-rawFrac).coerceIn(0f, 1f) * 12f).roundToInt() / 12f
                     lerpColorScheme(curBlended, latestNextScheme, q)
                 }
                 rawFrac > 0.001f && latestHasPrevAccent -> {
-                    val q = (rawFrac.coerceIn(0f, 1f) * 5f).roundToInt() / 5f
+                    val q = (rawFrac.coerceIn(0f, 1f) * 12f).roundToInt() / 12f
                     lerpColorScheme(curBlended, latestPrevScheme, q)
                 }
                 else -> curBlended
+            }.takeUnless {
+                kotlin.math.abs(discSwipeFractionState.floatValue) > 0.002f || pendingSwipeBgSnap[0]
             }
         }
             .distinctUntilChanged()
             .conflate()
             .collect { nextUiScheme ->
-                if (displayedScheme != nextUiScheme) {
+                if (nextUiScheme != null && displayedScheme != nextUiScheme) {
                     displayedScheme = nextUiScheme
-                    if (kotlin.math.abs(discSwipeFractionState.floatValue) > 0.001f) {
-                        delay(56L)
-                    } else {
-                        delay(44L)
-                    }
+                    delay(40L)
                 }
             }
     }
@@ -1466,11 +1600,21 @@ fun PlatterRoot(
     }
 
     val liveAccentEvaluator = {
-        val rawFrac = discSwipeFractionState.floatValue
+        val phase = resolveSwipeTransitionPhase(
+            rawFrac = discSwipeFractionState.floatValue,
+            pendingSnap = pendingSwipeBgSnap[0],
+            pendingCommitDir = pendingSwipeCommitDir[0],
+            hasCommittedTrackChanged = playerState.currentIndex != pendingSwipeCommitIndex[0] ||
+                playerState.currentTrack?.id != pendingSwipeCommitTrackId[0],
+        )
+        val rawFrac = phase.effectiveRawFrac
+        val useTarget = phase.useTargetValues
         val accentFrac = if (settings.coverAccentEnabled) rawFrac else 0f
-        val curDarkMix = bgDarkMixAnim.value
-        val liveTop = lerpSwipeBgColor(bgTopColorAnim.value, accentFrac, playerState.nextCoverPrimaryArgb, playerState.prevCoverPrimaryArgb)
-        val liveMid = lerpSwipeBgColor(bgMidColorAnim.value, accentFrac, playerState.nextCoverSecondaryArgb, playerState.prevCoverSecondaryArgb)
+        val curDarkMix = if (useTarget) (if (effectiveIsDark) 1f else 0f) else bgDarkMixAnim.value
+        val curTop = if (useTarget) coverPrimaryTarget else bgTopColorAnim.value
+        val curMid = if (useTarget) coverSecondaryTarget else bgMidColorAnim.value
+        val liveTop = lerpSwipeBgColor(curTop, accentFrac, playerState.nextCoverPrimaryArgb, playerState.prevCoverPrimaryArgb)
+        val liveMid = lerpSwipeBgColor(curMid, accentFrac, playerState.nextCoverSecondaryArgb, playerState.prevCoverSecondaryArgb)
         val liveDarkMix = when {
             rawFrac < -0.001f -> resolveLiveSwipeDarkMix(
                 currentIsDark = curDarkMix >= 0.5f,
@@ -1503,25 +1647,59 @@ fun PlatterRoot(
             midAlpha = midA,
             lowAlpha = lowA,
         )
+        val curPri = if (useTarget) targetColorScheme.primary else uiPrimaryAnim.value
+        val curSec = if (useTarget) targetColorScheme.secondary else uiSecondaryAnim.value
+        val curScheme = if (useTarget) {
+            targetColorScheme
+        } else {
+            lerpColorScheme(schemeBlendStart.value, targetColorScheme, schemeBlendProgress.value)
+        }
         val livePrimary = lerpSwipeColor(
-            base = uiPrimaryAnim.value,
+            base = curPri,
             swipeFrac = rawFrac,
             nextColor = if (playerState.nextCoverPrimaryArgb != null || !settings.coverAccentEnabled) nextSchemePair.first.primary else null,
             prevColor = if (playerState.prevCoverPrimaryArgb != null || !settings.coverAccentEnabled) prevSchemePair.first.primary else null,
         )
         val liveSecondary = lerpSwipeColor(
-            base = uiSecondaryAnim.value,
+            base = curSec,
             swipeFrac = rawFrac,
             nextColor = if (playerState.nextCoverSecondaryArgb != null || playerState.nextCoverPrimaryArgb != null || !settings.coverAccentEnabled) nextSchemePair.first.secondary else null,
             prevColor = if (playerState.prevCoverSecondaryArgb != null || playerState.prevCoverPrimaryArgb != null || !settings.coverAccentEnabled) prevSchemePair.first.secondary else null,
         )
+        val liveOnPrimary = lerpSwipeColor(
+            base = curScheme.onPrimary,
+            swipeFrac = rawFrac,
+            nextColor = if (playerState.nextCoverPrimaryArgb != null || !settings.coverAccentEnabled) nextSchemePair.first.onPrimary else null,
+            prevColor = if (playerState.prevCoverPrimaryArgb != null || !settings.coverAccentEnabled) prevSchemePair.first.onPrimary else null,
+        )
+        val liveOnSurface = lerpSwipeColor(
+            base = curScheme.onSurface,
+            swipeFrac = rawFrac,
+            nextColor = if (playerState.nextCoverPrimaryArgb != null || !settings.coverAccentEnabled) nextSchemePair.first.onSurface else null,
+            prevColor = if (playerState.prevCoverPrimaryArgb != null || !settings.coverAccentEnabled) prevSchemePair.first.onSurface else null,
+        )
+        val liveOnSurfaceVariant = lerpSwipeColor(
+            base = curScheme.onSurfaceVariant,
+            swipeFrac = rawFrac,
+            nextColor = if (playerState.nextCoverPrimaryArgb != null || !settings.coverAccentEnabled) nextSchemePair.first.onSurfaceVariant else null,
+            prevColor = if (playerState.prevCoverPrimaryArgb != null || !settings.coverAccentEnabled) prevSchemePair.first.onSurfaceVariant else null,
+        )
+        val curWhite = if (useTarget) playerState.coverWhiteness else bgWhitenessAnim.value
+        val liveWhiteness = when {
+            rawFrac < -0.001f -> curWhite + (playerState.nextCoverWhiteness - curWhite) * (-rawFrac).coerceIn(0f, 1f)
+            rawFrac > 0.001f -> curWhite + (playerState.prevCoverWhiteness - curWhite) * rawFrac.coerceIn(0f, 1f)
+            else -> curWhite
+        }
         PlatterLiveAccent(
             primary = livePrimary,
             secondary = liveSecondary,
+            onPrimary = liveOnPrimary,
+            onSurface = liveOnSurface,
+            onSurfaceVariant = liveOnSurfaceVariant,
             effectiveBackdrop = effectiveBackdrop,
             background = liveBg,
             darkMix = liveDarkMix,
-            coverWhiteness = bgWhitenessAnim.value,
+            coverWhiteness = liveWhiteness,
         )
     }
     val latestLiveAccentEvaluator by rememberUpdatedState(liveAccentEvaluator)
@@ -1540,6 +1718,7 @@ fun PlatterRoot(
     val activeSheetCrate = openedCrate ?: if (showQueueSheet) playerState.activeCrate else null
     val showingQueueSheet = openedCrate == null && showQueueSheet && playerState.activeCrate != null
     val showFloatingMiniPlayer = !showRecap &&
+        !showHolidayRecap &&
         activeRztTrack == null &&
         !showSettings &&
         !showingQueueSheet &&
@@ -1567,6 +1746,7 @@ fun PlatterRoot(
 
     val likedPulseNeeded = !showSettings &&
         !showRecap &&
+        !showHolidayRecap &&
         activeRztTrack == null &&
         activeSheetCrate == null &&
         !pagerState.isScrollInProgress &&
@@ -1583,6 +1763,35 @@ fun PlatterRoot(
         }
     }
 
+    val holidayUiActive = isAuthenticated &&
+        settings.holidayThemeEnabled &&
+        (settings.holidayBlizzardIntroSeen || blizzardPassedSwap)
+    val waitingForFirstTapBlizzard = isAuthenticated &&
+        settings.holidayThemeEnabled &&
+        !settings.holidayBlizzardIntroSeen &&
+        !blizzardActive &&
+        !showSettings &&
+        !showRecap &&
+        !showHolidayRecap
+    var snowIsLandscape by remember { mutableStateOf(false) }
+    val holidayGlassDecorator = rememberProductionHolidayGlassDecorator(enabled = holidayUiActive)
+    val holidaySnowOverlaysBlocked = showSettings || showRecap || showHolidayRecap ||
+        openedArtistId != null || openedCrate != null || activeRztTrack != null || showSearch
+    val holidaySnowState = rememberHolidaySnowfallState(
+        enabled = holidayUiActive && !holidaySnowOverlaysBlocked,
+        isDark = deckColors.isDark,
+        isLandscape = snowIsLandscape,
+        animationsActive = LocalPlatterAnimationsActive.current,
+        isPlaying = playerState.isPlaying,
+        rhythmProvider = rhythmProvider,
+        rootWidthPxProvider = { rootBoundsWidthRef.value },
+        rootHeightPxProvider = { rootBoundsHeightRef.value },
+        pageOffsetProvider = {
+            (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                .coerceIn(0f, (PlatterTab.entries.size - 1).toFloat())
+        },
+    )
+
     MaterialTheme(colorScheme = colorScheme) {
         CompositionLocalProvider(
             LocalContentColor provides colorScheme.onBackground,
@@ -1591,6 +1800,9 @@ fun PlatterRoot(
             LocalGlassBgBackdrop provides bgBackdrop,
             LocalGlassDiscBackdrop provides discBackdrop,
             LocalGlassContentBackdrop provides contentBackdrop,
+            LocalLiquidGlassDecorator provides holidayGlassDecorator,
+            LocalHolidayDiscFrostEnabled provides holidayUiActive,
+            LocalHolidaySnowfallState provides holidaySnowState,
             LocalModerateGlass provides settings.moderateGlassEnabled,
             LocalLikedPulseAlpha provides sharedLikedPulseAlpha,
             LocalVinylTextMeasurer provides sharedVinylTextMeasurer,
@@ -1608,6 +1820,7 @@ fun PlatterRoot(
                     },
             ) {
                 val isLandscape = maxWidth > maxHeight && maxWidth >= 520.dp
+                if (snowIsLandscape != isLandscape) snowIsLandscape = isLandscape
                 val isDesktopInlineQueue = uiActions.isDesktop && isLandscape
                 val showingModalQueueSheet = showingQueueSheet && !isDesktopInlineQueue
                 val activeModalSheetCrate = openedCrate ?: if (showingModalQueueSheet) playerState.activeCrate else null
@@ -1620,6 +1833,7 @@ fun PlatterRoot(
                     openedCrate == null &&
                     !showSettings &&
                     !showRecap &&
+                    !showHolidayRecap &&
                     activeRztTrack == null
                 val isBottomNavVisible = bottomNavBaseEligible
                 val dropHoverRadiusPx = with(LocalDensity.current) { 64.dp.toPx() }
@@ -1672,6 +1886,7 @@ fun PlatterRoot(
                 val needsContentBackdrop by remember(
                     showSettings,
                     showRecap,
+                    showHolidayRecap,
                     activeRztTrack,
                     showFloatingMiniPlayer,
                     showDragDropDock,
@@ -1688,6 +1903,7 @@ fun PlatterRoot(
                     derivedStateOf {
                         !showSettings &&
                             !showRecap &&
+                            !showHolidayRecap &&
                             activeRztTrack == null &&
                             (openedCrate != null ||
                                 showFloatingMiniPlayer ||
@@ -1727,6 +1943,7 @@ fun PlatterRoot(
                         !showSearch &&
                         !showSettings &&
                         !showRecap &&
+                        !showHolidayRecap &&
                         activeRztTrack == null &&
                         openedArtistId == null &&
                         activeModalSheetCrate == null &&
@@ -1744,6 +1961,7 @@ fun PlatterRoot(
                     enabled = !showSearch &&
                         !showSettings &&
                         !showRecap &&
+                        !showHolidayRecap &&
                         activeRztTrack == null &&
                         openedArtistId == null &&
                         activeModalSheetCrate == null &&
@@ -1765,6 +1983,7 @@ fun PlatterRoot(
                         openedCrate == null &&
                         !showSettings &&
                         !showRecap &&
+                        !showHolidayRecap &&
                         activeRztTrack == null
                     val isPageVisible = overlaysClear && when (page) {
                         PlatterTab.PLAYER.ordinal -> pagerState.currentPage == page || pagerState.isScrollInProgress
@@ -1793,7 +2012,14 @@ fun PlatterRoot(
                                     onCyclePlayStatsPeriod = cycleStatsPeriod,
                                     onOpenTrackStats = { statsTrack = it },
                                     showLyrics = showLyrics,
+                                    currentTrackHasComments = currentTrackHasComments,
                                     onToggleLyrics = { showLyrics = !showLyrics },
+                                    onLongPressLyrics = {
+                                        val tr = playerState.currentTrack
+                                        if (tr != null && !tr.id.startsWith("local_") && isAuthenticated) {
+                                            quickCommentTrack = tr
+                                        }
+                                    },
                                     artistAvatarUrl = currentArtistAvatarUrl,
                                     onCycleRepeat = { app.playbackController.cycleRepeatMode() },
                                     onSetRepeatMode = { mode -> app.playbackController.setRepeatMode(mode) },
@@ -1802,6 +2028,9 @@ fun PlatterRoot(
                                     onFireworkBurst = { isLike ->
                                         fireworkBurstIsLike = isLike
                                         fireworkBurstEpoch++
+                                        if (isLike && holidayUiActive) {
+                                            likeBlizzardEpoch++
+                                        }
                                     },
                                     roomState = roomState,
                                     friendBadgeCount = friendsState.badgeCount,
@@ -1820,14 +2049,32 @@ fun PlatterRoot(
                                     onEndScrub = { ms -> app.playbackController.endPlatterScrub(ms) },
                                     onScrubVelocity = { vel -> app.playbackController.updateScrubVelocity(vel) },
                                     onCommitLiveSwipeNext = {
-                                        pendingSwipeBgSnap[0] = true
+                                        val prevIdx = playerState.currentIndex
+                                        val prevId = playerState.currentTrack?.id
                                         app.playbackController.commitLiveSwipeNext()
-                                        lastAnimatedSwapEpoch = app.playbackController.state.value.recordSwapEpoch
+                                        val after = app.playbackController.state.value
+                                        if (after.currentIndex != prevIdx || after.currentTrack?.id != prevId) {
+                                            pendingSwipeCommitIndex[0] = prevIdx
+                                            pendingSwipeCommitTrackId[0] = prevId
+                                            pendingSwipeCommitDir[0] = 1
+                                            pendingSwipeBgSnap[0] = true
+                                            swipeSnapTriggerEpoch++
+                                        }
+                                        lastAnimatedSwapEpoch = after.recordSwapEpoch
                                     },
                                     onCommitLiveSwipePrev = {
-                                        pendingSwipeBgSnap[0] = true
+                                        val prevIdx = playerState.currentIndex
+                                        val prevId = playerState.currentTrack?.id
                                         app.playbackController.commitLiveSwipePrev()
-                                        lastAnimatedSwapEpoch = app.playbackController.state.value.recordSwapEpoch
+                                        val after = app.playbackController.state.value
+                                        if (after.currentIndex != prevIdx || after.currentTrack?.id != prevId) {
+                                            pendingSwipeCommitIndex[0] = prevIdx
+                                            pendingSwipeCommitTrackId[0] = prevId
+                                            pendingSwipeCommitDir[0] = -1
+                                            pendingSwipeBgSnap[0] = true
+                                            swipeSnapTriggerEpoch++
+                                        }
+                                        lastAnimatedSwapEpoch = after.recordSwapEpoch
                                     },
                                     onSeekToMs = { ms -> app.playbackController.seekToMs(ms) },
                                     onPrev = { app.playbackController.skipPrevious() },
@@ -1893,6 +2140,19 @@ fun PlatterRoot(
                                             playerDiscPage0CenterRef.value = rawCenter
                                         }
                                     },
+                                )
+                                PlatterHolidayTopGarland(
+                                    enabled = holidayUiActive && !showRecap && !showHolidayRecap && !showSettings,
+                                    isDark = deckColors.isDark,
+                                    isLandscape = isLandscape,
+                                    statusTopDp = statusTop,
+                                    animationsActive = LocalPlatterAnimationsActive.current &&
+                                        !showSearch &&
+                                        openedArtistId == null &&
+                                        activeRztTrack == null,
+                                    isPlaying = playerState.isPlaying,
+                                    rhythmProvider = rhythmProvider,
+                                    modifier = Modifier.align(Alignment.TopCenter).zIndex(10f),
                                 )
                             }
 
@@ -1984,6 +2244,36 @@ fun PlatterRoot(
                                     }
                                 },
                                 bottomContentPadding = scrollBottomClearance,
+                                topScrollOverlay = if (holidayUiActive && !showRecap && !showHolidayRecap && !showSettings) {
+                                    { scrollOffsetPxProvider ->
+                                        PlatterHolidayTopGarland(
+                                            enabled = true,
+                                            isDark = deckColors.isDark,
+                                            isLandscape = isLandscape,
+                                            statusTopDp = statusTop,
+                                            animationsActive = LocalPlatterAnimationsActive.current &&
+                                                !showSearch &&
+                                                openedArtistId == null &&
+                                                activeRztTrack == null,
+                                            isPlaying = playerState.isPlaying,
+                                            rhythmProvider = rhythmProvider,
+                                            scrollOffsetPxProvider = scrollOffsetPxProvider,
+                                            modifier = Modifier.zIndex(10f),
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                            )
+                            HolidaySnowDepthSlot(
+                                plane = 1,
+                                zIndex = 1.5f,
+                                ownerPage = PlatterTab.COLLECTION.ordinal,
+                            )
+                            HolidaySnowDepthSlot(
+                                plane = 2,
+                                zIndex = 2.5f,
+                                ownerPage = PlatterTab.COLLECTION.ordinal,
                             )
                         }
                         }
@@ -2014,6 +2304,7 @@ fun PlatterRoot(
                         !showSearch &&
                         !showSettings &&
                         !showRecap &&
+                        !showHolidayRecap &&
                         !showQueueSheet &&
                         !showListeningRoom &&
                         openedCrate == null &&
@@ -2089,6 +2380,7 @@ fun PlatterRoot(
                             }
                         }
                     }
+                    val mainPagerSnapSpec = remember { spring<Float>(dampingRatio = 0.92f, stiffness = 230f) }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -2098,6 +2390,10 @@ fun PlatterRoot(
                             state = pagerState,
                             beyondViewportPageCount = 1,
                             userScrollEnabled = !showSearch,
+                            flingBehavior = PagerDefaults.flingBehavior(
+                                state = pagerState,
+                                snapAnimationSpec = mainPagerSnapSpec,
+                            ),
                             modifier = Modifier.fillMaxSize(),
                             pageContent = pagerContent,
                         )
@@ -2164,7 +2460,7 @@ fun PlatterRoot(
                 .fillMaxSize()
                 .liquidGlassBackdropSource(contentBackdrop, enabled = needsContentBackdrop),
         ) {
-            val mainAreaOccluded = showSearch || openedArtistId != null || showSettings || showRecap || activeRztTrack != null
+            val mainAreaOccluded = showSearch || openedArtistId != null || showSettings || showRecap || showHolidayRecap || activeRztTrack != null
             val visibleAmbientUrls = remember(curAmbientUrl, prevAmbientUrl, nextAmbientUrl) {
                 listOfNotNull(curAmbientUrl, prevAmbientUrl, nextAmbientUrl).distinct()
             }
@@ -2183,14 +2479,27 @@ fun PlatterRoot(
             val latestNextSecondaryArgb by rememberUpdatedState(playerState.nextCoverSecondaryArgb)
             val latestPrevSecondaryArgb by rememberUpdatedState(playerState.prevCoverSecondaryArgb)
             val latestCoverAccentEnabled by rememberUpdatedState(settings.coverAccentEnabled)
+            val latestCoverPrimaryTarget by rememberUpdatedState(coverPrimaryTarget)
+            val latestCoverSecondaryTarget by rememberUpdatedState(coverSecondaryTarget)
+            val latestPlayerCurrentIndex by rememberUpdatedState(playerState.currentIndex)
+            val latestPlayerTrackId by rememberUpdatedState(playerState.currentTrack?.id)
             LaunchedEffect(bgBackdrop, bgBackdropSize) {
                 if (bgBackdropSize.width <= 1 || bgBackdropSize.height <= 1) return@LaunchedEffect
                 var first = true
                 snapshotFlow {
+                    val phase = resolveSwipeTransitionPhase(
+                        rawFrac = discSwipeFractionState.floatValue,
+                        pendingSnap = pendingSwipeBgSnap[0],
+                        pendingCommitDir = pendingSwipeCommitDir[0],
+                        hasCommittedTrackChanged = latestPlayerCurrentIndex != pendingSwipeCommitIndex[0] ||
+                            latestPlayerTrackId != pendingSwipeCommitTrackId[0],
+                    )
+                    val rawFrac = phase.effectiveRawFrac
                     val live = latestLiveAccentEvaluator()
                     val intensity = bgIntensityState.value
-                    val rawFrac = discSwipeFractionState.floatValue
                     val accentFrac = if (latestCoverAccentEnabled) rawFrac else 0f
+                    val curTop = if (phase.useTargetValues) latestCoverPrimaryTarget else bgTopColorAnim.value
+                    val curMid = if (phase.useTargetValues) latestCoverSecondaryTarget else bgMidColorAnim.value
                     val curUrl = latestCurAmbientUrl
                     val prevUrl = latestPrevAmbientUrl
                     val nextUrl = latestNextAmbientUrl
@@ -2229,8 +2538,8 @@ fun PlatterRoot(
                         }
                     }
                     StaticBackdropState(
-                        topColor = lerpSwipeBgColor(bgTopColorAnim.value, accentFrac, latestNextPrimaryArgb, latestPrevPrimaryArgb),
-                        midColor = lerpSwipeBgColor(bgMidColorAnim.value, accentFrac, latestNextSecondaryArgb, latestPrevSecondaryArgb),
+                        topColor = lerpSwipeBgColor(curTop, accentFrac, latestNextPrimaryArgb, latestPrevPrimaryArgb),
+                        midColor = lerpSwipeBgColor(curMid, accentFrac, latestNextSecondaryArgb, latestPrevSecondaryArgb),
                         intensity = intensity,
                         backgroundColor = live.background,
                         darkMix = live.darkMix,
@@ -2250,7 +2559,7 @@ fun PlatterRoot(
                     .conflate()
                     .collect { snap ->
                         if (!first) {
-                            delay(44L)
+                            delay(if (kotlin.math.abs(discSwipeFractionState.floatValue) > 0.001f || schemeBlendProgress.value < 0.999f) 16L else 36L)
                         }
                         first = false
                         updatePlatformStaticAmbientBackdrop(
@@ -2280,7 +2589,7 @@ fun PlatterRoot(
                     .fillMaxSize()
                     .onSizeChanged { bgBackdropSize = it }
                     .graphicsLayer {}
-                    .liquidGlassBackdropSource(bgBackdrop, enabled = !showRecap && activeRztTrack == null)
+                    .liquidGlassBackdropSource(bgBackdrop, enabled = !showRecap && !showHolidayRecap && activeRztTrack == null)
                     .drawBehind {
                         drawRect(stableLiveAccentProvider().background)
                     },
@@ -2309,7 +2618,14 @@ fun PlatterRoot(
                                                 scaleY = 1.18f
                                                 val darkMix = stableLiveAccentProvider().darkMix
                                                 val base = (0.30f + (0.44f - 0.30f) * darkMix) * bgIntensityState.value
-                                                val rawFrac = discSwipeFractionState.floatValue
+                                                val phase = resolveSwipeTransitionPhase(
+                                                    rawFrac = discSwipeFractionState.floatValue,
+                                                    pendingSnap = pendingSwipeBgSnap[0],
+                                                    pendingCommitDir = pendingSwipeCommitDir[0],
+                                                    hasCommittedTrackChanged = playerState.currentIndex != pendingSwipeCommitIndex[0] ||
+                                                        playerState.currentTrack?.id != pendingSwipeCommitTrackId[0],
+                                                )
+                                                val rawFrac = phase.effectiveRawFrac
                                                 val alphas = resolveAmbientSwipeCrossfadeAlphas(
                                                     swipeFraction = rawFrac,
                                                     hasPrevCover = prevAmbientUrl != null,
@@ -2340,9 +2656,18 @@ fun PlatterRoot(
                                     val r2 = (maxOf(size.width, size.height) * 0.62f).coerceAtLeast(1f)
                                     onDrawBehind {
                                         val live = stableLiveAccentProvider()
-                                        val frac = if (settings.coverAccentEnabled) discSwipeFractionState.floatValue else 0f
-                                        val currentTop = lerpSwipeBgColor(bgTopColorAnim.value, frac, playerState.nextCoverPrimaryArgb, playerState.prevCoverPrimaryArgb)
-                                        val currentMid = lerpSwipeBgColor(bgMidColorAnim.value, frac, playerState.nextCoverSecondaryArgb, playerState.prevCoverSecondaryArgb)
+                                        val phase = resolveSwipeTransitionPhase(
+                                            rawFrac = discSwipeFractionState.floatValue,
+                                            pendingSnap = pendingSwipeBgSnap[0],
+                                            pendingCommitDir = pendingSwipeCommitDir[0],
+                                            hasCommittedTrackChanged = playerState.currentIndex != pendingSwipeCommitIndex[0] ||
+                                                playerState.currentTrack?.id != pendingSwipeCommitTrackId[0],
+                                        )
+                                        val frac = if (settings.coverAccentEnabled) phase.effectiveRawFrac else 0f
+                                        val curTop = if (phase.useTargetValues) coverPrimaryTarget else bgTopColorAnim.value
+                                        val curMid = if (phase.useTargetValues) coverSecondaryTarget else bgMidColorAnim.value
+                                        val currentTop = lerpSwipeBgColor(curTop, frac, playerState.nextCoverPrimaryArgb, playerState.prevCoverPrimaryArgb)
+                                        val currentMid = lerpSwipeBgColor(curMid, frac, playerState.nextCoverSecondaryArgb, playerState.prevCoverSecondaryArgb)
                                         val intensity = bgIntensityState.value
                                         val topA = (0.30f + (0.45f - 0.30f) * live.darkMix) * intensity
                                         val midA = (0.26f + (0.38f - 0.26f) * live.darkMix) * intensity
@@ -2376,9 +2701,18 @@ fun PlatterRoot(
                         .fillMaxSize()
                         .drawBehind {
                             val live = stableLiveAccentProvider()
-                            val frac = if (settings.coverAccentEnabled) discSwipeFractionState.floatValue else 0f
-                            val currentTop = lerpSwipeBgColor(bgTopColorAnim.value, frac, playerState.nextCoverPrimaryArgb, playerState.prevCoverPrimaryArgb)
-                            val currentMid = lerpSwipeBgColor(bgMidColorAnim.value, frac, playerState.nextCoverSecondaryArgb, playerState.prevCoverSecondaryArgb)
+                            val phase = resolveSwipeTransitionPhase(
+                                rawFrac = discSwipeFractionState.floatValue,
+                                pendingSnap = pendingSwipeBgSnap[0],
+                                pendingCommitDir = pendingSwipeCommitDir[0],
+                                hasCommittedTrackChanged = playerState.currentIndex != pendingSwipeCommitIndex[0] ||
+                                    playerState.currentTrack?.id != pendingSwipeCommitTrackId[0],
+                            )
+                            val frac = if (settings.coverAccentEnabled) phase.effectiveRawFrac else 0f
+                            val curTop = if (phase.useTargetValues) coverPrimaryTarget else bgTopColorAnim.value
+                            val curMid = if (phase.useTargetValues) coverSecondaryTarget else bgMidColorAnim.value
+                            val currentTop = lerpSwipeBgColor(curTop, frac, playerState.nextCoverPrimaryArgb, playerState.prevCoverPrimaryArgb)
+                            val currentMid = lerpSwipeBgColor(curMid, frac, playerState.nextCoverSecondaryArgb, playerState.prevCoverSecondaryArgb)
                             val intensity = bgIntensityState.value
                             val topA = (0.46f + (0.66f - 0.46f) * live.darkMix) * intensity
                             val midA = (0.28f + (0.42f - 0.28f) * live.darkMix) * intensity
@@ -2421,7 +2755,7 @@ fun PlatterRoot(
                         kotlin.math.abs(pagerState.currentPageOffsetFraction) > 0.005f
                 }
             }
-            val discLyricsOccluded = showLyrics && !uiActions.isDesktop
+            val discLyricsOccluded = false
             val needsDiscBackdrop by remember(
                 settings.moderateGlassEnabled,
                 mainAreaOccluded,
@@ -2437,12 +2771,13 @@ fun PlatterRoot(
                         !discLyricsOccluded
                 }
             }
-            val needsFullRhythm = isPlayerVisibleInPager &&
+            val needsFullRhythm = showHolidayRecap || (
                 !mainAreaOccluded &&
-                openedCrate == null &&
-                !discLyricsOccluded &&
-                !showRecap &&
-                activeRztTrack == null
+                    openedCrate == null &&
+                    !(discLyricsOccluded && isPlayerVisibleInPager) &&
+                    !showRecap &&
+                    activeRztTrack == null
+                )
             LaunchedEffect(needsFullRhythm) {
                 app.scrubAudioBuffer.fullRhythmEnabled = needsFullRhythm
             }
@@ -2469,7 +2804,7 @@ fun PlatterRoot(
                     state = incomingReactionState,
                     modifier = Modifier.fillMaxSize(),
                 )
-                if (hasTrackBackdrop && !mainAreaOccluded && openedCrate == null && !showRecap && activeRztTrack == null && isPlayerVisibleInPager) {
+                if (hasTrackBackdrop && !mainAreaOccluded && openedCrate == null && !showRecap && !showHolidayRecap && activeRztTrack == null) {
                     val auroraFallbackPrimary = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary
                     val auroraFallbackSecondary = playerState.coverSecondaryArgb?.let(::Color) ?: colorScheme.secondary
                     LivingLightAuroraBackground(
@@ -2479,20 +2814,48 @@ fun PlatterRoot(
                         primaryColor = auroraFallbackPrimary,
                         secondaryColor = auroraFallbackSecondary,
                         primaryColorProvider = {
-                            val frac = if (settings.coverAccentEnabled) discSwipeFractionState.floatValue else 0f
-                            lerpSwipeBgColor(bgTopColorAnim.value, frac, playerState.nextCoverPrimaryArgb, playerState.prevCoverPrimaryArgb)
+                            val phase = resolveSwipeTransitionPhase(
+                                rawFrac = discSwipeFractionState.floatValue,
+                                pendingSnap = pendingSwipeBgSnap[0],
+                                pendingCommitDir = pendingSwipeCommitDir[0],
+                                hasCommittedTrackChanged = playerState.currentIndex != pendingSwipeCommitIndex[0] ||
+                                    playerState.currentTrack?.id != pendingSwipeCommitTrackId[0],
+                            )
+                            val frac = if (settings.coverAccentEnabled) phase.effectiveRawFrac else 0f
+                            val curTop = if (phase.useTargetValues) coverPrimaryTarget else bgTopColorAnim.value
+                            lerpSwipeBgColor(curTop, frac, playerState.nextCoverPrimaryArgb, playerState.prevCoverPrimaryArgb)
                         },
                         secondaryColorProvider = {
-                            val frac = if (settings.coverAccentEnabled) discSwipeFractionState.floatValue else 0f
-                            lerpSwipeBgColor(bgMidColorAnim.value, frac, playerState.nextCoverSecondaryArgb, playerState.prevCoverSecondaryArgb)
+                            val phase = resolveSwipeTransitionPhase(
+                                rawFrac = discSwipeFractionState.floatValue,
+                                pendingSnap = pendingSwipeBgSnap[0],
+                                pendingCommitDir = pendingSwipeCommitDir[0],
+                                hasCommittedTrackChanged = playerState.currentIndex != pendingSwipeCommitIndex[0] ||
+                                    playerState.currentTrack?.id != pendingSwipeCommitTrackId[0],
+                            )
+                            val frac = if (settings.coverAccentEnabled) phase.effectiveRawFrac else 0f
+                            val curMid = if (phase.useTargetValues) coverSecondaryTarget else bgMidColorAnim.value
+                            lerpSwipeBgColor(curMid, frac, playerState.nextCoverSecondaryArgb, playerState.prevCoverSecondaryArgb)
                         },
                         isDark = deckColors.isDark,
                         coverWhiteness = playerState.coverWhiteness,
-                        intensityMultiplier = if (discLyricsOccluded) 0.45f else 1f,
+                        intensityMultiplier = if (discLyricsOccluded && isPlayerVisibleInPager) 0.45f else 1f,
+                        onFrameTick = { discEffectFrameTick++ },
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
             }
+
+            PlatterHolidayAmbientLayers(
+                enabled = holidayUiActive && !showRecap && !showHolidayRecap && !showSettings,
+                isDark = deckColors.isDark,
+                isLandscape = isLandscape,
+                animationsActive = LocalPlatterAnimationsActive.current && !mainAreaOccluded,
+                isPlaying = playerState.isPlaying,
+                rhythmProvider = rhythmProvider,
+                likeBlizzardEpoch = likeBlizzardEpoch,
+                discOriginPxProvider = discOriginPxProvider,
+            )
 
             Box(
                 modifier = if (mainAreaOccluded) {
@@ -2515,13 +2878,25 @@ fun PlatterRoot(
                             isShuffleEnabled = playerState.isShuffleEnabled,
                             isReverseOrderEnabled = playerState.isReverseOrderEnabled,
                             hasCurrentTrack = playerState.currentTrack != null,
+                            currentTrackHasComments = currentTrackHasComments,
                             controlsLocked = playbackLocked,
                             hapticsEnabled = settings.hapticsEnabled,
                             onSelectTab = { index ->
                                 showSearch = false
-                                scope.launch { pagerState.animateScrollToPage(index) }
+                                scope.launch {
+                                    pagerState.animateScrollToPage(
+                                        index,
+                                        animationSpec = spring(dampingRatio = 0.92f, stiffness = 230f),
+                                    )
+                                }
                             },
                             onToggleLyrics = { showLyrics = !showLyrics },
+                            onLongPressLyrics = {
+                                val tr = playerState.currentTrack
+                                if (tr != null && !tr.id.startsWith("local_") && isAuthenticated) {
+                                    quickCommentTrack = tr
+                                }
+                            },
                             onOpenTrackMenu = { playerState.currentTrack?.let(::handleLongPressTrack) },
                             onCycleRepeat = { app.playbackController.cycleRepeatMode() },
                             onSetRepeatMode = { mode -> app.playbackController.setRepeatMode(mode) },
@@ -2635,6 +3010,16 @@ fun PlatterRoot(
                         showSettings = false
                         openRecap()
                     },
+                    onToggleHolidayTheme = { app.preferences.setHolidayThemeEnabled(it) },
+                    onOpenHolidayRecap = {
+                        showSettings = false
+                        recapPeriod = PlayStatsPeriod.YEAR
+                        showHolidayRecap = true
+                    },
+                    onReplayHolidayBlizzard = {
+                        showSettings = false
+                        triggerHolidayBlizzard(Offset(0.5f, 0.45f))
+                    },
                     onLoggedOut = {
                         dismissAllOverlays()
                         authError = null
@@ -2725,43 +3110,29 @@ fun PlatterRoot(
             }
         }
 
-        // Fullscreen Listening Recap overlay
-        if (showRecap) {
-            val recapToShow = currentRecap ?: ListeningRecapCalculator.compute(
-                period = recapPeriod,
-                snapshot = ListeningStatsSnapshot.EMPTY,
-                tracksById = emptyMap(),
-                playEvents = emptyList(),
-            )
-            ListeningRecapOverlay(
-                selectedPeriod = recapPeriod,
-                recap = recapToShow,
-                isLoading = isRecapLoading,
-                errorMessage = recapErrorMessage,
-                onRetry = { recapReloadTick++ },
-                personalTopTrackIds = personalTopTrackIds,
-                audioEnergyProvider = energyProvider,
-                onSelectPeriod = { recapPeriod = it },
-                onPlayTrack = { track, all ->
-                    playStatsTrackList(track, all, "${strings.recapTitle} · ${strings.statsPeriodFull(recapPeriod)}")
-                },
-                onOpenArtist = { aid, name -> openArtist(aid, name, pushToStack = true) },
-                onStartWaveByArtist = { aid, name ->
-                    app.playbackController.playWave(
-                        seeds = listOf("artist:$aid"),
-                        title = "${strings.vibeWavePrefix}$name",
-                    )
-                    scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
-                },
-                onStartMyWave = {
-                    app.playbackController.playWave()
-                    scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
-                },
-                onOpenAlbum = ::openAlbumById,
-                onDismiss = { showRecap = false },
-                modifier = Modifier.zIndex(35f),
-            )
-        }
+        PlatterRecapOverlaysHost(
+            showHolidayRecap = showHolidayRecap,
+            showRecap = showRecap,
+            currentRecap = currentRecap,
+            recapPeriod = recapPeriod,
+            isRecapLoading = isRecapLoading,
+            recapErrorMessage = recapErrorMessage,
+            playerState = playerState,
+            personalTopTrackIds = personalTopTrackIds,
+            audioEnergyProvider = energyProvider,
+            rhythmProvider = rhythmProvider,
+            statusTop = statusTop,
+            app = app,
+            onPlayStatsTrackList = { track, all, label -> playStatsTrackList(track, all, label) },
+            onOpenArtist = { aid, name -> openArtist(aid, name, pushToStack = true) },
+            onOpenAlbum = ::openAlbumById,
+            onOpenDetailedRecap = { period -> openRecap(period) },
+            onSelectRecapPeriod = { recapPeriod = it },
+            onRetryRecap = { recapReloadTick++ },
+            onNavigateToPlayer = { scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) } },
+            onDismissHolidayRecap = { showHolidayRecap = false },
+            onDismissRecap = { showRecap = false },
+        )
 
         if (showingModalQueueSheet && playerState.activeCrate != null) {
             val queueCrate = playerState.activeCrate!!
@@ -3002,18 +3373,30 @@ fun PlatterRoot(
                 playbackLocked = playbackLocked,
                 hapticsEnabled = settings.hapticsEnabled,
                 glassTint = navGlassTint,
+                currentTrackHasComments = currentTrackHasComments,
                 onOpenTrackMenu = { playerState.currentTrack?.let(::handleLongPressTrack) },
                 onToggleLyrics = {
                     val next = !showLyrics
                     if (next) showQueueSheet = false
                     showLyrics = next
                 },
+                onLongPressLyrics = {
+                    val tr = playerState.currentTrack
+                    if (tr != null && !tr.id.startsWith("local_") && isAuthenticated) {
+                        quickCommentTrack = tr
+                    }
+                },
                 onSelectTab = { index ->
                     showSearch = false
                     if (index != PlatterTab.PLAYER.ordinal) {
                         showQueueSheet = false
                     }
-                    scope.launch { pagerState.animateScrollToPage(index) }
+                    scope.launch {
+                        pagerState.animateScrollToPage(
+                            index,
+                            animationSpec = spring(dampingRatio = 0.92f, stiffness = 230f),
+                        )
+                    }
                 },
                 onCycleRepeat = { app.playbackController.cycleRepeatMode() },
                 onSetRepeatMode = { mode -> app.playbackController.setRepeatMode(mode) },
@@ -3135,6 +3518,9 @@ fun PlatterRoot(
                     onFireworkBurst = { isLike ->
                         fireworkBurstIsLike = isLike
                         fireworkBurstEpoch++
+                        if (isLike && holidayUiActive) {
+                            likeBlizzardEpoch++
+                        }
                     },
                     onSeekToMs = { ms -> app.playbackController.seekToMs(ms) },
                     onPrev = { app.playbackController.skipPrevious() },
@@ -3164,133 +3550,68 @@ fun PlatterRoot(
             )
         }
 
-        if (showWaveTuner) {
-            WaveTunerSheet(
-                currentTuning = playerState.waveTuning,
-                presets = wavePresets,
-                anchorCapsuleBounds = waveCapsuleBoundsRef.value,
-                onOpenProgressChanged = { frac -> waveOpenFractionState.floatValue = frac },
-                onSavePreset = { name, tuning ->
-                    scope.launch {
-                        runUiCatching { app.repository.saveWavePreset(name, tuning) }
-                            .onSuccess { snackbarHostState.showSnackbar(strings.wavePresetSavedMsg) }
-                    }
-                },
-                onDeletePreset = { presetId ->
-                    scope.launch { app.repository.deleteWavePreset(presetId) }
-                },
-                onApply = { tuning ->
-                    showSearch = false
-                    app.playbackController.playWave(listOf("user:onyourwave"), strings.myWaveTitle, tuning)
-                    scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
-                },
-                onDismiss = { showWaveTuner = false },
-                modifier = Modifier.zIndex(30f),
-            )
-        }
+        HolidaySnowPlaneFullCanvas(
+            plane = 3,
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(24f),
+        )
 
-        IncomingReactionToastOverlay(
-            state = incomingReactionState,
+        PlatterWaveAndToastHost(
+            showWaveTuner = showWaveTuner,
+            waveTuning = playerState.waveTuning,
+            wavePresets = wavePresets,
+            waveCapsuleBounds = waveCapsuleBoundsRef.value,
+            waveOpenFractionState = waveOpenFractionState,
+            incomingReactionState = incomingReactionState,
             showFallbackParticles = settings.moderateGlassEnabled ||
                 openedCrate != null ||
                 showSettings ||
                 showRecap ||
+                showHolidayRecap ||
                 activeRztTrack != null ||
                 showingModalQueueSheet ||
                 showListeningRoom ||
                 pagerState.currentPage != PlatterTab.PLAYER.ordinal,
-            modifier = Modifier.zIndex(22f),
+            myWaveTitle = strings.myWaveTitle,
+            wavePresetSavedMsg = strings.wavePresetSavedMsg,
+            onSavePreset = { name, tuning ->
+                scope.launch {
+                    runUiCatching { app.repository.saveWavePreset(name, tuning) }
+                        .onSuccess { snackbarHostState.showSnackbar(strings.wavePresetSavedMsg) }
+                }
+            },
+            onDeletePreset = { presetId -> scope.launch { app.repository.deleteWavePreset(presetId) } },
+            onApplyWave = { tuning ->
+                showSearch = false
+                app.playbackController.playWave(listOf("user:onyourwave"), strings.myWaveTitle, tuning)
+                scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
+            },
+            onDismissWaveTuner = { showWaveTuner = false },
         )
 
         if (showListeningRoom) {
-            SocialHubSheet(
+            PlatterSocialHubHost(
+                app = app,
+                friendsState = friendsState,
+                roomState = roomState,
+                playerState = playerState,
+                crates = crates,
+                accountUid = settings.accountInfo?.uid,
+                avatarUrl = settings.accountInfo?.avatarUrl,
                 initialTab = socialHubInitialTab,
                 initialRoute = socialInitialRoute,
                 routeEpoch = socialRouteEpoch,
-                friendsState = friendsState,
                 prefilledFriendCode = friendPrefillCode,
-                roomState = roomState,
                 prefilledRoomJoinCode = roomPrefillCode,
-                currentTrack = playerState.currentTrack,
-                queueTracks = playerState.queue,
-                userCrates = crates,
-                accountUid = settings.accountInfo?.uid,
                 glassTint = navGlassTint,
-                onRefreshFriends = { scope.launch { app.friendsController.refreshAll(silent = false) } },
-                onSearchFriends = { q -> scope.launch { app.friendsController.searchUsers(q) } },
-                onSendFriendRequest = { uid, q -> app.friendsController.sendRequest(uid, q) },
-                onAcceptFriendRequest = { uid -> app.friendsController.acceptRequest(uid) },
-                onDeclineFriendRequest = { uid -> app.friendsController.declineRequest(uid) },
-                onRemoveFriend = { fUid -> app.friendsController.removeFriend(fUid) },
-                onUpdateMyProfile = { name, handle -> app.friendsController.updateProfile(name, handle) },
-                onUploadAvatar = { bytes -> app.friendsController.uploadMyAvatar(bytes) },
-                onResetAvatar = { app.friendsController.resetMyAvatar(settings.accountInfo?.avatarUrl) },
-                onUpdatePrivacy = { next -> app.friendsController.updatePrivacy(next) },
-                onToggleHiddenPlaylist = { kind -> app.friendsController.toggleHiddenPlaylist(kind) },
-                onLoadFriendProfile = { uid -> app.friendsController.loadFriendProfile(uid) },
-                onOpenChat = { chatId -> scope.launch { app.friendsController.loadChat(chatId) } },
-                onStartDmChat = { fUid -> app.friendsController.openDmChat(fUid) },
-                onCreateGroupChat = { title, uids -> app.friendsController.createGroupChat(title, uids) },
-                onUploadChatAvatar = { chatId, bytes -> app.friendsController.uploadChatAvatar(chatId, bytes) },
-                onUploadChatImage = { chatId, bytes -> app.friendsController.uploadChatImage(chatId, bytes) },
-                onUpdateGroupChat = { chatId, title -> app.friendsController.updateGroupChat(chatId, title) },
-                onAddGroupMembers = { chatId, uids -> app.friendsController.addGroupMembers(chatId, uids) },
-                onUpdateGroupMemberRole = { chatId, targetUid, role ->
-                    app.friendsController.updateGroupMemberRole(chatId, targetUid, role)
-                },
-                onKickGroupMember = { chatId, targetUid -> app.friendsController.kickGroupMember(chatId, targetUid) },
-                onBindGroupRoom = { chatId, roomCode -> app.friendsController.bindGroupRoom(chatId, roomCode) },
-                onLeaveChat = { chatId -> app.friendsController.leaveChat(chatId) },
-                onGetChatDraft = { chatId -> app.friendsController.getChatDraft(chatId) },
-                onSaveChatDraft = { chatId, text -> app.friendsController.saveChatDraft(chatId, text) },
-                onSendChatMessage = { chatId, text, att, replyId ->
-                    app.friendsController.sendChatMessage(chatId, text, att, replyId)
-                },
-                onDeleteChatMessage = { chatId, msgId -> app.friendsController.deleteChatMessage(chatId, msgId) },
-                onToggleChatReaction = { chatId, msgId, emoji ->
-                    app.friendsController.toggleChatMessageReaction(chatId, msgId, emoji)
-                },
-                onPlayTrack = { track, list -> playFriendTracks(track, list, track.title) },
-                onEnqueueTrack = { track ->
-                    app.playbackController.addToQueue(track)
-                    scope.launch { snackbarHostState.showSnackbar(strings.addedToQueueMsg) }
-                },
-                onPlayFriendWave = { seeds, title ->
-                    showListeningRoom = false
-                    app.playbackController.playWave(seeds, title)
-                    scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
-                },
-                onOpenArtist = { aid, name ->
-                    showListeningRoom = false
-                    openArtist(aid, name)
-                },
-                onOpenCrate = { crate ->
-                    showListeningRoom = false
-                    openCrate(crate)
-                },
-                onOpenAlbum = { rawId ->
-                    showListeningRoom = false
-                    openAlbumById(rawId)
-                },
-                onLoadPublicProfile = { uid -> app.friendsController.loadUserPublicProfile(uid) },
-                onSendFriendRequestToUid = { uid -> app.friendsController.sendFriendRequestToUid(uid) },
-                onSendReaction = { fUid, emoji, trackId, trackTitle ->
-                    app.friendsController.sendReaction(fUid, emoji, trackId, trackTitle)
-                },
-                onInviteFriendToRoom = { fUid, code -> app.friendsController.inviteToRoom(fUid, code) },
-                onCreateRoom = { guestPermissions ->
-                    app.playbackController.createListeningRoom(guestPermissions)
-                },
-                onJoinRoom = { codeOrLink ->
-                    app.playbackController.joinListeningRoom(codeOrLink)
-                },
-                onLeaveOrCloseRoom = { app.playbackController.leaveOrCloseListeningRoom() },
-                onTransferHost = { targetDevId -> app.playbackController.transferRoomHost(targetDevId) },
-                onUpdateGuestPermissions = { permissions -> app.playbackController.setRoomGuestPermissions(permissions) },
-                onUpdateParticipantPermissions = { targetDevId, overrides ->
-                    app.playbackController.setRoomParticipantPermissions(targetDevId, overrides)
-                },
-                onUpdateNickname = { nick -> app.playbackController.updateRoomNickname(nick) },
+                snackbarHostState = snackbarHostState,
+                onPlayFriendTracks = { track, list, title -> playFriendTracks(track, list, title) },
+                onOpenArtist = ::openArtist,
+                onOpenCrate = ::openCrate,
+                onOpenAlbumById = ::openAlbumById,
+                onOpenTrackComments = { tr -> commentsSheetTrack = tr },
+                onNavigateToPlayer = { scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) } },
                 onDismiss = {
                     showListeningRoom = false
                     socialInitialRoute = SocialDrawerRoute.Home
@@ -3298,7 +3619,6 @@ fun PlatterRoot(
                     roomPrefillCode = null
                     friendPrefillCode = null
                 },
-                modifier = Modifier.zIndex(30f),
             )
         }
 
@@ -3316,6 +3636,15 @@ fun PlatterRoot(
                 modifier = Modifier.zIndex(30f),
             )
         }
+
+        PlatterHolidayBlizzardGate(
+            blizzardActive = blizzardActive,
+            blizzardProgressProvider = { blizzardProgress.value },
+            blizzardTapOrigin = blizzardTapOrigin,
+            isDark = deckColors.isDark,
+            waitingForFirstTapBlizzard = waitingForFirstTapBlizzard,
+            onTriggerBlizzard = ::triggerHolidayBlizzard,
+        )
 
         activeRepeatMenuRequest?.let { req ->
             RepeatHoldOverlayHost(
@@ -3508,6 +3837,12 @@ fun PlatterRoot(
                 } else {
                     null
                 },
+                commentsCount = friendsState.trackCommentsByTrackId[liveMenuTrack.id].orEmpty().size,
+                onOpenComments = if (!liveMenuTrack.id.startsWith("local_") && isAuthenticated) {
+                    { commentsSheetTrack = liveMenuTrack }
+                } else {
+                    null
+                },
                 onDismiss = {
                     activeMenuTrack = null
                     activeMenuFromDisc = false
@@ -3538,6 +3873,19 @@ fun PlatterRoot(
                     .zIndex(45f),
             )
         }
+
+        PlatterTrackCommentsOverlays(
+            app = app,
+            friendsState = friendsState,
+            myUid = settings.accountInfo?.uid,
+            commentsSheetTrack = commentsSheetTrack,
+            quickCommentTrack = quickCommentTrack,
+            isLoadingTrackComments = isLoadingTrackComments,
+            snackbarHostState = snackbarHostState,
+            onDismissCommentsSheet = { commentsSheetTrack = null },
+            onDismissQuickComment = { quickCommentTrack = null },
+            onOpenAllComments = { tr -> commentsSheetTrack = tr },
+        )
             }
 
     fun commitPlaylistAdd(playlist: Crate, targetTrack: Track) {
@@ -3738,6 +4086,137 @@ fun PlatterRoot(
     }
 }
 
+@Composable
+private fun PlatterHolidayTopGarland(
+    enabled: Boolean,
+    isDark: Boolean,
+    isLandscape: Boolean,
+    statusTopDp: Dp,
+    animationsActive: Boolean,
+    isPlaying: Boolean,
+    rhythmProvider: () -> AudioRhythmSnapshot,
+    scrollOffsetPxProvider: () -> Float = { 0f },
+    modifier: Modifier = Modifier,
+) {
+    if (!enabled) return
+    HolidayTopGarlandOverlay(
+        isDark = isDark,
+        isLandscape = isLandscape,
+        statusTopDp = statusTopDp,
+        animationsActive = animationsActive,
+        isPlaying = isPlaying,
+        rhythmProvider = rhythmProvider,
+        scrollOffsetPxProvider = scrollOffsetPxProvider,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun PlatterHolidayAmbientLayers(
+    enabled: Boolean,
+    isDark: Boolean,
+    isLandscape: Boolean,
+    animationsActive: Boolean,
+    isPlaying: Boolean,
+    rhythmProvider: () -> com.platter.music.playback.AudioRhythmSnapshot,
+    likeBlizzardEpoch: Int,
+    discOriginPxProvider: () -> Offset,
+) {
+    if (!enabled) return
+    HolidayProductionBackdropLayer(
+        isDark = isDark,
+        animationsActive = animationsActive,
+        modifier = Modifier.fillMaxSize(),
+    )
+    HolidaySnowPlaneFullCanvas(
+        plane = 0,
+        modifier = Modifier.fillMaxSize(),
+    )
+    HolidayLikeBlizzardOverlay(
+        burstEpoch = likeBlizzardEpoch,
+        originPxProvider = discOriginPxProvider,
+        isDark = isDark,
+        modifier = Modifier.fillMaxSize(),
+    )
+}
+
+@Composable
+private fun PlatterHolidayBlizzardGate(
+    blizzardActive: Boolean,
+    blizzardProgressProvider: () -> Float,
+    blizzardTapOrigin: Offset,
+    isDark: Boolean,
+    waitingForFirstTapBlizzard: Boolean,
+    onTriggerBlizzard: (Offset) -> Unit,
+) {
+    if (blizzardActive) {
+        HolidayBlizzardTransitionOverlay(
+            progressProvider = blizzardProgressProvider,
+            originNorm = blizzardTapOrigin,
+            isDark = isDark,
+            timeSecProvider = { blizzardProgressProvider() * 4.2f },
+            modifier = Modifier.fillMaxSize().zIndex(60f),
+        )
+    }
+
+    if (waitingForFirstTapBlizzard) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(65f)
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(pass = PointerEventPass.Initial)
+                        down.consume()
+                        val norm = Offset(
+                            (down.position.x / size.width.coerceAtLeast(1)).coerceIn(0.05f, 0.95f),
+                            (down.position.y / size.height.coerceAtLeast(1)).coerceIn(0.05f, 0.95f),
+                        )
+                        onTriggerBlizzard(norm)
+                    }
+                },
+        )
+    }
+}
+
+@Suppress("UNUSED_PARAMETER")
+@Composable
+private fun PlatterWaveAndToastHost(
+    showWaveTuner: Boolean,
+    waveTuning: com.platter.music.domain.model.WaveTuning,
+    wavePresets: List<WavePreset>,
+    waveCapsuleBounds: androidx.compose.ui.geometry.Rect?,
+    waveOpenFractionState: MutableFloatState,
+    incomingReactionState: IncomingReactionState,
+    showFallbackParticles: Boolean,
+    myWaveTitle: String,
+    wavePresetSavedMsg: String,
+    onSavePreset: (String, com.platter.music.domain.model.WaveTuning) -> Unit,
+    onDeletePreset: (String) -> Unit,
+    onApplyWave: (com.platter.music.domain.model.WaveTuning) -> Unit,
+    onDismissWaveTuner: () -> Unit,
+) {
+    if (showWaveTuner) {
+        WaveTunerSheet(
+            currentTuning = waveTuning,
+            presets = wavePresets,
+            anchorCapsuleBounds = waveCapsuleBounds,
+            onOpenProgressChanged = { frac -> waveOpenFractionState.floatValue = frac },
+            onSavePreset = onSavePreset,
+            onDeletePreset = onDeletePreset,
+            onApply = onApplyWave,
+            onDismiss = onDismissWaveTuner,
+            modifier = Modifier.zIndex(30f),
+        )
+    }
+
+    IncomingReactionToastOverlay(
+        state = incomingReactionState,
+        showFallbackParticles = showFallbackParticles,
+        modifier = Modifier.zIndex(22f),
+    )
+}
+
 private data class StaticBackdropState(
     val topColor: Color,
     val midColor: Color,
@@ -3768,6 +4247,27 @@ private fun rememberAmbientCoverRequest(
  * Closed-form linear crossfade alphas `(current, prev, next)` for leaf ambient cover layers so
  * `prev`/`next` blend linearly over `current` against the backdrop with no container offscreen saveLayer.
  */
+internal data class ResolvedSwipePhase(
+    val effectiveRawFrac: Float,
+    val useTargetValues: Boolean,
+)
+
+internal fun resolveSwipeTransitionPhase(
+    rawFrac: Float,
+    pendingSnap: Boolean,
+    pendingCommitDir: Int,
+    hasCommittedTrackChanged: Boolean,
+): ResolvedSwipePhase {
+    if (!pendingSnap) return ResolvedSwipePhase(rawFrac, useTargetValues = false)
+    if (hasCommittedTrackChanged) return ResolvedSwipePhase(rawFrac, useTargetValues = true)
+    val mapped = when {
+        pendingCommitDir > 0 -> (rawFrac - 1f).coerceIn(-1f, 0f)
+        pendingCommitDir < 0 -> (rawFrac + 1f).coerceIn(0f, 1f)
+        else -> rawFrac
+    }
+    return ResolvedSwipePhase(mapped, useTargetValues = false)
+}
+
 internal fun resolveAmbientSwipeCrossfadeAlphas(
     swipeFraction: Float,
     hasPrevCover: Boolean,
@@ -3896,6 +4396,9 @@ private fun PlatterSettingsOverlay(
     navBottom: Dp,
     onDismiss: () -> Unit,
     onOpenRecap: () -> Unit,
+    onToggleHolidayTheme: (Boolean) -> Unit,
+    onOpenHolidayRecap: () -> Unit,
+    onReplayHolidayBlizzard: () -> Unit,
     onLoggedOut: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -3952,6 +4455,9 @@ private fun PlatterSettingsOverlay(
                     }
                 },
                 onOpenRecap = onOpenRecap,
+                onToggleHolidayTheme = onToggleHolidayTheme,
+                onOpenHolidayRecap = onOpenHolidayRecap,
+                onReplayHolidayBlizzard = onReplayHolidayBlizzard,
                 onSelectThemeMode = { app.preferences.setThemeMode(it) },
                 onToggleCoverAccent = { app.preferences.setCoverAccentEnabled(it) },
                 onToggleAutoThemeFromCover = { app.preferences.setAutoThemeFromCover(it) },
@@ -4076,6 +4582,324 @@ private fun PlatterSettingsOverlay(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun PlatterRecapOverlaysHost(
+    showHolidayRecap: Boolean,
+    showRecap: Boolean,
+    currentRecap: ListeningRecap?,
+    recapPeriod: PlayStatsPeriod,
+    isRecapLoading: Boolean,
+    recapErrorMessage: String?,
+    playerState: PlayerState,
+    personalTopTrackIds: Set<String>,
+    audioEnergyProvider: () -> Float,
+    rhythmProvider: () -> AudioRhythmSnapshot,
+    statusTop: Dp,
+    app: PlatterContainer,
+    onPlayStatsTrackList: (Track, List<Track>, String) -> Unit,
+    onOpenArtist: (Long, String) -> Unit,
+    onOpenAlbum: (String) -> Unit,
+    onOpenDetailedRecap: (PlayStatsPeriod) -> Unit,
+    onSelectRecapPeriod: (PlayStatsPeriod) -> Unit,
+    onRetryRecap: () -> Unit,
+    onNavigateToPlayer: () -> Unit,
+    onDismissHolidayRecap: () -> Unit,
+    onDismissRecap: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
+    val strings = LocalPlatterStrings.current
+
+    if (showHolidayRecap) {
+        val fallbackPri = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary
+        val fallbackSec = playerState.coverSecondaryArgb?.let(::Color) ?: colorScheme.secondary
+        val currentVolume by app.playbackController.volumeFlow.collectAsStateWithLifecycle()
+        HolidayRecap2026Overlay(
+            recap = currentRecap,
+            isLoading = isRecapLoading,
+            fallbackCoverUrl = playerState.currentTrack?.coverUrl(400),
+            fallbackPrimaryColor = fallbackPri,
+            fallbackSecondaryColor = fallbackSec,
+            isDarkCover = deckColors.isDark,
+            currentPlayingTrack = playerState.currentTrack,
+            isAudioPlaying = playerState.isPlaying,
+            isAudioBuffering = playerState.isBuffering,
+            isAudioMuted = currentVolume <= 0.005f,
+            rhythmProvider = rhythmProvider,
+            onBeginSoundtrack = { tracks, startTrack, startPosMs ->
+                app.playbackController.beginRecapSoundtrack(tracks, startTrack, startPosMs)
+            },
+            onSwitchSoundtrackTrack = { track, startPosMs, autoPlay ->
+                app.playbackController.switchRecapSoundtrackTrack(track, startPosMs, autoPlay)
+            },
+            onToggleSoundtrackPlayPause = {
+                app.playbackController.toggleRecapSoundtrackPlayPause()
+            },
+            onToggleMute = {
+                app.playbackController.toggleMute()
+            },
+            onEndSoundtrack = { restore ->
+                app.playbackController.endRecapSoundtrack(restorePrevious = restore)
+            },
+            onPlayTopPlaylistInPlayer = { track, all ->
+                app.playbackController.endRecapSoundtrack(restorePrevious = false)
+                onDismissHolidayRecap()
+                onPlayStatsTrackList(track, all, "Итоги 2026 · Топ треки")
+            },
+            onStartMyWave = {
+                app.playbackController.endRecapSoundtrack(restorePrevious = false)
+                app.playbackController.playWave()
+                onNavigateToPlayer()
+            },
+            onOpenArtist = { aid, name ->
+                onDismissHolidayRecap()
+                onOpenArtist(aid, name)
+            },
+            onStartWaveByArtist = { aid, name ->
+                app.playbackController.endRecapSoundtrack(restorePrevious = false)
+                onDismissHolidayRecap()
+                app.playbackController.playWave(
+                    seeds = listOf("artist:$aid"),
+                    title = "${strings.vibeWavePrefix}$name",
+                )
+                onNavigateToPlayer()
+            },
+            onOpenAlbum = { albumId ->
+                onDismissHolidayRecap()
+                onOpenAlbum(albumId)
+            },
+            onOpenDetailedStats = {
+                onDismissHolidayRecap()
+                onOpenDetailedRecap(PlayStatsPeriod.YEAR)
+            },
+            onDismiss = onDismissHolidayRecap,
+            statusTopDp = statusTop,
+            modifier = Modifier.zIndex(36f),
+        )
+    }
+
+    if (showRecap) {
+        val recapToShow = currentRecap ?: ListeningRecapCalculator.compute(
+            period = recapPeriod,
+            snapshot = ListeningStatsSnapshot.EMPTY,
+            tracksById = emptyMap(),
+            playEvents = emptyList(),
+        )
+        ListeningRecapOverlay(
+            selectedPeriod = recapPeriod,
+            recap = recapToShow,
+            isLoading = isRecapLoading,
+            errorMessage = recapErrorMessage,
+            onRetry = onRetryRecap,
+            personalTopTrackIds = personalTopTrackIds,
+            audioEnergyProvider = audioEnergyProvider,
+            onSelectPeriod = onSelectRecapPeriod,
+            onPlayTrack = { track, all ->
+                onPlayStatsTrackList(track, all, "${strings.recapTitle} · ${strings.statsPeriodFull(recapPeriod)}")
+            },
+            onOpenArtist = onOpenArtist,
+            onStartWaveByArtist = { aid, name ->
+                app.playbackController.playWave(
+                    seeds = listOf("artist:$aid"),
+                    title = "${strings.vibeWavePrefix}$name",
+                )
+                onNavigateToPlayer()
+            },
+            onStartMyWave = {
+                app.playbackController.playWave()
+                onNavigateToPlayer()
+            },
+            onOpenAlbum = onOpenAlbum,
+            onDismiss = onDismissRecap,
+            modifier = Modifier.zIndex(35f),
+        )
+    }
+}
+
+@Composable
+private fun PlatterSocialHubHost(
+    app: PlatterContainer,
+    friendsState: FriendsUiState,
+    roomState: ListeningRoomState,
+    playerState: PlayerState,
+    crates: List<Crate>,
+    accountUid: Long?,
+    avatarUrl: String?,
+    initialTab: Int,
+    initialRoute: SocialDrawerRoute,
+    routeEpoch: Int,
+    prefilledFriendCode: String?,
+    prefilledRoomJoinCode: String?,
+    glassTint: Color,
+    snackbarHostState: SnackbarHostState,
+    onPlayFriendTracks: (Track, List<Track>, String) -> Unit,
+    onOpenArtist: (Long, String) -> Unit,
+    onOpenCrate: (Crate) -> Unit,
+    onOpenAlbumById: (String) -> Unit,
+    onOpenTrackComments: (Track) -> Unit,
+    onNavigateToPlayer: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val strings = LocalPlatterStrings.current
+    val scope = rememberCoroutineScope()
+
+    SocialHubSheet(
+        initialTab = initialTab,
+        initialRoute = initialRoute,
+        routeEpoch = routeEpoch,
+        friendsState = friendsState,
+        prefilledFriendCode = prefilledFriendCode,
+        roomState = roomState,
+        prefilledRoomJoinCode = prefilledRoomJoinCode,
+        currentTrack = playerState.currentTrack,
+        queueTracks = playerState.queue,
+        userCrates = crates,
+        accountUid = accountUid,
+        glassTint = glassTint,
+        onRefreshFriends = { scope.launch { app.friendsController.refreshAll(silent = false) } },
+        onMarkInboxRead = { scope.launch { app.friendsController.markInboxRead() } },
+        onOpenTrackComments = onOpenTrackComments,
+        onSearchFriends = { q -> scope.launch { app.friendsController.searchUsers(q) } },
+        onSendFriendRequest = { uid, q -> app.friendsController.sendRequest(uid, q) },
+        onAcceptFriendRequest = { uid -> app.friendsController.acceptRequest(uid) },
+        onDeclineFriendRequest = { uid -> app.friendsController.declineRequest(uid) },
+        onRemoveFriend = { fUid -> app.friendsController.removeFriend(fUid) },
+        onUpdateMyProfile = { name, handle -> app.friendsController.updateProfile(name, handle) },
+        onUploadAvatar = { bytes -> app.friendsController.uploadMyAvatar(bytes) },
+        onResetAvatar = { app.friendsController.resetMyAvatar(avatarUrl) },
+        onUpdatePrivacy = { next -> app.friendsController.updatePrivacy(next) },
+        onToggleHiddenPlaylist = { kind -> app.friendsController.toggleHiddenPlaylist(kind) },
+        onLoadFriendProfile = { uid -> app.friendsController.loadFriendProfile(uid) },
+        onOpenChat = { chatId -> scope.launch { app.friendsController.loadChat(chatId) } },
+        onStartDmChat = { fUid -> app.friendsController.openDmChat(fUid) },
+        onCreateGroupChat = { title, uids -> app.friendsController.createGroupChat(title, uids) },
+        onUploadChatAvatar = { chatId, bytes -> app.friendsController.uploadChatAvatar(chatId, bytes) },
+        onUploadChatImage = { chatId, bytes -> app.friendsController.uploadChatImage(chatId, bytes) },
+        onUpdateGroupChat = { chatId, title -> app.friendsController.updateGroupChat(chatId, title) },
+        onAddGroupMembers = { chatId, uids -> app.friendsController.addGroupMembers(chatId, uids) },
+        onUpdateGroupMemberRole = { chatId, targetUid, role ->
+            app.friendsController.updateGroupMemberRole(chatId, targetUid, role)
+        },
+        onKickGroupMember = { chatId, targetUid -> app.friendsController.kickGroupMember(chatId, targetUid) },
+        onBindGroupRoom = { chatId, roomCode -> app.friendsController.bindGroupRoom(chatId, roomCode) },
+        onLeaveChat = { chatId -> app.friendsController.leaveChat(chatId) },
+        onGetChatDraft = { chatId -> app.friendsController.getChatDraft(chatId) },
+        onSaveChatDraft = { chatId, text -> app.friendsController.saveChatDraft(chatId, text) },
+        onSendChatMessage = { chatId, text, att, replyId ->
+            app.friendsController.sendChatMessage(chatId, text, att, replyId)
+        },
+        onDeleteChatMessage = { chatId, msgId -> app.friendsController.deleteChatMessage(chatId, msgId) },
+        onToggleChatReaction = { chatId, msgId, emoji ->
+            app.friendsController.toggleChatMessageReaction(chatId, msgId, emoji)
+        },
+        onPlayTrack = { track, list -> onPlayFriendTracks(track, list, track.title) },
+        onEnqueueTrack = { track ->
+            app.playbackController.addToQueue(track)
+            scope.launch { snackbarHostState.showSnackbar(strings.addedToQueueMsg) }
+        },
+        onPlayFriendWave = { seeds, title ->
+            onDismiss()
+            app.playbackController.playWave(seeds, title)
+            onNavigateToPlayer()
+        },
+        onOpenArtist = { aid, name ->
+            onDismiss()
+            onOpenArtist(aid, name)
+        },
+        onOpenCrate = { crate ->
+            onDismiss()
+            onOpenCrate(crate)
+        },
+        onOpenAlbum = { rawId ->
+            onDismiss()
+            onOpenAlbumById(rawId)
+        },
+        onLoadPublicProfile = { uid -> app.friendsController.loadUserPublicProfile(uid) },
+        onSendFriendRequestToUid = { uid -> app.friendsController.sendFriendRequestToUid(uid) },
+        onSendReaction = { fUid, emoji, trackId, trackTitle ->
+            app.friendsController.sendReaction(fUid, emoji, trackId, trackTitle)
+        },
+        onInviteFriendToRoom = { fUid, code -> app.friendsController.inviteToRoom(fUid, code) },
+        onCreateRoom = { guestPermissions ->
+            app.playbackController.createListeningRoom(guestPermissions)
+        },
+        onJoinRoom = { codeOrLink ->
+            app.playbackController.joinListeningRoom(codeOrLink)
+        },
+        onLeaveOrCloseRoom = { app.playbackController.leaveOrCloseListeningRoom() },
+        onTransferHost = { targetDevId -> app.playbackController.transferRoomHost(targetDevId) },
+        onUpdateGuestPermissions = { permissions -> app.playbackController.setRoomGuestPermissions(permissions) },
+        onUpdateParticipantPermissions = { targetDevId, overrides ->
+            app.playbackController.setRoomParticipantPermissions(targetDevId, overrides)
+        },
+        onUpdateNickname = { nick -> app.playbackController.updateRoomNickname(nick) },
+        onDismiss = onDismiss,
+        modifier = Modifier.zIndex(30f),
+    )
+}
+
+@Composable
+private fun PlatterTrackCommentsOverlays(
+    app: PlatterContainer,
+    friendsState: FriendsUiState,
+    myUid: Long?,
+    commentsSheetTrack: Track?,
+    quickCommentTrack: Track?,
+    isLoadingTrackComments: Boolean,
+    snackbarHostState: SnackbarHostState,
+    onDismissCommentsSheet: () -> Unit,
+    onDismissQuickComment: () -> Unit,
+    onOpenAllComments: (Track) -> Unit,
+) {
+    val strings = LocalPlatterStrings.current
+    val scope = rememberCoroutineScope()
+
+    commentsSheetTrack?.let { target ->
+        val comments = friendsState.trackCommentsByTrackId[target.id].orEmpty()
+        TrackCommentsSheet(
+            track = target,
+            comments = comments,
+            myUid = myUid,
+            strings = strings,
+            isLoading = isLoadingTrackComments,
+            onPostComment = { body ->
+                app.friendsController.postTrackComment(target, body).onSuccess {
+                    scope.launch { snackbarHostState.showSnackbar(strings.trackCommentPostedMsg) }
+                }.onFailure { err ->
+                    scope.launch { snackbarHostState.showSnackbar(err.localizedMessage ?: strings.syncFailedMsg) }
+                }
+            },
+            onDeleteComment = { commentId ->
+                app.friendsController.deleteTrackComment(target.id, commentId).onSuccess {
+                    scope.launch { snackbarHostState.showSnackbar(strings.trackCommentDeletedMsg) }
+                }.onFailure { err ->
+                    scope.launch { snackbarHostState.showSnackbar(err.localizedMessage ?: strings.syncFailedMsg) }
+                }
+            },
+            onDismiss = onDismissCommentsSheet,
+            modifier = Modifier.zIndex(42f),
+        )
+    }
+
+    quickCommentTrack?.let { target ->
+        val commentsCount = friendsState.trackCommentsByTrackId[target.id].orEmpty().size
+        QuickTrackCommentDialog(
+            track = target,
+            commentsCount = commentsCount,
+            strings = strings,
+            onPostComment = { body ->
+                app.friendsController.postTrackComment(target, body).onSuccess {
+                    scope.launch { snackbarHostState.showSnackbar(strings.trackCommentPostedMsg) }
+                }.onFailure { err ->
+                    scope.launch { snackbarHostState.showSnackbar(err.localizedMessage ?: strings.syncFailedMsg) }
+                }
+            },
+            onOpenAllComments = { onOpenAllComments(target) },
+            onDismiss = onDismissQuickComment,
+        )
     }
 }
 

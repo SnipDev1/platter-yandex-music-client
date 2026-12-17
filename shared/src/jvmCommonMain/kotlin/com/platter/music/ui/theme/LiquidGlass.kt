@@ -1,14 +1,17 @@
 package com.platter.music.ui.theme
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
@@ -18,6 +21,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -117,6 +121,9 @@ val LocalGlassContentBackdrop = compositionLocalOf<LiquidGlassBackdrop?> { null 
 /** When true, switches Liquid Glass panels/sheets to higher opacity and stronger blur for readability. */
 val LocalModerateGlass = compositionLocalOf { false }
 
+/** Optional seasonal surface decorator invoked per Liquid Glass element (null = disabled in production). */
+val LocalLiquidGlassDecorator = staticCompositionLocalOf<((Shape, Dp, Boolean, Boolean, (() -> Size)?) -> Modifier)?> { null }
+
 @Composable
 fun rememberLiquidGlassBackdrop(): LiquidGlassBackdrop {
     val layer = rememberGraphicsLayer()
@@ -199,6 +206,8 @@ fun Modifier.liquidGlass(
     backdropMinIntervalMs: Long = if (useContentBackdrop || explicitBackdrop != null) 48L else 0L,
     freezeBackdropProvider: (() -> Boolean)? = null,
     restingRootPositionProvider: (() -> Offset)? = null,
+    tintAlphaScale: Float = 1f,
+    frostReferenceSizeProvider: (() -> Size)? = null,
 ): Modifier = composed {
     val shape = shapeOverride ?: RoundedCornerShape(cornerRadius)
     val backdrop = explicitBackdrop ?: if (useContentBackdrop) {
@@ -207,31 +216,21 @@ fun Modifier.liquidGlass(
         LocalGlassBgBackdrop.current
     }
     val moderateGlass = LocalModerateGlass.current
+    val resolvedTintScale = tintAlphaScale.coerceIn(0.25f, 1.25f)
 
-    val effectiveTint = remember(isDark, tint, strong, moderateGlass) {
-        val alphaDark = when {
-            moderateGlass && strong -> 0.72f
-            moderateGlass -> 0.56f
-            strong -> 0.56f
-            else -> 0.36f
-        }
-        val alphaLight = when {
-            moderateGlass && strong -> 0.80f
-            moderateGlass -> 0.64f
-            strong -> 0.64f
-            else -> 0.44f
-        }
-        val baseTint = if (isDark) {
-            Color(0xFF0E1118).copy(alpha = alphaDark)
-        } else {
-            Color.White.copy(alpha = alphaLight)
-        }
-        if (tint.alpha > 0.01f) {
-            tint.copy(alpha = (tint.alpha * if (isDark) 0.34f else 0.24f).coerceIn(0f, 0.38f))
-                .compositeOver(baseTint)
-        } else {
-            baseTint
-        }
+    val tintFollowsPrimary = tint.alpha > 0.01f &&
+        kotlin.math.abs(tint.red - MaterialTheme.colorScheme.primary.red) < 0.004f &&
+        kotlin.math.abs(tint.green - MaterialTheme.colorScheme.primary.green) < 0.004f &&
+        kotlin.math.abs(tint.blue - MaterialTheme.colorScheme.primary.blue) < 0.004f
+    val liveAccentProvider = LocalPlatterLiveAccentProvider.current
+    val effectiveTint = remember(isDark, tint, strong, moderateGlass, resolvedTintScale) {
+        computeLiquidGlassEffectiveTint(
+            darkMix = if (isDark) 1f else 0f,
+            tint = tint,
+            strong = strong,
+            moderateGlass = moderateGlass,
+            tintAlphaScale = resolvedTintScale,
+        )
     }
 
     val bgBackdropRef = LocalGlassBgBackdrop.current
@@ -243,6 +242,16 @@ fun Modifier.liquidGlass(
         moderateGlass -> 14.dp
         baseBlurDp == 0.dp && (explicitBackdrop != null || useContentBackdrop) -> 8.dp
         else -> baseBlurDp
+    }
+
+    val liveGlassStyleProvider: (() -> Pair<Color, Float>)? = if (liveAccentProvider != null && explicitBackdrop == null) {
+        {
+            val live = liveAccentProvider()
+            val resolvedTint = if (tintFollowsPrimary) live.primary.copy(alpha = tint.alpha) else tint
+            computeLiquidGlassEffectiveTint(live.darkMix, resolvedTint, strong, moderateGlass, resolvedTintScale) to live.darkMix
+        }
+    } else {
+        null
     }
 
     val platformModifier = rememberPlatformLiquidGlassModifier(
@@ -264,16 +273,24 @@ fun Modifier.liquidGlass(
         backdropMinIntervalMs = backdropMinIntervalMs,
         freezeBackdropProvider = freezeBackdropProvider,
         restingRootPositionProvider = restingRootPositionProvider,
+        liveGlassStyleProvider = liveGlassStyleProvider,
     )
 
-    if (platformModifier != null) {
-        this.then(platformModifier)
+    val decorator = LocalLiquidGlassDecorator.current
+    val baseTarget = if (decorator != null) {
+        this.then(decorator(shape, cornerRadius, isDark, strong, frostReferenceSizeProvider))
     } else {
-        this.liquidGlassSurface(
+        this
+    }
+    if (platformModifier != null) {
+        baseTarget.then(platformModifier)
+    } else {
+        baseTarget.liquidGlassSurface(
             shape = shape,
             isDark = isDark,
             tint = effectiveTint,
             strong = strong,
+            applyDecorator = false,
         )
     }
 }
@@ -282,12 +299,14 @@ fun Modifier.liquidGlass(
  * Exact-diameter circular Liquid Glass icon button avoiding Material3's 48dp minimum touch
  * wrapper expansion so compact circular chrome never overlaps adjacent circles.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun GlassCircleButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     size: Dp = 40.dp,
     enabled: Boolean = true,
+    onLongClick: (() -> Unit)? = null,
     tint: Color = Color.Transparent,
     strong: Boolean = false,
     useContentBackdrop: Boolean = false,
@@ -320,12 +339,23 @@ fun GlassCircleButton(
             backdropMinIntervalMs = backdropMinIntervalMs,
         )
     }
+    val clickModifier = if (onLongClick != null) {
+        Modifier.combinedClickable(
+            enabled = enabled,
+            role = Role.Button,
+            onClick = onClick,
+            onLongClick = onLongClick,
+        )
+    } else {
+        Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+    }
+
     Box(
         modifier = modifier
             .size(size)
             .graphicsLayer { alpha = if (enabled) 1f else 0.38f }
             .then(glassMod)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+            .then(clickModifier),
         contentAlignment = Alignment.Center,
         content = content,
     )
@@ -361,7 +391,9 @@ fun Modifier.liquidGlassSurface(
     isDark: Boolean,
     tint: Color = Color.Transparent,
     strong: Boolean = false,
+    applyDecorator: Boolean = true,
 ): Modifier = composed {
+    val decorator = if (applyDecorator) LocalLiquidGlassDecorator.current else null
     val moderateGlass = LocalModerateGlass.current
     val base = if (isDark) {
         Color(0xFF0E1118).copy(
@@ -401,7 +433,13 @@ fun Modifier.liquidGlassSurface(
         )
         bg to border
     }
-    clip(shape)
+    val baseMod = if (decorator != null) {
+        this.then(decorator(shape, 18.dp, isDark, strong, null))
+    } else {
+        this
+    }
+    baseMod
+        .clip(shape)
         .background(
             brush = bgBrush,
             shape = shape,
@@ -560,7 +598,7 @@ half4 main(float2 fragCoord) {
     float edgeProx = clamp(1.0 - nmerged / max(thickness * 0.65, 1.0), 0.0, 1.0);
     float e2 = edgeProx * edgeProx;
     float fresnel = e2 * e2 * edgeProx * u_fresnelFactor;
-    glassRgb = mix(glassRgb, float3(1.0), clamp(fresnel * (u_isDark > 0.5 ? 0.55 : 1.0), 0.0, u_isDark > 0.5 ? 0.08 : 0.18));
+    glassRgb = mix(glassRgb, float3(1.0), clamp(fresnel * mix(1.0, 0.55, u_isDark), 0.0, mix(0.18, 0.08, u_isDark)));
 
     // Tight directional rim glare restricted to outer bezel
     float glareLobe = 0.0;
@@ -570,7 +608,7 @@ half4 main(float2 fragCoord) {
         float farside = ((glareAngle > PI * 1.5 && glareAngle < PI * 3.5) || glareAngle < -PI * 0.5) ? 0.65 : 1.0;
         glareLobe = clamp((0.5 + sin(glareAngle) * 0.5) * 0.95 * farside * u_glareFactor, 0.0, 1.0);
         glareLobe = pow(max(glareLobe, 0.0), 1.3);
-        float glareWeight = clamp(glareLobe * glareGeo * (u_isDark > 0.5 ? 0.18 : 0.32), 0.0, 0.32);
+        float glareWeight = clamp(glareLobe * glareGeo * mix(0.32, 0.18, u_isDark), 0.0, 0.32);
         float3 glareBright = clamp(glassRgb + float3(0.32), float3(0.0), float3(1.0));
         glassRgb = mix(glassRgb, mix(glareBright, float3(1.0), 0.52), glareWeight);
     }
@@ -578,9 +616,43 @@ half4 main(float2 fragCoord) {
     // Delicate specular hairline + subtle dark-edge depth rim
     float rimLine = smoothstep(rimLinePx, 0.0, nmerged);
     float darkBand = smoothstep(thickness * 0.45, 0.0, nmerged) * (1.0 - rimLine * 0.65) * u_darkEdgeFactor;
-    glassRgb *= (1.0 - darkBand * (u_isDark > 0.5 ? 0.18 : 0.12));
-    glassRgb = mix(glassRgb, float3(1.0), rimLine * (u_isDark > 0.5 ? (0.08 + 0.10 * glareLobe) : (0.20 + 0.22 * glareLobe)));
+    glassRgb *= (1.0 - darkBand * mix(0.12, 0.18, u_isDark));
+    glassRgb = mix(glassRgb, float3(1.0), rimLine * mix(0.20 + 0.22 * glareLobe, 0.08 + 0.10 * glareLobe, u_isDark));
 
     return half4(clamp(glassRgb, float3(0.0), float3(1.0)) * cov, cov);
 }
 """
+
+internal fun computeLiquidGlassEffectiveTint(
+    darkMix: Float,
+    tint: Color,
+    strong: Boolean,
+    moderateGlass: Boolean,
+    tintAlphaScale: Float = 1f,
+): Color {
+    val mix = darkMix.coerceIn(0f, 1f)
+    val scale = tintAlphaScale.coerceIn(0.25f, 1.25f)
+    val alphaDark = (when {
+        moderateGlass && strong -> 0.72f
+        moderateGlass -> 0.56f
+        strong -> 0.56f
+        else -> 0.36f
+    } * scale).coerceIn(0.08f, 0.90f)
+    val alphaLight = (when {
+        moderateGlass && strong -> 0.80f
+        moderateGlass -> 0.64f
+        strong -> 0.64f
+        else -> 0.44f
+    } * scale).coerceIn(0.10f, 0.92f)
+    val baseTint = androidx.compose.ui.graphics.lerp(
+        Color.White.copy(alpha = alphaLight),
+        Color(0xFF0E1118).copy(alpha = alphaDark),
+        mix,
+    )
+    return if (tint.alpha > 0.01f) {
+        val tintWeight = (0.24f + (0.34f - 0.24f) * mix) * scale
+        tint.copy(alpha = (tint.alpha * tintWeight).coerceIn(0f, 0.38f)).compositeOver(baseTint)
+    } else {
+        baseTint
+    }
+}

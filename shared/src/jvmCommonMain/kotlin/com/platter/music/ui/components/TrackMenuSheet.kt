@@ -244,6 +244,8 @@ fun TrackMenuSheet(
     onCancelSleepTimer: (() -> Unit)? = null,
     onShareTrackToFriend: ((Track) -> Unit)? = null,
     onOpenShareSheet: (() -> Unit)? = null,
+    commentsCount: Int = 0,
+    onOpenComments: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -305,7 +307,7 @@ fun TrackMenuSheet(
             } else {
                 isExiting = true
                 scope.launch {
-                    sheetOpenAnim.animateTo(0f, tween(175, easing = FastOutSlowInEasing))
+                    sheetOpenAnim.animateTo(0f, tween(290, easing = FastOutSlowInEasing))
                     latestOnDismiss()
                 }
             }
@@ -362,7 +364,7 @@ fun TrackMenuSheet(
                     } else {
                         flipAnim.animateTo(
                             targetValue = 1f,
-                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                            animationSpec = spring(dampingRatio = 0.90f, stiffness = 240f),
                         ) {
                             latestOnFlipProgressChanged?.invoke(value)
                         }
@@ -404,7 +406,7 @@ fun TrackMenuSheet(
                             scope.launch {
                                 flipAnim.animateTo(
                                     targetValue = 1f,
-                                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                                    animationSpec = spring(dampingRatio = 0.90f, stiffness = 240f),
                                 ) {
                                     latestOnFlipProgressChanged?.invoke(value)
                                 }
@@ -417,7 +419,7 @@ fun TrackMenuSheet(
                             scope.launch {
                                 flipAnim.animateTo(
                                     targetValue = 1f,
-                                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                                    animationSpec = spring(dampingRatio = 0.90f, stiffness = 240f),
                                 ) {
                                     latestOnFlipProgressChanged?.invoke(value)
                                 }
@@ -460,7 +462,7 @@ fun TrackMenuSheet(
             withFrameNanos { }
             flipAnim.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(680, easing = CubicBezierEasing(0.30f, 0.0f, 0.22f, 1.0f)),
+                animationSpec = tween(820, easing = CubicBezierEasing(0.30f, 0.0f, 0.22f, 1.0f)),
             ) {
                 latestOnFlipProgressChanged?.invoke(value)
             }
@@ -468,7 +470,7 @@ fun TrackMenuSheet(
             withFrameNanos { }
             sheetOpenAnim.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(dampingRatio = 0.90f, stiffness = 360f),
+                animationSpec = spring(dampingRatio = 0.92f, stiffness = 210f),
             )
         }
     }
@@ -790,6 +792,70 @@ fun TrackMenuSheet(
                                     modifier = Modifier.weight(1f),
                                 )
                                 if (refs.isNotEmpty()) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+
+                            if (onOpenComments != null) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(vertical = 8.dp),
+                                    color = hairlineColor,
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            onDismiss()
+                                            onOpenComments()
+                                        }
+                                        .padding(2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .background(colorScheme.surfaceVariant),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ChatBubbleOutline,
+                                            contentDescription = strings.trackCommentsTitle,
+                                            tint = if (commentsCount > 0) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(
+                                        text = strings.trackCommentsTitle,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (commentsCount > 0) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = colorScheme.primary.copy(alpha = 0.16f),
+                                            modifier = Modifier.padding(end = 6.dp),
+                                        ) {
+                                            Text(
+                                                text = commentsCount.toString(),
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = colorScheme.primary,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                    }
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                                         contentDescription = null,
@@ -1478,7 +1544,7 @@ private fun TrackLyricsModal(
         if (!isExiting && !swipeState.isDismissing) {
             isExiting = true
             scope.launch {
-                sheetOpenAnim.animateTo(0f, tween(175, easing = FastOutSlowInEasing))
+                sheetOpenAnim.animateTo(0f, tween(290, easing = FastOutSlowInEasing))
                 onDismiss()
             }
         }
@@ -1486,7 +1552,7 @@ private fun TrackLyricsModal(
     PlatformBackHandler(onBack = triggerDismiss)
     LaunchedEffect(Unit) {
         withFrameNanos { }
-        sheetOpenAnim.animateTo(1f, spring(dampingRatio = 0.90f, stiffness = 360f))
+        sheetOpenAnim.animateTo(1f, spring(dampingRatio = 0.92f, stiffness = 210f))
     }
     LaunchedEffect(copiedJustNow) {
         if (copiedJustNow) {

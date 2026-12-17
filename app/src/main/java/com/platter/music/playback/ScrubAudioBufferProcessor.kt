@@ -37,9 +37,10 @@ class ScrubAudioBufferProcessor(
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         val bytesPerSample = when (inputAudioFormat.encoding) {
-            C.ENCODING_PCM_16BIT -> 2
-            C.ENCODING_PCM_24BIT -> 3
-            C.ENCODING_PCM_32BIT, C.ENCODING_PCM_FLOAT -> 4
+            C.ENCODING_PCM_8BIT -> 1
+            C.ENCODING_PCM_16BIT, C.ENCODING_PCM_16BIT_BIG_ENDIAN -> 2
+            C.ENCODING_PCM_24BIT, C.ENCODING_PCM_24BIT_BIG_ENDIAN -> 3
+            C.ENCODING_PCM_32BIT, C.ENCODING_PCM_32BIT_BIG_ENDIAN, C.ENCODING_PCM_FLOAT -> 4
             else -> return AudioProcessor.AudioFormat.NOT_SET
         }
         val sr = inputAudioFormat.sampleRate.coerceAtLeast(8_000)
@@ -62,14 +63,33 @@ class ScrubAudioBufferProcessor(
     }
 
     private fun readNormalizedSample(src: ByteBuffer, offset: Int, encoding: Int): Float = when (encoding) {
+        C.ENCODING_PCM_8BIT -> ((src.get(offset).toInt() and 0xFF) - 128) * INV_128
         C.ENCODING_PCM_16BIT -> src.getShort(offset).toFloat() * INV_32768
+        C.ENCODING_PCM_16BIT_BIG_ENDIAN -> {
+            val b0 = src.get(offset).toInt()
+            val b1 = src.get(offset + 1).toInt() and 0xFF
+            ((b0 shl 8) or b1).toFloat() * INV_32768
+        }
         C.ENCODING_PCM_24BIT -> {
             val b0 = src.get(offset).toInt() and 0xFF
             val b1 = src.get(offset + 1).toInt() and 0xFF
             val b2 = src.get(offset + 2).toInt()
             ((b2 shl 16) or (b1 shl 8) or b0).toFloat() * INV_24BIT
         }
+        C.ENCODING_PCM_24BIT_BIG_ENDIAN -> {
+            val b0 = src.get(offset).toInt()
+            val b1 = src.get(offset + 1).toInt() and 0xFF
+            val b2 = src.get(offset + 2).toInt() and 0xFF
+            ((b0 shl 16) or (b1 shl 8) or b2).toFloat() * INV_24BIT
+        }
         C.ENCODING_PCM_32BIT -> src.getInt(offset).toFloat() * INV_32BIT
+        C.ENCODING_PCM_32BIT_BIG_ENDIAN -> {
+            val b0 = src.get(offset).toInt()
+            val b1 = src.get(offset + 1).toInt() and 0xFF
+            val b2 = src.get(offset + 2).toInt() and 0xFF
+            val b3 = src.get(offset + 3).toInt() and 0xFF
+            ((b0 shl 24) or (b1 shl 16) or (b2 shl 8) or b3).toFloat() * INV_32BIT
+        }
         C.ENCODING_PCM_FLOAT -> src.getFloat(offset).coerceIn(-1f, 1f)
         else -> 0f
     }
@@ -140,6 +160,7 @@ class ScrubAudioBufferProcessor(
     }
 
     private companion object {
+        const val INV_128 = 1f / 128f
         const val INV_32768 = 1f / 32768f
         const val INV_24BIT = 1f / 8_388_608f
         const val INV_32BIT = 1f / 2_147_483_648f

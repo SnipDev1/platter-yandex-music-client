@@ -12,10 +12,12 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.sin
+import kotlin.math.tanh
 import kotlin.random.Random
 
 /**
- * Synthesizes analog needle drop/lift clicks, optional background vinyl crackle, and
+ * Synthesizes analog needle drop/lift clicks, optional background vinyl crackle,
+ * holiday blizzard transition audio, and
  * hybrid real-song vinyl scrubbing using [ScrubAudioBuffer] and a platform [VinylAudioOutput].
  */
 class VinylSoundEngine(
@@ -27,6 +29,7 @@ class VinylSoundEngine(
     private val dropSamples: ShortArray by lazy { buildNeedleDropPcm() }
     private val liftSamples: ShortArray by lazy { buildNeedleLiftPcm() }
     private val crackleLoopSamples: ShortArray by lazy { buildCrackleLoopPcm() }
+    private val blizzardSamples: ShortArray by lazy { buildBlizzardTransitionPcm(sampleRate) }
     private val crackleLock = Any()
 
     @Volatile
@@ -59,6 +62,12 @@ class VinylSoundEngine(
         val gain = (0.70f * volumeProvider().coerceIn(0f, 1f)).coerceIn(0f, 1f)
         if (gain <= 0.005f) return
         scope.launch { audioOutput.playOneShot(liftSamples, sampleRate, gain = gain) }
+    }
+
+    fun playBlizzardTransition() {
+        val gain = (0.85f * volumeProvider().coerceIn(0f, 1f)).coerceIn(0f, 1f)
+        if (gain <= 0.005f) return
+        scope.launch { audioOutput.playOneShot(blizzardSamples, sampleRate, gain = gain) }
     }
 
     @Synchronized
@@ -243,4 +252,85 @@ class VinylSoundEngine(
         }
         return out
     }
+}
+
+/**
+ * Synthesizes a ~2.45 s winter blizzard soundscape: initial icy burst, howling resonant wind gust,
+ * and ascending crystal celesta chimes as the storm opens into the Year-in-Review.
+ */
+internal fun buildBlizzardTransitionPcm(sr: Int = 44_100): ShortArray {
+    val totalSec = 4.20
+    val count = (sr * totalSec).toInt()
+    val out = ShortArray(count)
+    val rng = Random(2026)
+
+    // State-variable filter state for howling wind
+    var low = 0.0
+    var band = 0.0
+    var airHp = 0.0
+    var prevWhite = 0.0
+    var subPhase = 0.0
+
+    val chimeFreqs = doubleArrayOf(1046.50, 1567.98, 1975.53, 2349.32, 2637.02)
+    val chimeStarts = doubleArrayOf(2.22, 2.40, 2.58, 2.76, 2.94)
+
+    for (i in 0 until count) {
+        val t = i.toDouble() / sr
+        val white = rng.nextDouble() * 2.0 - 1.0
+
+        // 0.00-0.55s: Crisp icy crystal burst + deep sub-swell
+        val iceEnv = exp(-t * 8.5)
+        val iceBurst = (sin(2.0 * kotlin.math.PI * 2093.0 * t) * 0.42 +
+            sin(2.0 * kotlin.math.PI * 2637.0 * t) * 0.34 +
+            sin(2.0 * kotlin.math.PI * 3136.0 * t) * 0.24) * iceEnv * 0.26
+
+        val subFreq = 72.0 + 58.0 * (t / 0.65).coerceIn(0.0, 1.0)
+        subPhase += 2.0 * kotlin.math.PI * subFreq / sr
+        val subEnv = (t / 0.10).coerceIn(0.0, 1.0) * exp(-((t - 0.18).coerceAtLeast(0.0)) * 2.4)
+        val subSwell = sin(subPhase) * subEnv * 0.30
+
+        // 0.06-3.55s: Long sweeping howling blizzard wind
+        val windNorm = ((t - 0.06) / 3.45).coerceIn(0.0, 1.0)
+        val windEnv = when {
+            t < 0.06 -> 0.0
+            t < 1.65 -> ((t - 0.06) / 1.59)
+            t < 3.55 -> exp(-(t - 1.65) * 1.35)
+            else -> 0.0
+        }
+        val sweep = sin(windNorm * kotlin.math.PI)
+        val lfo = 1.0 + 0.18 * sin(2.0 * kotlin.math.PI * 1.6 * t) + 0.08 * sin(2.0 * kotlin.math.PI * 4.3 * t)
+        val cutoffHz = (240.0 + sweep * 1240.0) * lfo
+        val f = (2.0 * sin(kotlin.math.PI * cutoffHz.coerceIn(120.0, 3200.0) / sr)).coerceIn(0.01, 0.45)
+        val q = 0.22 // resonant wind howl
+        val high = white - low - q * band
+        band += f * high
+        low += f * band
+
+        val hpRaw = white - prevWhite
+        prevWhite = white
+        airHp = 0.86 * airHp + 0.14 * hpRaw
+        val windSample = (band * 0.55 + low * 0.28 + airHp * 0.30) * windEnv
+
+        // 2.22-4.20s: Shimmering ascending crystal celesta / bell chimes
+        var chimes = 0.0
+        for (c in chimeFreqs.indices) {
+            val dt = t - chimeStarts[c]
+            if (dt >= 0.0) {
+                val freq = chimeFreqs[c]
+                val attack = (dt / 0.008).coerceIn(0.0, 1.0)
+                val decay = exp(-dt * (2.1 + c * 0.20))
+                val tone = sin(2.0 * kotlin.math.PI * freq * dt) * 0.78 +
+                    sin(2.0 * kotlin.math.PI * (freq * 2.0) * dt) * 0.22
+                chimes += tone * attack * decay * 0.20
+            }
+        }
+
+        val fadeIn = (t / 0.015).coerceIn(0.0, 1.0)
+        val fadeOut = ((totalSec - t) / 0.120).coerceIn(0.0, 1.0)
+        val mixed = tanh((iceBurst + subSwell + windSample + chimes) * 1.15) * 0.88 * fadeIn * fadeOut
+        out[i] = (mixed * Short.MAX_VALUE).toInt()
+            .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+            .toShort()
+    }
+    return out
 }

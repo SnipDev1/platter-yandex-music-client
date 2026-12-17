@@ -19,6 +19,7 @@ import com.platter.music.data.api.FriendSummaryDto
 import com.platter.music.data.api.FriendsApi
 import com.platter.music.data.api.FriendsApiException
 import com.platter.music.data.api.SyncedPlaylistDto
+import com.platter.music.data.api.TrackCommentDto
 import com.platter.music.data.api.YandexMusicApi
 import com.platter.music.data.local.AppPreferences
 import com.platter.music.domain.model.Crate
@@ -65,6 +66,8 @@ data class FriendsUiState(
     val activeChatPage: ChatMessagesPageDto? = null,
     val isLoadingChat: Boolean = false,
     val searchResults: List<FriendSearchResultDto> = emptyList(),
+    val trackCommentsByTrackId: Map<String, List<TrackCommentDto>> = emptyMap(),
+    val loadingCommentTrackIds: Set<String> = emptySet(),
     val isLoading: Boolean = false,
     val isSearching: Boolean = false,
     val isUpdatingProfile: Boolean = false,
@@ -74,7 +77,7 @@ data class FriendsUiState(
         get() = chats.sumOf { it.unreadCount }
 
     val badgeCount: Int
-        get() = incoming.size + unreadChatsCount
+        get() = incoming.size + unreadChatsCount + unreadInboxCount
 }
 
 data class FriendTopAlbumUi(
@@ -178,33 +181,28 @@ class FriendsController(
                             ),
                         )
                         uiActions?.triggerHaptic(PlatterHaptic.REACTION_RECEIVED)
-                        if (shouldPostWsNotif) {
-                            val title = "$senderName ${ev.emoji.ifBlank { "🔥" }}"
-                            val body = if (ev.trackTitle.isNotBlank()) {
-                                "${ev.trackTitle}"
-                            } else {
-                                stringsProvider().friendInboxReactionLabel(ev.emoji)
-                            }
-                            uiActions?.showLocalNotification(
-                                id = abs((evEventId ?: "react_${ev.uid}_${ev.emoji}").hashCode()),
-                                channel = "platter_reactions",
-                                title = title,
-                                body = body,
-                                deepLink = "platter://open",
-                                eventId = evEventId,
-                            )
+                    }
+                    "track_comment" -> {
+                        val tid = ev.trackId.trim()
+                        if (tid.isNotEmpty() && _state.value.trackCommentsByTrackId.containsKey(tid)) {
+                            scope.launch { loadTrackComments(tid, silent = true) }
                         }
                     }
                     "chat_message" -> {
                         if (shouldPostWsNotif) {
                             uiActions?.triggerHaptic(PlatterHaptic.LIGHT_TAP)
+                            val sender = ev.fromName.ifBlank { "Platter" }
                             uiActions?.showLocalNotification(
                                 id = abs((evEventId ?: "chat_${ev.chatId}").hashCode()),
                                 channel = "platter_chat",
-                                title = ev.fromName.ifBlank { "Platter" },
+                                title = sender,
                                 body = ev.preview.ifBlank { "Новое сообщение" },
                                 deepLink = if (ev.chatId > 0L) "platter://chat/${ev.chatId}" else "platter://open",
                                 eventId = evEventId,
+                                kind = "chat_message",
+                                chatId = ev.chatId,
+                                messageId = ev.messageId,
+                                senderName = sender,
                             )
                         } else if (_state.value.activeChatId == ev.chatId && ev.chatId > 0L) {
                             uiActions?.triggerHaptic(PlatterHaptic.LIGHT_TAP)
@@ -223,6 +221,8 @@ class FriendsController(
                                 },
                                 deepLink = "platter://friend/requests",
                                 eventId = evEventId,
+                                kind = if (ev.event == "accepted") "accepted" else "request",
+                                requesterUid = ev.uid,
                             )
                         }
                     }
@@ -235,6 +235,8 @@ class FriendsController(
                                 body = "Приглашение в комнату ${ev.roomCode}",
                                 deepLink = "platter://room/${ev.roomCode}",
                                 eventId = evEventId,
+                                kind = "room_invite",
+                                roomCode = ev.roomCode,
                             )
                         }
                     }
@@ -647,6 +649,7 @@ class FriendsController(
             if (maxMsgId > 0L) {
                 runCatching { friendsApi.markChatRead(chatId, maxMsgId) }
             }
+            uiActions?.cancelChatNotification(chatId)
             _state.update { cur ->
                 val updatedChats = cur.chats.map { c ->
                     if (c.id == chatId) page.chat.copy(unreadCount = 0) else c
@@ -883,5 +886,58 @@ class FriendsController(
 
     suspend fun inviteToRoom(friendUid: Long, roomCode: String): Result<Unit> = runCatching {
         friendsApi.inviteToRoom(friendUid, roomCode)
+    }
+
+    suspend fun loadTrackComments(trackId: String, silent: Boolean = true): Result<List<TrackCommentDto>> {
+        val cleanTid = trackId.trim()
+        if (cleanTid.isEmpty() || cleanTid.startsWith("local_")) return Result.success(emptyList())
+        if (!silent) {
+            _state.update { it.copy(loadingCommentTrackIds = it.loadingCommentTrackIds + cleanTid) }
+        }
+        return runCatching {
+            val resp = friendsApi.getTrackComments(cleanTid)
+            _state.update { cur ->
+                cur.copy(
+                    trackCommentsByTrackId = cur.trackCommentsByTrackId + (cleanTid to resp.comments),
+                    loadingCommentTrackIds = cur.loadingCommentTrackIds - cleanTid,
+                )
+            }
+            resp.comments
+        }.onFailure {
+            if (!silent) {
+                _state.update { cur -> cur.copy(loadingCommentTrackIds = cur.loadingCommentTrackIds - cleanTid) }
+            }
+        }
+    }
+
+    suspend fun postTrackComment(track: Track, body: String): Result<TrackCommentDto> {
+        val cleanBody = body.trim()
+        if (track.id.startsWith("local_") || cleanBody.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Empty or local track"))
+        }
+        return runCatching {
+            val comment = friendsApi.postTrackComment(track, cleanBody)
+            _state.update { cur ->
+                val existing = cur.trackCommentsByTrackId[track.id].orEmpty()
+                val next = (listOf(comment) + existing).distinctBy { it.id }
+                cur.copy(trackCommentsByTrackId = cur.trackCommentsByTrackId + (track.id to next))
+            }
+            uiActions?.triggerHaptic(PlatterHaptic.MESSAGE_SENT)
+            comment
+        }
+    }
+
+    suspend fun deleteTrackComment(trackId: String, commentId: Long): Result<Unit> {
+        val cleanTid = trackId.trim()
+        return runCatching {
+            friendsApi.deleteTrackComment(cleanTid, commentId)
+            _state.update { cur ->
+                val existing = cur.trackCommentsByTrackId[cleanTid].orEmpty()
+                cur.copy(
+                    trackCommentsByTrackId = cur.trackCommentsByTrackId + (cleanTid to existing.filterNot { it.id == commentId }),
+                )
+            }
+            uiActions?.triggerHaptic(PlatterHaptic.LIGHT_TAP)
+        }
     }
 }

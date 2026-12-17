@@ -74,6 +74,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -160,7 +161,7 @@ fun WaveTunerSheet(
                     dragShrinkPx = 0f
                     expandAnim.animateTo(
                         targetValue = 0f,
-                        animationSpec = spring(dampingRatio = 0.94f, stiffness = 440f),
+                        animationSpec = spring(dampingRatio = 0.94f, stiffness = 230f),
                     )
                     latestOnOpenProgressChanged?.invoke(0f)
                     latestOnDismiss()
@@ -173,7 +174,7 @@ fun WaveTunerSheet(
             withFrameNanos { }
             expandAnim.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(dampingRatio = 0.90f, stiffness = 360f),
+                animationSpec = spring(dampingRatio = 0.92f, stiffness = 200f),
             )
         }
         LaunchedEffect(Unit) {
@@ -211,7 +212,7 @@ fun WaveTunerSheet(
                             triggerDismiss()
                         } else {
                             val anim = Animatable(dragShrinkPx)
-                            anim.animateTo(0f, tween(170, easing = FastOutSlowInEasing)) {
+                            anim.animateTo(0f, tween(280, easing = FastOutSlowInEasing)) {
                                 dragShrinkPx = value
                             }
                         }
@@ -307,6 +308,9 @@ fun WaveTunerSheet(
                             shapeOverride = islandShape,
                             translationOffsetProvider = { Offset(curLeftPxProvider() - targetLeft, 0f) },
                             backdropMinIntervalMs = 50L,
+                            frostReferenceSizeProvider = {
+                                Size(maxIslandW, (expandedHeaderHeightPx + fullDrawerHeightPx).coerceAtLeast(expandedHeaderHeightPx))
+                            },
                         )
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
@@ -900,7 +904,7 @@ private fun WaveTunerControlsBody(
                     contentColor = colorScheme.onPrimary,
                 ),
             ) {
-                Text(strings.apply, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text(strings.playDesc, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }

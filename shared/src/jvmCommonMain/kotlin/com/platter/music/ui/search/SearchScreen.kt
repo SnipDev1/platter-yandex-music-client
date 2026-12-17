@@ -3,6 +3,7 @@ package com.platter.music.ui.search
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -647,35 +648,37 @@ fun SearchScreen(
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(filters, key = { it.first }, contentType = { "filterChip" }) { (key, label) ->
                     val selected = selectedType == key
-                    Surface(
-                        onClick = { selectedType = key },
-                        shape = CircleShape,
-                        color = Color.Transparent,
-                        border = if (selected) {
-                            BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.72f))
-                        } else {
-                            null
-                        },
-                        shadowElevation = 0.dp,
-                        modifier = Modifier.liquidGlass(
-                            cornerRadius = 18.dp,
-                            isDark = deckColors.isDark,
-                            tint = if (selected) colorScheme.primary else Color.Transparent,
-                            strong = selected,
-                            blurRadius = 10.dp,
-                            refractionThickness = 12.dp,
-                            dispersion = 3.8f,
-                            shapeOverride = CircleShape,
-                            explicitBackdrop = searchScrollBackdrop,
-                            backdropMinIntervalMs = 60L,
-                        ),
+                    Box(
+                        modifier = Modifier
+                            .height(34.dp)
+                            .liquidGlass(
+                                cornerRadius = 17.dp,
+                                isDark = deckColors.isDark,
+                                tint = if (selected) colorScheme.primary else Color.Transparent,
+                                strong = selected,
+                                blurRadius = 10.dp,
+                                refractionThickness = 12.dp,
+                                dispersion = 3.8f,
+                                shapeOverride = CircleShape,
+                                explicitBackdrop = searchScrollBackdrop,
+                                backdropMinIntervalMs = 60L,
+                            )
+                            .then(
+                                if (selected) {
+                                    Modifier.border(1.dp, colorScheme.primary.copy(alpha = 0.78f), CircleShape)
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .clickable(role = Role.Tab) { selectedType = key }
+                            .padding(horizontal = 14.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = label,
                             fontSize = 12.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                             color = if (selected) colorScheme.primary else colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                         )
                     }
                 }

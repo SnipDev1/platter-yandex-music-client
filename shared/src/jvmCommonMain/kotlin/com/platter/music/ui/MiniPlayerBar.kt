@@ -141,6 +141,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -217,12 +218,15 @@ import com.platter.music.ui.player.RepeatHoldOverlayHost
 import com.platter.music.ui.player.VerticalQueueReorderContainer
 import com.platter.music.ui.player.WaveTunerSheet
 import com.platter.music.ui.search.SearchScreen
+import com.platter.music.ui.theme.platterSlowMarquee
 import com.platter.music.ui.settings.SettingsScreen
 import com.platter.music.ui.theme.GlassCircleButton
+import com.platter.music.ui.theme.LiveTintedIcon
 import com.platter.music.ui.theme.LocalGlassBgBackdrop
 import com.platter.music.ui.theme.LocalGlassContentBackdrop
 import com.platter.music.ui.theme.LocalModerateGlass
 import com.platter.music.ui.theme.LocalPlatterDeckColors
+import com.platter.music.ui.theme.LocalPlatterLiveAccentProvider
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.PlatterTheme
 import com.platter.music.ui.theme.adaptColorSchemeForBackdrop
@@ -398,6 +402,7 @@ internal fun CollectionMiniPlayerBar(
     val latestIsExpanded by rememberUpdatedState(isExpanded)
     val hasExpandedQueue = isExpanded && playerState.queue.isNotEmpty()
     var fullQueueHeightPx by remember { mutableFloatStateOf(1f) }
+    var collapsedRowHeightPx by remember { mutableFloatStateOf(with(density) { 64.dp.toPx() }) }
     val drawerExpandAnim = remember { Animatable(if (hasExpandedQueue) 1f else 0f) }
     val queueSwipeState = rememberVerticalSheetSwipeState(
         dismissThreshold = 58.dp,
@@ -486,6 +491,14 @@ internal fun CollectionMiniPlayerBar(
                         )
                     },
                     backdropMinIntervalMs = 50L,
+                    frostReferenceSizeProvider = {
+                        val barW = barCoords?.size?.width?.toFloat() ?: 0f
+                        if ((hasExpandedQueue || drawerExpandAnim.value > 0.002f) && barW > 10f && fullQueueHeightPx > 10f) {
+                            Size(barW, collapsedRowHeightPx + fullQueueHeightPx)
+                        } else {
+                            Size.Unspecified
+                        }
+                    },
                 ),
             shape = islandShape,
             border = when {
@@ -659,6 +672,9 @@ internal fun CollectionMiniPlayerBar(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .onSizeChanged { sz ->
+                            if (sz.height > 0) collapsedRowHeightPx = sz.height.toFloat()
+                        }
                         .pointerInput(hapticsEnabled, skipLocked) {
                             var didTickThreshold = false
                             val velTracker = VelocityTracker()
@@ -794,7 +810,7 @@ internal fun CollectionMiniPlayerBar(
                                     fontWeight = FontWeight.SemiBold,
                                     color = colorScheme.onSurface,
                                     maxLines = 1,
-                                    modifier = Modifier.basicMarquee(iterations = marqueeIter),
+                                    modifier = Modifier.platterSlowMarquee(marqueeIter > 0),
                                 )
                                 Text(
                                     text = shownTrack.artists,
@@ -802,7 +818,7 @@ internal fun CollectionMiniPlayerBar(
                                     lineHeight = 14.sp,
                                     color = colorScheme.onSurfaceVariant,
                                     maxLines = 1,
-                                    modifier = Modifier.basicMarquee(iterations = marqueeIter),
+                                    modifier = Modifier.platterSlowMarquee(marqueeIter > 0),
                                 )
                             }
                         }
@@ -836,10 +852,23 @@ internal fun CollectionMiniPlayerBar(
                             onTriggered = onToggleDislike,
                             onBurst = {},
                         ) { tint ->
+                            val liveAccentProvider = LocalPlatterLiveAccentProvider.current
                             CrossedHeartIcon(
                                 isDisliked = isDisliked,
                                 tint = tint,
                                 modifier = Modifier.size(18.dp),
+                                tintProvider = if (liveAccentProvider != null) {
+                                    {
+                                        val live = liveAccentProvider()
+                                        if (isDisliked) {
+                                            androidx.compose.ui.graphics.lerp(Color(0xFFD9383A), Color(0xFFE5484D), live.darkMix)
+                                        } else {
+                                            live.onSurfaceVariant
+                                        }
+                                    }
+                                } else {
+                                    null
+                                },
                             )
                         }
                     }
@@ -871,12 +900,22 @@ internal fun CollectionMiniPlayerBar(
                             onTriggered = onToggleLike,
                             onBurst = { onFireworkBurst(true) },
                         ) { tint ->
-                            Icon(
-                                imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                contentDescription = if (isLiked) strings.unlikeDesc else strings.likeDesc,
-                                tint = tint,
-                                modifier = Modifier.size(19.dp),
-                            )
+                            val liveAccentProvider = LocalPlatterLiveAccentProvider.current
+                            if (liveAccentProvider != null) {
+                                LiveTintedIcon(
+                                    imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                    contentDescription = if (isLiked) strings.unlikeDesc else strings.likeDesc,
+                                    tintProvider = { if (isLiked) LikedPink else liveAccentProvider().onSurfaceVariant },
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                    contentDescription = if (isLiked) strings.unlikeDesc else strings.likeDesc,
+                                    tint = tint,
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
                         }
                     }
 

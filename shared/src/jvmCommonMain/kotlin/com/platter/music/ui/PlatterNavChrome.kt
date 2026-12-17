@@ -26,6 +26,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -88,6 +89,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -213,10 +215,13 @@ import com.platter.music.ui.player.WaveTunerSheet
 import com.platter.music.ui.search.SearchScreen
 import com.platter.music.ui.settings.SettingsScreen
 import com.platter.music.ui.theme.GlassCircleButton
+import com.platter.music.ui.theme.LiveTintedIcon
+import com.platter.music.ui.theme.LiveTintedText
 import com.platter.music.ui.theme.LocalGlassBgBackdrop
 import com.platter.music.ui.theme.LocalGlassContentBackdrop
 import com.platter.music.ui.theme.LocalModerateGlass
 import com.platter.music.ui.theme.LocalPlatterDeckColors
+import com.platter.music.ui.theme.LocalPlatterLiveAccentProvider
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.PlatterTheme
 import com.platter.music.ui.theme.adaptColorSchemeForBackdrop
@@ -245,6 +250,7 @@ internal enum class PlatterTab(val icon: ImageVector) {
 }
 
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun LandscapeNavRail(
     selectedTabIndex: Int,
@@ -255,10 +261,12 @@ internal fun LandscapeNavRail(
     isShuffleEnabled: Boolean = false,
     isReverseOrderEnabled: Boolean = false,
     hasCurrentTrack: Boolean = false,
+    currentTrackHasComments: Boolean = false,
     controlsLocked: Boolean = false,
     hapticsEnabled: Boolean = true,
     onSelectTab: (Int) -> Unit,
     onToggleLyrics: () -> Unit = {},
+    onLongPressLyrics: () -> Unit = {},
     onOpenTrackMenu: () -> Unit = {},
     onCycleRepeat: () -> Unit = {},
     onSetRepeatMode: (RepeatMode) -> Unit = {},
@@ -268,6 +276,7 @@ internal fun LandscapeNavRail(
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
+    val haptics = LocalHapticFeedback.current
     Box(
         modifier = Modifier
             .fillMaxHeight()
@@ -295,7 +304,7 @@ internal fun LandscapeNavRail(
             val targetTabIndex = selectedTabIndex.coerceIn(0, PlatterTab.entries.lastIndex)
             val animatedRailIdxState = animateFloatAsState(
                 targetValue = targetTabIndex.toFloat(),
-                animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+                animationSpec = spring(dampingRatio = 0.90f, stiffness = 230f),
                 label = "railSlide",
             )
             val railIndicatorAlphaState = animateFloatAsState(
@@ -334,13 +343,14 @@ internal fun LandscapeNavRail(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(itemSpacing),
                     ) {
+                        val railLiveAccent = LocalPlatterLiveAccentProvider.current
                         PlatterTab.entries.forEachIndexed { index, tab ->
                             val isSelectedTab = !isSearchActive && index == targetTabIndex
                             val tabTitle = if (tab == PlatterTab.PLAYER) strings.tabPlayer else strings.tabCollection
-                            val contentColor by animateColorAsState(
-                                targetValue = if (isSelectedTab) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
+                            val selectionWeight by animateFloatAsState(
+                                targetValue = if (isSelectedTab) 1f else 0f,
                                 animationSpec = tween(180),
-                                label = "railTabContentColor",
+                                label = "railTabSelectionWeight",
                             )
                             Column(
                                 modifier = Modifier
@@ -362,17 +372,31 @@ internal fun LandscapeNavRail(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
                             ) {
-                                Icon(
+                                LiveTintedIcon(
                                     imageVector = tab.icon,
                                     contentDescription = tabTitle,
-                                    tint = contentColor,
+                                    tintProvider = {
+                                        val live = railLiveAccent?.invoke()
+                                        val onPri = live?.onPrimary ?: colorScheme.onPrimary
+                                        val onVar = live?.onSurfaceVariant ?: colorScheme.onSurfaceVariant
+                                        lerp(onVar, onPri, selectionWeight)
+                                    },
                                     modifier = Modifier.size(20.dp),
                                 )
-                                Text(
+                                LiveTintedText(
                                     text = tabTitle,
-                                    fontSize = 10.sp,
-                                    fontWeight = if (isSelectedTab) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = contentColor,
+                                    style = LocalTextStyle.current.merge(
+                                        androidx.compose.ui.text.TextStyle(
+                                            fontSize = 10.sp,
+                                            fontWeight = if (isSelectedTab) FontWeight.SemiBold else FontWeight.Medium,
+                                        ),
+                                    ),
+                                    colorProvider = {
+                                        val live = railLiveAccent?.invoke()
+                                        val onPri = live?.onPrimary ?: colorScheme.onPrimary
+                                        val onVar = live?.onSurfaceVariant ?: colorScheme.onSurfaceVariant
+                                        lerp(onVar, onPri, selectionWeight)
+                                    },
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -397,7 +421,14 @@ internal fun LandscapeNavRail(
                         modifier = Modifier
                             .size(30.dp)
                             .clip(CircleShape)
-                            .clickable(enabled = hasCurrentTrack, onClick = onToggleLyrics),
+                            .combinedClickable(
+                                enabled = hasCurrentTrack,
+                                onClick = onToggleLyrics,
+                                onLongClick = {
+                                    if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onLongPressLyrics()
+                                },
+                            ),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
@@ -410,6 +441,16 @@ internal fun LandscapeNavRail(
                             },
                             modifier = Modifier.size(17.dp),
                         )
+                        if (hasCurrentTrack && currentTrackHasComments) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(4.dp)
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(colorScheme.primary),
+                            )
+                        }
                     }
                     Box(
                         modifier = Modifier
@@ -462,6 +503,7 @@ internal fun LandscapeNavRail(
 }
 
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun PortraitBottomNavIsland(
     pagerState: PagerState,
@@ -477,8 +519,10 @@ internal fun PortraitBottomNavIsland(
     playbackLocked: Boolean,
     hapticsEnabled: Boolean,
     glassTint: Color,
+    currentTrackHasComments: Boolean = false,
     onOpenTrackMenu: () -> Unit,
     onToggleLyrics: () -> Unit,
+    onLongPressLyrics: () -> Unit = {},
     onSelectTab: (Int) -> Unit,
     onCycleRepeat: () -> Unit,
     onSetRepeatMode: (RepeatMode) -> Unit,
@@ -505,6 +549,7 @@ internal fun PortraitBottomNavIsland(
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
+    val haptics = LocalHapticFeedback.current
 
     Box(
         modifier = modifier
@@ -525,12 +570,8 @@ internal fun PortraitBottomNavIsland(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            val haptics = LocalHapticFeedback.current
             Surface(
-                onClick = {
-                    if (!navInteractive) return@Surface
-                    if (isCollectionTab) onOpenTrackMenu() else onToggleLyrics()
-                },
-                enabled = navInteractive && hasCurrentTrack,
                 shape = CircleShape,
                 color = Color.Transparent,
                 shadowElevation = 0.dp,
@@ -547,19 +588,51 @@ internal fun PortraitBottomNavIsland(
                         dispersion = 4.4f,
                         shapeOverride = CircleShape,
                         backdropMinIntervalMs = 56L,
+                    )
+                    .clip(CircleShape)
+                    .combinedClickable(
+                        enabled = navInteractive && hasCurrentTrack,
+                        onClick = {
+                            if (isCollectionTab) onOpenTrackMenu() else onToggleLyrics()
+                        },
+                        onLongClick = if (!isCollectionTab) {
+                            {
+                                if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onLongPressLyrics()
+                            }
+                        } else {
+                            null
+                        },
                     ),
             ) {
-                Box(contentAlignment = Alignment.Center) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    val navLiveAccent = LocalPlatterLiveAccentProvider.current
                     Crossfade(targetState = isCollectionTab, label = "bottomLeftBtn") { onCollection ->
-                        Icon(
+                        LiveTintedIcon(
                             imageVector = if (onCollection) Icons.Rounded.MoreHoriz else Icons.Rounded.Lyrics,
                             contentDescription = if (onCollection) strings.trackActionsDesc else strings.lyricsDesc,
-                            tint = when {
-                                !hasCurrentTrack -> colorScheme.onSurfaceVariant.copy(alpha = 0.42f)
-                                !onCollection && showLyrics -> colorScheme.primary
-                                else -> lerp(colorScheme.onSurface, colorScheme.primary, 0.25f)
+                            tintProvider = {
+                                val live = navLiveAccent?.invoke()
+                                val onSurf = live?.onSurface ?: colorScheme.onSurface
+                                val pri = live?.primary ?: colorScheme.primary
+                                val onVar = live?.onSurfaceVariant ?: colorScheme.onSurfaceVariant
+                                when {
+                                    !hasCurrentTrack -> onVar.copy(alpha = 0.42f)
+                                    !onCollection && showLyrics -> pri
+                                    else -> lerp(onSurf, pri, 0.25f)
+                                }
                             },
                             modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    if (!isCollectionTab && hasCurrentTrack && currentTrackHasComments) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 8.dp, end = 8.dp)
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(colorScheme.primary),
                         )
                     }
                 }
@@ -620,10 +693,10 @@ internal fun PortraitBottomNavIsland(
                             }
                         }
                         Row(modifier = Modifier.fillMaxWidth()) {
+                            val tabLiveAccent = LocalPlatterLiveAccentProvider.current
                             PlatterTab.entries.forEachIndexed { index, tab ->
                                 val isSelected = !isSearchActive && settledTabIdx == index
                                 val tabTitle = if (tab == PlatterTab.PLAYER) strings.tabPlayer else strings.tabCollection
-                                val contentColor = if (isSelected) colorScheme.onPrimary else colorScheme.onSurface
                                 Row(
                                     modifier = Modifier
                                         .weight(1f)
@@ -633,18 +706,28 @@ internal fun PortraitBottomNavIsland(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.Center,
                                 ) {
-                                    Icon(
+                                    LiveTintedIcon(
                                         imageVector = tab.icon,
                                         contentDescription = tabTitle,
-                                        tint = contentColor,
+                                        tintProvider = {
+                                            val live = tabLiveAccent?.invoke()
+                                            if (isSelected) (live?.onPrimary ?: colorScheme.onPrimary) else (live?.onSurface ?: colorScheme.onSurface)
+                                        },
                                         modifier = Modifier.size(15.dp),
                                     )
                                     Spacer(modifier = Modifier.width(5.dp))
-                                    Text(
+                                    LiveTintedText(
                                         text = tabTitle,
-                                        fontSize = 12.sp,
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                        color = contentColor,
+                                        style = LocalTextStyle.current.merge(
+                                            androidx.compose.ui.text.TextStyle(
+                                                fontSize = 12.sp,
+                                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                            ),
+                                        ),
+                                        colorProvider = {
+                                            val live = tabLiveAccent?.invoke()
+                                            if (isSelected) (live?.onPrimary ?: colorScheme.onPrimary) else (live?.onSurface ?: colorScheme.onSurface)
+                                        },
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -692,13 +775,19 @@ internal fun PortraitBottomNavIsland(
                         ),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(
+                        val repeatLiveAccent = LocalPlatterLiveAccentProvider.current
+                        LiveTintedIcon(
                             imageVector = repeatIcon,
                             contentDescription = strings.repeatOnDesc,
-                            tint = when {
-                                playbackLocked -> colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-                                repeatMode != RepeatMode.OFF -> colorScheme.primary
-                                else -> lerp(colorScheme.onSurfaceVariant, colorScheme.primary, 0.22f)
+                            tintProvider = {
+                                val live = repeatLiveAccent?.invoke()
+                                val pri = live?.primary ?: colorScheme.primary
+                                val onVar = live?.onSurfaceVariant ?: colorScheme.onSurfaceVariant
+                                when {
+                                    playbackLocked -> onVar.copy(alpha = 0.38f)
+                                    repeatMode != RepeatMode.OFF -> pri
+                                    else -> lerp(onVar, pri, 0.22f)
+                                }
                             },
                             modifier = Modifier.size(20.dp),
                         )
@@ -718,6 +807,7 @@ internal fun DraggedTracksGhostChip(
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
+    val haptics = LocalHapticFeedback.current
     val firstTrack = dragged.first()
     Surface(
         modifier = Modifier

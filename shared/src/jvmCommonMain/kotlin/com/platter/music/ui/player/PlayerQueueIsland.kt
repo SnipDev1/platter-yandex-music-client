@@ -8,8 +8,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -69,12 +70,14 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.layout
@@ -106,7 +109,9 @@ import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.glassSheetScrimColor
 import com.platter.music.ui.theme.liquidGlass
+import com.platter.music.ui.theme.platterSlowMarquee
 import com.platter.music.ui.theme.modalGlassContainerColor
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
@@ -195,7 +200,7 @@ fun PlayerQueueIslandOverlay(
                     targetValue = 0f,
                     animationSpec = spring(
                         dampingRatio = 0.94f,
-                        stiffness = 440f,
+                        stiffness = 225f,
                     ),
                 )
                 latestOnOpenProgressChanged(0f)
@@ -218,8 +223,8 @@ fun PlayerQueueIslandOverlay(
         expandAnim.animateTo(
             targetValue = 1f,
             animationSpec = spring(
-                dampingRatio = 0.90f,
-                stiffness = 360f,
+                dampingRatio = 0.92f,
+                stiffness = 195f,
             ),
         )
     }
@@ -250,7 +255,9 @@ fun PlayerQueueIslandOverlay(
     }
     val canReorder = !queueEditLocked && tracks.size > 1 && searchQuery.isBlank()
 
-    // Pull-up from bottom of scrolled list shrinks the drawer smoothly back into the top capsule.
+    // Pull-up from bottom of scrolled list shrinks the drawer only when the gesture began at the bottom (requires finger lift after scrolling down).
+    var gestureStartedAtBottom by remember { mutableStateOf(false) }
+    var gestureConsumedListScroll by remember { mutableStateOf(false) }
     val queueNestedScroll = remember(dismissThresholdPx, flingVelThresholdPx) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
@@ -267,25 +274,34 @@ fun PlayerQueueIslandOverlay(
                 available: Offset,
                 source: NestedScrollSource,
             ): Offset {
-                if (source == NestedScrollSource.UserInput && !listState.canScrollForward && available.y < 0f) {
-                    dragShrinkPx = (dragShrinkPx - available.y).coerceIn(0f, fullDrawerHeightPx)
-                    return Offset(0f, available.y)
+                if (source == NestedScrollSource.UserInput) {
+                    if (abs(consumed.y) > 0.5f) {
+                        gestureConsumedListScroll = true
+                    }
+                    if (gestureStartedAtBottom && !gestureConsumedListScroll && !listState.canScrollForward && available.y < 0f) {
+                        dragShrinkPx = (dragShrinkPx - available.y).coerceIn(0f, fullDrawerHeightPx)
+                        return Offset(0f, available.y)
+                    }
                 }
                 return Offset.Zero
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
                 if (dragShrinkPx > 0f) {
+                    gestureStartedAtBottom = false
+                    gestureConsumedListScroll = false
                     if (dragShrinkPx >= dismissThresholdPx || -available.y >= flingVelThresholdPx) {
                         triggerDismiss()
                     } else {
                         val anim = Animatable(dragShrinkPx)
-                        anim.animateTo(0f, tween(170, easing = FastOutSlowInEasing)) {
+                        anim.animateTo(0f, tween(280, easing = FastOutSlowInEasing)) {
                             dragShrinkPx = value
                         }
                     }
                     return available
                 }
+                gestureStartedAtBottom = false
+                gestureConsumedListScroll = false
                 return Velocity.Zero
             }
         }
@@ -394,6 +410,9 @@ fun PlayerQueueIslandOverlay(
                         shapeOverride = islandShape,
                         translationOffsetProvider = { Offset(curLeftPxProvider() - targetLeft, 0f) },
                         backdropMinIntervalMs = 50L,
+                        frostReferenceSizeProvider = {
+                            Size(maxIslandW, (expandedHeaderHeightPx + fullDrawerHeightPx).coerceAtLeast(expandedHeaderHeightPx))
+                        },
                     )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -585,7 +604,7 @@ fun PlayerQueueIslandOverlay(
                                         maxLines = 1,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .basicMarquee(iterations = if (animationsActive) Int.MAX_VALUE else 0),
+                                            .platterSlowMarquee(animationsActive),
                                     )
                                     Text(
                                         text = sublineText,
@@ -689,7 +708,21 @@ fun PlayerQueueIslandOverlay(
                                 onMove = onMoveQueueTrack,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = maxListHeightDp),
+                                    .heightIn(max = maxListHeightDp)
+                                    .pointerInput(listState) {
+                                        awaitEachGesture {
+                                            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                            gestureStartedAtBottom = !listState.canScrollForward
+                                            gestureConsumedListScroll = false
+                                            do {
+                                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                            } while (event.changes.any { it.pressed })
+                                            if (dragShrinkPx <= 0.5f) {
+                                                gestureStartedAtBottom = false
+                                                gestureConsumedListScroll = false
+                                            }
+                                        }
+                                    },
                                 overlayContent = { overlayIdx, overlayTrack ->
                                     MiniQueueTrackRow(
                                         origIndex = overlayIdx,
@@ -1007,7 +1040,7 @@ fun DesktopInlineQueueCard(
                             maxLines = 1,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .basicMarquee(iterations = if (animationsActive) Int.MAX_VALUE else 0),
+                                .platterSlowMarquee(animationsActive),
                         )
                         Text(
                             text = sublineText,

@@ -28,6 +28,7 @@ import com.platter.music.ui.components.buildEngravingRingUnit
 import com.platter.music.ui.components.resolveDiscMedalStyle
 import com.platter.music.ui.components.resolveEngravingPalette
 import com.platter.music.ui.components.sampleOrbitalRibbonDisplacement
+import com.platter.music.ui.resolveSwipeTransitionPhase
 import com.platter.music.ui.player.TonearmGeometry
 import com.platter.music.ui.player.VisibleDragSlot
 import com.platter.music.ui.player.buildQueueDragEntries
@@ -646,5 +647,40 @@ class QueueModesTest {
                     (Character.isLowSurrogate(ch) && (idx == 0 || !Character.isHighSurrogate(withSurrogateEmoji[idx - 1])))
             },
         )
+    }
+
+    @Test
+    fun `resolveSwipeTransitionPhase preserves exact color blend across commit boundary`() {
+        // Active drag 35% toward next track
+        val dragging = resolveSwipeTransitionPhase(
+            rawFrac = -0.35f,
+            pendingSnap = false,
+            pendingCommitDir = 0,
+            hasCommittedTrackChanged = false,
+        )
+        assertEquals(-0.35f, dragging.effectiveRawFrac, 1e-5f)
+        assertFalse(dragging.useTargetValues)
+
+        // Finger released: disc shifted to +0.65 (from new track B toward prev track A)
+        // Before recomposition updates state index, remaps back to -0.35 on old track A -> next B
+        val preRecomp = resolveSwipeTransitionPhase(
+            rawFrac = 0.65f,
+            pendingSnap = true,
+            pendingCommitDir = 1,
+            hasCommittedTrackChanged = false,
+        )
+        assertEquals(-0.35f, preRecomp.effectiveRawFrac, 1e-5f)
+        assertFalse(preRecomp.useTargetValues)
+
+        // After recomposition switches state to track B before LaunchedEffect snaps animatables:
+        // uses Track B target values with +0.65 pointing back toward Track A (= exact same 0.35 blend!)
+        val postRecompPreSnap = resolveSwipeTransitionPhase(
+            rawFrac = 0.65f,
+            pendingSnap = true,
+            pendingCommitDir = 1,
+            hasCommittedTrackChanged = true,
+        )
+        assertEquals(0.65f, postRecompPreSnap.effectiveRawFrac, 1e-5f)
+        assertTrue(postRecompPreSnap.useTargetValues)
     }
 }

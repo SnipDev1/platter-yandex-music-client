@@ -124,4 +124,16 @@ class LiquidGlassTest {
         val neighborR = (impulse[16 * 8 + 9] ushr 16) and 0xFF
         assertTrue("Center should remain brighter or equal to far edge ($centerR, $neighborR)", centerR in 1..254 && neighborR > 0)
     }
+
+    @Test
+    fun `computeLiquidGlassEffectiveTint interpolates monotonically across darkMix without binary jumps`() {
+        val accent = Color(0xFF4C9BFF)
+        val light = computeLiquidGlassEffectiveTint(darkMix = 0f, tint = accent, strong = false, moderateGlass = false)
+        val mid = computeLiquidGlassEffectiveTint(darkMix = 0.5f, tint = accent, strong = false, moderateGlass = false)
+        val dark = computeLiquidGlassEffectiveTint(darkMix = 1f, tint = accent, strong = false, moderateGlass = false)
+
+        assertTrue("Light red (${light.red}) should exceed mid (${mid.red})", light.red > mid.red)
+        assertTrue("Mid red (${mid.red}) should exceed dark (${dark.red})", mid.red > dark.red)
+        assertTrue("Light green (${light.green}) > mid (${mid.green}) > dark (${dark.green})", light.green > mid.green && mid.green > dark.green)
+    }
 }

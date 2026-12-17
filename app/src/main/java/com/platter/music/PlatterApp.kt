@@ -357,6 +357,12 @@ class PlatterApp : Application() {
                 body: String,
                 deepLink: String?,
                 eventId: String?,
+                kind: String?,
+                chatId: Long,
+                messageId: Long,
+                senderName: String?,
+                requesterUid: Long,
+                roomCode: String?,
             ) {
                 PlatterNotificationHelper.showNotification(
                     context = this@PlatterApp,
@@ -366,7 +372,17 @@ class PlatterApp : Application() {
                     body = body,
                     deepLink = deepLink,
                     eventId = eventId,
+                    kind = kind,
+                    chatId = chatId,
+                    messageId = messageId,
+                    senderName = senderName,
+                    requesterUid = requesterUid,
+                    roomCode = roomCode,
                 )
+            }
+
+            override fun cancelChatNotification(chatId: Long) {
+                PlatterNotificationHelper.cancelChatNotification(this@PlatterApp, chatId)
             }
 
             override fun supportsBatteryOptimizationPrompt(): Boolean = true

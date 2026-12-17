@@ -11,6 +11,7 @@ import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.RepeatMode
 import com.platter.music.domain.model.ThemeMode
+import java.time.LocalDate
 import java.util.Locale
 import kotlin.math.abs
 
@@ -629,6 +630,93 @@ interface PlatterStrings {
     }
 
     fun formatPlaysCount(count: Int): String = "$count ${formatPlaysWord(count)}"
+
+    fun formatDaysCount(count: Int): String {
+        val absCount = abs(count)
+        val mod100 = absCount % 100
+        val mod10 = absCount % 10
+        val word = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> when {
+                mod100 in 11..14 -> "дней"
+                mod10 == 1 -> "день"
+                mod10 in 2..4 -> "дня"
+                else -> "дней"
+            }
+            AppLanguage.UKRAINIAN -> when {
+                mod100 in 11..14 -> "днів"
+                mod10 == 1 -> "день"
+                mod10 in 2..4 -> "дні"
+                else -> "днів"
+            }
+            else -> if (absCount == 1) "day" else "days"
+        }
+        return "$count $word"
+    }
+
+    fun formatSessionsCount(count: Int): String {
+        val absCount = abs(count)
+        val mod100 = absCount % 100
+        val mod10 = absCount % 10
+        val word = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> when {
+                mod100 in 11..14 -> "сессий"
+                mod10 == 1 -> "сессия"
+                mod10 in 2..4 -> "сессии"
+                else -> "сессий"
+            }
+            AppLanguage.UKRAINIAN -> when {
+                mod100 in 11..14 -> "сесій"
+                mod10 == 1 -> "сесія"
+                mod10 in 2..4 -> "сесії"
+                else -> "сесій"
+            }
+            else -> if (absCount == 1) "session" else "sessions"
+        }
+        return "$count $word"
+    }
+
+    fun formatDayMonth(epochDay: Long): String {
+        val date = LocalDate.ofEpochDay(epochDay)
+        val mIdx = (date.monthValue - 1).coerceIn(0, 11)
+        return when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> {
+                val gen = listOf(
+                    "января", "февраля", "марта", "апреля", "мая", "июня",
+                    "июля", "августа", "сентября", "октября", "ноября", "декабря",
+                )
+                "${date.dayOfMonth} ${gen[mIdx]}"
+            }
+            AppLanguage.UKRAINIAN -> {
+                val gen = listOf(
+                    "січня", "лютого", "березня", "квітня", "травня", "червня",
+                    "липня", "серпня", "вересня", "жовтня", "листопада", "грудня",
+                )
+                "${date.dayOfMonth} ${gen[mIdx]}"
+            }
+            else -> "${monthNamesShort.getOrElse(mIdx) { "" }} ${date.dayOfMonth}"
+        }
+    }
+
+    fun formatSeasonName(seasonIndex: Int): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> when (seasonIndex) {
+            0 -> "Зима"
+            1 -> "Весна"
+            2 -> "Лето"
+            else -> "Осень"
+        }
+        AppLanguage.UKRAINIAN -> when (seasonIndex) {
+            0 -> "Зима"
+            1 -> "Весна"
+            2 -> "Літо"
+            else -> "Осінь"
+        }
+        else -> when (seasonIndex) {
+            0 -> "Winter"
+            1 -> "Spring"
+            2 -> "Summer"
+            else -> "Autumn"
+        }
+    }
 
     fun formatRecapTimePhrase(minutes: Int): String = when (effectiveLanguage) {
         AppLanguage.RUSSIAN -> "≈ ${formatListeningTime(minutes)} с музыкой"
@@ -2390,6 +2478,104 @@ interface PlatterStrings {
             AppLanguage.RUSSIAN -> "Вниз"
             AppLanguage.UKRAINIAN -> "Вниз"
             else -> "Scroll to bottom"
+        }
+
+    val notificationsTitle: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Уведомления"
+            AppLanguage.UKRAINIAN -> "Сповіщення"
+            else -> "Notifications"
+        }
+
+    val notificationsEmptyHint: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Пока нет уведомлений"
+            AppLanguage.UKRAINIAN -> "Поки немає сповіщень"
+            else -> "No notifications yet"
+        }
+
+    val socialGlobalSearchTitle: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Глобальный поиск"
+            AppLanguage.UKRAINIAN -> "Глобальний пошук"
+            else -> "Global search"
+        }
+
+    val trackCommentsTitle: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Комментарии"
+            AppLanguage.UKRAINIAN -> "Коментарі"
+            else -> "Comments"
+        }
+
+    val trackCommentLeaveTitle: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Комментарий к треку"
+            AppLanguage.UKRAINIAN -> "Коментар до треку"
+            else -> "Track comment"
+        }
+
+    val trackCommentPlaceholder: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Напишите комментарий для друзей..."
+            AppLanguage.UKRAINIAN -> "Напишіть коментар для друзів..."
+            else -> "Write a comment for friends..."
+        }
+
+    val trackCommentsEmptyHint: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Комментариев от друзей пока нет"
+            AppLanguage.UKRAINIAN -> "Коментарів від друзів поки немає"
+            else -> "No comments from friends yet"
+        }
+
+    val trackCommentPostedMsg: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Комментарий добавлен"
+            AppLanguage.UKRAINIAN -> "Коментар додано"
+            else -> "Comment added"
+        }
+
+    val trackCommentDeletedMsg: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Комментарий удалён"
+            AppLanguage.UKRAINIAN -> "Коментар видалено"
+            else -> "Comment deleted"
+        }
+
+    val friendInboxTrackCommentLabel: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "оставил(а) комментарий к треку"
+            AppLanguage.UKRAINIAN -> "залишив(ла) коментар до треку"
+            else -> "commented on a track"
+        }
+
+    val notifReplyAction: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Ответить"
+            AppLanguage.UKRAINIAN -> "Відповісти"
+            else -> "Reply"
+        }
+
+    val notifMarkReadAction: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Прочитано"
+            AppLanguage.UKRAINIAN -> "Прочитано"
+            else -> "Mark as read"
+        }
+
+    val notifAcceptAction: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Принять"
+            AppLanguage.UKRAINIAN -> "Прийняти"
+            else -> "Accept"
+        }
+
+    val notifJoinRoomAction: String
+        get() = when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Войти"
+            AppLanguage.UKRAINIAN -> "Увійти"
+            else -> "Join"
         }
 
     val showMoreLabel: String

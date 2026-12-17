@@ -7,6 +7,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
@@ -146,6 +147,7 @@ expect fun rememberPlatformLiquidGlassModifier(
     backdropMinIntervalMs: Long = 0L,
     freezeBackdropProvider: (() -> Boolean)? = null,
     restingRootPositionProvider: (() -> Offset)? = null,
+    liveGlassStyleProvider: (() -> Pair<Color, Float>)? = null,
 ): Modifier?
 
 expect fun updatePlatformStaticAmbientBackdrop(
@@ -245,6 +247,59 @@ expect fun PlatformRztWebView(
     url: String,
     onCookiesUpdated: (String) -> Unit,
     onPageUrlChanged: (String) -> Unit = {},
+    modifier: Modifier = Modifier,
+)
+
+@Composable
+expect fun PlatformHolidayFrostVignette(
+    isDark: Boolean,
+    timeSecProvider: () -> Float,
+    modifier: Modifier = Modifier,
+)
+
+@Composable
+expect fun PlatformHolidayBlizzardShader(
+    progressProvider: () -> Float,
+    originNorm: Offset,
+    isDark: Boolean,
+    timeSecProvider: () -> Float,
+    modifier: Modifier = Modifier,
+)
+
+@Composable
+expect fun PlatformHolidayAuroraCanvas(
+    primaryColor: Color,
+    secondaryColor: Color,
+    isDark: Boolean,
+    timeSecProvider: () -> Float,
+    modifier: Modifier = Modifier,
+)
+
+@Composable
+expect fun PlatformCrystalVinylCanvas(
+    accent: Color,
+    secondary: Color,
+    isDark: Boolean,
+    timeSecProvider: () -> Float,
+    modifier: Modifier = Modifier,
+)
+
+@Composable
+expect fun Modifier.platformHolidayButtonFrost(
+    shape: Shape,
+    cornerRadius: Dp,
+    elementIsDark: Boolean,
+    isStrong: Boolean,
+    referenceSizeProvider: (() -> Size)? = null,
+): Modifier
+
+@Composable
+expect fun PlatformHolidayDiscFrostOverlay(
+    platterCenter: Offset,
+    platterRadius: Float,
+    platterAngleProvider: () -> Float,
+    lightTiltProvider: () -> Offset,
+    isDark: Boolean,
     modifier: Modifier = Modifier,
 )
 

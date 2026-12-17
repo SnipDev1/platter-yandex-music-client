@@ -163,6 +163,7 @@ import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.formatDurationMs
 import com.platter.music.ui.theme.glassSheetScrimColor
 import com.platter.music.ui.theme.liquidGlass
+import com.platter.music.ui.theme.platterSlowMarquee
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -265,7 +266,7 @@ fun RecordCrateSheet(
             isDismissing = true
             onWillDismiss()
             scope.launch {
-                sheetProgress.animateTo(0f, tween(210, easing = FastOutSlowInEasing))
+                sheetProgress.animateTo(0f, tween(320, easing = FastOutSlowInEasing))
                 onOpenProgressChanged?.invoke(0f)
                 onDismiss()
             }
@@ -282,7 +283,7 @@ fun RecordCrateSheet(
         }
     })
     LaunchedEffect(Unit) {
-        sheetProgress.animateTo(1f, spring(dampingRatio = 0.88f, stiffness = 360f))
+        sheetProgress.animateTo(1f, spring(dampingRatio = 0.92f, stiffness = 200f))
     }
     DisposableEffect(Unit) {
         onDispose { onOpenProgressChanged?.invoke(0f) }
@@ -309,7 +310,7 @@ fun RecordCrateSheet(
                         scope.launch {
                             dragOffsetY.animateTo(
                                 targetValue = 0f,
-                                animationSpec = spring(dampingRatio = 0.84f, stiffness = 400f),
+                                animationSpec = spring(dampingRatio = 0.90f, stiffness = 230f),
                                 initialVelocity = vy,
                             )
                         }
@@ -317,7 +318,7 @@ fun RecordCrateSheet(
                 },
                 onDragCancel = {
                     scope.launch {
-                        dragOffsetY.animateTo(0f, spring(dampingRatio = 0.84f, stiffness = 400f))
+                        dragOffsetY.animateTo(0f, spring(dampingRatio = 0.90f, stiffness = 230f))
                     }
                 },
             ) { change, dragAmount ->
@@ -587,7 +588,7 @@ fun RecordCrateSheet(
                                             maxLines = 1,
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .basicMarquee(iterations = Int.MAX_VALUE),
+                                                .platterSlowMarquee(LocalPlatterAnimationsActive.current),
                                         )
                                     }
 
@@ -645,7 +646,7 @@ fun RecordCrateSheet(
                                             maxLines = 1,
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .basicMarquee(iterations = Int.MAX_VALUE),
+                                                .platterSlowMarquee(LocalPlatterAnimationsActive.current),
                                         )
                                     }
 
@@ -1705,7 +1706,7 @@ internal fun QueueTrackRowCard(
                         .fillMaxWidth()
                         .then(
                             if (isCurrent && marqueeActive) {
-                                Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                Modifier.platterSlowMarquee(LocalPlatterAnimationsActive.current)
                             } else {
                                 Modifier
                             },
@@ -1723,7 +1724,7 @@ internal fun QueueTrackRowCard(
                         .fillMaxWidth()
                         .then(
                             if (isCurrent && marqueeActive) {
-                                Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                Modifier.platterSlowMarquee(LocalPlatterAnimationsActive.current)
                             } else {
                                 Modifier
                             },

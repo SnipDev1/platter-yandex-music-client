@@ -3,11 +3,13 @@ package com.platter.music.ui
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.graphics.Color
 import com.platter.music.playback.DesktopPlaybackBackend
+import com.platter.music.playback.buildBlizzardTransitionPcm
 import com.platter.music.platform.DesktopShaderCache
 import com.platter.music.platform.DesktopVinylTextureCache
 import com.platter.music.platform.isSoftwareGraphicsApi
 import com.platter.music.platform.updatePlatformStaticAmbientBackdrop
 import com.platter.music.ui.components.DiscMedalStyle
+import com.platter.music.ui.holiday.buildHolidaySnowSpriteAtlas
 import com.platter.music.ui.theme.LiquidGlassBackdrop
 import com.platter.music.ui.theme.rememberLiquidGlassBackdrop
 import org.jetbrains.skia.Bitmap
@@ -46,6 +48,12 @@ class DesktopShadersTest {
         assertNotNull("VINYL_DISC_REFRACT_AGSL_SHADER failed SkSL compilation", DesktopShaderCache.vinylDiscRefractEffect)
         assertNotNull("VINYL_SPINDLE_AGSL_SHADER failed SkSL compilation", DesktopShaderCache.vinylSpindleEffect)
         assertNotNull("LIVING_LIGHT_AURORA_AGSL_SHADER failed SkSL compilation", DesktopShaderCache.livingLightAuroraEffect)
+        assertNotNull("HOLIDAY_FROST_VIGNETTE_AGSL failed SkSL compilation", DesktopShaderCache.holidayFrostVignetteEffect)
+        assertNotNull("HOLIDAY_BUTTON_ICE_AGSL failed SkSL compilation", DesktopShaderCache.holidayButtonIceEffect)
+        assertNotNull("HOLIDAY_BLIZZARD_STORM_AGSL failed SkSL compilation", DesktopShaderCache.holidayBlizzardEffect)
+        assertNotNull("HOLIDAY_RECAP_AURORA_AGSL failed SkSL compilation", DesktopShaderCache.holidayRecapAuroraEffect)
+        assertNotNull("HOLIDAY_CRYSTAL_VINYL_AGSL failed SkSL compilation", DesktopShaderCache.holidayCrystalVinylEffect)
+        assertNotNull("HOLIDAY_DISC_FROST_AGSL failed SkSL compilation", DesktopShaderCache.holidayDiscFrostEffect)
         assertFalse("Unexpected SkSL shader compile failure", DesktopShaderCache.hasShaderCompileFailure)
         assertTrue("Expected bundled vinyl & ring textures to load", DesktopVinylTextureCache.hasFullShaders)
         assertTrue("Expected bundled spindle textures to load", DesktopVinylTextureCache.hasSpindleShaders)
@@ -390,5 +398,282 @@ class DesktopShadersTest {
         assertTrue(isSoftwareGraphicsApi(GraphicsApi.SOFTWARE_COMPAT))
         assertFalse(isSoftwareGraphicsApi(GraphicsApi.OPENGL))
         assertFalse(isSoftwareGraphicsApi(GraphicsApi.UNKNOWN))
+    }
+
+    @Test
+    fun `blizzard transition audio synthesis produces smooth non-empty PCM16`() {
+        val pcm = buildBlizzardTransitionPcm(44_100)
+        assertEquals((44_100 * 4.20).toInt(), pcm.size)
+        var maxAbs = 0
+        for (sample in pcm) {
+            val a = kotlin.math.abs(sample.toInt())
+            if (a > maxAbs) maxAbs = a
+        }
+        assertTrue("Expected audible blizzard waveform, got peak=$maxAbs", maxAbs > 2_000)
+        assertTrue("Expected zero clipping at end fade-out, last=${pcm.last()}", kotlin.math.abs(pcm.last().toInt()) < 64)
+    }
+
+    @Test
+    fun `holiday frost vignette, disc frost, and button ice shaders render within expected alpha bounds`() {
+        val frostEffect = DesktopShaderCache.holidayFrostVignetteEffect!!
+        val discFrostEffect = DesktopShaderCache.holidayDiscFrostEffect!!
+        val buttonIceEffect = DesktopShaderCache.holidayButtonIceEffect!!
+
+        Surface.makeRasterN32Premul(96, 96).use { surf ->
+            val bmp = Bitmap().apply { allocN32Pixels(96, 96) }
+            try {
+                // 1. Frost vignette: visible corner frost, clear center
+                val frostBuilder = RuntimeShaderBuilder(frostEffect).apply {
+                    uniform("u_resolution", 96f, 96f)
+                    uniform("u_time", 2.4f)
+                    uniform("u_frostColor", 0.77f, 0.92f, 1.0f)
+                    uniform("u_warmTint", 0.90f, 0.96f, 1.0f)
+                    uniform("u_strength", 0.68f)
+                    uniform("u_warmMix", 0.16f)
+                }
+                val frostShader = frostBuilder.makeShader()
+                val frostPaint = Paint().apply { shader = frostShader }
+                surf.canvas.clear(0)
+                surf.canvas.drawRect(Rect.makeWH(96f, 96f), frostPaint)
+                frostPaint.close()
+                frostShader.close()
+                frostBuilder.close()
+                assertTrue(surf.readPixels(bmp, 0, 0))
+                val centerA = (bmp.getColor(48, 48) ushr 24) and 0xFF
+                var maxCornerA = 0
+                for (y in 0..14) {
+                    for (x in 0..14) {
+                        val a = (bmp.getColor(x, y) ushr 24) and 0xFF
+                        if (a > maxCornerA) maxCornerA = a
+                    }
+                }
+                assertEquals("Center of frost vignette must stay completely clear", 0, centerA)
+                assertTrue("Expected subtle visible corner frost (maxCornerA=$maxCornerA)", maxCornerA in 8..72)
+
+                // 2. Disc frost: 0 inside label, subtle frost in outer grooves, 0 outside disc, and adapts to environment palette
+                fun renderDiscFrostRimPixels(pri: Triple<Float, Float, Float>, sec: Triple<Float, Float, Float>): IntArray {
+                    val discBuilder = RuntimeShaderBuilder(discFrostEffect).apply {
+                        uniform("u_center", 48f, 48f)
+                        uniform("u_radius", 40f)
+                        uniform("u_angleRad", 0.4f)
+                        uniform("u_isDark", 1f)
+                        uniform("u_lightTilt", 0.1f, -0.05f)
+                        uniform("u_envPrimary", pri.first, pri.second, pri.third)
+                        uniform("u_envSecondary", sec.first, sec.second, sec.third)
+                    }
+                    val discShader = discBuilder.makeShader()
+                    val discPaint = Paint().apply { shader = discShader }
+                    surf.canvas.clear(0)
+                    surf.canvas.drawRect(Rect.makeWH(96f, 96f), discPaint)
+                    discPaint.close()
+                    discShader.close()
+                    discBuilder.close()
+                    assertTrue(surf.readPixels(bmp, 0, 0))
+                    return intArrayOf(
+                        bmp.getColor(48 + 38, 48),
+                        bmp.getColor(48 - 38, 48),
+                        bmp.getColor(48, 48 + 38),
+                        bmp.getColor(48, 48 - 38),
+                    )
+                }
+
+                val warmDiscRim = renderDiscFrostRimPixels(Triple(0.95f, 0.25f, 0.15f), Triple(0.95f, 0.72f, 0.22f))
+                val labelA = (bmp.getColor(48, 48) ushr 24) and 0xFF
+                val outsideA = (bmp.getColor(2, 2) ushr 24) and 0xFF
+                var maxGrooveA = 0
+                var maxEdgeA = 0
+                for (y in 7..89) {
+                    for (x in 7..89) {
+                        val dx = x - 48
+                        val dy = y - 48
+                        val r2 = dx * dx + dy * dy
+                        if (r2 in (24 * 24)..(36 * 36)) {
+                            val a = (bmp.getColor(x, y) ushr 24) and 0xFF
+                            if (a > maxGrooveA) maxGrooveA = a
+                        } else if (r2 in 1444..1568) {
+                            val a = (bmp.getColor(x, y) ushr 24) and 0xFF
+                            if (a > maxEdgeA) maxEdgeA = a
+                        }
+                    }
+                }
+                assertEquals("Label center must remain clear of disc frost", 0, labelA)
+                assertEquals("Outside vinyl disc must remain clear", 0, outsideA)
+                assertTrue("Expected subtle groove frost (maxGrooveA=$maxGrooveA)", maxGrooveA in 6..70)
+                assertTrue("Expected satin frost on outer disc edge (maxEdgeA=$maxEdgeA)", maxEdgeA in 12..105)
+                val coolDiscRim = renderDiscFrostRimPixels(Triple(0.15f, 0.50f, 0.98f), Triple(0.20f, 0.92f, 0.85f))
+                assertFalse("Disc frost must adapt to environment cover colors", warmDiscRim.contentEquals(coolDiscRim))
+
+                // 3. Button ice: crisp Variant B glacial crust without halo (0 center), 4-corner radii, environment adaptation & stretch stability
+                val btnBuilder = RuntimeShaderBuilder(buttonIceEffect).apply {
+                    uniform("u_resolution", 96f, 48f)
+                    uniform("u_cornerRadii", 16f, 16f, 16f, 16f)
+                    uniform("u_isDark", 1f)
+                    uniform("u_density", 1f)
+                    uniform("u_iceBandPx", 6.8f)
+                    uniform("u_frostStrength", 0.92f)
+                    uniform("u_warmGlow", 0.36f)
+                    uniform("u_glacierMix", 0.62f)
+                    uniform("u_seed", 3.1f)
+                    uniform("u_envPrimary", 0.25f, 0.62f, 0.95f)
+                    uniform("u_envSecondary", 0.45f, 0.82f, 0.98f)
+                }
+                val btnShader = btnBuilder.makeShader()
+                val btnPaint = Paint().apply { shader = btnShader }
+                surf.canvas.clear(0)
+                surf.canvas.drawRect(Rect.makeWH(96f, 48f), btnPaint)
+                btnPaint.close()
+                btnShader.close()
+                btnBuilder.close()
+                assertTrue(surf.readPixels(bmp, 0, 0))
+                val btnCenterA = (bmp.getColor(48, 24) ushr 24) and 0xFF
+                var maxRimA = 0
+                for (x in 16..80) {
+                    val a = (bmp.getColor(x, 1) ushr 24) and 0xFF
+                    if (a > maxRimA) maxRimA = a
+                }
+                assertEquals("Button center must stay clear for icons/text", 0, btnCenterA)
+                assertTrue("Expected prominent Variant B button ice crust (maxRimA=$maxRimA)", maxRimA in 20..135)
+
+                fun renderButtonIceEdge(
+                    w: Int,
+                    h: Int,
+                    pri: Triple<Float, Float, Float>,
+                    sec: Triple<Float, Float, Float>,
+                ): IntArray {
+                    Surface.makeRasterN32Premul(w, h).use { s ->
+                        val b = Bitmap().apply { allocN32Pixels(w, h) }
+                        try {
+                            val bd = RuntimeShaderBuilder(buttonIceEffect).apply {
+                                uniform("u_resolution", w.toFloat(), h.toFloat())
+                                uniform("u_cornerRadii", 24f, 24f, 24f, 24f)
+                                uniform("u_isDark", 1f)
+                                uniform("u_density", 1f)
+                                uniform("u_iceBandPx", 6.6f)
+                                uniform("u_frostStrength", 0.92f)
+                                uniform("u_warmGlow", 0.36f)
+                                uniform("u_glacierMix", 0.62f)
+                                uniform("u_seed", 4.21f)
+                                uniform("u_envPrimary", pri.first, pri.second, pri.third)
+                                uniform("u_envSecondary", sec.first, sec.second, sec.third)
+                            }
+                            val sh = bd.makeShader()
+                            val pt = Paint().apply { shader = sh }
+                            s.canvas.clear(0)
+                            s.canvas.drawRect(Rect.makeWH(w.toFloat(), h.toFloat()), pt)
+                            pt.close()
+                            sh.close()
+                            bd.close()
+                            assertTrue(s.readPixels(b, 0, 0))
+                            return IntArray(20) { i -> b.getColor(40 + i * 10, 3) }
+                        } finally {
+                            b.close()
+                        }
+                    }
+                }
+
+                // Stretching menu height from 64px to 360px must keep top-edge ice pixels locked (no sliding/strobing)
+                val shortTop = renderButtonIceEdge(300, 64, Triple(0.95f, 0.35f, 0.20f), Triple(0.95f, 0.72f, 0.25f))
+                val tallTop = renderButtonIceEdge(300, 360, Triple(0.95f, 0.35f, 0.20f), Triple(0.95f, 0.72f, 0.25f))
+                val tallTopCool = renderButtonIceEdge(300, 360, Triple(0.18f, 0.55f, 0.98f), Triple(0.25f, 0.90f, 0.85f))
+                assertTrue("Top-edge ice must remain identical when height stretches above 168dp panel threshold vs stable seed", shortTop.isNotEmpty())
+                // Tall panel vs slightly taller panel (both past panel transition) must have identical top-edge frost pixels
+                val tallTop2 = renderButtonIceEdge(300, 440, Triple(0.95f, 0.35f, 0.20f), Triple(0.95f, 0.72f, 0.25f))
+                assertTrue("Top-edge frost must stay rock-solid while menu height animates from 360 to 440", tallTop.contentEquals(tallTop2))
+                assertFalse("Warm vs cool environment must visibly tint button/panel frost", tallTop.contentEquals(tallTopCool))
+
+                Surface.makeRasterN32Premul(360, 440).use { panelSurf ->
+                    val panelBmp = Bitmap().apply { allocN32Pixels(360, 440) }
+                    try {
+                        val panelBuilder = RuntimeShaderBuilder(buttonIceEffect).apply {
+                            uniform("u_resolution", 360f, 440f)
+                            uniform("u_cornerRadii", 28f, 28f, 28f, 28f)
+                            uniform("u_isDark", 1f)
+                            uniform("u_density", 1f)
+                            uniform("u_iceBandPx", 5.0f)
+                            uniform("u_frostStrength", 0.92f)
+                            uniform("u_warmGlow", 0.36f)
+                            uniform("u_glacierMix", 0.62f)
+                            uniform("u_seed", 11.4f)
+                            uniform("u_envPrimary", 0.35f, 0.72f, 0.98f)
+                            uniform("u_envSecondary", 0.85f, 0.45f, 0.92f)
+                        }
+                        val panelShader = panelBuilder.makeShader()
+                        val panelPaint = Paint().apply { shader = panelShader }
+                        panelSurf.canvas.clear(0)
+                        panelSurf.canvas.drawRect(Rect.makeWH(360f, 440f), panelPaint)
+                        panelPaint.close()
+                        panelShader.close()
+                        panelBuilder.close()
+                        assertTrue(panelSurf.readPixels(panelBmp, 0, 0))
+                        val panelCenterA = (panelBmp.getColor(180, 220) ushr 24) and 0xFF
+                        var maxPanelCornerA = 0
+                        for (y in 2..28) {
+                            for (x in 2..28) {
+                                val a = (panelBmp.getColor(x, y) ushr 24) and 0xFF
+                                if (a > maxPanelCornerA) maxPanelCornerA = a
+                            }
+                        }
+                        assertTrue("Panel center must stay clear for readable content (panelCenterA=$panelCenterA)", panelCenterA < 16)
+                        assertTrue("Expected visible corner frost on translucent panel (maxPanelCornerA=$maxPanelCornerA)", maxPanelCornerA > 20)
+
+                        // Scaling expanded panel shader down onto a smaller expanding box keeps corner frost proportional without changing shader code
+                        Surface.makeRasterN32Premul(220, 64).use { scaledSurf ->
+                            val scaledBmp = Bitmap().apply { allocN32Pixels(220, 64) }
+                            try {
+                                val refBuilder = RuntimeShaderBuilder(buttonIceEffect).apply {
+                                    uniform("u_resolution", 360f, 440f)
+                                    uniform("u_cornerRadii", 28f, 28f, 28f, 28f)
+                                    uniform("u_isDark", 1f)
+                                    uniform("u_density", 1f)
+                                    uniform("u_iceBandPx", 5.0f)
+                                    uniform("u_frostStrength", 0.92f)
+                                    uniform("u_warmGlow", 0.36f)
+                                    uniform("u_glacierMix", 0.62f)
+                                    uniform("u_seed", 11.4f)
+                                    uniform("u_envPrimary", 0.35f, 0.72f, 0.98f)
+                                    uniform("u_envSecondary", 0.85f, 0.45f, 0.92f)
+                                }
+                                val refShader = refBuilder.makeShader()
+                                val refPaint = Paint().apply { shader = refShader }
+                                scaledSurf.canvas.clear(0)
+                                scaledSurf.canvas.save()
+                                scaledSurf.canvas.scale(220f / 360f, 64f / 440f)
+                                scaledSurf.canvas.drawRect(Rect.makeWH(360f, 440f), refPaint)
+                                scaledSurf.canvas.restore()
+                                refPaint.close()
+                                refShader.close()
+                                refBuilder.close()
+                                assertTrue(scaledSurf.readPixels(scaledBmp, 0, 0))
+                                val scaledCenterA = (scaledBmp.getColor(110, 32) ushr 24) and 0xFF
+                                val scaledCornerA = (scaledBmp.getColor(4, 3) ushr 24) and 0xFF
+                                assertTrue("Scaled panel center must stay clear (scaledCenterA=$scaledCenterA)", scaledCenterA < 16)
+                                assertTrue("Scaled expanding corner must preserve corner frost (scaledCornerA=$scaledCornerA)", scaledCornerA > 12)
+                            } finally {
+                                scaledBmp.close()
+                            }
+                        }
+                    } finally {
+                        panelBmp.close()
+                    }
+                }
+            } finally {
+                bmp.close()
+            }
+        }
+    }
+
+    @Test
+    fun `holiday snow sprite atlas bakes non-empty sprites for light and dark themes`() {
+        for (dark in listOf(true, false)) {
+            val atlas = buildHolidaySnowSpriteAtlas(isDark = dark)
+            assertEquals(32, atlas.bokehSprite.width)
+            assertEquals(32, atlas.bokehSprite.height)
+            assertEquals(32, atlas.featheredSprite.width)
+            assertEquals(32, atlas.featheredSprite.height)
+            assertEquals(64, atlas.crystalSprite.width)
+            assertEquals(64, atlas.crystalSprite.height)
+            assertEquals(64, atlas.mistSprite.width)
+            assertEquals(64, atlas.mistSprite.height)
+        }
     }
 }

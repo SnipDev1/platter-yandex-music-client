@@ -314,6 +314,28 @@ class PlaybackController(
     private var grainBurstJob: Job? = null
     private var sleepTimerJob: Job? = null
 
+    private data class RecapSoundtrackSnapshot(
+        val activeCrate: Crate?,
+        val queue: List<Track>,
+        val originalQueue: List<Track>,
+        val currentIndex: Int,
+        val currentTrack: Track?,
+        val positionMs: Long,
+        val wasPlaying: Boolean,
+        val repeatMode: RepeatMode,
+        val isShuffleEnabled: Boolean,
+        val isReverseOrderEnabled: Boolean,
+        val waveSessionId: String?,
+        val waveBatchId: String?,
+    )
+
+    private var recapSoundtrackSnapshot: RecapSoundtrackSnapshot? = null
+    @Volatile
+    private var isRecapSoundtrackMode: Boolean = false
+    @Volatile
+    private var keepRecapPlayingUiState: Boolean = false
+    private var recapFadeJob: Job? = null
+
     private var originalQueue: List<Track> = emptyList()
     private val excludedWaveIds = HashSet<String>()
     private var currentPlayId: String? = null
@@ -352,9 +374,14 @@ class PlaybackController(
                     scrubAudioBuffer.updateAudioMetrics(0f, 0f)
                 }
                 _state.update { current ->
+                    val effectivePlaying = if (!isPlaying && isRecapSoundtrackMode && keepRecapPlayingUiState && current.isBuffering) {
+                        true
+                    } else {
+                        isPlaying
+                    }
                     current.copy(
-                        isPlaying = isPlaying,
-                        isTonearmOnRecord = if (isPlaying) true else current.isTonearmOnRecord,
+                        isPlaying = effectivePlaying,
+                        isTonearmOnRecord = if (effectivePlaying) true else current.isTonearmOnRecord,
                     )
                 }
                 updateCracklePlayback()
@@ -627,7 +654,7 @@ class PlaybackController(
     }
 
     private fun persistPlaybackSnapshot(pushRemote: Boolean, debounceMs: Long = 0L) {
-        if (isRoomParticipant) return
+        if (isRoomParticipant || isRecapSoundtrackMode) return
         val s = _state.value
         val crate = s.activeCrate ?: return
         if (s.queue.isEmpty() || s.currentIndex !in s.queue.indices) return
@@ -798,7 +825,7 @@ class PlaybackController(
                                     correctGuestPlaybackDrift(pos, dur)
                                 }
                             }
-                            if (s.isPlaying) {
+                            if (s.isPlaying && !isRecapSoundtrackMode) {
                                 val clockNow = monotonicMs()
                                 val remoteFallbackMs = if (cloudSyncClient?.isConnected == true) Long.MAX_VALUE else 60_000L
                                 val shouldRemote = clockNow - lastRemotePersistClockMs >= remoteFallbackMs
@@ -818,7 +845,7 @@ class PlaybackController(
                                     )
                                 }
                             }
-                            if (s.isPlaying && !milestoneScrobbleSent && !track.id.startsWith("local_")) {
+                            if (s.isPlaying && !isRecapSoundtrackMode && !milestoneScrobbleSent && !track.id.startsWith("local_")) {
                                 val liveRun = if (lastPlayingTickMs > 0L) {
                                     (monotonicMs() - lastPlayingTickMs).coerceAtLeast(0L)
                                 } else {
@@ -863,7 +890,7 @@ class PlaybackController(
         positionMsOverride: Long? = null,
         pausedOverride: Boolean? = null,
     ) {
-        if (_roomState.value.isActive) return
+        if (_roomState.value.isActive || isRecapSoundtrackMode) return
         val s = _state.value
         if (s.isRemoteMirror) return
         val track = s.currentTrack ?: return
@@ -1322,6 +1349,7 @@ class PlaybackController(
     fun playCrate(crate: Crate, tracks: List<Track>, startIndex: Int = 0) {
         if (tracks.isEmpty()) return
         if (!guardRoomPermission(RoomPermission.CHANGE_SOURCE)) return
+        clearRecapSoundtrackStateForHandoff()
         val (filteredTracks, filteredStart) = filterTracksIfInRoom(tracks, startIndex)
         if (filteredTracks.isEmpty()) return
         if (isRoomParticipant) {
@@ -1396,6 +1424,7 @@ class PlaybackController(
         tuning: WaveTuning = _state.value.waveTuning,
     ) {
         if (!guardRoomPermission(RoomPermission.CHANGE_SOURCE)) return
+        clearRecapSoundtrackStateForHandoff()
         if (!isRoomParticipant && _state.value.currentTrack != null) {
             reportCurrentFinishedOrSkipped(skipped = true)
         }
@@ -2430,6 +2459,14 @@ class PlaybackController(
     }
 
     private fun reportCurrentFinishedOrSkipped(skipped: Boolean) {
+        if (isRecapSoundtrackMode) {
+            lastPlayingTickMs = 0L
+            accumulatedPlayedMs = 0L
+            lastFlushedPlayedMs = 0L
+            currentPlayId = null
+            milestoneScrobbleSent = false
+            return
+        }
         val s = _state.value
         val track = s.currentTrack ?: return
         val now = monotonicMs()
@@ -2853,6 +2890,7 @@ class PlaybackController(
         animateSwap: Boolean = true,
         initialPositionMs: Long = 0L,
         keepRetryCount: Boolean = false,
+        keepPlayingUiState: Boolean = false,
     ) {
         val s = _state.value
         val (trimmedQueue, safeLoadIdx) = if (s.isWaveMode) {
@@ -2885,12 +2923,15 @@ class PlaybackController(
         lastPlayingTickMs = 0L
         lastFlushedPlayedMs = 0L
 
+        val deferMediaIpcForLiveSwipe = !animateSwap && !isRecapSoundtrackMode
         abortScrubIfActive()
-        if (backend.isConnected && backend.isPlaying) {
-            backend.pause()
+        if (!deferMediaIpcForLiveSwipe) {
+            if (backend.isConnected && backend.isPlaying) {
+                backend.pause()
+            }
+            backend.resetTimeline(0L)
         }
         scrubAudioBuffer.reset(track.id)
-        backend.resetTimeline(0L)
         _positionMs.value = initialPositionMs.coerceAtLeast(0L)
         val cachedCurPalette = getCachedCoverPalette(track.coverUrl(300))
         val hasLyricsCandidate = !track.id.startsWith("local_")
@@ -2901,7 +2942,7 @@ class PlaybackController(
                 currentTrack = track,
                 durationMs = track.durationMs,
                 isBuffering = true,
-                isPlaying = false,
+                isPlaying = keepPlayingUiState,
                 isScrubbing = false,
                 isTonearmOnRecord = true,
                 isLyricsLoading = hasLyricsCandidate,
@@ -2919,11 +2960,32 @@ class PlaybackController(
                 recordSwapDirection = direction,
                 recordSwapEpoch = if (animateSwap) it.recordSwapEpoch + 1 else it.recordSwapEpoch,
             )
-            val nextPal = baseUpdated.nextTrackIndex()?.let { idx ->
+            val cachedPrev = baseUpdated.prevTrackIndex()?.let { idx ->
                 getCachedCoverPalette(baseUpdated.queue.getOrNull(idx)?.coverUrl(300))
             }
-            val prevPal = baseUpdated.prevTrackIndex()?.let { idx ->
+            val cachedNext = baseUpdated.nextTrackIndex()?.let { idx ->
                 getCachedCoverPalette(baseUpdated.queue.getOrNull(idx)?.coverUrl(300))
+            }
+            // Preserve outgoing track's palette when cache missed so reverse swipe settle crossfades seamlessly.
+            val prevPal = cachedPrev ?: if (direction > 0 && it.coverPrimaryArgb != null) {
+                CoverThemePalette(
+                    primaryArgb = it.coverPrimaryArgb,
+                    secondaryArgb = it.coverSecondaryArgb ?: it.coverPrimaryArgb,
+                    isLightCover = it.coverIsLight ?: false,
+                    coverWhiteness = it.coverWhiteness,
+                )
+            } else {
+                null
+            }
+            val nextPal = cachedNext ?: if (direction < 0 && it.coverPrimaryArgb != null) {
+                CoverThemePalette(
+                    primaryArgb = it.coverPrimaryArgb,
+                    secondaryArgb = it.coverSecondaryArgb ?: it.coverPrimaryArgb,
+                    isLightCover = it.coverIsLight ?: false,
+                    coverWhiteness = it.coverWhiteness,
+                )
+            } else {
+                null
             }
             baseUpdated.copy(
                 nextCoverPrimaryArgb = nextPal?.primaryArgb,
@@ -2936,11 +2998,23 @@ class PlaybackController(
                 prevCoverWhiteness = prevPal?.coverWhiteness ?: 0f,
             )
         }
-        syncServiceTrackState()
-        repository.warmTrackCover(track)
+        if (!deferMediaIpcForLiveSwipe) {
+            syncServiceTrackState()
+            repository.warmTrackCover(track)
+        }
 
         loadJob?.cancel()
         loadJob = scope.launch {
+            if (deferMediaIpcForLiveSwipe) {
+                // Yield first so touch-release spring settle starts on frame 0 before Media3 Binder IPC runs.
+                kotlinx.coroutines.yield()
+                if (backend.isConnected && backend.isPlaying) {
+                    backend.pause()
+                }
+                backend.resetTimeline(0L)
+                syncServiceTrackState()
+                repository.warmTrackCover(track)
+            }
             if (cachedCurPalette == null) {
                 launch {
                     val palette = withContext(Dispatchers.IO) {
@@ -2958,8 +3032,10 @@ class PlaybackController(
                     }
                 }
             }
-            cloudQueueId?.let { qid ->
-                launch { repository.updateQueuePosition(qid, safeLoadIdx) }
+            if (!isRecapSoundtrackMode) {
+                cloudQueueId?.let { qid ->
+                    launch { repository.updateQueuePosition(qid, safeLoadIdx) }
+                }
             }
 
             if (playNeedleDrop && prefs.settings.value.needleSoundEnabled) {
@@ -2986,7 +3062,7 @@ class PlaybackController(
             sourceResult.onSuccess { source ->
                 val controller = awaitController()
                 controller.setPlaybackParams(1.0f, 1.0f)
-                if (isDesktop) {
+                if (isDesktop && !isRecapSoundtrackMode) {
                     controller.volume = _volume.value
                 }
                 controller.setPlayWhenReady(!useBarrier)
@@ -3073,6 +3149,7 @@ class PlaybackController(
                 schedulePrefetchNextTrack()
             }.onFailure { err ->
                 pendingHostBarrierPlay = false
+                keepRecapPlayingUiState = false
                 _state.update {
                     it.copy(
                         isBuffering = false,
@@ -3372,6 +3449,296 @@ class PlaybackController(
                 prevCoverIsLight = prevIsLight,
                 prevCoverWhiteness = prevWhiteness,
             )
+        }
+    }
+
+    private fun clearRecapSoundtrackStateForHandoff() {
+        if (!isRecapSoundtrackMode) return
+        recapFadeJob?.cancel()
+        recapFadeJob = null
+        isRecapSoundtrackMode = false
+        keepRecapPlayingUiState = false
+        recapSoundtrackSnapshot = null
+        if (backend.isConnected && !_state.value.isScrubbing) {
+            backend.volume = _volume.value
+        }
+    }
+
+    private fun fadeRecapVolumeIn(durationMs: Long = 420L) {
+        recapFadeJob?.cancel()
+        recapFadeJob = scope.launch {
+            val targetVol = _volume.value
+            if (targetVol <= 0.005f) {
+                if (backend.isConnected) backend.volume = 0f
+                return@launch
+            }
+            if (backend.isConnected) {
+                backend.volume = (targetVol * 0.08f).coerceIn(0f, 1f)
+            }
+            var waitedMs = 0L
+            while (isRecapSoundtrackMode && backend.isConnected && !backend.isPlaying && waitedMs < 1_200L) {
+                delay(40L)
+                waitedMs += 40L
+            }
+            val steps = 12
+            val stepDelay = (durationMs / steps).coerceAtLeast(16L)
+            for (step in 1..steps) {
+                if (!isRecapSoundtrackMode) return@launch
+                val liveTarget = _volume.value
+                if (liveTarget <= 0.005f) {
+                    if (backend.isConnected) backend.volume = 0f
+                    return@launch
+                }
+                val frac = step.toFloat() / steps.toFloat()
+                if (backend.isConnected && !_state.value.isScrubbing) {
+                    backend.volume = (liveTarget * (0.08f + 0.92f * frac)).coerceIn(0f, 1f)
+                }
+                if (step < steps) delay(stepDelay)
+            }
+        }
+    }
+
+    /** Starts or updates background favorite-track playback during Year-in-Review without polluting history or remotes. */
+    fun beginRecapSoundtrack(
+        tracks: List<Track>,
+        startTrack: Track? = null,
+        startPositionMs: Long = 0L,
+    ): Boolean {
+        if (_roomState.value.isActive || tracks.isEmpty()) return false
+        val uniqueTracks = tracks.distinctBy { it.id }.map(::applyAuthoritativeReactions)
+        if (uniqueTracks.isEmpty()) return false
+
+        if (!isRecapSoundtrackMode) {
+            val prevState = _state.value
+            recapSoundtrackSnapshot = RecapSoundtrackSnapshot(
+                activeCrate = prevState.activeCrate,
+                queue = prevState.queue,
+                originalQueue = originalQueue,
+                currentIndex = prevState.currentIndex,
+                currentTrack = prevState.currentTrack,
+                positionMs = livePositionMs(),
+                wasPlaying = prevState.isPlaying,
+                repeatMode = prevState.repeatMode,
+                isShuffleEnabled = prevState.isShuffleEnabled,
+                isReverseOrderEnabled = prevState.isReverseOrderEnabled,
+                waveSessionId = prevState.waveSessionId,
+                waveBatchId = prevState.waveBatchId,
+            )
+            lastPlayingTickMs = 0L
+            accumulatedPlayedMs = 0L
+            lastFlushedPlayedMs = 0L
+            currentPlayId = null
+            milestoneScrobbleSent = false
+            isRecapSoundtrackMode = true
+        }
+
+        val targetIdx = startTrack?.let { target ->
+            uniqueTracks.indexOfFirst { it.id == target.id }.takeIf { it >= 0 }
+        } ?: 0
+
+        pendingAutoWave = null
+        dropTonearmJob?.cancel()
+        loadJob?.cancel()
+        waveStartJob?.cancel()
+        waveAdvanceJob?.cancel()
+        prefetchJob?.cancel()
+        prefetchNextJob?.cancel()
+        abortScrubIfActive()
+
+        val soundtrackCrate = Crate(
+            id = "crate_recap_2026_soundtrack",
+            type = CrateType.HISTORY,
+            title = "Итоги 2026 · Любимые треки",
+            subtitle = "Саундтрек года",
+            coverUri = uniqueTracks.getOrNull(targetIdx)?.coverUri ?: uniqueTracks.firstOrNull()?.coverUri,
+            trackCount = uniqueTracks.size,
+        )
+        originalQueue = uniqueTracks
+        _state.update {
+            it.copy(
+                activeCrate = soundtrackCrate,
+                queue = uniqueTracks,
+                currentIndex = targetIdx,
+                repeatMode = RepeatMode.ALL,
+                isShuffleEnabled = false,
+                isReverseOrderEnabled = false,
+                waveSessionId = null,
+                waveBatchId = null,
+                errorMessage = null,
+            )
+        }
+        keepRecapPlayingUiState = true
+        loadAndPlayIndex(
+            index = targetIdx,
+            playNeedleDrop = false,
+            animateSwap = false,
+            initialPositionMs = startPositionMs.coerceAtLeast(0L),
+            keepPlayingUiState = true,
+        )
+        fadeRecapVolumeIn()
+
+        scope.launch {
+            for (tr in uniqueTracks.take(6)) {
+                if (!isRecapSoundtrackMode) return@launch
+                repository.warmTrackCover(tr)
+                withContext(Dispatchers.IO) {
+                    getOrExtractCoverPalette(tr.coverUrl(300))
+                }
+            }
+            if (isRecapSoundtrackMode) syncNeighborPalettesIntoState()
+        }
+        return true
+    }
+
+    /** Switches the Recap background soundtrack to [track] unless it is already the active track. */
+    fun switchRecapSoundtrackTrack(
+        track: Track,
+        startPositionMs: Long = 0L,
+        autoPlay: Boolean = true,
+    ) {
+        if (_roomState.value.isActive) return
+        if (!isRecapSoundtrackMode) {
+            if (autoPlay) beginRecapSoundtrack(listOf(track), track, startPositionMs)
+            return
+        }
+        val s = _state.value
+        if (s.currentTrack?.id == track.id) {
+            if (autoPlay && !s.isPlaying && !s.isBuffering) {
+                if (backend.isConnected && backend.currentMediaId == track.id) {
+                    backend.volume = _volume.value
+                    backend.play()
+                    _state.update { it.copy(isPlaying = true, isTonearmOnRecord = true) }
+                    updateCracklePlayback()
+                } else if (s.currentIndex in s.queue.indices) {
+                    keepRecapPlayingUiState = true
+                    loadAndPlayIndex(
+                        index = s.currentIndex,
+                        playNeedleDrop = false,
+                        animateSwap = false,
+                        initialPositionMs = startPositionMs.coerceAtLeast(0L),
+                        keepPlayingUiState = true,
+                    )
+                    fadeRecapVolumeIn()
+                }
+            }
+            return
+        }
+        val existingIdx = s.queue.indexOfFirst { it.id == track.id }
+        val targetQueue: List<Track>
+        val targetIdx: Int
+        if (existingIdx in s.queue.indices) {
+            targetQueue = s.queue
+            targetIdx = existingIdx
+        } else {
+            val enriched = applyAuthoritativeReactions(track)
+            targetQueue = s.queue + enriched
+            originalQueue = originalQueue + enriched
+            targetIdx = targetQueue.lastIndex
+            _state.update { it.copy(queue = targetQueue) }
+        }
+        if (autoPlay) {
+            keepRecapPlayingUiState = true
+            loadAndPlayIndex(
+                index = targetIdx,
+                playNeedleDrop = false,
+                animateSwap = false,
+                initialPositionMs = startPositionMs.coerceAtLeast(0L),
+                keepPlayingUiState = true,
+            )
+            fadeRecapVolumeIn()
+        }
+    }
+
+    /** Toggles Recap soundtrack playback quietly without vinyl needle-drop clicks or remote state writes. */
+    fun toggleRecapSoundtrackPlayPause() {
+        if (_roomState.value.isActive) return
+        val s = _state.value
+        if (s.isPlaying) {
+            keepRecapPlayingUiState = false
+            recapFadeJob?.cancel()
+            loadJob?.cancel()
+            if (backend.isConnected) backend.pause()
+            scrubAudioBuffer.updateAudioMetrics(0f, 0f)
+            _state.update { it.copy(isPlaying = false, isBuffering = false, isTonearmOnRecord = false) }
+            updateCracklePlayback()
+        } else if (backend.isConnected && s.currentTrack != null && backend.currentMediaId == s.currentTrack.id) {
+            keepRecapPlayingUiState = true
+            backend.volume = _volume.value
+            backend.play()
+            _state.update { it.copy(isPlaying = true, isTonearmOnRecord = true) }
+            updateCracklePlayback()
+        } else if (s.currentIndex in s.queue.indices) {
+            keepRecapPlayingUiState = true
+            loadAndPlayIndex(
+                index = s.currentIndex,
+                playNeedleDrop = false,
+                animateSwap = false,
+                initialPositionMs = livePositionMs(),
+                keepPlayingUiState = true,
+            )
+            fadeRecapVolumeIn()
+        }
+    }
+
+    /** Exits Recap soundtrack mode and optionally restores the pre-recap queue, position, and play state. */
+    fun endRecapSoundtrack(restorePrevious: Boolean) {
+        if (!isRecapSoundtrackMode) return
+        recapFadeJob?.cancel()
+        recapFadeJob = null
+        isRecapSoundtrackMode = false
+        keepRecapPlayingUiState = false
+        val snap = recapSoundtrackSnapshot
+        recapSoundtrackSnapshot = null
+        if (backend.isConnected && !_state.value.isScrubbing) {
+            backend.volume = _volume.value
+        }
+        if (!restorePrevious || snap == null) return
+
+        dropTonearmJob?.cancel()
+        loadJob?.cancel()
+        prefetchNextJob?.cancel()
+        preloadUpcomingJob?.cancel()
+        abortScrubIfActive()
+        if (backend.isConnected) backend.pause()
+        scrubAudioBuffer.updateAudioMetrics(0f, 0f)
+
+        originalQueue = snap.originalQueue
+        _positionMs.value = snap.positionMs
+        val cached = snap.currentTrack?.coverUrl(300)?.let(::getCachedCoverPalette)
+        _state.update {
+            it.copy(
+                activeCrate = snap.activeCrate,
+                queue = snap.queue,
+                currentIndex = snap.currentIndex,
+                currentTrack = snap.currentTrack,
+                durationMs = snap.currentTrack?.durationMs ?: 0L,
+                isPlaying = false,
+                isBuffering = false,
+                isTonearmOnRecord = snap.wasPlaying,
+                repeatMode = snap.repeatMode,
+                isShuffleEnabled = snap.isShuffleEnabled,
+                isReverseOrderEnabled = snap.isReverseOrderEnabled,
+                waveSessionId = snap.waveSessionId,
+                waveBatchId = snap.waveBatchId,
+                coverPrimaryArgb = cached?.primaryArgb ?: it.coverPrimaryArgb,
+                coverSecondaryArgb = cached?.secondaryArgb ?: it.coverSecondaryArgb,
+                coverIsLight = cached?.isLightCover ?: it.coverIsLight,
+                coverWhiteness = cached?.coverWhiteness ?: it.coverWhiteness,
+                errorMessage = null,
+            )
+        }
+        syncNeighborPalettesIntoState()
+        syncServiceTrackState()
+
+        if (snap.wasPlaying && snap.currentIndex in snap.queue.indices) {
+            loadAndPlayIndex(
+                index = snap.currentIndex,
+                playNeedleDrop = false,
+                animateSwap = false,
+                initialPositionMs = snap.positionMs,
+            )
+        } else {
+            updateCracklePlayback()
         }
     }
 

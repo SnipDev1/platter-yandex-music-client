@@ -172,6 +172,7 @@ import com.platter.music.ui.components.rememberLikedPulseAlphaState
 import com.platter.music.ui.components.rememberVerticalSheetSwipeState
 import com.platter.music.ui.components.trackTextInputFocus
 import com.platter.music.ui.theme.GlassCircleButton
+import com.platter.music.ui.theme.LocalLiquidGlassDecorator
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.PlatterStrings
@@ -259,7 +260,8 @@ fun CollectionScreen(
     onOpenSearch: () -> Unit = {},
     onOpenRecap: () -> Unit = {},
     onOpenArtist: (Long, String) -> Unit = { _, _ -> },
-    onPlayMyWave: () -> Unit,
+    @Suppress("UNUSED_PARAMETER")
+    onPlayMyWave: () -> Unit = {},
     onOpenWaveTuner: () -> Unit = {},
     hideWaveCapsule: Boolean = false,
     waveOpenFractionProvider: () -> Float = { 0f },
@@ -276,6 +278,7 @@ fun CollectionScreen(
     isRefreshing: Boolean = false,
     onRefresh: () -> Unit = {},
     bottomContentPadding: Dp = 0.dp,
+    topScrollOverlay: (@Composable (scrollOffsetPxProvider: () -> Float) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -392,6 +395,7 @@ fun CollectionScreen(
 
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val listState = rememberLazyListState()
     val smartRows = remember(smartPlaylists, playlistCols, isWide) {
         if (isWide) emptyList() else smartPlaylists.chunked(playlistCols)
     }
@@ -407,6 +411,7 @@ fun CollectionScreen(
             .widthIn(max = 1040.dp),
     ) {
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             start = 16.dp,
@@ -488,7 +493,7 @@ fun CollectionScreen(
                             Row(
                                 modifier = Modifier
                                     .align(Alignment.Center)
-                                    .padding(horizontal = 42.dp),
+                                    .padding(horizontal = 16.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.Center,
                             ) {
@@ -524,28 +529,6 @@ fun CollectionScreen(
                                         textAlign = TextAlign.Center,
                                     )
                                 }
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.CenterEnd)
-                                    .padding(end = 6.dp)
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        Brush.linearGradient(
-                                            0f to colorScheme.primary.copy(alpha = if (isWavePlaying) (if (deckColors.isDark) 0.40f else 0.28f) else (if (deckColors.isDark) 0.22f else 0.16f)),
-                                            1f to Color.White.copy(alpha = if (deckColors.isDark) 0.10f else 0.44f),
-                                        ),
-                                    )
-                                    .clickable { onPlayMyWave() },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = if (isWavePlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                    contentDescription = if (isWavePlaying) strings.pauseDesc else strings.startMyWaveDesc,
-                                    tint = androidx.compose.ui.graphics.lerp(colorScheme.onSurface, colorScheme.primary, 0.45f),
-                                    modifier = Modifier.size(18.dp),
-                                )
                             }
                         }
                     }
@@ -900,6 +883,15 @@ fun CollectionScreen(
 
         item(key = "bottom_spacer", contentType = "bottomSpacer") { Spacer(modifier = Modifier.height(24.dp)) }
     }
+    }
+    if (topScrollOverlay != null) {
+        topScrollOverlay {
+            if (listState.firstVisibleItemIndex == 0) {
+                listState.firstVisibleItemScrollOffset.toFloat()
+            } else {
+                10_000f
+            }
+        }
     }
     }
 
@@ -2107,9 +2099,11 @@ fun CollectionCard(
         }
     }
     val crateDisplayTitle = strings.crateTitle(crate)
+    val glassDecorator = LocalLiquidGlassDecorator.current
 
     Surface(
         modifier = modifier
+            .then(glassDecorator?.invoke(glassCardShape, 22.dp, deckColors.isDark, false, null) ?: Modifier)
             .likedPulseBorderAndTint(
                 enabled = isPulsingLiked,
                 alphaState = pulseAlphaState,

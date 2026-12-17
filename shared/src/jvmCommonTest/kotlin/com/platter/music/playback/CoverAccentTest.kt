@@ -48,4 +48,62 @@ class CoverAccentTest {
         assertFalse(matchesTrackCoverUrl(track, null))
         assertFalse(matchesTrackCoverUrl(null, track.coverUrl(300)))
     }
+
+    @Test
+    fun `dominant muted green beats tiny neon pink highlight`() {
+        val darkGreen = (0xFF shl 24) or (34 shl 16) or (96 shl 8) or 58
+        val neonPink = (0xFF shl 24) or (255 shl 16) or (28 shl 8) or 168
+        val (primary, _) = selectDominantCoverColors(
+            listOf(
+                CoverSwatchSample(darkGreen, population = 800),
+                CoverSwatchSample(neonPink, population = 50),
+            ),
+        )
+        assertTrue(primary != null)
+        val r = (primary!! ushr 16) and 0xFF
+        val g = (primary ushr 8) and 0xFF
+        val b = primary and 0xFF
+        assertTrue("Expected green channel ($g) to dominate over red ($r) and blue ($b)", g > r && g > b)
+    }
+
+    @Test
+    fun `gradient split dominant blue cluster beats smaller orange patch`() {
+        val blue1 = (0xFF shl 24) or (32 shl 16) or (72 shl 8) or 148
+        val blue2 = (0xFF shl 24) or (46 shl 16) or (98 shl 8) or 178
+        val blue3 = (0xFF shl 24) or (58 shl 16) or (114 shl 8) or 196
+        val orange = (0xFF shl 24) or (240 shl 16) or (120 shl 8) or 20
+        val (primary, secondary) = selectDominantCoverColors(
+            listOf(
+                CoverSwatchSample(blue1, population = 320),
+                CoverSwatchSample(blue2, population = 310),
+                CoverSwatchSample(blue3, population = 290),
+                CoverSwatchSample(orange, population = 400),
+            ),
+        )
+        assertTrue(primary != null && secondary != null)
+        val pr = (primary!! ushr 16) and 0xFF
+        val pb = primary and 0xFF
+        assertTrue("Expected blue ($pb) to dominate over red ($pr)", pb > pr)
+        val sr = (secondary!! ushr 16) and 0xFF
+        val sb = secondary and 0xFF
+        assertTrue("Expected orange secondary ($sr > $sb)", sr > sb)
+    }
+
+    @Test
+    fun `achromatic cover selection stays neutral`() {
+        val gray = (0xFF shl 24) or (110 shl 16) or (110 shl 8) or 110
+        val white = (0xFF shl 24) or (240 shl 16) or (240 shl 8) or 240
+        val (primary, _) = selectDominantCoverColors(
+            listOf(
+                CoverSwatchSample(gray, population = 700),
+                CoverSwatchSample(white, population = 300),
+            ),
+        )
+        assertTrue(primary != null)
+        val r = (primary!! ushr 16) and 0xFF
+        val g = (primary ushr 8) and 0xFF
+        val b = primary and 0xFF
+        assertEquals(r, g)
+        assertEquals(g, b)
+    }
 }

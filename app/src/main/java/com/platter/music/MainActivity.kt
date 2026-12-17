@@ -31,11 +31,13 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
 
 class MainActivity : ComponentActivity() {
     private var pendingPermissionCallback: ((Boolean) -> Unit)? = null
     private var pendingCoverCallback: ((Result<ByteArray>?) -> Unit)? = null
     private var pendingImagePreserveAspect: Boolean = false
+    private var countedAsStarted: Boolean = false
 
     private val notifLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -156,6 +158,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        if (!countedAsStarted) {
+            countedAsStarted = true
+            startedActivities.incrementAndGet()
+        }
         (application as PlatterApp).playbackController.setAppInForeground(true)
     }
 
@@ -163,6 +169,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         isResumedState = true
         animationsEnabledState = isAnimatorEnabled()
+        (application as PlatterApp).playbackController.setAppInForeground(true)
         applyPreferredHighRefreshRate()
     }
 
@@ -187,7 +194,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         val controller = (application as PlatterApp).playbackController
-        controller.setAppInForeground(false)
+        val remainingStarted = if (countedAsStarted) {
+            countedAsStarted = false
+            startedActivities.decrementAndGet().coerceAtLeast(0)
+        } else {
+            startedActivities.get()
+        }
+        if (remainingStarted == 0) {
+            controller.setAppInForeground(false)
+        }
         controller.persistLocalSnapshotNow()
         super.onStop()
     }
@@ -213,5 +228,9 @@ class MainActivity : ComponentActivity() {
         unregisterDisplayListener?.invoke()
         unregisterDisplayListener = null
         super.onDestroy()
+    }
+
+    private companion object {
+        val startedActivities = AtomicInteger(0)
     }
 }

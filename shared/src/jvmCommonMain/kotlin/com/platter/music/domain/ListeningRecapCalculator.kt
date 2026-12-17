@@ -21,6 +21,23 @@ enum class TimeOfDayVibe(
 }
 
 @Immutable
+data class RecapPeakDay(
+    val epochDay: Long,
+    val plays: Int,
+    val estimatedMinutes: Int,
+    val topTrackTitle: String? = null,
+)
+
+@Immutable
+data class RecapSeasonSummary(
+    val seasonIndex: Int,
+    val nameRu: String,
+    val plays: Double,
+    val sharePercent: Int,
+    val topHighlight: String? = null,
+)
+
+@Immutable
 data class RecapTrackEntry(
     val rank: Int,
     val trackId: String,
@@ -31,6 +48,7 @@ data class RecapTrackEntry(
     val durationMs: Long,
     val isPersonalTop: Boolean,
     val track: Track?,
+    val firstPlayedEpochDay: Long? = null,
 )
 
 @Immutable
@@ -42,6 +60,12 @@ data class RecapArtistEntry(
     val weightedStreams: Double,
     val sharePercent: Int,
     val monthlyBuckets: List<MonthlyBucket>,
+    val topTrack: Track? = null,
+    val topTrackTitle: String? = null,
+    val topTrackCoverUrl: String? = null,
+    val tracksCount: Int = 0,
+    val estimatedMinutes: Int = 0,
+    val peakMonthName: String? = null,
 )
 
 @Immutable
@@ -64,6 +88,7 @@ data class RecapRepeatEntry(
     val maxDayPlays: Int,
     val totalPlays: Int,
     val track: Track? = null,
+    val peakDayEpochDay: Long? = null,
 )
 
 @Immutable
@@ -124,6 +149,9 @@ data class ListeningRecap(
     val repeatChampion: RecapRepeatEntry? = null,
     val periodDeltaPercent: Int? = null,
     val forgottenFavorites: List<RecapTrackEntry> = emptyList(),
+    val peakDay: RecapPeakDay? = null,
+    val seasons: List<RecapSeasonSummary> = emptyList(),
+    val top5TracksSharePercent: Int = 0,
 )
 
 /**
@@ -266,6 +294,8 @@ object ListeningRecapCalculator {
         val eventTrackCount = HashMap<String, Int>()
         val periodEvents = ArrayList<PlayEventEntity>()
         val dayTrackCounts = HashMap<Pair<String, LocalDate>, Int>()
+        val dayTotalPlays = HashMap<LocalDate, Int>()
+        val dayListenedMs = HashMap<LocalDate, Long>()
         val albumPlayCounts = HashMap<String, Int>()
         val albumCovers = HashMap<String, String>()
         val albumFirstTrack = HashMap<String, Track>()
@@ -327,8 +357,13 @@ object ListeningRecapCalculator {
 
             val dayKey = ev.trackId to d
             dayTrackCounts[dayKey] = (dayTrackCounts[dayKey] ?: 0) + 1
+            dayTotalPlays[d] = (dayTotalPlays[d] ?: 0) + 1
 
             val track = tracksById[ev.trackId]
+            val estDayUnitMs = ev.listenedMs.takeIf { it > 0L }
+                ?: track?.durationMs?.takeIf { it > 0L }
+                ?: DEFAULT_TRACK_DURATION_MS
+            dayListenedMs[d] = (dayListenedMs[d] ?: 0L) + estDayUnitMs
             val aid = ev.albumId?.takeIf { it.isNotBlank() } ?: track?.albumId?.takeIf { it.isNotBlank() }
             if (aid != null) {
                 albumPlayCounts[aid] = (albumPlayCounts[aid] ?: 0) + 1
@@ -486,6 +521,9 @@ object ListeningRecapCalculator {
             .take(50)
             .mapIndexed { idx, (st, plays) ->
                 val tr = tracksById[st.trackId]
+                val firstEpoch = firstSeenMsByTrack[st.trackId]
+                    ?.takeIf { it > 0L }
+                    ?.let { Instant.ofEpochMilli(it).atZone(zoneId).toLocalDate().toEpochDay() }
                 RecapTrackEntry(
                     rank = idx + 1,
                     trackId = st.trackId,
@@ -496,10 +534,11 @@ object ListeningRecapCalculator {
                     durationMs = tr?.durationMs ?: 0L,
                     isPersonalTop = personalTopTrackIds.contains(st.trackId),
                     track = tr,
+                    firstPlayedEpochDay = firstEpoch,
                 )
             }
 
-        val topArtists = when (period) {
+        val topArtistsRaw = when (period) {
             PlayStatsPeriod.WEEK, PlayStatsPeriod.MONTH -> {
                 val totalWeighted = shortArtistTotals.values.sum().coerceAtLeast(1.0)
                 if (shortArtistTotals.isNotEmpty()) {
@@ -605,6 +644,7 @@ object ListeningRecapCalculator {
                 maxDayPlays = bestDayEntry.value,
                 totalPlays = snapshot.trackStats[tid]?.countFor(period) ?: bestDayEntry.value,
                 track = tr,
+                peakDayEpochDay = bestDayEntry.key.second.toEpochDay(),
             )
         } else {
             topTracks.firstOrNull()?.takeIf { it.plays >= 3 }?.let { top ->
@@ -653,13 +693,113 @@ object ListeningRecapCalculator {
 
         val resolvedUniqueArtists = maxOf(
             periodArtistIds.size,
-            if (!isShortPeriod) snapshot.topArtists.size else topArtists.size,
+            if (!isShortPeriod) snapshot.topArtists.size else topArtistsRaw.size,
         )
 
         val estimatedMinutes = maxOf(
             actualListenedMinutes,
             (totalEstimatedMs / 60_000L).toInt(),
         ).coerceAtLeast(if (totalPlays > 0) 1 else 0)
+
+        val peakDay = dayTotalPlays.entries.maxWithOrNull(
+            compareBy<Map.Entry<LocalDate, Int>> { it.value }
+                .thenBy { dayListenedMs[it.key] ?: 0L }
+                .thenBy { it.key.toEpochDay() },
+        )?.let { (bestDate, dayPlays) ->
+            val topTidOnDay = dayTrackCounts.entries
+                .asSequence()
+                .filter { it.key.second == bestDate }
+                .maxWithOrNull(
+                    compareBy<Map.Entry<Pair<String, LocalDate>, Int>> { it.value }
+                        .thenBy { tracksById[it.key.first]?.title ?: "" },
+                )
+                ?.key
+                ?.first
+            RecapPeakDay(
+                epochDay = bestDate.toEpochDay(),
+                plays = dayPlays,
+                estimatedMinutes = ((dayListenedMs[bestDate] ?: 0L) / 60_000L).toInt().coerceAtLeast(1),
+                topTrackTitle = topTidOnDay?.let { tracksById[it]?.title },
+            )
+        }
+
+        val topArtists = topArtistsRaw.map { artist ->
+            val matched = sortedPeriodTracks.mapNotNull { (st, plays) ->
+                val tr = tracksById[st.trackId] ?: return@mapNotNull null
+                val matchesRef = tr.artistRefs.any { it.id == artist.artistId }
+                val matchesName = tr.artistRefs.isEmpty() && artist.name.isNotBlank() &&
+                    tr.artists.contains(artist.name, ignoreCase = true)
+                if (matchesRef || matchesName) tr to plays else null
+            }
+            val heroTrack = matched.firstOrNull()?.first
+            val matchedMinutes = matched.sumOf { (tr, plays) ->
+                val dur = tr.durationMs.takeIf { it > 0L } ?: DEFAULT_TRACK_DURATION_MS
+                (dur * plays) / 60_000L
+            }.toInt()
+            val resolvedArtistMinutes = if (matchedMinutes > 0) {
+                matchedMinutes
+            } else if (estimatedMinutes > 0 && artist.sharePercent > 0) {
+                ((estimatedMinutes * artist.sharePercent) / 100.0).roundToInt()
+            } else {
+                0
+            }
+            artist.copy(
+                topTrack = heroTrack,
+                topTrackTitle = heroTrack?.title,
+                topTrackCoverUrl = heroTrack?.coverUrl(400),
+                tracksCount = matched.size,
+                estimatedMinutes = resolvedArtistMinutes,
+                peakMonthName = artist.monthlyBuckets.filter { it.count > 0.0 }.maxByOrNull { it.count }?.monthName,
+            )
+        }
+
+        val seasons = if (!isShortPeriod && monthlyActivity.any { it.count > 0.0 }) {
+            val seasonSpecs = listOf(
+                Triple(0, "Зима", setOf(12, 1, 2)),
+                Triple(1, "Весна", setOf(3, 4, 5)),
+                Triple(2, "Лето", setOf(6, 7, 8)),
+                Triple(3, "Осень", setOf(9, 10, 11)),
+            )
+            val seasonTotals = seasonSpecs.map { (_, _, months) ->
+                monthlyActivity.filter { it.monthIndex in months }.sumOf { it.count }
+            }
+            val totalSeasonal = seasonTotals.sum().coerceAtLeast(1.0)
+            seasonSpecs.mapIndexed { idx, (seasonIdx, seasonName, months) ->
+                val plays = seasonTotals[idx]
+                val highlight = if (plays > 0.0) {
+                    val topArtHighlight = topArtists
+                        .map { a -> a.name to a.monthlyBuckets.filter { it.monthIndex in months }.sumOf { it.count } }
+                        .filter { it.second > 0.0 }
+                        .maxByOrNull { it.second }
+                        ?.first
+                    topArtHighlight ?: periodTrackList
+                        .mapNotNull { (st, _) ->
+                            val tr = tracksById[st.trackId] ?: return@mapNotNull null
+                            val c = st.monthlyBuckets.filter { it.monthIndex in months }.sumOf { it.count }
+                            if (c > 0.0) tr.title to c else null
+                        }
+                        .maxByOrNull { it.second }
+                        ?.first
+                } else {
+                    null
+                }
+                RecapSeasonSummary(
+                    seasonIndex = seasonIdx,
+                    nameRu = seasonName,
+                    plays = plays,
+                    sharePercent = if (plays > 0.0) ((plays * 100.0) / totalSeasonal).roundToInt().coerceIn(1, 100) else 0,
+                    topHighlight = highlight,
+                )
+            }.filter { it.plays > 0.0 }
+        } else {
+            emptyList()
+        }
+
+        val top5TracksSharePercent = if (totalPlays > 0 && topTracks.isNotEmpty()) {
+            ((topTracks.take(5).sumOf { it.plays } * 100.0) / totalPlays).roundToInt().coerceIn(1, 100)
+        } else {
+            0
+        }
 
         val activeDayDiv = resolvedActiveDays.coerceAtLeast(1)
         val avgMinutesPerActiveDay = if (totalPlays > 0) (estimatedMinutes / activeDayDiv).coerceAtLeast(1) else 0
@@ -718,6 +858,9 @@ object ListeningRecapCalculator {
             repeatChampion = repeatChampion,
             periodDeltaPercent = periodDeltaPercent,
             forgottenFavorites = forgottenFavorites,
+            peakDay = peakDay,
+            seasons = seasons,
+            top5TracksSharePercent = top5TracksSharePercent,
         )
     }
 
@@ -835,6 +978,11 @@ object ListeningRecapCalculator {
         val startStr = "${start.dayOfMonth} ${MONTH_GENITIVE_RU[(start.monthValue - 1).coerceIn(0, 11)]}"
         val endStr = "${end.dayOfMonth} ${MONTH_GENITIVE_RU[(end.monthValue - 1).coerceIn(0, 11)]}"
         return "$startStr — $endStr"
+    }
+
+    fun formatDayMonthRu(epochDay: Long): String {
+        val date = LocalDate.ofEpochDay(epochDay)
+        return "${date.dayOfMonth} ${MONTH_GENITIVE_RU[(date.monthValue - 1).coerceIn(0, 11)]}"
     }
 
     private fun snapshotToRecapArtists(artists: List<ArtistListeningStats>): List<RecapArtistEntry> {

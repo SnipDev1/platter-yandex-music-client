@@ -74,6 +74,9 @@ fun SettingsScreen(
     isCheckingUpdate: Boolean,
     onCheckUpdates: () -> Unit,
     onOpenRecap: () -> Unit = {},
+    onToggleHolidayTheme: (Boolean) -> Unit = {},
+    onOpenHolidayRecap: () -> Unit = {},
+    onReplayHolidayBlizzard: () -> Unit = {},
     onSelectThemeMode: (ThemeMode) -> Unit,
     onToggleCoverAccent: (Boolean) -> Unit = {},
     onToggleAutoThemeFromCover: (Boolean) -> Unit = {},
@@ -237,6 +240,31 @@ fun SettingsScreen(
             checked = settings.autoThemeFromCover,
             onCheckedChange = onToggleAutoThemeFromCover,
         )
+        SettingToggleRow(
+            title = "Новогоднее оформление 2026",
+            subtitle = "Еловые ветки, гирлянда, снег и наледь на кнопках",
+            checked = settings.holidayThemeEnabled,
+            onCheckedChange = onToggleHolidayTheme,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(
+                onClick = onOpenHolidayRecap,
+                shape = CircleShape,
+                modifier = Modifier.weight(1f),
+            ) {
+                Text("Итоги 2026", fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            OutlinedButton(
+                onClick = onReplayHolidayBlizzard,
+                shape = CircleShape,
+                modifier = Modifier.weight(1f),
+            ) {
+                Text("Снежная буря", fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
 
         // Language selector
         Text(strings.languageSection, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)

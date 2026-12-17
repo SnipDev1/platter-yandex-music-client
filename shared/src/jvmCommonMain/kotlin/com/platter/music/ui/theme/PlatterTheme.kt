@@ -1,6 +1,11 @@
 package com.platter.music.ui.theme
 
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
@@ -10,13 +15,22 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorProducer
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import com.platter.music.domain.model.AppLanguage
 import com.platter.music.domain.model.ThemeMode
@@ -78,9 +92,13 @@ private val LightDeckColors = PlatterDeckColors(
 )
 
 /** Live draw-phase theme colors updated at frame rate during swipe/track transitions. */
+@Immutable
 data class PlatterLiveAccent(
     val primary: Color = Color(0xFFF6F7FA),
     val secondary: Color = Color(0xFFD0D4DE),
+    val onPrimary: Color = Color(0xFF0A0B0E),
+    val onSurface: Color = Color(0xFFF6F7FA),
+    val onSurfaceVariant: Color = Color(0xFFA0A6B4),
     val effectiveBackdrop: Color = Color(0xFF0A0B0E),
     val background: Color = Color(0xFF0A0B0E),
     val darkMix: Float = 1f,
@@ -90,6 +108,49 @@ data class PlatterLiveAccent(
 val LocalPlatterDeckColors = staticCompositionLocalOf { DarkDeckColors }
 
 val LocalPlatterLiveAccentProvider = staticCompositionLocalOf<(() -> PlatterLiveAccent)?> { null }
+
+/** Vector icon tinted strictly in draw phase for 120Hz swipe recoloring without recompositions. */
+@Composable
+fun LiveTintedIcon(
+    imageVector: ImageVector,
+    contentDescription: String?,
+    tintProvider: () -> Color,
+    modifier: Modifier = Modifier,
+) {
+    val painter = rememberVectorPainter(imageVector)
+    val a11yMod = if (contentDescription != null) {
+        modifier.semantics { this.contentDescription = contentDescription }
+    } else {
+        modifier
+    }
+    Box(
+        modifier = a11yMod.drawBehind {
+            with(painter) {
+                draw(size, colorFilter = ColorFilter.tint(tintProvider()))
+            }
+        },
+    )
+}
+
+/** Text whose foreground color updates in draw phase via [ColorProducer] without recompositions. */
+@Composable
+fun LiveTintedText(
+    text: String,
+    colorProvider: () -> Color,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+    maxLines: Int = Int.MAX_VALUE,
+    overflow: TextOverflow = TextOverflow.Clip,
+) {
+    BasicText(
+        text = text,
+        modifier = modifier,
+        style = style,
+        color = ColorProducer { colorProvider() },
+        maxLines = maxLines,
+        overflow = overflow,
+    )
+}
 
 /** Interpolates effective dark theme blend continuously across live disc swipes. */
 fun resolveLiveSwipeDarkMix(
@@ -435,3 +496,15 @@ fun formatTrackCount(count: Int): String {
     }
     return "$count $word"
 }
+
+internal val PLATTER_MARQUEE_VELOCITY: Dp = 12.dp
+internal const val PLATTER_MARQUEE_INITIAL_DELAY_MS: Int = 1_800
+internal const val PLATTER_MARQUEE_REPEAT_DELAY_MS: Int = 2_400
+
+internal fun Modifier.platterSlowMarquee(active: Boolean = true): Modifier =
+    basicMarquee(
+        iterations = if (active) Int.MAX_VALUE else 0,
+        velocity = PLATTER_MARQUEE_VELOCITY,
+        initialDelayMillis = PLATTER_MARQUEE_INITIAL_DELAY_MS,
+        repeatDelayMillis = PLATTER_MARQUEE_REPEAT_DELAY_MS,
+    )

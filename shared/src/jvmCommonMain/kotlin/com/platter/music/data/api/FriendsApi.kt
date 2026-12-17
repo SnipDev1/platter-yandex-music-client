@@ -211,6 +211,7 @@ data class FriendInboxItemDto(
     @SerialName("created_at_ms") val createdAtMs: Long = 0L,
     @SerialName("is_read") val isRead: Boolean = false,
     val track: CloudPlaybackTrackDto? = null,
+    @SerialName("track_id") val trackId: String? = null,
     val message: String = "",
     val emoji: String? = null,
     @SerialName("track_title") val trackTitle: String = "",
@@ -408,6 +409,33 @@ private data class PushTokenRegisterBody(
     @SerialName("device_id") val deviceId: String,
     @SerialName("fcm_token") val fcmToken: String,
     val platform: String = "android",
+)
+
+@Serializable
+data class TrackCommentDto(
+    val id: Long,
+    @SerialName("track_id") val trackId: String,
+    @SerialName("author_uid") val authorUid: Long,
+    @SerialName("author_name") val authorName: String = "",
+    @SerialName("author_handle") val authorHandle: String? = null,
+    @SerialName("author_avatar_url") val authorAvatarUrl: String? = null,
+    val body: String = "",
+    @SerialName("created_at_ms") val createdAtMs: Long = 0L,
+    @SerialName("can_delete") val canDelete: Boolean = false,
+)
+
+@Serializable
+data class TrackCommentsResponseDto(
+    @SerialName("track_id") val trackId: String,
+    val comments: List<TrackCommentDto> = emptyList(),
+)
+
+@Serializable
+private data class TrackCommentCreateBody(
+    val body: String,
+    @SerialName("track_title") val trackTitle: String = "",
+    @SerialName("track_artists") val trackArtists: String = "",
+    @SerialName("cover_uri") val coverUri: String? = null,
 )
 
 class FriendsApiException(
@@ -639,6 +667,27 @@ class FriendsApi(
 
     suspend fun leaveChat(chatId: Long) {
         requestUnit("POST", "$normalizedBaseUrl/v1/chats/$chatId/leave", "{}")
+    }
+
+    suspend fun getTrackComments(trackId: String): TrackCommentsResponseDto =
+        requestJson("GET", "$normalizedBaseUrl/v1/tracks/$trackId/comments")
+
+    suspend fun postTrackComment(track: Track, body: String): TrackCommentDto =
+        requestJson(
+            "POST",
+            "$normalizedBaseUrl/v1/tracks/${track.id}/comments",
+            json.encodeToString(
+                TrackCommentCreateBody(
+                    body = body.trim().take(400),
+                    trackTitle = track.title.take(200),
+                    trackArtists = track.artists.take(200),
+                    coverUri = track.coverUri,
+                ),
+            ),
+        )
+
+    suspend fun deleteTrackComment(trackId: String, commentId: Long) {
+        requestUnit("DELETE", "$normalizedBaseUrl/v1/tracks/$trackId/comments/$commentId")
     }
 
     private suspend inline fun <reified T> requestJson(

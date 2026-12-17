@@ -52,7 +52,9 @@ import coil3.size.pxOrElse
 import coil3.toBitmap
 import com.platter.music.domain.ListeningRecap
 import com.platter.music.domain.model.Track
+import com.platter.music.playback.CoverSwatchSample
 import com.platter.music.playback.boostCoverColorRgb
+import com.platter.music.playback.selectDominantCoverColors
 import com.platter.music.ui.components.recapEllipsize
 import com.platter.music.ui.theme.PlatterStrings
 import com.platter.music.ui.theme.computeCoverWhiteness
@@ -660,43 +662,21 @@ class AndroidCoverAccentExtractor(context: Context) : CoverAccentExtractor {
             ?: return CoverThemePalette(null, null, null)
         val bitmap = result.image.toBitmap()
         val palette = Palette.from(bitmap)
-            .maximumColorCount(12)
+            .maximumColorCount(24)
             .resizeBitmapArea(64 * 64)
             .generate()
-        val rawPrimary = (
-            palette.vibrantSwatch?.rgb
-                ?: palette.lightVibrantSwatch?.rgb
-                ?: palette.darkVibrantSwatch?.rgb
-                ?: palette.dominantSwatch?.rgb
-                ?: palette.mutedSwatch?.rgb
-                ?: palette.lightMutedSwatch?.rgb
-                ?: palette.darkMutedSwatch?.rgb
-            )?.takeIf { it != 0 }
-        val primary = rawPrimary?.let {
+        val swatches = palette.swatches.map { CoverSwatchSample(it.rgb, it.population) }
+        val (selectedPrimary, selectedSecondary) = selectDominantCoverColors(swatches)
+        val primary = selectedPrimary ?: palette.dominantSwatch?.rgb?.takeIf { it != 0 }?.let {
             boostCoverColorRgb(
                 argb = it,
-                saturationBoost = 1.50f,
-                minSaturation = 0.72f,
-                lightnessMin = 0.42f,
-                lightnessMax = 0.64f,
-            )
-        }
-        val rawSecondary = (
-            palette.darkVibrantSwatch?.rgb
-                ?: palette.vibrantSwatch?.rgb
-                ?: palette.lightVibrantSwatch?.rgb
-                ?: palette.mutedSwatch?.rgb
-                ?: rawPrimary
-            )?.takeIf { it != 0 }
-        val secondary = rawSecondary?.let {
-            boostCoverColorRgb(
-                argb = it,
-                saturationBoost = 1.40f,
-                minSaturation = 0.60f,
+                saturationBoost = 1.18f,
+                minSaturation = 0.35f,
                 lightnessMin = 0.32f,
-                lightnessMax = 0.54f,
+                lightnessMax = 0.62f,
             )
         }
+        val secondary = selectedSecondary ?: primary
         val (isLight, whiteness) = estimateCoverBrightnessStats(bitmap)
         return CoverThemePalette(primary, secondary, isLight, whiteness)
     }

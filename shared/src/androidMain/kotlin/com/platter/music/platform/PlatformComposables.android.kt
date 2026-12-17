@@ -20,6 +20,7 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Build
+import android.util.Log
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -75,16 +76,22 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -92,6 +99,7 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.CompositingStrategy
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.toArgb
@@ -129,9 +137,17 @@ import com.platter.music.ui.theme.LiquidGlassBackdrop
 import com.platter.music.ui.theme.LocalGlassBgBackdrop
 import com.platter.music.ui.theme.LocalGlassDiscBackdrop
 import com.platter.music.ui.theme.LocalModerateGlass
+import com.platter.music.ui.theme.LocalPlatterLiveAccentProvider
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.resolveLiquidGlassCornerRadii
 import com.platter.music.platform.LocalPlatterAnimationsActive
+import com.platter.music.ui.holiday.HOLIDAY_BLIZZARD_STORM_AGSL
+import com.platter.music.ui.holiday.HOLIDAY_BUTTON_ICE_AGSL
+import com.platter.music.ui.holiday.HOLIDAY_CRYSTAL_VINYL_AGSL
+import com.platter.music.ui.holiday.HOLIDAY_DISC_FROST_AGSL
+import com.platter.music.ui.holiday.HOLIDAY_FROST_VIGNETTE_AGSL
+import com.platter.music.ui.holiday.HOLIDAY_RECAP_AURORA_AGSL
+import com.platter.music.ui.holiday.nextHolidayFrostSeed
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.PI
@@ -208,7 +224,7 @@ private class CachedAndroidGlassEffect(
     var tintArgb: Int = 0,
     var thicknessPx: Float = -1f,
     var blurPx: Float = -1f,
-    var isDark: Boolean = true,
+    var darkMix: Float = -1f,
     var refractionFactor: Float = -1f,
     var dispersion: Float = -1f,
     var glareFactor: Float = -1f,
@@ -217,11 +233,26 @@ private class CachedAndroidGlassEffect(
     var darkEdgeFactor: Float = -1f,
     var effect: androidx.compose.ui.graphics.RenderEffect? = null,
     var lastRecordNanos: Long = 0L,
-    var lastStaticBitmap: Any? = null,
-    var staticBitmapShader: BitmapShader? = null,
+    var lastStaticBitmap0: Any? = null,
+    var staticBitmapShader0: BitmapShader? = null,
+    var lastStaticBitmap1: Any? = null,
+    var staticBitmapShader1: BitmapShader? = null,
     val staticMatrix: Matrix = Matrix(),
     val directPaint: Paint = Paint().apply { isAntiAlias = true },
-)
+) {
+    fun resolveStaticBitmapShader(bmp: Bitmap): BitmapShader {
+        if (lastStaticBitmap0 === bmp && staticBitmapShader0 != null) return staticBitmapShader0!!
+        if (lastStaticBitmap1 === bmp && staticBitmapShader1 != null) return staticBitmapShader1!!
+        val created = BitmapShader(bmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+            filterMode = BitmapShader.FILTER_MODE_LINEAR
+        }
+        lastStaticBitmap1 = lastStaticBitmap0
+        staticBitmapShader1 = staticBitmapShader0
+        lastStaticBitmap0 = bmp
+        staticBitmapShader0 = created
+        return created
+    }
+}
 
 actual fun updatePlatformStaticAmbientBackdrop(
     backdrop: LiquidGlassBackdrop,
@@ -243,8 +274,8 @@ actual fun updatePlatformStaticAmbientBackdrop(
     lowGradAlpha: Float,
 ) {
     if (sourceWidthPx <= 1f || sourceHeightPx <= 1f) return
-    val bw = 160
-    val bh = (bw * sourceHeightPx / sourceWidthPx).roundToInt().coerceIn(160, 400)
+    val bw = 104
+    val bh = (bw * sourceHeightPx / sourceWidthPx).roundToInt().coerceIn(104, 260)
     val pool = backdrop.staticBitmapPool
     val nextSlot = (backdrop.staticBitmapPoolIndex + 1) % pool.size
     val existing = pool[nextSlot] as? Bitmap
@@ -397,6 +428,7 @@ actual fun rememberPlatformLiquidGlassModifier(
     backdropMinIntervalMs: Long,
     freezeBackdropProvider: (() -> Boolean)?,
     restingRootPositionProvider: (() -> Offset)?,
+    liveGlassStyleProvider: (() -> Pair<Color, Float>)?,
 ): Modifier? {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || backdrop == null) {
         return null
@@ -407,7 +439,8 @@ actual fun rememberPlatformLiquidGlassModifier(
     val blurPx = with(density) { blurRadius.toPx() }
     val thicknessPx = with(density) { refractionThickness.toPx() }
     val densityValue = density.density
-    val tintArgb = effectiveTint.toArgb()
+    val baseTintArgb = effectiveTint.toArgb()
+    val baseDarkMix = if (isDark) 1f else 0f
 
     val panelLayer = rememberGraphicsLayer()
     val runtimeShader = remember { RuntimeShader(LIQUID_GLASS_AGSL_SHADER) }
@@ -415,13 +448,16 @@ actual fun rememberPlatformLiquidGlassModifier(
     var panelBasePos by remember { mutableStateOf(Offset.Zero) }
     val latestTranslationOffsetProvider by rememberUpdatedState(translationOffsetProvider)
     val latestRestingRootPositionProvider by rememberUpdatedState(restingRootPositionProvider)
+    val latestLiveGlassStyleProvider by rememberUpdatedState(liveGlassStyleProvider)
 
     DisposableEffect(panelLayer) {
         onDispose {
             panelLayer.renderEffect = null
             cachedEffect.effect = null
-            cachedEffect.staticBitmapShader = null
-            cachedEffect.lastStaticBitmap = null
+            cachedEffect.staticBitmapShader0 = null
+            cachedEffect.lastStaticBitmap0 = null
+            cachedEffect.staticBitmapShader1 = null
+            cachedEffect.lastStaticBitmap1 = null
         }
     }
 
@@ -454,6 +490,11 @@ actual fun rememberPlatformLiquidGlassModifier(
                 else -> null
             }
 
+            val liveGlass = latestLiveGlassStyleProvider?.invoke()
+            val drawTint = liveGlass?.first ?: effectiveTint
+            val drawDarkMix = liveGlass?.second ?: baseDarkMix
+            val drawTintArgb = if (liveGlass != null) drawTint.toArgb() else baseTintArgb
+
             if (activeBackdrop != null && w > 1 && h > 1) {
                 val usingFallback = activeBackdrop !== backdrop
                 val effectiveBlurPx = if (usingFallback) 0f else blurPx
@@ -476,17 +517,7 @@ actual fun rememberPlatformLiquidGlassModifier(
                         panelLayer.renderEffect = null
                         cachedEffect.effect = null
                     }
-                    if (cachedEffect.lastStaticBitmap !== staticBmp || cachedEffect.staticBitmapShader == null) {
-                        cachedEffect.staticBitmapShader = BitmapShader(
-                            staticBmp,
-                            Shader.TileMode.CLAMP,
-                            Shader.TileMode.CLAMP,
-                        ).apply {
-                            filterMode = BitmapShader.FILTER_MODE_LINEAR
-                        }
-                        cachedEffect.lastStaticBitmap = staticBmp
-                    }
-                    val bgShader = cachedEffect.staticBitmapShader!!
+                    val bgShader = cachedEffect.resolveStaticBitmapShader(staticBmp)
                     cachedEffect.staticMatrix.setScale(
                         activeBackdrop.staticSourceWidth / activeBackdrop.staticBitmapWidth.toFloat(),
                         activeBackdrop.staticSourceHeight / activeBackdrop.staticBitmapHeight.toFloat(),
@@ -510,9 +541,9 @@ actual fun rememberPlatformLiquidGlassModifier(
                         cachedEffect.h != h ||
                         radiiChanged ||
                         cachedEffect.densityValue != densityValue ||
-                        cachedEffect.tintArgb != tintArgb ||
+                        cachedEffect.tintArgb != drawTintArgb ||
                         cachedEffect.thicknessPx != thicknessPx ||
-                        cachedEffect.isDark != isDark ||
+                        abs(cachedEffect.darkMix - drawDarkMix) > 0.002f ||
                         cachedEffect.refractionFactor != refractionFactor ||
                         cachedEffect.dispersion != dispersion ||
                         cachedEffect.glareFactor != glareFactor ||
@@ -526,10 +557,10 @@ actual fun rememberPlatformLiquidGlassModifier(
                         runtimeShader.setFloatUniform("u_density", densityValue)
                         runtimeShader.setFloatUniform(
                             "u_tint",
-                            effectiveTint.red,
-                            effectiveTint.green,
-                            effectiveTint.blue,
-                            effectiveTint.alpha,
+                            drawTint.red,
+                            drawTint.green,
+                            drawTint.blue,
+                            drawTint.alpha,
                         )
                         runtimeShader.setFloatUniform("u_refThickness", thicknessPx)
                         runtimeShader.setFloatUniform("u_refFactor", refractionFactor)
@@ -538,7 +569,7 @@ actual fun rememberPlatformLiquidGlassModifier(
                         runtimeShader.setFloatUniform("u_glareFactor", glareFactor)
                         runtimeShader.setFloatUniform("u_glareAngle", glareAngleRad)
                         runtimeShader.setFloatUniform("u_darkEdgeFactor", darkEdgeFactor)
-                        runtimeShader.setFloatUniform("u_isDark", if (isDark) 1f else 0f)
+                        runtimeShader.setFloatUniform("u_isDark", drawDarkMix)
                         cachedEffect.w = w
                         cachedEffect.h = h
                         cachedEffect.cornerRadii[0] = radii[0]
@@ -546,9 +577,9 @@ actual fun rememberPlatformLiquidGlassModifier(
                         cachedEffect.cornerRadii[2] = radii[2]
                         cachedEffect.cornerRadii[3] = radii[3]
                         cachedEffect.densityValue = densityValue
-                        cachedEffect.tintArgb = tintArgb
+                        cachedEffect.tintArgb = drawTintArgb
                         cachedEffect.thicknessPx = thicknessPx
-                        cachedEffect.isDark = isDark
+                        cachedEffect.darkMix = drawDarkMix
                         cachedEffect.refractionFactor = refractionFactor
                         cachedEffect.dispersion = dispersion
                         cachedEffect.glareFactor = glareFactor
@@ -637,10 +668,10 @@ actual fun rememberPlatformLiquidGlassModifier(
                     cachedEffect.h != h ||
                     radiiChanged ||
                     cachedEffect.densityValue != densityValue ||
-                    cachedEffect.tintArgb != tintArgb ||
+                    cachedEffect.tintArgb != drawTintArgb ||
                     cachedEffect.thicknessPx != thicknessPx ||
                     cachedEffect.blurPx != blurPx ||
-                    cachedEffect.isDark != isDark ||
+                    abs(cachedEffect.darkMix - drawDarkMix) > 0.002f ||
                     cachedEffect.refractionFactor != refractionFactor ||
                     cachedEffect.dispersion != dispersion ||
                     cachedEffect.glareFactor != glareFactor ||
@@ -654,10 +685,10 @@ actual fun rememberPlatformLiquidGlassModifier(
                     runtimeShader.setFloatUniform("u_density", densityValue)
                     runtimeShader.setFloatUniform(
                         "u_tint",
-                        effectiveTint.red,
-                        effectiveTint.green,
-                        effectiveTint.blue,
-                        effectiveTint.alpha,
+                        drawTint.red,
+                        drawTint.green,
+                        drawTint.blue,
+                        drawTint.alpha,
                     )
                     runtimeShader.setFloatUniform("u_refThickness", thicknessPx)
                     runtimeShader.setFloatUniform("u_refFactor", refractionFactor)
@@ -666,7 +697,7 @@ actual fun rememberPlatformLiquidGlassModifier(
                     runtimeShader.setFloatUniform("u_glareFactor", glareFactor)
                     runtimeShader.setFloatUniform("u_glareAngle", glareAngleRad)
                     runtimeShader.setFloatUniform("u_darkEdgeFactor", darkEdgeFactor)
-                    runtimeShader.setFloatUniform("u_isDark", if (isDark) 1f else 0f)
+                    runtimeShader.setFloatUniform("u_isDark", drawDarkMix)
 
                     val nextComposeEffect = RenderEffect.createRuntimeShaderEffect(runtimeShader, "u_bg")
                         .asComposeRenderEffect()
@@ -677,10 +708,10 @@ actual fun rememberPlatformLiquidGlassModifier(
                     cachedEffect.cornerRadii[2] = radii[2]
                     cachedEffect.cornerRadii[3] = radii[3]
                     cachedEffect.densityValue = densityValue
-                    cachedEffect.tintArgb = tintArgb
+                    cachedEffect.tintArgb = drawTintArgb
                     cachedEffect.thicknessPx = thicknessPx
                     cachedEffect.blurPx = blurPx
-                    cachedEffect.isDark = isDark
+                    cachedEffect.darkMix = drawDarkMix
                     cachedEffect.refractionFactor = refractionFactor
                     cachedEffect.dispersion = dispersion
                     cachedEffect.glareFactor = glareFactor
@@ -695,7 +726,7 @@ actual fun rememberPlatformLiquidGlassModifier(
                 }
                 drawLayer(panelLayer)
             } else {
-                drawRect(color = effectiveTint)
+                drawRect(color = drawTint)
             }
 
             drawContent()
@@ -1119,6 +1150,7 @@ private fun AgslVinylDiscSurface(
     val ringClipPath = remember { Path().apply { fillType = PathFillType.EvenOdd } }
     val clipCache = remember { floatArrayOf(Float.NaN, Float.NaN, Float.NaN) }
     val latestTranslationX by rememberUpdatedState(translationXProvider)
+    val liveAccentProvider = LocalPlatterLiveAccentProvider.current
     val nativePaint = remember {
         Paint().apply {
             isAntiAlias = true
@@ -1209,8 +1241,10 @@ private fun AgslVinylDiscSurface(
         shader.setFloatUniform("uTexSize", AndroidVinylTextureCache.TEX_SIZE)
         shader.setFloatUniform("uAngleRad", angleRad)
         shader.setFloatUniform("uLightTilt", tilt.x, tilt.y)
+        val liveAccent = liveAccentProvider?.invoke()
+        val effectiveDarkMix = liveAccent?.darkMix ?: if (isDark) 1f else 0f
         shader.setFloatUniform("uRingMode", ringMode)
-        shader.setFloatUniform("uIsDark", if (isDark) 1f else 0f)
+        shader.setFloatUniform("uIsDark", effectiveDarkMix)
         shader.setFloatUniform("uEnvColor", envColor.red, envColor.green, envColor.blue)
         shader.setFloatUniform("uEnvSecondary", envSecondaryColor.red, envSecondaryColor.green, envSecondaryColor.blue)
         shader.setFloatUniform("uWhiteRainbow", coverWhiteness.coerceIn(0f, 1f))
@@ -1423,12 +1457,13 @@ private fun AgslLivingLightAuroraCanvas(
     LaunchedEffect(auroraLayer) {
         auroraLayer.compositingStrategy = CompositingStrategy.Offscreen
         auroraLayer.renderEffect = RenderEffect.createBlurEffect(
-            14f,
-            14f,
+            6f,
+            6f,
             Shader.TileMode.CLAMP,
         ).asComposeRenderEffect()
     }
     val nativePaint = remember { Paint() }
+    val liveAccentProvider = LocalPlatterLiveAccentProvider.current
 
     Canvas(modifier = modifier) {
         @Suppress("UNUSED_VARIABLE")
@@ -1437,10 +1472,13 @@ private fun AgslLivingLightAuroraCanvas(
         if (intensity <= 0.008f || size.width <= 1f || size.height <= 1f) return@Canvas
         val primaryColor = primaryColorProvider()
         val secondaryColor = secondaryColorProvider()
-        val highlightColor = computeAuroraHighlightColor(primaryColor, secondaryColor, isDark, coverWhiteness)
+        val live = liveAccentProvider?.invoke()
+        val liveDarkMix = live?.darkMix ?: if (isDark) 1f else 0f
+        val liveWhiteness = live?.coverWhiteness ?: coverWhiteness
+        val highlightColor = computeAuroraHighlightColor(primaryColor, secondaryColor, liveDarkMix >= 0.5f, liveWhiteness)
 
-        // Low-res nebula aurora blurred softly over the full viewport
-        val scale = 0.125f
+        // Quarter-res nebula aurora blurred softly over the full viewport while preserving beat reactivity
+        val scale = 0.25f
         val dw = (size.width * scale).roundToInt().coerceAtLeast(2)
         val dh = (size.height * scale).roundToInt().coerceAtLeast(2)
         val sx = dw.toFloat() / size.width
@@ -1458,8 +1496,8 @@ private fun AgslLivingLightAuroraCanvas(
         auroraShader.setFloatUniform("u_high", highProvider())
         auroraShader.setFloatUniform("u_bassPulse", bassPulseProvider())
         auroraShader.setFloatUniform("u_energy", energyProvider())
-        auroraShader.setFloatUniform("u_isDark", if (isDark) 1f else 0f)
-        auroraShader.setFloatUniform("u_coverWhiteness", coverWhiteness)
+        auroraShader.setFloatUniform("u_isDark", liveDarkMix)
+        auroraShader.setFloatUniform("u_coverWhiteness", liveWhiteness)
         auroraShader.setFloatUniform("u_intensity", intensity)
 
         nativePaint.shader = null
@@ -1783,3 +1821,398 @@ actual fun PlatformRztWebView(
 }
 
 actual fun tracksKeyboardShortcutFocus(): Boolean = false
+
+private object AndroidHolidayShaderHelper {
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    fun compile(name: String, agsl: String): RuntimeShader? = runCatching {
+        RuntimeShader(agsl)
+    }.onFailure { err ->
+        Log.w("PlatterHoliday", "AGSL compile failed ($name)", err)
+    }.getOrNull()
+}
+
+@Composable
+actual fun PlatformHolidayFrostVignette(
+    isDark: Boolean,
+    timeSecProvider: () -> Float,
+    modifier: Modifier,
+) {
+    val shader = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            AndroidHolidayShaderHelper.compile("frost_vignette", HOLIDAY_FROST_VIGNETTE_AGSL)
+        } else {
+            null
+        }
+    }
+    val nativePaint = remember { Paint().apply { isAntiAlias = true } }
+    val liveAccentProvider = LocalPlatterLiveAccentProvider.current
+    val fallbackScheme = MaterialTheme.colorScheme
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        if (w <= 2f || h <= 2f) return@Canvas
+        val live = liveAccentProvider?.invoke()
+        val darkMix = live?.darkMix ?: if (isDark) 1f else 0f
+        val envPri = live?.primary ?: fallbackScheme.primary
+        val envSec = live?.secondary ?: fallbackScheme.secondary
+        val baseFrost = lerp(Color(0xFF4C7BA6), Color(0xFFC5EBFF), darkMix)
+        val envFrost = lerp(
+            lerp(envPri, Color(0xFF1F3852), 0.22f),
+            lerp(envPri, Color.White, 0.28f),
+            darkMix,
+        )
+        val frostColor = lerp(baseFrost, envFrost, 0.62f)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null) {
+            val baseWarm = Color(0xFFE6F4FF)
+            val envWarm = lerp(envSec, lerp(envSec, Color.White, 0.24f), darkMix)
+            val warmTint = lerp(baseWarm, envWarm, 0.68f)
+            shader.setFloatUniform("u_resolution", w, h)
+            shader.setFloatUniform("u_time", timeSecProvider())
+            shader.setFloatUniform("u_frostColor", frostColor.red, frostColor.green, frostColor.blue)
+            shader.setFloatUniform("u_warmTint", warmTint.red, warmTint.green, warmTint.blue)
+            shader.setFloatUniform("u_strength", 0.78f + (0.88f - 0.78f) * darkMix)
+            shader.setFloatUniform("u_warmMix", 0.44f)
+            nativePaint.shader = null
+            nativePaint.shader = shader
+            drawIntoCanvas { canvas ->
+                canvas.nativeCanvas.drawRect(0f, 0f, w, h, nativePaint)
+            }
+        } else {
+            drawRect(
+                brush = Brush.radialGradient(
+                    0.55f to Color.Transparent,
+                    1f to frostColor.copy(alpha = 0.14f),
+                    center = Offset(w * 0.5f, h * 0.5f),
+                    radius = maxOf(w, h) * 0.78f,
+                ),
+            )
+        }
+    }
+}
+
+@Composable
+actual fun PlatformHolidayBlizzardShader(
+    progressProvider: () -> Float,
+    originNorm: Offset,
+    isDark: Boolean,
+    timeSecProvider: () -> Float,
+    modifier: Modifier,
+) {
+    val shader = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            AndroidHolidayShaderHelper.compile("blizzard_storm", HOLIDAY_BLIZZARD_STORM_AGSL)
+        } else {
+            null
+        }
+    }
+    val nativePaint = remember { Paint().apply { isAntiAlias = true } }
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val p = progressProvider().coerceIn(0f, 1f)
+        if (w <= 2f || h <= 2f || p <= 0.001f || p >= 0.999f) return@Canvas
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null) {
+            shader.setFloatUniform("u_resolution", w, h)
+            shader.setFloatUniform("u_origin", originNorm.x.coerceIn(0.05f, 0.95f), originNorm.y.coerceIn(0.05f, 0.95f))
+            shader.setFloatUniform("u_progress", p)
+            shader.setFloatUniform("u_time", timeSecProvider())
+            shader.setFloatUniform("u_isDark", if (isDark) 1f else 0f)
+            nativePaint.shader = null
+            nativePaint.shader = shader
+            drawIntoCanvas { canvas ->
+                canvas.nativeCanvas.drawRect(0f, 0f, w, h, nativePaint)
+            }
+        } else {
+            val whiteout = kotlin.math.sin((p * PI)).toFloat().coerceIn(0f, 1f)
+            drawRect(color = Color(0xFFEAF6FF).copy(alpha = whiteout * 0.88f))
+        }
+    }
+}
+
+@Composable
+actual fun PlatformHolidayAuroraCanvas(
+    primaryColor: Color,
+    secondaryColor: Color,
+    isDark: Boolean,
+    timeSecProvider: () -> Float,
+    modifier: Modifier,
+) {
+    val shader = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            AndroidHolidayShaderHelper.compile("recap_aurora", HOLIDAY_RECAP_AURORA_AGSL)
+        } else {
+            null
+        }
+    }
+    val nativePaint = remember { Paint().apply { isAntiAlias = true } }
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        if (w <= 2f || h <= 2f) return@Canvas
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null) {
+            shader.setFloatUniform("u_resolution", w, h)
+            shader.setFloatUniform("u_time", timeSecProvider())
+            shader.setFloatUniform("u_primary", primaryColor.red, primaryColor.green, primaryColor.blue)
+            shader.setFloatUniform("u_secondary", secondaryColor.red, secondaryColor.green, secondaryColor.blue)
+            shader.setFloatUniform("u_isDark", if (isDark) 1f else 0f)
+            nativePaint.shader = null
+            nativePaint.shader = shader
+            drawIntoCanvas { canvas ->
+                canvas.nativeCanvas.drawRect(0f, 0f, w, h, nativePaint)
+            }
+        } else {
+            val a = if (isDark) 0.34f else 0.18f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0f to Color(0xFF28F0C4).copy(alpha = a),
+                    0.5f to primaryColor.copy(alpha = a * 0.6f),
+                    1f to Color.Transparent,
+                    center = Offset(w * 0.35f, h * 0.28f),
+                    radius = maxOf(w, h) * 0.55f,
+                ),
+                radius = maxOf(w, h) * 0.55f,
+                center = Offset(w * 0.35f, h * 0.28f),
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0f to secondaryColor.copy(alpha = a * 0.9f),
+                    1f to Color.Transparent,
+                    center = Offset(w * 0.70f, h * 0.45f),
+                    radius = maxOf(w, h) * 0.50f,
+                ),
+                radius = maxOf(w, h) * 0.50f,
+                center = Offset(w * 0.70f, h * 0.45f),
+            )
+        }
+    }
+}
+
+@Composable
+actual fun PlatformCrystalVinylCanvas(
+    accent: Color,
+    secondary: Color,
+    isDark: Boolean,
+    timeSecProvider: () -> Float,
+    modifier: Modifier,
+) {
+    val shader = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            AndroidHolidayShaderHelper.compile("crystal_vinyl", HOLIDAY_CRYSTAL_VINYL_AGSL)
+        } else {
+            null
+        }
+    }
+    val nativePaint = remember { Paint().apply { isAntiAlias = true } }
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        if (w <= 2f || h <= 2f) return@Canvas
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null) {
+            shader.setFloatUniform("u_resolution", w, h)
+            shader.setFloatUniform("u_time", timeSecProvider())
+            shader.setFloatUniform("u_accent", accent.red, accent.green, accent.blue)
+            shader.setFloatUniform("u_secondary", secondary.red, secondary.green, secondary.blue)
+            shader.setFloatUniform("u_isDark", if (isDark) 1f else 0f)
+            nativePaint.shader = null
+            nativePaint.shader = shader
+            drawIntoCanvas { canvas ->
+                canvas.nativeCanvas.drawRect(0f, 0f, w, h, nativePaint)
+            }
+        } else {
+            val r = minOf(w, h) * 0.468f
+            val c = Offset(w * 0.5f, h * 0.5f)
+            drawCircle(color = accent.copy(alpha = 0.14f), radius = r, center = c)
+            for (g in 1..10) {
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.12f),
+                    radius = r * (0.46f + g * 0.048f),
+                    center = c,
+                    style = Stroke(width = 0.8.dp.toPx()),
+                )
+            }
+            drawCircle(
+                brush = Brush.sweepGradient(listOf(Color.White, accent, secondary, Color.White), center = c),
+                radius = r,
+                center = c,
+                style = Stroke(width = 2.dp.toPx()),
+            )
+        }
+    }
+}
+
+@Composable
+actual fun Modifier.platformHolidayButtonFrost(
+    shape: Shape,
+    cornerRadius: Dp,
+    elementIsDark: Boolean,
+    isStrong: Boolean,
+    referenceSizeProvider: (() -> Size)?,
+): Modifier {
+    val shader = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            AndroidHolidayShaderHelper.compile("button_ice", HOLIDAY_BUTTON_ICE_AGSL)
+        } else {
+            null
+        }
+    }
+    val nativePaint = remember { Paint().apply { isAntiAlias = true } }
+    val stableSeed = remember { nextHolidayFrostSeed() }
+    val clipOutlinePath = remember { Path() }
+    val liveAccentProvider = LocalPlatterLiveAccentProvider.current
+    val fallbackScheme = MaterialTheme.colorScheme
+    return this.drawWithContent {
+        drawContent()
+        val w = size.width
+        val h = size.height
+        val minValidPx = 10.dp.toPx()
+        if (w < minValidPx || h < minValidPx) return@drawWithContent
+        val outline = shape.createOutline(size, layoutDirection, this)
+        clipOutlinePath.reset()
+        clipOutlinePath.addOutline(outline)
+
+        val refSz = referenceSizeProvider?.invoke()
+        val useRef = refSz != null && refSz != Size.Unspecified && refSz.width >= minValidPx && refSz.height >= minValidPx
+        val shaderW = if (useRef) refSz!!.width else w
+        val shaderH = if (useRef) refSz!!.height else h
+        val sx = w / shaderW
+        val sy = h / shaderH
+        val needScale = useRef && (kotlin.math.abs(sx - 1f) > 0.001f || kotlin.math.abs(sy - 1f) > 0.001f)
+
+        val maxCornerPx = (minOf(shaderW, shaderH) * 0.5f).coerceAtLeast(0.5f)
+        val tr: Float
+        val br: Float
+        val tl: Float
+        val bl: Float
+        if (needScale) {
+            val fb = cornerRadius.toPx().coerceIn(0.5f, maxCornerPx)
+            tr = fb; br = fb; tl = fb; bl = fb
+        } else {
+            when (outline) {
+                is Outline.Rounded -> {
+                    val rr = outline.roundRect
+                    tr = rr.topRightCornerRadius.x.coerceIn(0.5f, maxCornerPx)
+                    br = rr.bottomRightCornerRadius.x.coerceIn(0.5f, maxCornerPx)
+                    tl = rr.topLeftCornerRadius.x.coerceIn(0.5f, maxCornerPx)
+                    bl = rr.bottomLeftCornerRadius.x.coerceIn(0.5f, maxCornerPx)
+                }
+                is Outline.Rectangle -> {
+                    tr = 0.5f; br = 0.5f; tl = 0.5f; bl = 0.5f
+                }
+                else -> {
+                    val fb = cornerRadius.toPx().coerceIn(0.5f, maxCornerPx)
+                    tr = fb; br = fb; tl = fb; bl = fb
+                }
+            }
+        }
+        val live = liveAccentProvider?.invoke()
+        val darkMix = live?.darkMix ?: if (elementIsDark) 1f else 0f
+        val envPri = live?.primary ?: fallbackScheme.primary
+        val envSec = live?.secondary ?: fallbackScheme.secondary
+
+        clipPath(clipOutlinePath) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null) {
+                val bandPx = (if (isStrong) 8.0f else 6.6f).dp.toPx().coerceAtMost(minOf(shaderW, shaderH) * 0.36f)
+                shader.setFloatUniform("u_resolution", shaderW, shaderH)
+                shader.setFloatUniform("u_cornerRadii", tr, br, tl, bl)
+                shader.setFloatUniform("u_isDark", darkMix)
+                shader.setFloatUniform("u_density", density)
+                shader.setFloatUniform("u_iceBandPx", bandPx)
+                shader.setFloatUniform("u_frostStrength", 0.92f)
+                shader.setFloatUniform("u_warmGlow", 0.36f)
+                shader.setFloatUniform("u_glacierMix", 0.62f)
+                shader.setFloatUniform("u_seed", stableSeed)
+                shader.setFloatUniform("u_envPrimary", envPri.red, envPri.green, envPri.blue)
+                shader.setFloatUniform("u_envSecondary", envSec.red, envSec.green, envSec.blue)
+                nativePaint.shader = null
+                nativePaint.shader = shader
+                drawIntoCanvas { canvas ->
+                    if (needScale) {
+                        val nc = canvas.nativeCanvas
+                        nc.save()
+                        nc.scale(sx, sy)
+                        nc.drawRect(0f, 0f, shaderW, shaderH, nativePaint)
+                        nc.restore()
+                    } else {
+                        canvas.nativeCanvas.drawRect(0f, 0f, w, h, nativePaint)
+                    }
+                }
+            } else {
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0f to lerp(Color.White, envPri, 0.35f).copy(alpha = 0.28f + (0.16f - 0.28f) * darkMix),
+                        0.32f to Color.Transparent,
+                        1f to lerp(Color(0xFF9CD8FF), envSec, 0.45f).copy(alpha = 0.11f + (0.08f - 0.11f) * darkMix),
+                    ),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+actual fun PlatformHolidayDiscFrostOverlay(
+    platterCenter: Offset,
+    platterRadius: Float,
+    platterAngleProvider: () -> Float,
+    lightTiltProvider: () -> Offset,
+    isDark: Boolean,
+    modifier: Modifier,
+) {
+    val shader = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            AndroidHolidayShaderHelper.compile("disc_frost", HOLIDAY_DISC_FROST_AGSL)
+        } else {
+            null
+        }
+    }
+    val nativePaint = remember { Paint().apply { isAntiAlias = true } }
+    val liveAccentProvider = LocalPlatterLiveAccentProvider.current
+    val fallbackScheme = MaterialTheme.colorScheme
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        if (w <= 2f || h <= 2f || platterRadius <= 2f) return@Canvas
+        val live = liveAccentProvider?.invoke()
+        val darkMix = live?.darkMix ?: if (isDark) 1f else 0f
+        val envPri = live?.primary ?: fallbackScheme.primary
+        val envSec = live?.secondary ?: fallbackScheme.secondary
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null) {
+            val angleRad = Math.toRadians(platterAngleProvider().toDouble()).toFloat()
+            val tilt = lightTiltProvider()
+            shader.setFloatUniform("u_center", platterCenter.x, platterCenter.y)
+            shader.setFloatUniform("u_radius", platterRadius)
+            shader.setFloatUniform("u_angleRad", angleRad)
+            shader.setFloatUniform("u_isDark", darkMix)
+            shader.setFloatUniform("u_lightTilt", tilt.x, tilt.y)
+            shader.setFloatUniform("u_envPrimary", envPri.red, envPri.green, envPri.blue)
+            shader.setFloatUniform("u_envSecondary", envSec.red, envSec.green, envSec.blue)
+            nativePaint.shader = null
+            nativePaint.shader = shader
+            drawIntoCanvas { canvas ->
+                canvas.nativeCanvas.drawRect(
+                    (platterCenter.x - platterRadius).coerceAtLeast(0f),
+                    (platterCenter.y - platterRadius).coerceAtLeast(0f),
+                    (platterCenter.x + platterRadius).coerceAtMost(w),
+                    (platterCenter.y + platterRadius).coerceAtMost(h),
+                    nativePaint,
+                )
+            }
+        } else {
+            val frostR = platterRadius * 0.78f
+            val frostW = platterRadius * 0.38f
+            val frostTint = lerp(Color(0xFFD6EEFF), envPri, 0.45f)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0.35f to Color.Transparent,
+                    0.75f to frostTint.copy(alpha = 0.10f + (0.13f - 0.10f) * darkMix),
+                    1.00f to Color.Transparent,
+                    center = platterCenter,
+                    radius = platterRadius * 0.99f,
+                ),
+                radius = frostR,
+                center = platterCenter,
+                style = Stroke(width = frostW),
+            )
+        }
+    }
+}

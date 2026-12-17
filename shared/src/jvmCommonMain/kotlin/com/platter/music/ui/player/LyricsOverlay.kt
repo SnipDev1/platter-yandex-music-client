@@ -46,15 +46,18 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -114,37 +117,27 @@ fun LyricsOverlay(
     val resolvedTint = if (tintColor != Color.Unspecified) tintColor else colorScheme.primary
 
     val surfaceMod = if (circular) {
-        val rimColor = Color.White.copy(alpha = if (deckColors.isDark) 0.18f else 0.46f)
+        val scrimBase = if (deckColors.isDark) {
+            lerp(Color(0xFF070B12), resolvedTint, 0.14f)
+        } else {
+            lerp(Color(0xFFF6F9FC), resolvedTint, 0.08f)
+        }
+        val centerAlpha = if (deckColors.isDark) 0.62f else 0.74f
+        val midAlpha = if (deckColors.isDark) 0.50f else 0.62f
+        val edgeAlpha = if (deckColors.isDark) 0.24f else 0.28f
         modifier
-            .liquidGlass(
-                cornerRadius = 999.dp,
-                isDark = deckColors.isDark,
-                tint = resolvedTint,
-                strong = false,
-                useContentBackdrop = false,
-                blurRadius = 0.dp,
-                refractionThickness = 10.dp,
-                dispersion = 1.2f,
-                glareFactor = 0.04f,
-                fresnelFactor = 0.03f,
-                darkEdgeFactor = 0.05f,
-                shapeOverride = CircleShape,
-            )
-            .background(
-                if (deckColors.isDark) {
-                    Color.Black.copy(alpha = 0.30f)
-                } else {
-                    colorScheme.surface.copy(alpha = 0.44f)
-                },
-                shape = CircleShape,
-            )
-            .drawWithContent {
-                drawContent()
-                val strokePx = 1.dp.toPx()
-                drawCircle(
-                    color = rimColor,
-                    radius = (size.minDimension * 0.5f - strokePx * 0.75f).coerceAtLeast(1f),
-                    style = Stroke(width = strokePx),
+            .clip(CircleShape)
+            .drawBehind {
+                val radius = (size.minDimension * 0.5f).coerceAtLeast(1f)
+                drawRect(
+                    brush = Brush.radialGradient(
+                        0.00f to scrimBase.copy(alpha = centerAlpha),
+                        0.56f to scrimBase.copy(alpha = midAlpha),
+                        0.86f to scrimBase.copy(alpha = edgeAlpha),
+                        1.00f to Color.Transparent,
+                        center = center,
+                        radius = radius,
+                    ),
                 )
             }
     } else {
@@ -194,8 +187,8 @@ fun LyricsOverlay(
                         drawRect(
                             brush = Brush.verticalGradient(
                                 0.0f to Color.Transparent,
-                                0.18f to Color.Black,
-                                0.82f to Color.Black,
+                                0.20f to Color.Black,
+                                0.80f to Color.Black,
                                 1.0f to Color.Transparent,
                             ),
                             blendMode = BlendMode.DstIn,
@@ -324,7 +317,18 @@ fun LyricsOverlay(
                             fontSize = if (circular) 15.5.sp else 15.sp,
                             lineHeight = 24.sp,
                             textAlign = if (circular) TextAlign.Center else TextAlign.Start,
-                            color = colorScheme.onSurface.copy(alpha = 0.92f),
+                            color = colorScheme.onSurface.copy(alpha = if (circular) 0.96f else 0.92f),
+                            style = if (circular) {
+                                TextStyle(
+                                    shadow = Shadow(
+                                        color = if (deckColors.isDark) Color.Black.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.85f),
+                                        offset = Offset(0f, 1.5f),
+                                        blurRadius = 8f,
+                                    ),
+                                )
+                            } else {
+                                TextStyle.Default
+                            },
                         )
                     }
                 }
@@ -377,10 +381,11 @@ private fun LyricLineRow(
     onSeekToMs: ((Long) -> Unit)?,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
     val targetTextColor = when {
         circular && isActive -> colorScheme.onSurface
-        circular && distanceFromActive == 1 -> colorScheme.onSurface.copy(alpha = 0.60f)
-        circular -> colorScheme.onSurface.copy(alpha = 0.34f)
+        circular && distanceFromActive == 1 -> colorScheme.onSurface.copy(alpha = 0.68f)
+        circular -> colorScheme.onSurface.copy(alpha = 0.38f)
         isActive -> colorScheme.onSurface
         else -> colorScheme.onSurfaceVariant.copy(alpha = 0.74f)
     }
@@ -420,6 +425,13 @@ private fun LyricLineRow(
                 lineHeight = 25.sp,
                 textAlign = TextAlign.Center,
                 color = textColor,
+                style = TextStyle(
+                    shadow = Shadow(
+                        color = if (deckColors.isDark) Color.Black.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.85f),
+                        offset = Offset(0f, 1.5f),
+                        blurRadius = if (isActive) 10f else 6f,
+                    ),
+                ),
             )
         }
     } else {

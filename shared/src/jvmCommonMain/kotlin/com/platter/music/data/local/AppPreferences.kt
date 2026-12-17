@@ -56,6 +56,8 @@ data class AppSettings(
     val autoPreloadQueueEnabled: Boolean = true,
     val autoPreloadTrackCount: Int = 5,
     val autoPreloadWifiOnly: Boolean = false,
+    val holidayThemeEnabled: Boolean = true,
+    val holidayBlizzardIntroSeen: Boolean = false,
     val accountInfo: AccountInfo? = null,
 )
 
@@ -167,6 +169,16 @@ class AppPreferences(
     fun setAutoPreloadWifiOnly(wifiOnly: Boolean) {
         store.putBoolean(KEY_AUTO_PRELOAD_WIFI_ONLY, wifiOnly)
         _settings.update { it.copy(autoPreloadWifiOnly = wifiOnly) }
+    }
+
+    fun setHolidayThemeEnabled(enabled: Boolean) {
+        store.putBoolean(KEY_HOLIDAY_THEME_ENABLED, enabled)
+        _settings.update { it.copy(holidayThemeEnabled = enabled) }
+    }
+
+    fun setHolidayBlizzardIntroSeen(seen: Boolean) {
+        store.putBoolean(KEY_HOLIDAY_BLIZZARD_INTRO_SEEN, seen)
+        _settings.update { it.copy(holidayBlizzardIntroSeen = seen) }
     }
 
     fun setAccountInfo(info: AccountInfo?) {
@@ -510,6 +522,8 @@ class AppPreferences(
             autoPreloadQueueEnabled = store.getBoolean(KEY_AUTO_PRELOAD_QUEUE_ENABLED, true),
             autoPreloadTrackCount = store.getLong(KEY_AUTO_PRELOAD_TRACK_COUNT, 5L).toInt().coerceIn(1, 15),
             autoPreloadWifiOnly = store.getBoolean(KEY_AUTO_PRELOAD_WIFI_ONLY, false),
+            holidayThemeEnabled = store.getBoolean(KEY_HOLIDAY_THEME_ENABLED, true),
+            holidayBlizzardIntroSeen = store.getBoolean(KEY_HOLIDAY_BLIZZARD_INTRO_SEEN, false),
             accountInfo = account,
         )
     }
@@ -547,6 +561,8 @@ class AppPreferences(
         const val KEY_AUTO_PRELOAD_QUEUE_ENABLED = "auto_preload_queue_enabled"
         const val KEY_AUTO_PRELOAD_TRACK_COUNT = "auto_preload_track_count"
         const val KEY_AUTO_PRELOAD_WIFI_ONLY = "auto_preload_wifi_only"
+        const val KEY_HOLIDAY_THEME_ENABLED = "holiday_theme_enabled"
+        const val KEY_HOLIDAY_BLIZZARD_INTRO_SEEN = "holiday_blizzard_intro_seen"
         const val KEY_DESKTOP_VOLUME_PERMIL = "desktop_volume_permil"
         const val KEY_CHAT_DRAFTS = "chat_drafts_json"
         const val FILE_CLOUD_STATS = "cloud_stats_cache.json"

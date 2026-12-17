@@ -185,7 +185,14 @@ interface PlatformUiActions {
         body: String,
         deepLink: String? = null,
         eventId: String? = null,
+        kind: String? = null,
+        chatId: Long = 0L,
+        messageId: Long = 0L,
+        senderName: String? = null,
+        requesterUid: Long = 0L,
+        roomCode: String? = null,
     ) = Unit
+    fun cancelChatNotification(chatId: Long) = Unit
     fun getPushDeviceToken(): String? = null
     fun supportsBatteryOptimizationPrompt(): Boolean = false
     fun isIgnoringBatteryOptimizations(): Boolean = true

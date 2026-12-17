@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -96,6 +97,8 @@ import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.domain.model.Track
 import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.loadPlatformMiniVinylBitmap
+import com.platter.music.ui.holiday.LocalHolidayDiscFrostEnabled
+import com.platter.music.ui.theme.LiveTintedIcon
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import kotlin.math.PI
@@ -264,6 +267,7 @@ fun FloatingHeartsOverlay(
     heartCount: Int = 8,
     intensity: Float = 0.85f,
     beatProvider: () -> Float = { 0f },
+    fallFromTop: Boolean = LocalHolidayDiscFrostEnabled.current,
 ) {
     val particles = remember(heartCount) {
         List(heartCount) { i ->
@@ -327,7 +331,11 @@ fun FloatingHeartsOverlay(
             if (alpha <= 0.008f) return@forEach
 
             val cx = w * p.xFrac + sin(t * p.swayFreq + p.phase * 6.28f) * p.swayDp.dp.toPx()
-            val cy = h * (1.06f - life * 1.14f)
+            val cy = if (fallFromTop) {
+                h * (-0.06f + life * 1.14f)
+            } else {
+                h * (1.06f - life * 1.14f)
+            }
             val halfSize = (p.sizeDp.dp.toPx() * (0.88f + 0.18f * life) * beatScale) * 0.5f
             val tilt = sin(t * p.swayFreq * 0.8f + p.phase * 4f) * p.maxTiltDeg
 
@@ -396,6 +404,7 @@ fun CrossedHeartIcon(
     isDisliked: Boolean,
     tint: Color,
     modifier: Modifier = Modifier.size(24.dp),
+    tintProvider: (() -> Color)? = null,
 ) {
     val strings = LocalPlatterStrings.current
     Box(
@@ -406,12 +415,21 @@ fun CrossedHeartIcon(
         },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            imageVector = if (isDisliked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-            contentDescription = strings.dislikeDesc,
-            tint = tint,
-            modifier = Modifier.fillMaxSize(),
-        )
+        if (tintProvider != null) {
+            LiveTintedIcon(
+                imageVector = if (isDisliked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                contentDescription = strings.dislikeDesc,
+                tintProvider = tintProvider,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Icon(
+                imageVector = if (isDisliked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                contentDescription = strings.dislikeDesc,
+                tint = tint,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
         Canvas(modifier = Modifier.fillMaxSize()) {
             val start = Offset(size.width * 0.16f, size.height * 0.16f)
             val end = Offset(size.width * 0.84f, size.height * 0.84f)
@@ -426,7 +444,7 @@ fun CrossedHeartIcon(
                 )
             }
             drawLine(
-                color = tint,
+                color = tintProvider?.invoke() ?: tint,
                 start = start,
                 end = end,
                 strokeWidth = 2.1.dp.toPx(),
@@ -455,6 +473,7 @@ fun VinylTrackCover(
     audioEnergyProvider: () -> Float = { 0f },
     animateEffects: Boolean = isActive,
     modifier: Modifier = Modifier,
+    jacketOverlay: (@Composable BoxScope.() -> Unit)? = null,
 ) {
     val medalStyle = resolveDiscMedalStyle(isPopular = isPopular, isPersonalTop = isPersonalTop)
     val miniVinylBmp = remember { loadPlatformMiniVinylBitmap() }
@@ -733,6 +752,7 @@ fun VinylTrackCover(
                         .fillMaxSize()
                         .background(Color.White.copy(alpha = 0.10f)),
                 )
+                jacketOverlay?.invoke(this)
             }
         }
     }

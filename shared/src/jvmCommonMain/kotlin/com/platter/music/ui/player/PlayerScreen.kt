@@ -2,6 +2,7 @@ package com.platter.music.ui.player
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -40,6 +41,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -76,6 +78,7 @@ import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -109,9 +112,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -125,6 +130,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
@@ -162,17 +168,22 @@ import com.platter.music.ui.components.LocalIsFckCensorTrack
 import com.platter.music.ui.components.LocalPopularTrackIds
 import com.platter.music.ui.components.OrbitalSpectrumHalo
 import com.platter.music.ui.components.VinylTrackCover
-import com.platter.music.ui.components.medalMetallicBrush
 import com.platter.music.ui.components.resolveDiscMedalStyle
+import com.platter.music.ui.holiday.HolidaySnowDepthSlot
 import com.platter.music.ui.theme.GlassCircleButton
+import com.platter.music.ui.theme.LiveTintedIcon
+import com.platter.music.ui.theme.LiveTintedText
 import com.platter.music.ui.theme.LocalPlatterDeckColors
+import com.platter.music.ui.theme.LocalPlatterLiveAccentProvider
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.formatDurationMs
 import com.platter.music.ui.theme.liquidGlass
+import com.platter.music.ui.theme.platterSlowMarquee
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlin.math.sin
@@ -258,7 +269,9 @@ fun PlayerScreen(
     onCyclePlayStatsPeriod: () -> Unit = {},
     onOpenTrackStats: (Track) -> Unit = {},
     showLyrics: Boolean = false,
+    currentTrackHasComments: Boolean = false,
     onToggleLyrics: () -> Unit = {},
+    onLongPressLyrics: () -> Unit = {},
     artistAvatarUrl: String? = null,
     onCycleRepeat: () -> Unit = {},
     onSetRepeatMode: (RepeatMode) -> Unit = {},
@@ -328,6 +341,22 @@ fun PlayerScreen(
     val activeCrate = playerState.activeCrate
     var seekPreviewMs by remember(track?.id) { mutableStateOf<Long?>(null) }
     val holdSeekDirectionState = remember(track?.id) { mutableIntStateOf(0) }
+    var buttonSwipeTrigger by remember { mutableStateOf(0 to 0) }
+    val isRoomGuest = roomState.isActive && !roomState.isHost
+    val handlePrevClick: () -> Unit = {
+        if (!skipLocked && !isRoomGuest && playerState.prevTrackIndex() != null && positionMsFlow.value <= 4_000L) {
+            buttonSwipeTrigger = (buttonSwipeTrigger.first + 1) to -1
+        } else {
+            onPrev()
+        }
+    }
+    val handleNextClick: () -> Unit = {
+        if (!skipLocked && !isRoomGuest && playerState.nextTrackIndex() != null) {
+            buttonSwipeTrigger = (buttonSwipeTrigger.first + 1) to 1
+        } else {
+            onNext()
+        }
+    }
     val isTrackLiked = track != null && likedTrackIds.contains(track.id)
     val popularTrackIds = LocalPopularTrackIds.current
     val currentMedalStyle = if (track != null) {
@@ -561,17 +590,20 @@ fun PlayerScreen(
                     onDeckCenterChanged = onDeckCenterChanged,
                     menuFlipProgressProvider = menuFlipProgressProvider,
                     swipeFractionState = swipeFractionState,
+                    buttonSwipeTrigger = buttonSwipeTrigger,
                     holdSeekDirectionProvider = { holdSeekDirectionState.intValue },
                     modifier = Modifier
                         .weight(leftWeight)
-                        .fillMaxHeight(),
+                        .fillMaxHeight()
+                        .zIndex(1f),
                 )
 
                 val desktopInlineMode = uiActions.isDesktop
                 BoxWithConstraints(
                     modifier = Modifier
                         .weight(1f - leftWeight)
-                        .fillMaxHeight(),
+                        .fillMaxHeight()
+                        .zIndex(2f),
                 ) {
                     val needsScroll = maxHeight < 310.dp
                     Column(
@@ -619,6 +651,7 @@ fun PlayerScreen(
                             hideCapsule = hideTopQueueCapsule && !desktopInlineMode,
                             queueOpenFractionProvider = if (desktopInlineMode) { { 0f } } else queueOpenFractionProvider,
                             onCapsuleBoundsChanged = onQueueCapsuleBoundsChanged,
+                            modifier = Modifier.zIndex(3f),
                         )
 
                         if (desktopInlineMode) {
@@ -627,6 +660,7 @@ fun PlayerScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .zIndex(1f)
                                     .then(
                                         if (needsScroll) {
                                             Modifier.heightIn(min = 180.dp, max = 300.dp)
@@ -671,12 +705,10 @@ fun PlayerScreen(
                                     PlayerTrackMetaAboveSeekbar(
                                         track = track,
                                         artistAvatarUrl = artistAvatarUrl,
-                                        totalAllTimePlays = currentTrackAllTimePlays,
                                         durationMs = playerState.durationMs,
                                         seekPreviewMs = seekPreviewMs,
                                         showRoomLockBadge = isGuestLocked,
                                         compact = compactLandscape || showLyrics,
-                                        onOpenTrackStats = { track?.let(onOpenTrackStats) },
                                         onOpenAlbum = { track?.let(onOpenAlbum) },
                                         onOpenArtists = openTrackArtist,
                                     )
@@ -684,13 +716,13 @@ fun PlayerScreen(
 
                                 androidx.compose.animation.AnimatedVisibility(
                                     visible = isQueueOpen && activeCrate != null,
-                                    enter = fadeIn(tween(180)) + scaleIn(
+                                    enter = fadeIn(tween(300)) + scaleIn(
                                         initialScale = 0.96f,
-                                        animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
+                                        animationSpec = spring(dampingRatio = 0.92f, stiffness = 220f),
                                     ),
-                                    exit = fadeOut(tween(140)) + scaleOut(
+                                    exit = fadeOut(tween(240)) + scaleOut(
                                         targetScale = 0.97f,
-                                        animationSpec = tween(140),
+                                        animationSpec = tween(240),
                                     ),
                                     modifier = Modifier
                                         .fillMaxSize()
@@ -725,92 +757,106 @@ fun PlayerScreen(
                         }
 
                         // Grouped metadata (non-desktop), seekbar, transport & audio controls
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(if (compactLandscape) 4.dp else 6.dp),
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .zIndex(2f),
                         ) {
-                            if (!desktopInlineMode) {
-                                AnimatedVisibility(visible = playerState.isRemoteMirror && track != null) {
-                                    RemoteMirrorBanner(
-                                        deviceName = playerState.remoteDeviceName ?: strings.otherDeviceFallback,
-                                        deviceType = playerState.remoteDeviceType,
-                                        isRemotePlaying = playerState.isRemotePlaying,
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(if (compactLandscape) 4.dp else 6.dp),
+                            ) {
+                                if (!desktopInlineMode) {
+                                    AnimatedVisibility(visible = playerState.isRemoteMirror && track != null) {
+                                        RemoteMirrorBanner(
+                                            deviceName = playerState.remoteDeviceName ?: strings.otherDeviceFallback,
+                                            deviceType = playerState.remoteDeviceType,
+                                            isRemotePlaying = playerState.isRemotePlaying,
+                                            compact = compactLandscape,
+                                            onTakeOver = onTakeOverRemotePlayback,
+                                        )
+                                    }
+
+                                    PlayerTrackMetaAboveSeekbar(
+                                        track = track,
+                                        artistAvatarUrl = artistAvatarUrl,
+                                        durationMs = playerState.durationMs,
+                                        seekPreviewMs = seekPreviewMs,
+                                        showRoomLockBadge = isGuestLocked,
                                         compact = compactLandscape,
-                                        onTakeOver = onTakeOverRemotePlayback,
+                                        onOpenAlbum = { track?.let(onOpenAlbum) },
+                                        onOpenArtists = openTrackArtist,
                                     )
                                 }
 
-                                PlayerTrackMetaAboveSeekbar(
+                                PlayerSeekSection(
                                     track = track,
-                                    artistAvatarUrl = artistAvatarUrl,
+                                    playerState = playerState,
+                                    positionMsFlow = positionMsFlow,
+                                    controlsLocked = playbackLocked,
+                                    hapticsEnabled = hapticsEnabled,
+                                    onSeekPreviewMsChanged = { seekPreviewMs = it },
+                                    onSeekToMs = onSeekToMs,
+                                )
+
+                                PlayerTrackStatsBadgeRow(
+                                    track = track,
                                     totalAllTimePlays = currentTrackAllTimePlays,
-                                    durationMs = playerState.durationMs,
-                                    seekPreviewMs = seekPreviewMs,
-                                    showRoomLockBadge = isGuestLocked,
                                     compact = compactLandscape,
                                     onOpenTrackStats = { track?.let(onOpenTrackStats) },
-                                    onOpenAlbum = { track?.let(onOpenAlbum) },
-                                    onOpenArtists = openTrackArtist,
                                 )
-                            }
 
-                            PlayerSeekSection(
-                                track = track,
-                                playerState = playerState,
-                                positionMsFlow = positionMsFlow,
-                                controlsLocked = playbackLocked,
-                                hapticsEnabled = hapticsEnabled,
-                                onSeekPreviewMsChanged = { seekPreviewMs = it },
-                                onSeekToMs = onSeekToMs,
-                            )
-
-                            PlayerTransportRow(
-                                track = track,
-                                playerState = playerState,
-                                isTrackLiked = isTrackLiked,
-                                positionMsFlow = positionMsFlow,
-                                hapticsEnabled = hapticsEnabled,
-                                compact = compactLandscape,
-                                playbackLocked = playbackLocked,
-                                skipLocked = skipLocked,
-                                onToggleDislike = onToggleDislike,
-                                onPrev = onPrev,
-                                onTogglePlayPause = onTogglePlayPause,
-                                onNext = onNext,
-                                onBeginHoldSeek = onBeginHoldSeek,
-                                onStepHoldSeek = onStepHoldSeek,
-                                onEndHoldSeek = onEndHoldSeek,
-                                onHoldSeekDirectionChanged = { holdSeekDirectionState.intValue = it },
-                                onSeekPreviewMsChanged = { seekPreviewMs = it },
-                                onToggleLike = onToggleLike,
-                                onFireworkBurst = onFireworkBurst,
-                            )
-
-                            if (uiActions.isDesktop) {
-                                DesktopVolumeBar(
-                                    volume = volume,
+                                PlayerTransportRow(
+                                    track = track,
+                                    playerState = playerState,
+                                    isTrackLiked = isTrackLiked,
+                                    positionMsFlow = positionMsFlow,
+                                    hapticsEnabled = hapticsEnabled,
                                     compact = compactLandscape,
-                                    onVolumeChange = onVolumeChange,
-                                    onToggleMute = onToggleMute,
+                                    playbackLocked = playbackLocked,
+                                    skipLocked = skipLocked,
+                                    onToggleDislike = onToggleDislike,
+                                    onPrev = handlePrevClick,
+                                    onTogglePlayPause = onTogglePlayPause,
+                                    onNext = handleNextClick,
+                                    onBeginHoldSeek = onBeginHoldSeek,
+                                    onStepHoldSeek = onStepHoldSeek,
+                                    onEndHoldSeek = onEndHoldSeek,
+                                    onHoldSeekDirectionChanged = { holdSeekDirectionState.intValue = it },
+                                    onSeekPreviewMsChanged = { seekPreviewMs = it },
+                                    onToggleLike = onToggleLike,
+                                    onFireworkBurst = onFireworkBurst,
+                                )
+
+                                if (uiActions.isDesktop) {
+                                    DesktopVolumeBar(
+                                        volume = volume,
+                                        compact = compactLandscape,
+                                        onVolumeChange = onVolumeChange,
+                                        onToggleMute = onToggleMute,
+                                    )
+                                }
+
+                                LandscapeUtilityRow(
+                                    track = track,
+                                    showLyrics = showLyrics,
+                                    currentTrackHasComments = currentTrackHasComments,
+                                    repeatMode = playerState.repeatMode,
+                                    isShuffleEnabled = playerState.isShuffleEnabled,
+                                    isReverseOrderEnabled = playerState.isReverseOrderEnabled,
+                                    controlsLocked = queueEditLocked,
+                                    hapticsEnabled = hapticsEnabled,
+                                    compact = compactLandscape,
+                                    onOpenActions = { track?.let(onOpenTrackMenu) },
+                                    onToggleLyrics = onToggleLyrics,
+                                    onLongPressLyrics = onLongPressLyrics,
+                                    onCycleRepeat = onCycleRepeat,
+                                    onSetRepeatMode = onSetRepeatMode,
+                                    onShuffleQueue = onShuffleQueue,
+                                    onReverseQueue = onReverseQueue,
                                 )
                             }
-
-                            LandscapeUtilityRow(
-                                track = track,
-                                showLyrics = showLyrics,
-                                repeatMode = playerState.repeatMode,
-                                isShuffleEnabled = playerState.isShuffleEnabled,
-                                isReverseOrderEnabled = playerState.isReverseOrderEnabled,
-                                controlsLocked = queueEditLocked,
-                                hapticsEnabled = hapticsEnabled,
-                                compact = compactLandscape,
-                                onOpenActions = { track?.let(onOpenTrackMenu) },
-                                onToggleLyrics = onToggleLyrics,
-                                onCycleRepeat = onCycleRepeat,
-                                onSetRepeatMode = onSetRepeatMode,
-                                onShuffleQueue = onShuffleQueue,
-                                onReverseQueue = onReverseQueue,
-                            )
+                            HolidaySnowDepthSlot(plane = 2, zIndex = 1f, ownerPage = 0)
                         }
                     }
                 }
@@ -857,11 +903,12 @@ fun PlayerScreen(
                     hideCapsule = hideTopQueueCapsule,
                     queueOpenFractionProvider = queueOpenFractionProvider,
                     onCapsuleBoundsChanged = onQueueCapsuleBoundsChanged,
+                    modifier = Modifier.zIndex(3f),
                 )
 
                 AnimatedVisibility(
                     visible = playerState.isRemoteMirror && track != null,
-                    modifier = Modifier.padding(horizontal = 16.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp).zIndex(2f),
                 ) {
                     Column {
                         Spacer(modifier = Modifier.height(6.dp))
@@ -909,27 +956,28 @@ fun PlayerScreen(
                     onDeckCenterChanged = onDeckCenterChanged,
                     menuFlipProgressProvider = menuFlipProgressProvider,
                     swipeFractionState = swipeFractionState,
+                    buttonSwipeTrigger = buttonSwipeTrigger,
                     holdSeekDirectionProvider = { holdSeekDirectionState.intValue },
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                        .padding(horizontal = 4.dp),
+                        .padding(horizontal = 4.dp)
+                        .zIndex(1f),
                 )
 
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
+                        .padding(horizontal = 16.dp)
+                        .zIndex(2f),
                 ) {
                     PlayerTrackMetaAboveSeekbar(
                         track = track,
                         artistAvatarUrl = artistAvatarUrl,
-                        totalAllTimePlays = currentTrackAllTimePlays,
                         durationMs = playerState.durationMs,
                         seekPreviewMs = seekPreviewMs,
                         showRoomLockBadge = isGuestLocked,
                         compact = false,
-                        onOpenTrackStats = { track?.let(onOpenTrackStats) },
                         onOpenAlbum = { track?.let(onOpenAlbum) },
                         onOpenArtists = openTrackArtist,
                     )
@@ -946,7 +994,18 @@ fun PlayerScreen(
                         onSeekToMs = onSeekToMs,
                     )
 
-                    Spacer(modifier = Modifier.height(4.dp))
+                    if (track != null) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        PlayerTrackStatsBadgeRow(
+                            track = track,
+                            totalAllTimePlays = currentTrackAllTimePlays,
+                            compact = false,
+                            onOpenTrackStats = { onOpenTrackStats(track) },
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                    } else {
+                        Spacer(modifier = Modifier.height(4.dp))
+                    }
 
                     PlayerTransportRow(
                         track = track,
@@ -958,9 +1017,9 @@ fun PlayerScreen(
                         playbackLocked = playbackLocked,
                         skipLocked = skipLocked,
                         onToggleDislike = onToggleDislike,
-                        onPrev = onPrev,
+                        onPrev = handlePrevClick,
                         onTogglePlayPause = onTogglePlayPause,
-                        onNext = onNext,
+                        onNext = handleNextClick,
                         onBeginHoldSeek = onBeginHoldSeek,
                         onStepHoldSeek = onStepHoldSeek,
                         onEndHoldSeek = onEndHoldSeek,
@@ -982,6 +1041,7 @@ fun PlayerScreen(
 
                     Spacer(modifier = Modifier.height(4.dp))
                 }
+                HolidaySnowDepthSlot(plane = 2, zIndex = 2.5f, ownerPage = 0)
             }
         }
     }
@@ -1034,6 +1094,7 @@ private fun PlayerDeckStage(
     onDeckCenterChanged: ((Offset) -> Unit)? = null,
     menuFlipProgressProvider: () -> Float = { 0f },
     swipeFractionState: MutableFloatState? = null,
+    buttonSwipeTrigger: Pair<Int, Int> = 0 to 0,
     holdSeekDirectionProvider: () -> Int = { 0 },
     modifier: Modifier = Modifier,
 ) {
@@ -1041,11 +1102,6 @@ private fun PlayerDeckStage(
     val deckColors = LocalPlatterDeckColors.current
     val uiActions = LocalPlatformUiActions.current
     val showDiscLyrics = showLyrics && !uiActions.isDesktop
-    val lyricsDeckAlphaState = animateFloatAsState(
-        targetValue = if (showDiscLyrics) 0.54f else 1f,
-        animationSpec = tween(durationMillis = 220),
-        label = "deckLyricsAlpha",
-    )
     BoxWithConstraints(
         modifier = modifier,
         contentAlignment = Alignment.Center,
@@ -1072,7 +1128,6 @@ private fun PlayerDeckStage(
                 isPersonalTop = false,
             )
         }
-        val edgeBaseColor = androidx.compose.ui.graphics.lerp(colorScheme.surface, primaryColor, 0.28f)
         Box(
             modifier = Modifier
                 .size(deckSize)
@@ -1083,16 +1138,35 @@ private fun PlayerDeckStage(
         ) {
             OrbitalSpectrumHalo(
                 isPlaying = playerState.isVisuallyPlaying,
-                visible = !showDiscLyrics,
+                visible = true,
                 rhythmProvider = rhythmProvider,
                 primaryColor = primaryColor,
                 secondaryColor = secondaryColor,
                 isDark = deckColors.isDark,
                 coverWhiteness = playerState.coverWhiteness,
+                discDiameterFraction = 1f / 1.48f,
                 menuFlipProgressProvider = menuFlipProgressProvider,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .requiredSize(deckSize * 1.48f)
+                    .graphicsLayer {
+                        val p = menuFlipProgressProvider().coerceIn(0f, 1f)
+                        if (p > 0.0005f) {
+                            cameraDistance = 16f * this.density
+                            val discFrac = (p / 0.5f).coerceIn(0f, 1f)
+                            val theta = discFrac * (PI.toFloat() * 0.5f)
+                            val sinT = sin(theta)
+                            val s = 1f - 0.06f * sinT
+                            val discR = minOf(size.width, size.height) * (1f / 1.48f) * 0.475f * s
+                            val halfT = computeDiscFlipThicknessPx(discR, 2.2.dp.toPx(), 4.0.dp.toPx()) * 0.5f
+                            translationY = -halfT * sinT
+                            rotationX = discFrac * 90f
+                            scaleX = s
+                            scaleY = s
+                            alpha = computeDiscFlipHaloAlpha(p)
+                        }
+                    },
             )
-            // Extruded 3D cylindrical rim wall + floor shadow rendered behind the vertical tilting platter
+            // Realistic thin frosted-acrylic 3D platter rim rendered behind the vertically tilting disc
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val p = menuFlipProgressProvider().coerceIn(0f, 1f)
                 if (p <= 0.001f || p > 0.52f) return@Canvas
@@ -1101,33 +1175,20 @@ private fun PlayerDeckStage(
                 val sinT = sin(theta)
                 val cosT = cos(theta)
                 val edgeAlpha = if (p <= 0.48f) 1f else ((0.52f - p) / 0.04f).coerceIn(0f, 1f)
+                val rimAlpha = (edgeAlpha * sinT).coerceIn(0f, 1f)
+                if (rimAlpha <= 0.01f) return@Canvas
                 val s = 1f - 0.06f * sinT
                 val cx = size.width * 0.5f
                 val cy = size.height * 0.5f
                 val r = minOf(size.width, size.height) * 0.475f * s
-                val thicknessPx = (r * 0.074f).coerceIn(8.dp.toPx(), 14.dp.toPx())
+                val thicknessPx = computeDiscFlipThicknessPx(r, 2.2.dp.toPx(), 4.0.dp.toPx())
                 val halfT = thicknessPx * 0.5f
                 val edgeShift = halfT * sinT
                 val ry = (r * cosT).coerceAtLeast(0.5f)
                 val backCy = cy - edgeShift
                 val frontCy = cy + edgeShift
 
-                // Dynamic floor shadow under the vertically tilting disc
-                val shadowH = maxOf(ry * 0.45f, thicknessPx * 0.9f)
-                drawOval(
-                    color = Color.Black.copy(alpha = 0.28f * sinT * edgeAlpha),
-                    topLeft = Offset(cx - r * 0.96f, cy + maxOf(ry, halfT) * 0.94f),
-                    size = Size(r * 1.92f, shadowH),
-                )
-
-                // Darkened back face disc silhouette visible at steeper tilt angles
-                drawOval(
-                    color = edgeBaseColor.copy(alpha = 0.68f * edgeAlpha),
-                    topLeft = Offset(cx - r, backCy - ry),
-                    size = Size(r * 2f, ry * 2f),
-                )
-
-                // Extruded cylindrical platter wall connecting back and front lower arcs
+                // Extruded cylindrical frosted glass/vinyl wall connecting back and front lower arcs
                 val rimPath = Path().apply {
                     moveTo(cx + r, backCy)
                     arcTo(
@@ -1145,19 +1206,23 @@ private fun PlayerDeckStage(
                     )
                     close()
                 }
-                val rimBrush = if (currentMedalStyle != null) {
-                    medalMetallicBrush(
-                        style = currentMedalStyle,
-                        start = Offset(cx - r, 0f),
-                        end = Offset(cx + r, 0f),
+                val rimBrush = if (deckColors.isDark) {
+                    Brush.horizontalGradient(
+                        0.00f to Color(0xFF8CA4BE).copy(alpha = 0.22f * rimAlpha),
+                        0.18f to lerp(primaryColor, Color.White, 0.50f).copy(alpha = 0.30f * rimAlpha),
+                        0.50f to Color.White.copy(alpha = 0.44f * rimAlpha),
+                        0.82f to lerp(secondaryColor, Color.White, 0.50f).copy(alpha = 0.28f * rimAlpha),
+                        1.00f to Color(0xFF8CA4BE).copy(alpha = 0.20f * rimAlpha),
+                        startX = cx - r,
+                        endX = cx + r,
                     )
                 } else {
                     Brush.horizontalGradient(
-                        0.00f to Color.White.copy(alpha = 0.88f * edgeAlpha),
-                        0.26f to primaryColor.copy(alpha = 0.74f * edgeAlpha),
-                        0.52f to secondaryColor.copy(alpha = 0.82f * edgeAlpha),
-                        0.78f to primaryColor.copy(alpha = 0.68f * edgeAlpha),
-                        1.00f to Color.White.copy(alpha = 0.85f * edgeAlpha),
+                        0.00f to Color(0xFF334155).copy(alpha = 0.22f * rimAlpha),
+                        0.18f to lerp(primaryColor, Color(0xFF64748B), 0.45f).copy(alpha = 0.28f * rimAlpha),
+                        0.50f to Color.White.copy(alpha = 0.50f * rimAlpha),
+                        0.82f to lerp(secondaryColor, Color(0xFF64748B), 0.45f).copy(alpha = 0.26f * rimAlpha),
+                        1.00f to Color(0xFF334155).copy(alpha = 0.20f * rimAlpha),
                         startX = cx - r,
                         endX = cx + r,
                     )
@@ -1165,23 +1230,27 @@ private fun PlayerDeckStage(
                 drawPath(path = rimPath, brush = rimBrush)
                 drawPath(
                     path = rimPath,
-                    color = Color.Black.copy(alpha = 0.18f * edgeAlpha),
-                    style = Stroke(width = 1.dp.toPx()),
+                    color = if (deckColors.isDark) {
+                        Color.White.copy(alpha = 0.22f * rimAlpha)
+                    } else {
+                        Color.Black.copy(alpha = 0.10f * rimAlpha)
+                    },
+                    style = Stroke(width = 0.6.dp.toPx()),
                 )
 
-                // Specular rim ridge along the visible horizontal glass/metal edge
+                // Soft specular bevel hairline along the translucent LP rim
                 if (sinT > 0.25f) {
                     drawLine(
-                        color = Color.White.copy(alpha = 0.54f * sinT * edgeAlpha),
+                        color = Color.White.copy(alpha = 0.36f * sinT * edgeAlpha),
                         start = Offset(cx - r * 0.94f, cy),
                         end = Offset(cx + r * 0.94f, cy),
-                        strokeWidth = 1.5.dp.toPx(),
+                        strokeWidth = 0.85.dp.toPx(),
                         cap = StrokeCap.Round,
                     )
                 }
             }
 
-            val deckAnimationsActive = LocalPlatterAnimationsActive.current && !showDiscLyrics
+            val deckAnimationsActive = LocalPlatterAnimationsActive.current
             var lastWheelSeekAtMs by remember { mutableStateOf(0L) }
             var wheelAccumTargetMs by remember { mutableStateOf(0L) }
             Box(
@@ -1196,7 +1265,7 @@ private fun PlayerDeckStage(
                             val sinT = sin(theta)
                             val s = 1f - 0.06f * sinT
                             val r = minOf(size.width, size.height) * 0.475f * s
-                            val halfT = (r * 0.074f).coerceIn(8.dp.toPx(), 14.dp.toPx()) * 0.5f
+                            val halfT = computeDiscFlipThicknessPx(r, 2.2.dp.toPx(), 4.0.dp.toPx()) * 0.5f
                             translationY = -halfT * sinT
                             rotationX = discFrac * 90f
                             scaleX = s
@@ -1229,7 +1298,7 @@ private fun PlayerDeckStage(
                         prevQueueEngravingArtist = prevTrack?.artists.orEmpty(),
                         prevQueueEngravingTitle = prevTrack?.title.orEmpty(),
                         prevQueueEngravingPlayCount = prevTrack?.playCount ?: 0,
-                        isPlaying = playerState.isVisuallyPlaying && !showDiscLyrics,
+                        isPlaying = playerState.isVisuallyPlaying,
                         isTonearmOnRecord = playerState.isVisuallyTonearmOnRecord,
                         medalStyle = currentMedalStyle,
                         engravingArtist = track?.artists.orEmpty(),
@@ -1252,7 +1321,9 @@ private fun PlayerDeckStage(
                         onCommitLiveSwipeNext = onCommitLiveSwipeNext,
                         onCommitLiveSwipePrev = onCommitLiveSwipePrev,
                         swipeFractionState = swipeFractionState,
+                        buttonSwipeTrigger = buttonSwipeTrigger,
                         holdSeekDirectionProvider = holdSeekDirectionProvider,
+                        shadowAlphaProvider = { computeDiscFlipHaloAlpha(menuFlipProgressProvider()) },
                         onWheelSeekDeltaMs = if (uiActions.isDesktop && !controlsLocked && playerState.durationMs > 0L) {
                             { deltaMs ->
                                 val now = System.currentTimeMillis()
@@ -1265,24 +1336,14 @@ private fun PlayerDeckStage(
                         } else {
                             null
                         },
+                        trackKey = "${playerState.currentIndex}:${track?.id.orEmpty()}",
                         hasNextTrack = !skipLocked && playerState.hasNextTrack,
                         hasPrevTrack = !skipLocked && playerState.hasPrevTrack,
                         controlsLocked = controlsLocked,
                         skipLocked = skipLocked,
-                        freezeDiscEffectsProvider = { showDiscLyrics || isMenuFlipping || menuFlipProgressProvider() > 0.001f },
+                        freezeDiscEffectsProvider = { isMenuFlipping || menuFlipProgressProvider() > 0.001f },
                         onCenterCoverClick = onCenterCoverClick,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .then(
-                                if (showDiscLyrics && supportsAmbientImageBlur()) {
-                                    Modifier.blur(8.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
-                                } else {
-                                    Modifier
-                                },
-                            )
-                            .graphicsLayer {
-                                alpha = lyricsDeckAlphaState.value
-                            },
+                        modifier = Modifier.fillMaxSize(),
                     )
                 }
 
@@ -1294,7 +1355,7 @@ private fun PlayerDeckStage(
                     val sinT = sin(discFrac * (PI.toFloat() * 0.5f))
                     val r = minOf(size.width, size.height) * 0.475f
                     drawCircle(
-                        color = Color.Black.copy(alpha = 0.22f * sinT),
+                        color = Color.Black.copy(alpha = 0.09f * sinT),
                         radius = r,
                         center = Offset(size.width * 0.5f, size.height * 0.5f),
                     )
@@ -1303,14 +1364,8 @@ private fun PlayerDeckStage(
 
             AnimatedVisibility(
                 visible = showDiscLyrics,
-                enter = fadeIn(tween(220)) + scaleIn(
-                    initialScale = 0.92f,
-                    animationSpec = spring(dampingRatio = 0.88f, stiffness = 380f),
-                ),
-                exit = fadeOut(tween(170)) + scaleOut(
-                    targetScale = 0.94f,
-                    animationSpec = tween(170),
-                ),
+                enter = fadeIn(tween(340, easing = FastOutSlowInEasing)),
+                exit = fadeOut(tween(240, easing = FastOutSlowInEasing)),
             ) {
                 LyricsOverlay(
                     lyricsResult = playerState.lyricsResult,
@@ -1319,9 +1374,10 @@ private fun PlayerDeckStage(
                     onSeekToMs = onSeekToMs,
                     circular = true,
                     tintColor = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary,
-                    modifier = Modifier.size(deckSize * 0.91f),
+                    modifier = Modifier.size(deckSize * 0.945f),
                 )
             }
+            HolidaySnowDepthSlot(plane = 1, zIndex = 10f, ownerPage = 0)
         }
     }
 }
@@ -1331,119 +1387,100 @@ private fun PlayerDeckStage(
 private fun PlayerTrackMetaAboveSeekbar(
     track: Track?,
     artistAvatarUrl: String?,
-    totalAllTimePlays: Int,
     durationMs: Long,
     seekPreviewMs: Long? = null,
     showRoomLockBadge: Boolean,
     compact: Boolean,
-    onOpenTrackStats: () -> Unit,
     onOpenAlbum: () -> Unit,
     onOpenArtists: (List<ArtistRef>) -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val strings = LocalPlatterStrings.current
+    val liveAccentProvider = LocalPlatterLiveAccentProvider.current
     val refs = track?.artistRefs.orEmpty()
-    val avatarSize = if (compact) 32.dp else 38.dp
+    val avatarSize = if (compact) 15.dp else 17.dp
 
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(enabled = !track?.albumId.isNullOrBlank()) { onOpenAlbum() }
+                .padding(horizontal = 6.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                if (track != null) {
-                    val isFcTrack = LocalIsFckCensorTrack.current(track.id)
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable(onClick = onOpenTrackStats)
-                                .padding(vertical = 1.dp, horizontal = 2.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.MusicNote,
-                                contentDescription = null,
-                                tint = colorScheme.primary,
-                                modifier = Modifier.size(if (compact) 11.dp else 13.dp),
-                            )
-                            Text(
-                                text = totalAllTimePlays.toString(),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                            )
-                        }
-                        if (isFcTrack) {
-                            FckCensorBadge(compact = compact)
-                        }
-                    }
-                }
-                Text(
-                    text = track?.title ?: strings.chooseTrack,
-                    fontSize = if (compact) 16.5.sp else 19.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = colorScheme.onBackground,
-                    maxLines = 1,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(enabled = !track?.albumId.isNullOrBlank()) { onOpenAlbum() }
-                        .basicMarquee(iterations = if (LocalPlatterAnimationsActive.current) Int.MAX_VALUE else 0),
-                )
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(20.dp))
-                    .clickable(enabled = refs.isNotEmpty()) { onOpenArtists(refs) }
-                    .padding(start = 4.dp),
-            ) {
-                Text(
-                    text = track?.artists ?: strings.openCollectionOrWave,
-                    fontSize = if (compact) 12.sp else 13.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = colorScheme.onBackground.copy(alpha = 0.88f),
-                    maxLines = 1,
-                    textAlign = TextAlign.End,
-                    modifier = Modifier
-                        .widthIn(max = if (compact) 108.dp else 136.dp)
-                        .basicMarquee(iterations = if (LocalPlatterAnimationsActive.current) Int.MAX_VALUE else 0),
-                )
-                Box(
-                    modifier = Modifier
-                        .size(avatarSize)
-                        .clip(CircleShape)
-                        .background(colorScheme.surfaceVariant),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (!artistAvatarUrl.isNullOrBlank()) {
-                        AsyncImage(
-                            model = artistAvatarUrl,
-                            contentDescription = track?.artists,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Person,
-                            contentDescription = null,
-                            tint = colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(avatarSize * 0.56f),
-                        )
-                    }
-                }
-            }
+            LiveTintedText(
+                text = track?.title ?: strings.chooseTrack,
+                style = LocalTextStyle.current.merge(
+                    TextStyle(
+                        fontSize = if (compact) 16.5.sp else 19.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                    ),
+                ),
+                colorProvider = { liveAccentProvider?.invoke()?.onSurface ?: colorScheme.onBackground },
+                maxLines = 1,
+                modifier = Modifier.platterSlowMarquee(LocalPlatterAnimationsActive.current),
+            )
         }
 
-        Spacer(modifier = Modifier.height(if (compact) 2.dp else 4.dp))
+        Spacer(modifier = Modifier.height(2.dp))
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier
+                .clip(RoundedCornerShape(14.dp))
+                .clickable(enabled = refs.isNotEmpty()) { onOpenArtists(refs) }
+                .padding(horizontal = 6.dp, vertical = 1.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(avatarSize)
+                    .clip(CircleShape)
+                    .background(colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (!artistAvatarUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = artistAvatarUrl,
+                        contentDescription = track?.artists,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Person,
+                        contentDescription = null,
+                        tint = colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(avatarSize * 0.60f),
+                    )
+                }
+            }
+            LiveTintedText(
+                text = track?.artists ?: strings.openCollectionOrWave,
+                style = LocalTextStyle.current.merge(
+                    TextStyle(
+                        fontSize = if (compact) 11.sp else 12.sp,
+                        fontWeight = FontWeight.Normal,
+                        textAlign = TextAlign.Center,
+                    ),
+                ),
+                colorProvider = {
+                    (liveAccentProvider?.invoke()?.onSurfaceVariant ?: colorScheme.onSurfaceVariant)
+                        .copy(alpha = 0.86f)
+                },
+                maxLines = 1,
+                modifier = Modifier
+                    .widthIn(max = if (compact) 210.dp else 250.dp)
+                    .platterSlowMarquee(LocalPlatterAnimationsActive.current),
+            )
+        }
+
+        Spacer(modifier = Modifier.height(3.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1451,15 +1488,19 @@ private fun PlayerTrackMetaAboveSeekbar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (showRoomLockBadge) {
-                Icon(
-                    Icons.Rounded.Lock,
+                LiveTintedIcon(
+                    imageVector = Icons.Rounded.Lock,
                     contentDescription = strings.roomGuestControlledBadge,
-                    tint = colorScheme.primary,
-                    modifier = Modifier.size(12.dp),
+                    tintProvider = { liveAccentProvider?.invoke()?.primary ?: colorScheme.primary },
+                    modifier = Modifier.size(11.dp),
                 )
                 Spacer(modifier = Modifier.width(4.dp))
             }
             val activePreviewMs = seekPreviewMs
+            val timeStyle = MaterialTheme.typography.labelSmall.copy(
+                fontSize = if (compact) 10.5.sp else 11.sp,
+                fontWeight = FontWeight.Medium,
+            )
             if (activePreviewMs != null && durationMs > 0L) {
                 Text(
                     text = buildAnnotatedString {
@@ -1469,18 +1510,70 @@ private fun PlayerTrackMetaAboveSeekbar(
                         append(" / ")
                         append(formatDurationMs(durationMs))
                     },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colorScheme.onSurfaceVariant,
+                    style = timeStyle,
+                    color = colorScheme.onSurfaceVariant.copy(alpha = 0.82f),
                     maxLines = 1,
                 )
             } else {
-                Text(
+                LiveTintedText(
                     text = formatDurationMs(durationMs),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colorScheme.onSurfaceVariant,
+                    style = timeStyle,
+                    colorProvider = {
+                        (liveAccentProvider?.invoke()?.onSurfaceVariant ?: colorScheme.onSurfaceVariant)
+                            .copy(alpha = 0.78f)
+                    },
                     maxLines = 1,
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun PlayerTrackStatsBadgeRow(
+    track: Track?,
+    totalAllTimePlays: Int,
+    compact: Boolean,
+    onOpenTrackStats: () -> Unit,
+) {
+    if (track == null) return
+    val colorScheme = MaterialTheme.colorScheme
+    val liveAccentProvider = LocalPlatterLiveAccentProvider.current
+    val isFcTrack = LocalIsFckCensorTrack.current(track.id)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onOpenTrackStats)
+                .padding(vertical = 1.dp, horizontal = 4.dp),
+        ) {
+            LiveTintedIcon(
+                imageVector = Icons.Rounded.MusicNote,
+                contentDescription = null,
+                tintProvider = { liveAccentProvider?.invoke()?.primary ?: colorScheme.primary },
+                modifier = Modifier.size(if (compact) 10.dp else 11.dp),
+            )
+            LiveTintedText(
+                text = totalAllTimePlays.toString(),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = if (compact) 10.5.sp else 11.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+                colorProvider = {
+                    (liveAccentProvider?.invoke()?.onSurfaceVariant ?: colorScheme.onSurfaceVariant)
+                        .copy(alpha = 0.80f)
+                },
+                maxLines = 1,
+            )
+        }
+        if (isFcTrack) {
+            FckCensorBadge(compact = true)
         }
     }
 }
@@ -1594,14 +1687,16 @@ private fun PlayerSeekSection(
 private fun PlayerCurrentTimeLabel(
     positionMsFlow: StateFlow<Long>,
 ) {
+    val liveAccentProvider = LocalPlatterLiveAccentProvider.current
+    val fallbackOnSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
     val secFlow = remember(positionMsFlow) {
         positionMsFlow.map { it / 1000L }.distinctUntilChanged()
     }
     val posSec by secFlow.collectAsStateWithLifecycle(initialValue = positionMsFlow.value / 1000L)
-    Text(
+    LiveTintedText(
         text = formatDurationMs(posSec * 1000L),
         style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        colorProvider = { liveAccentProvider?.invoke()?.onSurfaceVariant ?: fallbackOnSurfaceVariant },
         maxLines = 1,
     )
 }
@@ -1703,6 +1798,18 @@ private fun PlayerTransportRow(
                         isDisliked = isDisliked,
                         tint = tint,
                         modifier = Modifier.size(reactionIconSize),
+                        tintProvider = if (liveAccentProvider != null) {
+                            {
+                                val live = liveAccentProvider()
+                                if (isDisliked) {
+                                    androidx.compose.ui.graphics.lerp(Color(0xFFD9383A), Color(0xFFE5484D), live.darkMix)
+                                } else {
+                                    live.onSurfaceVariant
+                                }
+                            }
+                        } else {
+                            null
+                        },
                     )
                 }
             }
@@ -1723,13 +1830,19 @@ private fun PlayerTransportRow(
                 onHoldSeekDirectionChanged = onHoldSeekDirectionChanged,
                 onHoldPreviewMsChanged = onSeekPreviewMsChanged,
             ) {
-                Icon(
-                    Icons.Rounded.SkipPrevious,
+                LiveTintedIcon(
+                    imageVector = Icons.Rounded.SkipPrevious,
                     contentDescription = strings.prevTrackDesc,
-                    tint = if (!skipLocked && track != null) {
-                        androidx.compose.ui.graphics.lerp(colorScheme.onSurface, colorScheme.primary, 0.24f)
-                    } else {
-                        colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                    tintProvider = {
+                        val live = liveAccentProvider?.invoke()
+                        val onSurf = live?.onSurface ?: colorScheme.onSurface
+                        val pri = live?.primary ?: colorScheme.primary
+                        val onVar = live?.onSurfaceVariant ?: colorScheme.onSurfaceVariant
+                        if (!skipLocked && track != null) {
+                            androidx.compose.ui.graphics.lerp(onSurf, pri, 0.24f)
+                        } else {
+                            onVar.copy(alpha = 0.38f)
+                        }
                     },
                     modifier = Modifier.size(skipIconSize),
                 )
@@ -1807,6 +1920,12 @@ private fun PlayerTransportRow(
                         label = "playGlyphMorph",
                     ) { playing ->
                         Canvas(modifier = Modifier.size(playIconSize)) {
+                            val live = liveAccentProvider?.invoke()
+                            val glyphColor = if (live != null) {
+                                if (live.darkMix >= 0.5f) Color.White else live.onPrimary
+                            } else {
+                                playGlyphColor
+                            }
                             val w = size.width
                             val h = size.height
                             if (playing) {
@@ -1817,13 +1936,13 @@ private fun PlayerTransportRow(
                                 val leftX = (w - barW * 2f - gap) * 0.5f
                                 val cr = CornerRadius(barW * 0.48f, barW * 0.48f)
                                 drawRoundRect(
-                                    color = playGlyphColor,
+                                    color = glyphColor,
                                     topLeft = Offset(leftX, topY),
                                     size = Size(barW, barH),
                                     cornerRadius = cr,
                                 )
                                 drawRoundRect(
-                                    color = playGlyphColor,
+                                    color = glyphColor,
                                     topLeft = Offset(leftX + barW + gap, topY),
                                     size = Size(barW, barH),
                                     cornerRadius = cr,
@@ -1845,7 +1964,7 @@ private fun PlayerTransportRow(
                                     quadraticTo(left, top - h * 0.02f, left + w * 0.08f, top)
                                     close()
                                 }
-                                drawPath(path = path, color = playGlyphColor)
+                                drawPath(path = path, color = glyphColor)
                             }
                         }
                     }
@@ -1868,13 +1987,19 @@ private fun PlayerTransportRow(
                 onHoldSeekDirectionChanged = onHoldSeekDirectionChanged,
                 onHoldPreviewMsChanged = onSeekPreviewMsChanged,
             ) {
-                Icon(
-                    Icons.Rounded.SkipNext,
+                LiveTintedIcon(
+                    imageVector = Icons.Rounded.SkipNext,
                     contentDescription = strings.nextTrackDesc,
-                    tint = if (!skipLocked && playerState.hasNextTrack) {
-                        androidx.compose.ui.graphics.lerp(colorScheme.onSurface, colorScheme.primary, 0.24f)
-                    } else {
-                        colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                    tintProvider = {
+                        val live = liveAccentProvider?.invoke()
+                        val onSurf = live?.onSurface ?: colorScheme.onSurface
+                        val pri = live?.primary ?: colorScheme.primary
+                        val onVar = live?.onSurfaceVariant ?: colorScheme.onSurfaceVariant
+                        if (!skipLocked && playerState.hasNextTrack) {
+                            androidx.compose.ui.graphics.lerp(onSurf, pri, 0.24f)
+                        } else {
+                            onVar.copy(alpha = 0.38f)
+                        }
                     },
                     modifier = Modifier.size(skipIconSize),
                 )
@@ -1907,12 +2032,21 @@ private fun PlayerTransportRow(
                     onTriggered = onToggleLike,
                     onBurst = { onFireworkBurst(true) },
                 ) { tint ->
-                    Icon(
-                        imageVector = if (isTrackLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                        contentDescription = strings.likeDesc,
-                        tint = tint,
-                        modifier = Modifier.size(reactionIconSize),
-                    )
+                    if (liveAccentProvider != null) {
+                        LiveTintedIcon(
+                            imageVector = if (isTrackLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            contentDescription = strings.likeDesc,
+                            tintProvider = { if (isTrackLiked) LikedPink else liveAccentProvider().onSurface },
+                            modifier = Modifier.size(reactionIconSize),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (isTrackLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            contentDescription = strings.likeDesc,
+                            tint = tint,
+                            modifier = Modifier.size(reactionIconSize),
+                        )
+                    }
                 }
             }
         }
@@ -2061,6 +2195,7 @@ private fun HoldSeekSkipButton(
 private fun LandscapeUtilityRow(
     track: Track?,
     showLyrics: Boolean,
+    currentTrackHasComments: Boolean,
     repeatMode: RepeatMode,
     isShuffleEnabled: Boolean,
     isReverseOrderEnabled: Boolean,
@@ -2069,6 +2204,7 @@ private fun LandscapeUtilityRow(
     compact: Boolean,
     onOpenActions: () -> Unit,
     onToggleLyrics: () -> Unit,
+    onLongPressLyrics: () -> Unit,
     onCycleRepeat: () -> Unit,
     onSetRepeatMode: (RepeatMode) -> Unit,
     onShuffleQueue: () -> Unit,
@@ -2076,6 +2212,8 @@ private fun LandscapeUtilityRow(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val strings = LocalPlatterStrings.current
+    val haptics = LocalHapticFeedback.current
+    val liveAccentProvider = LocalPlatterLiveAccentProvider.current
     val btnSize = if (compact) 34.dp else 38.dp
     val iconSize = if (compact) 17.dp else 19.dp
     Row(
@@ -2085,16 +2223,35 @@ private fun LandscapeUtilityRow(
     ) {
         GlassCircleButton(
             onClick = onToggleLyrics,
+            onLongClick = {
+                if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                onLongPressLyrics()
+            },
             size = btnSize,
             tint = if (showLyrics) colorScheme.primary else Color.Transparent,
             useContentBackdrop = false,
         ) {
-            Icon(
-                Icons.Rounded.Lyrics,
-                contentDescription = strings.lyricsDesc,
-                tint = if (showLyrics) colorScheme.primary else colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(iconSize),
-            )
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                LiveTintedIcon(
+                    imageVector = Icons.Rounded.Lyrics,
+                    contentDescription = strings.lyricsDesc,
+                    tintProvider = {
+                        val live = liveAccentProvider?.invoke()
+                        if (showLyrics) (live?.primary ?: colorScheme.primary) else (live?.onSurfaceVariant ?: colorScheme.onSurfaceVariant)
+                    },
+                    modifier = Modifier.size(iconSize),
+                )
+                if (track != null && currentTrackHasComments) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 6.dp, end = 6.dp)
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(colorScheme.primary),
+                    )
+                }
+            }
         }
         GlassCircleButton(
             onClick = onOpenActions,
@@ -2102,10 +2259,10 @@ private fun LandscapeUtilityRow(
             size = btnSize,
             useContentBackdrop = false,
         ) {
-            Icon(
-                Icons.Rounded.MoreHoriz,
+            LiveTintedIcon(
+                imageVector = Icons.Rounded.MoreHoriz,
                 contentDescription = strings.trackActionsDesc,
-                tint = colorScheme.onSurfaceVariant,
+                tintProvider = { liveAccentProvider?.invoke()?.onSurfaceVariant ?: colorScheme.onSurfaceVariant },
                 modifier = Modifier.size(iconSize),
             )
         }
@@ -2139,10 +2296,13 @@ private fun LandscapeUtilityRow(
                     ),
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Icon(
+                    LiveTintedIcon(
                         imageVector = if (repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                         contentDescription = strings.repeatOnDesc,
-                        tint = if (repeatMode != RepeatMode.OFF) colorScheme.primary else colorScheme.onSurfaceVariant,
+                        tintProvider = {
+                            val live = liveAccentProvider?.invoke()
+                            if (repeatMode != RepeatMode.OFF) (live?.primary ?: colorScheme.primary) else (live?.onSurfaceVariant ?: colorScheme.onSurfaceVariant)
+                        },
                         modifier = Modifier.size(iconSize),
                     )
                 }
@@ -2186,25 +2346,26 @@ private fun TopQueueBar(
     hideCapsule: Boolean = false,
     queueOpenFractionProvider: () -> Float = { 0f },
     onCapsuleBoundsChanged: ((Rect) -> Unit)? = null,
+    modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     val uiActions = LocalPlatformUiActions.current
     val animationsActive = LocalPlatterAnimationsActive.current
+    val liveAccentProvider = LocalPlatterLiveAccentProvider.current
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
     val barHeight = if (compact) 38.dp else 44.dp
     val defaultStripHeightPx = with(density) {
-        if (compact) (13.sp.toDp() + 5.dp + 3.dp + 46.dp).roundToPx()
-        else (14.sp.toDp() + 6.dp + 4.dp + 62.dp).roundToPx()
+        if (compact) 52.dp.roundToPx() else 66.dp.roundToPx()
     }
     var measuredStripHeightPx by remember { mutableIntStateOf(0) }
     val reservedStripHeightDp = with(density) {
         maxOf(defaultStripHeightPx, measuredStripHeightPx).toDp()
     }
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(top = if (compact) 0.dp else 2.dp, bottom = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -2226,13 +2387,14 @@ private fun TopQueueBar(
                 },
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        Icons.Rounded.Groups,
+                    LiveTintedIcon(
+                        imageVector = Icons.Rounded.Groups,
                         contentDescription = strings.roomTitle,
-                        tint = if (roomState.isActive) {
-                            colorScheme.primary
-                        } else {
-                            androidx.compose.ui.graphics.lerp(colorScheme.onBackground, colorScheme.primary, 0.28f)
+                        tintProvider = {
+                            val live = liveAccentProvider?.invoke()
+                            val pri = live?.primary ?: colorScheme.primary
+                            val onBg = live?.onSurface ?: colorScheme.onBackground
+                            if (roomState.isActive) pri else androidx.compose.ui.graphics.lerp(onBg, pri, 0.28f)
                         },
                         modifier = Modifier.size(if (compact) 19.dp else 21.dp),
                     )
@@ -2291,37 +2453,48 @@ private fun TopQueueBar(
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Text(
+                        LiveTintedText(
                             text = if (crate != null) sourceHeader else strings.startMyWaveCta,
-                            fontSize = if (compact) 11.sp else 12.sp,
-                            lineHeight = if (compact) 12.5.sp else 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colorScheme.onSurface,
-                            textAlign = TextAlign.Center,
+                            style = LocalTextStyle.current.merge(
+                                TextStyle(
+                                    fontSize = if (compact) 11.sp else 12.sp,
+                                    lineHeight = if (compact) 12.5.sp else 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    textAlign = TextAlign.Center,
+                                ),
+                            ),
+                            colorProvider = { liveAccentProvider?.invoke()?.onSurface ?: colorScheme.onSurface },
                             maxLines = 1,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .basicMarquee(iterations = if (animationsActive) Int.MAX_VALUE else 0),
+                                .platterSlowMarquee(animationsActive),
                         )
                         val modeSuffix = when {
                             isReverseOrderEnabled -> " · ${strings.reverseOrderBadge}"
                             isShuffleEnabled -> " · ${strings.shuffleOrderBadge}"
                             else -> ""
                         }
-                        Text(
+                        LiveTintedText(
                             text = if (crate != null && totalCount > 0) {
                                 strings.queuePositionSubline(currentIndex, totalCount) + modeSuffix
                             } else {
                                 strings.tapToEnableRecs
                             },
-                            fontSize = if (compact) 9.5.sp else 10.sp,
-                            lineHeight = if (compact) 10.5.sp else 11.5.sp,
-                            color = if (isReverseOrderEnabled || isShuffleEnabled) {
-                                colorScheme.primary
-                            } else {
-                                colorScheme.onSurfaceVariant
+                            style = LocalTextStyle.current.merge(
+                                TextStyle(
+                                    fontSize = if (compact) 9.5.sp else 10.sp,
+                                    lineHeight = if (compact) 10.5.sp else 11.5.sp,
+                                    textAlign = TextAlign.Center,
+                                ),
+                            ),
+                            colorProvider = {
+                                val live = liveAccentProvider?.invoke()
+                                if (isReverseOrderEnabled || isShuffleEnabled) {
+                                    live?.primary ?: colorScheme.primary
+                                } else {
+                                    live?.onSurfaceVariant ?: colorScheme.onSurfaceVariant
+                                }
                             },
-                            textAlign = TextAlign.Center,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.fillMaxWidth(),
@@ -2339,10 +2512,15 @@ private fun TopQueueBar(
                     alpha = (1f - queueOpenFractionProvider() * 4.5f).coerceIn(0f, 1f)
                 },
             ) {
-                Icon(
-                    Icons.Rounded.Search,
+                LiveTintedIcon(
+                    imageVector = Icons.Rounded.Search,
                     contentDescription = strings.searchDesc,
-                    tint = androidx.compose.ui.graphics.lerp(colorScheme.onBackground, colorScheme.primary, 0.28f),
+                    tintProvider = {
+                        val live = liveAccentProvider?.invoke()
+                        val onBg = live?.onSurface ?: colorScheme.onBackground
+                        val pri = live?.primary ?: colorScheme.primary
+                        androidx.compose.ui.graphics.lerp(onBg, pri, 0.28f)
+                    },
                     modifier = Modifier.size(if (compact) 19.dp else 21.dp),
                 )
             }
@@ -2657,43 +2835,22 @@ private fun TopQueueUpcomingCard(
     onClick: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val deckColors = LocalPlatterDeckColors.current
     val popularTrackIds = LocalPopularTrackIds.current
-    Column(
+    val coverSize = if (compact) 52.dp else 66.dp
+    val scrimBase = if (isDragging) {
+        androidx.compose.ui.graphics.lerp(Color.Black, colorScheme.primary, 0.35f)
+    } else {
+        Color.Black
+    }
+    Box(
         modifier = Modifier
-            .width(if (compact) 68.dp else 86.dp)
+            .width(coverSize * 1.46f)
             .then(if (!isDragging) Modifier.clickable(onClick = onClick) else Modifier),
-        horizontalAlignment = Alignment.CenterHorizontally,
+        contentAlignment = Alignment.CenterStart,
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .background(
-                    when {
-                        isDragging -> colorScheme.primaryContainer.copy(alpha = 0.92f)
-                        deckColors.isDark -> Color.Black.copy(alpha = 0.48f)
-                        else -> Color.White.copy(alpha = 0.72f)
-                    },
-                )
-                .padding(horizontal = 5.dp, vertical = if (compact) 2.dp else 2.5.dp),
-        ) {
-            Text(
-                text = nextTrack.title,
-                fontSize = if (compact) 8.5.sp else 9.5.sp,
-                lineHeight = if (compact) 10.5.sp else 11.5.sp,
-                fontWeight = if (isDragging) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (isDragging) colorScheme.onPrimaryContainer else colorScheme.onSurface,
-                maxLines = 1,
-                modifier = Modifier.basicMarquee(
-                    iterations = if (marqueeActive) Int.MAX_VALUE else 0,
-                ),
-            )
-        }
-        Spacer(modifier = Modifier.height(if (compact) 3.dp else 4.dp))
         VinylTrackCover(
             coverUrl = nextTrack.coverUrl(200),
-            size = if (compact) 46.dp else 62.dp,
+            size = coverSize,
             isActive = isDragging,
             isPopular = nextTrack.isPopular || popularTrackIds.contains(nextTrack.id),
             isPersonalTop = isPersonalTop,
@@ -2704,6 +2861,42 @@ private fun TopQueueUpcomingCard(
             onLongPressPlayStats = onLongPressPlayStats,
             audioEnergyProvider = audioEnergyProvider,
             animateEffects = animateFire,
+            jacketOverlay = {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .fillMaxHeight(0.56f)
+                        .background(
+                            Brush.verticalGradient(
+                                0.00f to Color.Transparent,
+                                0.34f to scrimBase.copy(alpha = 0.28f),
+                                0.74f to scrimBase.copy(alpha = 0.68f),
+                                1.00f to scrimBase.copy(alpha = 0.86f),
+                            ),
+                        ),
+                )
+                Text(
+                    text = nextTrack.title,
+                    fontSize = if (compact) 8.5.sp else 9.5.sp,
+                    lineHeight = if (compact) 10.sp else 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    maxLines = 1,
+                    style = TextStyle(
+                        shadow = Shadow(
+                            color = Color.Black.copy(alpha = 0.90f),
+                            offset = Offset(0f, 1f),
+                            blurRadius = 5f,
+                        ),
+                    ),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 3.5.dp, vertical = 2.5.dp)
+                        .platterSlowMarquee(marqueeActive),
+                )
+            },
         )
     }
 }
@@ -2932,4 +3125,14 @@ private class PlaySheenBrushCache {
             cachedBrush = it
         }
     }
+}
+
+internal fun computeDiscFlipThicknessPx(platterRadiusPx: Float, minPx: Float, maxPx: Float): Float =
+    (platterRadiusPx * 0.020f).coerceIn(minPx, maxPx)
+
+internal fun computeDiscFlipHaloAlpha(menuFlipProgress: Float): Float {
+    val p = menuFlipProgress.coerceIn(0f, 1f)
+    if (p >= 0.5f) return 0f
+    val theta = (p / 0.5f) * (PI.toFloat() * 0.5f)
+    return cos(theta).coerceIn(0f, 1f).pow(0.65f)
 }

@@ -262,4 +262,77 @@ class ListeningRecapCalculatorTest {
         assertEquals(2, trackDetails.libraryRank)
         assertEquals(25.0, trackDetails.librarySharePercent, 0.1)
     }
+
+    @Test
+    fun `year recap computes peakDay, artist topTrack, firstPlayedEpochDay, seasons, and top5Share`() {
+        val artistA = ArtistRef(100L, "Artist Alpha")
+        val artistB = ArtistRef(200L, "Artist Beta")
+        val t1 = Track(id = "s1", title = "Anthem One", artists = "Artist Alpha", artistRefs = listOf(artistA), durationMs = 180_000L, playCount = 6)
+        val t2 = Track(id = "s2", title = "Summer Track", artists = "Artist Beta", artistRefs = listOf(artistB), durationMs = 240_000L, playCount = 4)
+
+        val snapshot = ListeningStatsSnapshot(
+            periodRangeLabel = "1 января — 3 декабря",
+            trackStats = mapOf(
+                "s1" to TrackListeningStats(
+                    trackId = "s1",
+                    monthCount = 6,
+                    yearCount = 6,
+                    allTimeCount = 6,
+                    monthlyBuckets = listOf(MonthlyBucket(11, "Ноябрь", 6.0)),
+                    firstPlayedAtMs = msOn(2026, 11, 14, 10),
+                ),
+                "s2" to TrackListeningStats(
+                    trackId = "s2",
+                    monthCount = 0,
+                    yearCount = 4,
+                    allTimeCount = 4,
+                    monthlyBuckets = listOf(MonthlyBucket(7, "Июль", 4.0)),
+                    firstPlayedAtMs = msOn(2026, 7, 3, 15),
+                ),
+            ),
+            topArtists = listOf(
+                ArtistListeningStats(100L, "Artist Alpha", null, 6.0, listOf(MonthlyBucket(11, "Ноябрь", 6.0))),
+                ArtistListeningStats(200L, "Artist Beta", null, 4.0, listOf(MonthlyBucket(7, "Июль", 4.0))),
+            ),
+        )
+        val events = listOf(
+            PlayEventEntity(trackId = "s1", albumId = null, playedAtMs = msOn(2026, 11, 14, 20), listenedMs = 180_000L),
+            PlayEventEntity(trackId = "s1", albumId = null, playedAtMs = msOn(2026, 11, 14, 21), listenedMs = 180_000L),
+            PlayEventEntity(trackId = "s1", albumId = null, playedAtMs = msOn(2026, 11, 14, 22), listenedMs = 180_000L),
+            PlayEventEntity(trackId = "s2", albumId = null, playedAtMs = msOn(2026, 7, 3, 15), listenedMs = 240_000L),
+        )
+
+        val yearRecap = ListeningRecapCalculator.compute(
+            period = PlayStatsPeriod.YEAR,
+            snapshot = snapshot,
+            tracksById = mapOf("s1" to t1, "s2" to t2),
+            playEvents = events,
+            today = today,
+            zoneId = zone,
+        )
+
+        assertNotNull(yearRecap.peakDay)
+        assertEquals(LocalDate.of(2026, 11, 14).toEpochDay(), yearRecap.peakDay?.epochDay)
+        assertEquals(3, yearRecap.peakDay?.plays)
+        assertEquals("Anthem One", yearRecap.peakDay?.topTrackTitle)
+        assertEquals(LocalDate.of(2026, 11, 14).toEpochDay(), yearRecap.repeatChampion?.peakDayEpochDay)
+        assertEquals(LocalDate.of(2026, 11, 14).toEpochDay(), yearRecap.topTracks.first().firstPlayedEpochDay)
+        assertEquals(100, yearRecap.top5TracksSharePercent)
+
+        val alpha = yearRecap.topArtists.first()
+        assertEquals("s1", alpha.topTrack?.id)
+        assertEquals("Anthem One", alpha.topTrackTitle)
+        assertEquals(1, alpha.tracksCount)
+        assertEquals(18, alpha.estimatedMinutes)
+        assertEquals("Ноябрь", alpha.peakMonthName)
+
+        assertEquals(2, yearRecap.seasons.size)
+        val summer = yearRecap.seasons.first { it.nameRu == "Лето" }
+        val autumn = yearRecap.seasons.first { it.nameRu == "Осень" }
+        assertEquals(40, summer.sharePercent)
+        assertEquals("Artist Beta", summer.topHighlight)
+        assertEquals(60, autumn.sharePercent)
+        assertEquals("Artist Alpha", autumn.topHighlight)
+        assertEquals("14 ноября", ListeningRecapCalculator.formatDayMonthRu(LocalDate.of(2026, 11, 14).toEpochDay()))
+    }
 }

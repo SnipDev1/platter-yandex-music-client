@@ -1,7 +1,8 @@
 package com.platter.music.ui.player
 
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.Animatable as ColorAnimatable
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -69,9 +70,10 @@ import com.platter.music.domain.model.formatYandexCoverUrl
 import com.platter.music.playback.AudioRhythmSnapshot
 import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.PlatformEngravedRingText
+import com.platter.music.platform.PlatformHolidayDiscFrostOverlay
 import com.platter.music.platform.PlatformVinylDiscSurface
-import com.platter.music.platform.PlatformVinylSpindleOverlay
 import com.platter.music.platform.rememberPlatformTiltLightOffset
+import com.platter.music.ui.holiday.LocalHolidayDiscFrostEnabled
 import com.platter.music.ui.components.DISC_LABEL_RADIUS_FRAC
 import com.platter.music.ui.components.DISC_RING_OUTER_FRAC
 import com.platter.music.ui.components.DiscMedalStyle
@@ -90,7 +92,6 @@ import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.roundToLong
 
-private const val DISC_SPINDLE_RADIUS_FRAC = 0.032f
 private const val DISC_INNER_GROOVE_FRAC = DISC_RING_OUTER_FRAC + 0.004f
 private const val DISC_OUTER_GROOVE_FRAC = 0.960f
 
@@ -159,7 +160,9 @@ fun TurntableDeck(
     onCommitLiveSwipeNext: () -> Unit,
     onCommitLiveSwipePrev: () -> Unit,
     swipeFractionState: MutableFloatState? = null,
+    buttonSwipeTrigger: Pair<Int, Int> = 0 to 0,
     holdSeekDirectionProvider: () -> Int = { 0 },
+    shadowAlphaProvider: () -> Float = { 1f },
     onWheelSeekDeltaMs: ((Long) -> Unit)? = null,
     hasNextTrack: Boolean = nextCoverUrl != null,
     hasPrevTrack: Boolean = prevQueueCoverUrl != null,
@@ -167,6 +170,7 @@ fun TurntableDeck(
     skipLocked: Boolean = controlsLocked,
     freezeDiscEffectsProvider: () -> Boolean = { false },
     onCenterCoverClick: (() -> Unit)? = null,
+    trackKey: Any? = coverUrl,
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalHapticFeedback.current
@@ -229,15 +233,27 @@ fun TurntableDeck(
             angleDeg = platterAngleDeg,
         ),
     )
+    var prevTrackedKey by remember { mutableStateOf(trackKey) }
+    var lastKnownSnap by remember { mutableStateOf(latestCurrentSnap) }
+    var swapOutgoingSnap by remember { mutableStateOf<SettlingDiscSnapshot?>(null) }
+    if (trackKey != prevTrackedKey) {
+        swapOutgoingSnap = lastKnownSnap
+        prevTrackedKey = trackKey
+    }
+    lastKnownSnap = latestCurrentSnap
 
     fun activeSwipePx(): Float =
         if (dragMode == DragMode.TRACK_SWIPE) manualDragPxState.floatValue else liveSwipeOffset.value
+
+    // Programmatic button-triggered two-disc swap animation (only runs once per epoch, never on offscreen tab)
+    val swapProgress = remember { Animatable(1f) }
 
     val freezeSwipeBlur: () -> Boolean = {
         latestFreezeDiscEffects() ||
             dragMode == DragMode.TRACK_SWIPE ||
             settleUsesPreviousCover ||
-            liveSwipeOffset.value != 0f
+            liveSwipeOffset.value != 0f ||
+            swapProgress.value < 0.999f
     }
 
     fun launchSwipeSettle(
@@ -248,21 +264,22 @@ fun TurntableDeck(
         stiffness: Float,
         dampingRatio: Float,
     ) {
-        val prevEpochJob = swipeSnapJob
-        prevEpochJob?.cancel()
+        swipeSnapJob?.cancel()
         val epoch = ++swipeSnapEpoch
         val isCommit = commitDirection != 0
         if (isCommit) {
             settlingOutgoingSnap = latestCurrentSnap
-            if (commitDirection > 0) latestOnCommitLiveSwipeNext() else latestOnCommitLiveSwipePrev()
-            settleDirection = commitDirection
             settleUsesPreviousCover = true
+            settleDirection = commitDirection
+            if (commitDirection > 0) latestOnCommitLiveSwipeNext() else latestOnCommitLiveSwipePrev()
         } else {
-            settleDirection = 0
+            settlingOutgoingSnap = null
             settleUsesPreviousCover = false
+            settleDirection = 0
         }
         swipeSnapJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
+                swapProgress.snapTo(1f)
                 liveSwipeOffset.snapTo(startPos)
                 swipeFractionState?.floatValue = (startPos / slideStepPx).coerceIn(-1f, 1f)
                 liveSwipeOffset.animateTo(
@@ -270,14 +287,11 @@ fun TurntableDeck(
                     animationSpec = spring(
                         dampingRatio = dampingRatio,
                         stiffness = stiffness,
-                        visibilityThreshold = 0.75f,
+                        visibilityThreshold = 1.2f,
                     ),
                     initialVelocity = initialVelocityPxPerSec,
                 ) {
                     swipeFractionState?.floatValue = (value / slideStepPx).coerceIn(-1f, 1f)
-                }
-                if (swipeSnapEpoch == epoch) {
-                    liveSwipeOffset.snapTo(0f)
                 }
             } finally {
                 if (swipeSnapEpoch == epoch) {
@@ -290,8 +304,6 @@ fun TurntableDeck(
         }
     }
 
-    // Programmatic button-triggered two-disc swap animation (only runs once per epoch, never on offscreen tab)
-    val swapProgress = remember { Animatable(1f) }
     LaunchedEffect(recordSwapEpoch, animationsActive) {
         if (recordSwapEpoch > lastAnimatedSwapEpoch && recordSwapEpoch > 0) {
             onSwapEpochAnimated(recordSwapEpoch)
@@ -302,7 +314,11 @@ fun TurntableDeck(
             swapProgress.snapTo(0f)
             swapProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+                animationSpec = spring(
+                    dampingRatio = 0.94f,
+                    stiffness = 210f,
+                    visibilityThreshold = 0.001f,
+                ),
             )
         }
     }
@@ -310,8 +326,7 @@ fun TurntableDeck(
     LaunchedEffect(coverUrl, durationMs, controlsLocked) {
         isCoastingScrub = false
         coastVelocityDegPerSec = 0f
-        if (dragMode == DragMode.NONE && liveSwipeOffset.value == 0f) {
-            settleUsesPreviousCover = false
+        if (dragMode == DragMode.NONE && liveSwipeOffset.value == 0f && !settleUsesPreviousCover) {
             swipeFractionState?.floatValue = 0f
         }
     }
@@ -448,11 +463,14 @@ fun TurntableDeck(
         }
     }
 
-    val animatedAccentState = animateColorAsState(
-        targetValue = accentColor,
-        animationSpec = tween(600),
-        label = "deckAccent",
-    )
+    val animatedAccent = remember { ColorAnimatable(accentColor) }
+    LaunchedEffect(accentColor) {
+        if (settleUsesPreviousCover) {
+            animatedAccent.snapTo(accentColor)
+        } else {
+            animatedAccent.animateTo(accentColor, tween(460, easing = FastOutSlowInEasing))
+        }
+    }
 
     BoxWithConstraints(
         modifier = modifier.aspectRatio(1f),
@@ -465,8 +483,28 @@ fun TurntableDeck(
 
         val touchSlopPx = with(density) { 10.dp.toPx() }
         val swipeVelThresholdPx = with(density) { 180.dp.toPx() }
-        val snapInitVelPx = with(density) { 140.dp.toPx() }
+        val snapInitVelPx = with(density) { 300.dp.toPx() }
         val slideStepPx = widthPx * 1.04f
+
+        var lastHandledButtonSwipeEpoch by remember { mutableIntStateOf(0) }
+        LaunchedEffect(buttonSwipeTrigger.first) {
+            val (epoch, btnDir) = buttonSwipeTrigger
+            if (epoch > lastHandledButtonSwipeEpoch && epoch > 0 && btnDir != 0) {
+                lastHandledButtonSwipeEpoch = epoch
+                if (!animationsActive || slideStepPx <= 1f) {
+                    if (btnDir > 0) latestOnCommitLiveSwipeNext() else latestOnCommitLiveSwipePrev()
+                    return@LaunchedEffect
+                }
+                launchSwipeSettle(
+                    startPos = if (btnDir > 0) slideStepPx else -slideStepPx,
+                    initialVelocityPxPerSec = 0f,
+                    slideStepPx = slideStepPx,
+                    commitDirection = btnDir,
+                    stiffness = 210f,
+                    dampingRatio = 0.94f,
+                )
+            }
+        }
 
         val wheelSeekMod = if (onWheelSeekDeltaMs != null) {
             Modifier.pointerInput(onWheelSeekDeltaMs, widthPx, heightPx) {
@@ -596,16 +634,16 @@ fun TurntableDeck(
                                             initialVelocityPxPerSec = vx.coerceAtMost(-snapInitVelPx),
                                             slideStepPx = slideStepPx,
                                             commitDirection = 1,
-                                            stiffness = 620f,
-                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                            stiffness = 240f,
+                                            dampingRatio = 0.94f,
                                         )
                                         commitPrev -> launchSwipeSettle(
                                             startPos = (clamped - slideStepPx).coerceIn(-slideStepPx, 0f),
                                             initialVelocityPxPerSec = vx.coerceAtLeast(snapInitVelPx),
                                             slideStepPx = slideStepPx,
                                             commitDirection = -1,
-                                            stiffness = 620f,
-                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                            stiffness = 240f,
+                                            dampingRatio = 0.94f,
                                         )
                                         else -> swipeSnapJob?.cancel()
                                     }
@@ -617,7 +655,7 @@ fun TurntableDeck(
                                 return@awaitEachGesture
                             }
 
-                                if (enteredSwipe) {
+                            if (enteredSwipe) {
                                 dragMode = DragMode.TRACK_SWIPE
                                 settleUsesPreviousCover = false
                                 settleDirection = 0
@@ -654,24 +692,24 @@ fun TurntableDeck(
                                                 initialVelocityPxPerSec = vxPxPerSec.coerceAtMost(-snapInitVelPx),
                                                 slideStepPx = slideStepPx,
                                                 commitDirection = 1,
-                                                stiffness = 620f,
-                                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                                stiffness = 280f,
+                                                dampingRatio = 0.94f,
                                             )
                                             commitPrev -> launchSwipeSettle(
                                                 startPos = (currentOffset - slideStepPx).coerceIn(-slideStepPx, 0f),
                                                 initialVelocityPxPerSec = vxPxPerSec.coerceAtLeast(snapInitVelPx),
                                                 slideStepPx = slideStepPx,
                                                 commitDirection = -1,
-                                                stiffness = 620f,
-                                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                                stiffness = 280f,
+                                                dampingRatio = 0.94f,
                                             )
                                             else -> launchSwipeSettle(
                                                 startPos = currentOffset,
                                                 initialVelocityPxPerSec = vxPxPerSec,
                                                 slideStepPx = slideStepPx,
                                                 commitDirection = 0,
-                                                stiffness = 460f,
-                                                dampingRatio = 0.96f,
+                                                stiffness = 300f,
+                                                dampingRatio = 0.92f,
                                             )
                                         }
                                         break
@@ -793,19 +831,29 @@ fun TurntableDeck(
             val primaryColorFallback = colorScheme.primary
             val glowBrushCache = remember { AmbientGlowBrushCache() }
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val baseGlowColor = if (coverUrl != null) animatedAccentState.value else primaryColorFallback
+                val baseGlowColor = if (coverUrl != null) {
+                    if (settleUsesPreviousCover) accentColor else animatedAccent.value
+                } else {
+                    primaryColorFallback
+                }
                 val swipePx = activeSwipePx()
                 val glowColor = when {
-                    swipePx < -0.5f && nextCoverUrl != null -> lerp(
-                        baseGlowColor,
-                        nextAccentColor,
-                        (-swipePx / slideStepPx).coerceIn(0f, 1f),
-                    )
-                    swipePx > 0.5f && prevQueueCoverUrl != null -> lerp(
-                        baseGlowColor,
-                        prevQueueAccentColor,
-                        (swipePx / slideStepPx).coerceIn(0f, 1f),
-                    )
+                    swipePx < -0.5f && (settleDirection < 0 && settleUsesPreviousCover || nextCoverUrl != null) -> {
+                        val targetRight = if (dragMode == DragMode.NONE && settleDirection < 0 && settleUsesPreviousCover) {
+                            settlingOutgoingSnap?.accentColor ?: nextAccentColor
+                        } else {
+                            nextAccentColor
+                        }
+                        lerp(baseGlowColor, targetRight, (-swipePx / slideStepPx).coerceIn(0f, 1f))
+                    }
+                    swipePx > 0.5f && (settleDirection > 0 && settleUsesPreviousCover || prevQueueCoverUrl != null) -> {
+                        val targetLeft = if (dragMode == DragMode.NONE && settleDirection > 0 && settleUsesPreviousCover) {
+                            settlingOutgoingSnap?.accentColor ?: prevQueueAccentColor
+                        } else {
+                            prevQueueAccentColor
+                        }
+                        lerp(baseGlowColor, targetLeft, (swipePx / slideStepPx).coerceIn(0f, 1f))
+                    }
                     else -> baseGlowColor
                 }
                 val glowRadius = (platterRadius * 1.24f).coerceAtLeast(1f)
@@ -853,6 +901,7 @@ fun TurntableDeck(
             Box(modifier = Modifier.fillMaxSize()) {
                 // Programmatic swap outgoing disc
                 if (showOutgoingSwap) {
+                    val outSnap = swapOutgoingSnap
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -860,18 +909,23 @@ fun TurntableDeck(
                                 val swapFraction = swapProgress.value
                                 val outgoingTranslation = -dir * slideStepPx * swapFraction
                                 translationX = outgoingTranslation
-                                alpha = (1f - swapFraction * 0.65f).coerceIn(0f, 1f)
                             },
                     ) {
                         VinylDiscVisual(
-                            coverUrl = previousCoverUrl,
+                            coverUrl = outSnap?.coverUrl ?: previousCoverUrl,
                             platterCenter = platterCenter,
                             platterRadius = platterRadius,
-                            platterAngleProvider = { platterAngleDeg },
+                            platterAngleProvider = { outSnap?.angleDeg ?: platterAngleDeg },
                             lightTiltProvider = { lightTiltState.value },
+                            medalStyle = outSnap?.medalStyle,
+                            engravingArtist = outSnap?.engravingArtist.orEmpty(),
+                            engravingTitle = outSnap?.engravingTitle.orEmpty(),
+                            engravingPlayCount = outSnap?.engravingPlayCount ?: 0,
                             deckColors = deckColors,
-                            accentColor = accentColor,
-                            secondaryAccentColor = secondaryAccentColor,
+                            accentColor = outSnap?.accentColor ?: accentColor,
+                            secondaryAccentColor = outSnap?.secondaryAccentColor ?: secondaryAccentColor,
+                            coverWhiteness = outSnap?.coverWhiteness ?: coverWhiteness,
+                            shadowAlphaProvider = shadowAlphaProvider,
                             translationXProvider = { -dir * slideStepPx * swapProgress.value },
                             freezeBackdropProvider = freezeSwipeBlur,
                             shaderSlot = 1,
@@ -908,6 +962,7 @@ fun TurntableDeck(
                             accentColor = if (isSettlingPrev) (outSnap?.accentColor ?: accentColor) else nextAccentColor,
                             secondaryAccentColor = if (isSettlingPrev) (outSnap?.secondaryAccentColor ?: secondaryAccentColor) else nextSecondaryAccentColor,
                             coverWhiteness = if (isSettlingPrev) (outSnap?.coverWhiteness ?: coverWhiteness) else nextCoverWhiteness,
+                            shadowAlphaProvider = shadowAlphaProvider,
                             translationXProvider = { slideStepPx + activeSwipePx() },
                             freezeBackdropProvider = freezeSwipeBlur,
                             shaderSlot = 1,
@@ -944,6 +999,7 @@ fun TurntableDeck(
                             accentColor = if (isSettlingNext) (outSnap?.accentColor ?: accentColor) else prevQueueAccentColor,
                             secondaryAccentColor = if (isSettlingNext) (outSnap?.secondaryAccentColor ?: secondaryAccentColor) else prevQueueSecondaryAccentColor,
                             coverWhiteness = if (isSettlingNext) (outSnap?.coverWhiteness ?: coverWhiteness) else prevQueueCoverWhiteness,
+                            shadowAlphaProvider = shadowAlphaProvider,
                             translationXProvider = { -slideStepPx + activeSwipePx() },
                             freezeBackdropProvider = freezeSwipeBlur,
                             shaderSlot = 2,
@@ -979,6 +1035,7 @@ fun TurntableDeck(
                         accentColor = accentColor,
                         secondaryAccentColor = secondaryAccentColor,
                         coverWhiteness = coverWhiteness,
+                        shadowAlphaProvider = shadowAlphaProvider,
                         translationXProvider = {
                             val swapFraction = swapProgress.value
                             val progOffset = if (swapFraction < 0.999f && recordSwapEpoch > 0) {
@@ -1036,6 +1093,7 @@ private fun VinylDiscVisual(
     engravingArtist: String = "",
     engravingTitle: String = "",
     engravingPlayCount: Int = 0,
+    shadowAlphaProvider: () -> Float = { 1f },
     translationXProvider: () -> Float = { 0f },
     freezeBackdropProvider: () -> Boolean = { false },
     shaderSlot: Int = 0,
@@ -1047,19 +1105,23 @@ private fun VinylDiscVisual(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Subtle ambient elevation shadow so the crystal platter floats over background artwork
+        // Soft ambient elevation shadow calibrated to fade smoothly as the disc tilts in 3D
         Canvas(modifier = Modifier.fillMaxSize()) {
             if (platterRadius <= 1f) return@Canvas
+            val shadowFade = shadowAlphaProvider().coerceIn(0f, 1f)
+            if (shadowFade <= 0.005f) return@Canvas
+            val shadowAlpha = (if (deckColors.isDark) 0.10f else 0.075f) * shadowFade
+            val shadowCenter = platterCenter + Offset(0f, platterRadius * 0.016f)
             drawCircle(
                 brush = Brush.radialGradient(
-                    0.82f to Color.Transparent,
-                    0.95f to Color.Black.copy(alpha = 0.22f),
+                    0.78f to Color.Transparent,
+                    0.92f to Color.Black.copy(alpha = shadowAlpha),
                     1.00f to Color.Transparent,
-                    center = platterCenter + Offset(0f, platterRadius * 0.025f),
-                    radius = platterRadius * 1.07f,
+                    center = shadowCenter,
+                    radius = platterRadius * 1.052f,
                 ),
-                radius = platterRadius * 1.07f,
-                center = platterCenter + Offset(0f, platterRadius * 0.025f),
+                radius = platterRadius * 1.052f,
+                center = shadowCenter,
             )
         }
 
@@ -1096,7 +1158,18 @@ private fun VinylDiscVisual(
             )
         }
 
-        // Authentic vinyl "apple" center label (~35% radius) + center spindle hole/pin
+        if (LocalHolidayDiscFrostEnabled.current && platterRadius > 1f) {
+            PlatformHolidayDiscFrostOverlay(
+                platterCenter = platterCenter,
+                platterRadius = platterRadius,
+                platterAngleProvider = platterAngleProvider,
+                lightTiltProvider = lightTiltProvider,
+                isDark = deckColors.isDark,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        // Authentic vinyl "apple" center label (~35% radius)
         val labelDiameterFrac = DISC_LABEL_RADIUS_FRAC * 2f
         val labelDiameterDp = with(density) { (platterRadius * labelDiameterFrac).toDp() }
         val labelOffsetX = with(density) { (platterCenter.x - platterRadius * DISC_LABEL_RADIUS_FRAC).toDp() }
@@ -1163,13 +1236,6 @@ private fun VinylDiscVisual(
                 style = Stroke(width = 1.dp.toPx()),
             )
         }
-        // Normal-mapped brushed stainless steel spindle pin + embossed center hole collar
-        PlatformVinylSpindleOverlay(
-            platterCenter = platterCenter,
-            spindleOuterRadius = platterRadius * (DISC_SPINDLE_RADIUS_FRAC * 1.65f),
-            lightTiltProvider = lightTiltProvider,
-            modifier = Modifier.fillMaxSize(),
-        )
     }
 }
 

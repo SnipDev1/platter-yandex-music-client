@@ -7,7 +7,8 @@ import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import com.platter.music.domain.ListeningRecap
-import com.platter.music.playback.boostCoverColorRgb
+import com.platter.music.playback.CoverSwatchSample
+import com.platter.music.playback.selectDominantCoverColors
 import com.platter.music.ui.components.recapEllipsize
 import com.platter.music.ui.theme.PlatterStrings
 import com.platter.music.ui.theme.computeCoverWhiteness
@@ -195,86 +196,20 @@ class DesktopCoverAccentExtractor(
             }
             if (buckets.isEmpty()) return CoverThemePalette(null, null, null)
 
-            var maxCount = 1
-            for (b in buckets.values) {
-                if (b.count > maxCount) maxCount = b.count
-            }
-
-            data class Swatch(val rgb: Int, val sat: Float, val light: Float, val pop: Float)
-
             val swatches = buckets.values.map { b ->
                 val r = (b.rSum / b.count).toInt().coerceIn(0, 255)
                 val g = (b.gSum / b.count).toInt().coerceIn(0, 255)
                 val bl = (b.bSum / b.count).toInt().coerceIn(0, 255)
-                val (s, l) = rgbSaturationLightness(r, g, bl)
                 val rgb = (0xFF shl 24) or (r shl 16) or (g shl 8) or bl
-                Swatch(rgb = rgb, sat = s, light = l, pop = b.count.toFloat() / maxCount.toFloat())
+                CoverSwatchSample(rgb = rgb, population = b.count)
             }
-
-            val vibrant = swatches
-                .filter { it.light in 0.16f..0.82f }
-                .maxByOrNull { s ->
-                    val satScore = s.sat.pow(1.6f)
-                    val lightScore = 1f - kotlin.math.abs(s.light - 0.50f) * 1.4f
-                    val popScore = 0.25f + 0.75f * s.pop
-                    satScore * lightScore.coerceAtLeast(0.1f) * popScore
-                }
-            val dominant = swatches.maxByOrNull { it.pop }
-
-            val rawPrimary = (vibrant?.takeIf { it.sat >= 0.12f } ?: dominant)?.rgb?.takeIf { it != 0 }
-            val primary = rawPrimary?.let {
-                boostCoverColorRgb(
-                    argb = it,
-                    saturationBoost = 1.50f,
-                    minSaturation = 0.72f,
-                    lightnessMin = 0.42f,
-                    lightnessMax = 0.64f,
-                )
-            }
-
-            val darkVibrant = swatches
-                .filter { it.light in 0.12f..0.48f }
-                .maxByOrNull { s ->
-                    val satScore = (s.sat + 0.08f).pow(1.4f)
-                    val lightScore = 1f - kotlin.math.abs(s.light - 0.30f) * 1.8f
-                    val popScore = 0.25f + 0.75f * s.pop
-                    satScore * lightScore.coerceAtLeast(0.1f) * popScore
-                }
-
-            val rawSecondary = (
-                darkVibrant?.takeIf { it.sat >= 0.10f }
-                    ?: vibrant
-                    ?: dominant
-                    ?: swatches.firstOrNull()
-                )?.rgb?.takeIf { it != 0 } ?: rawPrimary
-
-            val secondary = rawSecondary?.let {
-                boostCoverColorRgb(
-                    argb = it,
-                    saturationBoost = 1.40f,
-                    minSaturation = 0.60f,
-                    lightnessMin = 0.32f,
-                    lightnessMax = 0.54f,
-                )
-            }
+            val (primary, secondary) = selectDominantCoverColors(swatches)
             val meanLuma = if (opaqueCount > 0) (lumaSum / opaqueCount).toFloat() else 0f
             val meanChroma = if (opaqueCount > 0) (chromaSum / opaqueCount).toFloat() else 0f
             val whiteFrac = if (opaqueCount > 0) whiteCount.toFloat() / opaqueCount.toFloat() else 0f
             val isLight = if (opaqueCount > 0) meanLuma >= 0.56f else null
             val whiteness = if (opaqueCount > 0) computeCoverWhiteness(meanLuma, meanChroma, whiteFrac) else 0f
             return CoverThemePalette(primary, secondary, isLight, whiteness)
-        }
-
-        private fun rgbSaturationLightness(r: Int, g: Int, b: Int): Pair<Float, Float> {
-            val rf = r / 255f
-            val gf = g / 255f
-            val bf = b / 255f
-            val maxC = max(rf, max(gf, bf))
-            val minC = min(rf, min(gf, bf))
-            val l = (maxC + minC) * 0.5f
-            val d = maxC - minC
-            val s = if (d < 1e-4f) 0f else d / (1f - kotlin.math.abs(2f * l - 1f))
-            return s to l
         }
     }
 }
