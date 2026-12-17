@@ -109,6 +109,10 @@ class _FakeConn:
                 if item["to_uid"] == to_uid and item["read_at_ms"] is None:
                     item["read_at_ms"] = now_ms
             return "UPDATE"
+        if s.startswith("DELETE FROM track_comments WHERE id = $1"):
+            cid = int(args[0])
+            self.db.comments = [c for c in self.db.comments if c["id"] != cid]
+            return "DELETE"
         raise AssertionError(f"Unhandled execute SQL in fake DB: {s}")
 
     async def fetchrow(self, sql: str, *args: Any) -> dict[str, Any] | None:
@@ -173,6 +177,12 @@ class _FakeConn:
             return None
         if "FROM playback_states WHERE uid = $1" in s:
             return None
+        if "SELECT author_uid FROM track_comments" in s:
+            cid, tid = int(args[0]), str(args[1])
+            for c in self.db.comments:
+                if c["id"] == cid and c["track_id"] == tid:
+                    return {"author_uid": c["author_uid"]}
+            return None
         raise AssertionError(f"Unhandled fetchrow SQL in fake DB: {s}")
 
     async def fetchval(self, sql: str, *args: Any) -> Any:
@@ -207,6 +217,21 @@ class _FakeConn:
                 "read_at_ms": None,
             }
             self.db.inbox.insert(0, item)
+            return item["id"]
+        if s.startswith("INSERT INTO track_comments"):
+            tid, author_uid, body, track_title, track_artists, cover_uri, created_at_ms = args
+            self.db.comment_seq += 1
+            item = {
+                "id": self.db.comment_seq,
+                "track_id": str(tid),
+                "author_uid": int(author_uid),
+                "body": str(body),
+                "track_title": str(track_title),
+                "track_artists": str(track_artists),
+                "cover_uri": cover_uri,
+                "created_at_ms": int(created_at_ms),
+            }
+            self.db.comments.insert(0, item)
             return item["id"]
         raise AssertionError(f"Unhandled fetchval SQL in fake DB: {s}")
 
@@ -269,6 +294,24 @@ class _FakeConn:
                     }
                 )
             return out
+        if "FROM track_comments c JOIN users u" in s:
+            tid = str(args[0])
+            visible = set(int(x) for x in args[1])
+            out = []
+            for c in self.db.comments:
+                if c["track_id"] != tid or c["author_uid"] not in visible:
+                    continue
+                u = self.db.users[c["author_uid"]]
+                out.append(
+                    {
+                        **c,
+                        "login": u["login"],
+                        "display_name": u["display_name"],
+                        "handle": u["handle"],
+                        "avatar_url": u["avatar_url"],
+                    }
+                )
+            return out
         raise AssertionError(f"Unhandled fetch SQL in fake DB: {s}")
 
     @staticmethod
@@ -299,6 +342,8 @@ class _FakeFriendsDb:
         self.friendships: dict[tuple[int, int], dict[str, Any]] = {}
         self.inbox: list[dict[str, Any]] = []
         self.inbox_seq = 0
+        self.comments: list[dict[str, Any]] = []
+        self.comment_seq = 0
 
     def acquire(self) -> _AcquireCtx:
         return _AcquireCtx(self)
@@ -574,3 +619,50 @@ def test_friend_reactions_expanded_and_public_user_profile(friends_env: tuple[Te
     prof = client.get("/v1/friends/202/profile", headers=_auth(101))
     assert prof.status_code == 200
     assert "top_albums" in prof.json()
+
+
+def test_track_comments_friends_visibility_and_no_reaction_fcm(
+    friends_env: tuple[TestClient, _FakeFriendsDb],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _db = friends_env
+    me_202 = client.get("/v1/friends/me", headers=_auth(202)).json()
+    client.patch("/v1/friends/me", headers=_auth(101), json={"display_name": "Alice"})
+    client.patch("/v1/friends/me", headers=_auth(202), json={"display_name": "Bob"})
+    client.patch("/v1/friends/me", headers=_auth(303), json={"display_name": "Stranger"})
+    assert client.post("/v1/friends/requests", headers=_auth(101), json={"query": me_202["friend_code"]}).status_code == 200
+    assert client.post("/v1/friends/requests/101/accept", headers=_auth(202)).status_code == 200
+
+    fcm_calls: list[dict[str, Any]] = []
+    monkeypatch.setattr("app.main._schedule_fcm", lambda *args, **kwargs: fcm_calls.append({"args": args, "kwargs": kwargs}))
+
+    # Reaction goes to inbox without FCM shade push
+    assert client.post(
+        "/v1/friends/202/react",
+        headers=_auth(101),
+        json={"emoji": "🔥", "track_id": "tr_9", "track_title": "Winter"},
+    ).status_code == 200
+    assert fcm_calls == []
+
+    # Friend posts comment -> friend sees it & receives inbox entry; stranger does NOT see it
+    r_post = client.post(
+        "/v1/tracks/tr_9/comments",
+        headers=_auth(101),
+        json={"body": "Классный бит!", "track_title": "Winter", "track_artists": "Band"},
+    )
+    assert r_post.status_code == 200
+    cid = r_post.json()["id"]
+    assert fcm_calls == []
+
+    bob_comments = client.get("/v1/tracks/tr_9/comments", headers=_auth(202)).json()["comments"]
+    assert len(bob_comments) == 1 and bob_comments[0]["body"] == "Классный бит!" and bob_comments[0]["can_delete"] is False
+    stranger_comments = client.get("/v1/tracks/tr_9/comments", headers=_auth(303)).json()["comments"]
+    assert stranger_comments == []
+
+    bob_inbox = client.get("/v1/friends/inbox", headers=_auth(202)).json()["items"]
+    assert any(it["kind"] == "track_comment" and it["track_id"] == "tr_9" and it["message"] == "Классный бит!" for it in bob_inbox)
+
+    # Non-author cannot delete; author can delete
+    assert client.delete(f"/v1/tracks/tr_9/comments/{cid}", headers=_auth(202)).status_code == 403
+    assert client.delete(f"/v1/tracks/tr_9/comments/{cid}", headers=_auth(101)).status_code == 200
+    assert client.get("/v1/tracks/tr_9/comments", headers=_auth(202)).json()["comments"] == []

@@ -34,6 +34,9 @@ from app.models import (
     FriendTopTrackOut,
     HANDLE_RE,
     PlaybackTrackIn,
+    TrackCommentCreateRequest,
+    TrackCommentOut,
+    TrackCommentsResponse,
     UserPublicProfileResponse,
 )
 from app.playback_sync import UserPlaybackSyncHub
@@ -990,7 +993,8 @@ async def list_friend_inbox(pool: asyncpg.Pool, uid: int) -> FriendInboxResponse
                 created_at_ms=int(r["created_at_ms"]),
                 is_read=is_read,
                 track=tr,
-                message=str(payload.get("message") or ""),
+                track_id=payload.get("track_id") or (tr.id if tr else None),
+                message=str(payload.get("message") or payload.get("comment_body") or ""),
                 emoji=payload.get("emoji"),
                 track_title=str(payload.get("track_title") or ""),
                 room_code=payload.get("room_code"),
@@ -1007,6 +1011,126 @@ async def mark_inbox_read(pool: asyncpg.Pool, uid: int) -> None:
             uid,
             now_ms,
         )
+
+
+async def list_track_comments(
+    pool: asyncpg.Pool,
+    uid: int,
+    track_id: str,
+) -> TrackCommentsResponse:
+    clean_tid = track_id.strip()
+    if not clean_tid:
+        return TrackCommentsResponse(track_id="", comments=[])
+    friend_uids = await get_accepted_friend_uids(pool, uid)
+    visible_uids = sorted(set(friend_uids) | {int(uid)})
+    async with _acquire_conn(pool) as conn:
+        rows = await conn.fetch(
+            """
+            SELECT c.id, c.track_id, c.author_uid, c.body, c.created_at_ms,
+                   u.login, u.display_name, u.handle, u.avatar_url
+            FROM track_comments c
+            JOIN users u ON u.uid = c.author_uid
+            WHERE c.track_id = $1 AND c.author_uid = ANY($2::bigint[])
+            ORDER BY c.created_at_ms DESC, c.id DESC
+            LIMIT 100
+            """,
+            clean_tid,
+            visible_uids,
+        )
+    comments = [
+        TrackCommentOut(
+            id=int(r["id"]),
+            track_id=str(r["track_id"]),
+            author_uid=int(r["author_uid"]),
+            author_name=_display_name_from_row({"uid": r["author_uid"], **dict(r)}),
+            author_handle=r["handle"] or None,
+            author_avatar_url=r["avatar_url"] or None,
+            body=str(r["body"]),
+            created_at_ms=int(r["created_at_ms"]),
+            can_delete=(int(r["author_uid"]) == uid),
+        )
+        for r in rows
+    ]
+    return TrackCommentsResponse(track_id=clean_tid, comments=comments)
+
+
+async def create_track_comment(
+    pool: asyncpg.Pool,
+    uid: int,
+    track_id: str,
+    req: TrackCommentCreateRequest,
+) -> tuple[TrackCommentOut, list[int]]:
+    clean_tid = track_id.strip()
+    clean_body = req.body.strip()
+    if not clean_tid or not clean_body:
+        raise HTTPException(status_code=400, detail="empty_comment")
+    now_ms = _now_ms()
+    async with _acquire_conn(pool) as conn:
+        async with conn.transaction():
+            author_row = await ensure_user_profile_row(conn, uid)
+            comment_id = await conn.fetchval(
+                """
+                INSERT INTO track_comments (track_id, author_uid, body, track_title, track_artists, cover_uri, created_at_ms)
+                VALUES ($1, $2, $3, $4, $5, $6, $7)
+                RETURNING id
+                """,
+                clean_tid,
+                uid,
+                clean_body,
+                req.track_title[:200],
+                req.track_artists[:200],
+                req.cover_uri,
+                now_ms,
+            )
+    friend_uids = await get_accepted_friend_uids(pool, uid)
+    payload = {
+        "track_id": clean_tid,
+        "track_title": req.track_title[:200],
+        "comment_body": clean_body[:240],
+        "track": {
+            "id": clean_tid,
+            "title": req.track_title[:200] or clean_tid,
+            "artists": req.track_artists[:200],
+            "cover_uri": req.cover_uri,
+        },
+    }
+    for f_uid in friend_uids:
+        try:
+            await create_friend_inbox_item(pool, uid, f_uid, "track_comment", payload)
+        except Exception:
+            continue
+    out = TrackCommentOut(
+        id=int(comment_id or 0),
+        track_id=clean_tid,
+        author_uid=int(uid),
+        author_name=_display_name_from_row(author_row),
+        author_handle=author_row["handle"] or None,
+        author_avatar_url=author_row["avatar_url"] or None,
+        body=clean_body,
+        created_at_ms=now_ms,
+        can_delete=True,
+    )
+    return out, friend_uids
+
+
+async def delete_track_comment(
+    pool: asyncpg.Pool,
+    uid: int,
+    track_id: str,
+    comment_id: int,
+) -> None:
+    clean_tid = track_id.strip()
+    async with _acquire_conn(pool) as conn:
+        row = await conn.fetchrow(
+            "SELECT author_uid FROM track_comments WHERE id = $1 AND track_id = $2",
+            comment_id,
+            clean_tid,
+        )
+        if row is None:
+            raise HTTPException(status_code=404, detail="comment_not_found")
+        if int(row["author_uid"]) != uid:
+            raise HTTPException(status_code=403, detail="forbidden")
+        await conn.execute("DELETE FROM track_comments WHERE id = $1", comment_id)
 
 
 async def lookup_friend_invite_by_code(pool: asyncpg.Pool, code: str) -> tuple[bool, str, str | None]:

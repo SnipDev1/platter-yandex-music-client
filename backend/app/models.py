@@ -842,7 +842,7 @@ class FriendRoomInviteRequest(BaseModel):
 
 class FriendInboxItemOut(BaseModel):
     id: int
-    kind: Literal["track_share", "reaction", "room_invite"]
+    kind: Literal["track_share", "reaction", "room_invite", "track_comment"]
     from_uid: int
     from_display_name: str
     from_handle: str | None = None
@@ -850,6 +850,7 @@ class FriendInboxItemOut(BaseModel):
     created_at_ms: int
     is_read: bool = False
     track: PlaybackTrackIn | None = None
+    track_id: str | None = None
     message: str = ""
     emoji: str | None = None
     track_title: str = ""
@@ -1033,3 +1034,38 @@ class ChatMessagesPageResponse(BaseModel):
     chat: ChatSummaryOut
     members: list[ChatMemberOut] = Field(default_factory=list)
     messages: list[ChatMessageOut] = Field(default_factory=list)
+
+
+class TrackCommentCreateRequest(BaseModel):
+    body: str = Field(min_length=1, max_length=400)
+    track_title: str = Field(default="", max_length=200)
+    track_artists: str = Field(default="", max_length=200)
+    cover_uri: str | None = Field(default=None, max_length=512)
+
+    @field_validator("body", "track_title", "track_artists", mode="before")
+    @classmethod
+    def strip_text(cls, v: Any) -> str:
+        return str(v or "").strip()
+
+    @field_validator("cover_uri", mode="before")
+    @classmethod
+    def clean_cover_uri(cls, v: Any) -> str | None:
+        val = str(v or "").strip()
+        return val[:512] if val else None
+
+
+class TrackCommentOut(BaseModel):
+    id: int
+    track_id: str
+    author_uid: int
+    author_name: str
+    author_handle: str | None = None
+    author_avatar_url: str | None = None
+    body: str
+    created_at_ms: int
+    can_delete: bool = False
+
+
+class TrackCommentsResponse(BaseModel):
+    track_id: str
+    comments: list[TrackCommentOut] = Field(default_factory=list)

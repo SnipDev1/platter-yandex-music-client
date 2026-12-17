@@ -67,11 +67,14 @@ from app.friends import (
     build_friend_detail_profile,
     build_user_public_profile,
     create_friend_inbox_item,
+    create_track_comment,
     decline_or_cancel_request,
+    delete_track_comment,
     get_accepted_friend_uids,
     get_self_profile,
     list_friend_inbox,
     list_friends_overview,
+    list_track_comments,
     lookup_friend_invite_by_code,
     mark_inbox_read,
     remove_friend,
@@ -119,6 +122,9 @@ from app.models import (
     StatsSummaryResponse,
     SyncAckResponse,
     SyncSnapshotRequest,
+    TrackCommentCreateRequest,
+    TrackCommentOut,
+    TrackCommentsResponse,
     UserPublicProfileResponse,
     WavePresetIn,
     WavePresetsResponse,
@@ -511,7 +517,12 @@ async def post_friend_request(
             title="Новая заявка в друзья",
             body=f"{sender_name} хочет добавить вас в друзья",
             channel_id="platter_social",
-            data={"deep_link": "platter://friend/requests", "kind": "request", "event_id": req_event_id},
+            data={
+                "deep_link": "platter://friend/requests",
+                "kind": "request",
+                "requester_uid": str(uid),
+                "event_id": req_event_id,
+            },
         )
     elif status == "accepted":
         _schedule_fcm(
@@ -746,14 +757,6 @@ async def post_react_to_friend(
             "track_title": body.track_title,
         },
     )
-    _schedule_fcm(
-        request.app.state.pool,
-        [friend_uid],
-        title=f"{sender_name} {body.emoji}",
-        body=f"Реакция на трек «{body.track_title}»" if body.track_title else "Новая реакция на трек",
-        channel_id="platter_reactions",
-        data={"deep_link": "platter://open", "kind": "reaction", "emoji": body.emoji, "event_id": react_event_id},
-    )
     return {"id": item_id}
 
 
@@ -794,9 +797,65 @@ async def post_invite_friend_to_room(
         title="Приглашение в комнату",
         body=f"{sender_name} зовёт слушать вместе ({body.room_code})",
         channel_id="platter_social",
-        data={"deep_link": f"platter://room/{body.room_code}", "kind": "room_invite", "event_id": inv_event_id},
+        data={
+            "deep_link": f"platter://room/{body.room_code}",
+            "kind": "room_invite",
+            "room_code": body.room_code,
+            "event_id": inv_event_id,
+        },
     )
     return {"id": item_id}
+
+
+@app.get("/v1/tracks/{track_id}/comments", response_model=TrackCommentsResponse)
+async def get_track_comments(
+    request: Request,
+    track_id: str = Path(min_length=1, max_length=160),
+    uid: int = Depends(require_uid),
+) -> TrackCommentsResponse:
+    read_uid_limiter.check(str(uid))
+    return await list_track_comments(request.app.state.pool, uid, track_id)
+
+
+@app.post("/v1/tracks/{track_id}/comments", response_model=TrackCommentOut)
+async def post_track_comment(
+    request: Request,
+    body: TrackCommentCreateRequest,
+    track_id: str = Path(min_length=1, max_length=160),
+    uid: int = Depends(require_uid),
+) -> TrackCommentOut:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    comment, friend_uids = await create_track_comment(request.app.state.pool, uid, track_id, body)
+    if friend_uids:
+        await _get_sync_hub(request.app).notify_uids(
+            friend_uids,
+            {
+                "type": "friend_event",
+                "event": "track_comment",
+                "uid": uid,
+                "track_id": comment.track_id,
+                "track_title": body.track_title,
+                "from_name": comment.author_name,
+                "from_avatar_url": comment.author_avatar_url,
+                "preview": comment.body[:140],
+                "event_id": f"tcomment:{comment.id}",
+            },
+        )
+    return comment
+
+
+@app.delete("/v1/tracks/{track_id}/comments/{comment_id}")
+async def remove_track_comment(
+    request: Request,
+    track_id: str = Path(min_length=1, max_length=160),
+    comment_id: int = Path(ge=1),
+    uid: int = Depends(require_uid),
+) -> dict[str, str]:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    await delete_track_comment(request.app.state.pool, uid, track_id, comment_id)
+    return {"status": "deleted"}
 
 
 @app.post("/v1/friends/me/avatar", response_model=FriendSelfProfileResponse)
@@ -1033,6 +1092,7 @@ async def post_chat_message(
                 "kind": "chat_message",
                 "chat_id": str(chat_id),
                 "message_id": str(msg_out.id),
+                "sender_name": msg_out.sender_name,
                 "event_id": chat_event_id,
             },
         )

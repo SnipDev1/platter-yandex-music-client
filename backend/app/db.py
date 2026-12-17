@@ -214,6 +214,20 @@ CREATE TABLE IF NOT EXISTS chat_images (
 
 CREATE INDEX IF NOT EXISTS idx_chat_images_chat ON chat_images (chat_id, created_at_ms DESC);
 
+CREATE TABLE IF NOT EXISTS track_comments (
+    id BIGSERIAL PRIMARY KEY,
+    track_id TEXT NOT NULL,
+    author_uid BIGINT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+    body TEXT NOT NULL,
+    track_title TEXT NOT NULL DEFAULT '',
+    track_artists TEXT NOT NULL DEFAULT '',
+    cover_uri TEXT,
+    created_at_ms BIGINT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_track_comments_track_created ON track_comments (track_id, created_at_ms DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_track_comments_author ON track_comments (author_uid, created_at_ms DESC);
+
 CREATE TABLE IF NOT EXISTS play_events (
     id BIGSERIAL PRIMARY KEY,
     uid BIGINT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
