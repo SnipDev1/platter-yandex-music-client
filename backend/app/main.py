@@ -25,6 +25,7 @@ from app.db import (
     clear_account_stats,
     create_db_pool,
     delete_wave_preset,
+    get_shared_track_lyrics,
     insert_platter_events,
     list_wave_presets,
     load_playback_state,
@@ -33,6 +34,7 @@ from app.db import (
     sync_user_snapshot,
     touch_user,
     upsert_playback_state,
+    upsert_shared_track_lyrics,
     upsert_wave_preset,
 )
 from app.chats import (
@@ -119,6 +121,8 @@ from app.models import (
     RoomCreateRequest,
     RoomCreateResponse,
     RoomInfoResponse,
+    SharedLyricsResponse,
+    SharedLyricsUpsertRequest,
     StatsSummaryResponse,
     SyncAckResponse,
     SyncSnapshotRequest,
@@ -845,6 +849,37 @@ async def post_track_comment(
     return comment
 
 
+@app.get("/v1/lyrics/{track_id}", response_model=SharedLyricsResponse)
+async def get_shared_lyrics(
+    request: Request,
+    track_id: str = Path(min_length=1, max_length=160),
+    uid: int = Depends(require_uid),
+) -> SharedLyricsResponse:
+    read_uid_limiter.check(str(uid))
+    if track_id.startswith("local_"):
+        return SharedLyricsResponse(exists=False, track_id=track_id)
+    return await get_shared_track_lyrics(request.app.state.pool, track_id)
+
+
+@app.put("/v1/lyrics/{track_id}", response_model=SharedLyricsResponse)
+async def put_shared_lyrics(
+    request: Request,
+    body: SharedLyricsUpsertRequest,
+    track_id: str = Path(min_length=1, max_length=160),
+    uid: int = Depends(require_uid),
+) -> SharedLyricsResponse:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    if track_id.startswith("local_"):
+        raise HTTPException(status_code=400, detail="Local tracks cannot be uploaded to shared lyrics cache")
+    has_lines = body.is_synced and len(body.lines) > 0 and any(line.text.strip() for line in body.lines)
+    has_text = not body.is_synced and bool(body.full_text.strip())
+    if not has_lines and not has_text:
+        raise HTTPException(status_code=422, detail="Lyrics payload is empty")
+    stored, _ = await upsert_shared_track_lyrics(request.app.state.pool, track_id, body, uid)
+    return stored
+
+
 @app.delete("/v1/tracks/{track_id}/comments/{comment_id}")
 async def remove_track_comment(
     request: Request,
@@ -1381,6 +1416,28 @@ async def post_chat_read(
     write_ip_limiter.check(client_ip(request))
     write_uid_limiter.check(str(uid))
     await mark_chat_read(request.app.state.pool, uid, chat_id, body.last_read_message_id)
+    hub = _get_sync_hub(request.app)
+    await hub.notify_uids(
+        [uid],
+        {
+            "type": "friend_event",
+            "event": "chat_read",
+            "chat_id": chat_id,
+            "message_id": body.last_read_message_id,
+        },
+    )
+    _schedule_fcm(
+        request.app.state.pool,
+        [uid],
+        title="",
+        body="",
+        channel_id="platter_chat",
+        data={
+            "kind": "chat_read",
+            "chat_id": str(chat_id),
+            "message_id": str(body.last_read_message_id),
+        },
+    )
     return {"ok": True}
 
 

@@ -153,6 +153,35 @@ data class CloudTrackStatsDto(
 }
 
 @Serializable
+data class SharedLyricLineDto(
+    @SerialName("time_ms") val timeMs: Long,
+    val text: String,
+)
+
+@Serializable
+data class SharedLyricsUpsertRequestDto(
+    @SerialName("is_synced") val isSynced: Boolean,
+    val lines: List<SharedLyricLineDto> = emptyList(),
+    @SerialName("full_text") val fullText: String = "",
+    val source: String,
+    val model: String? = null,
+    val language: String? = null,
+)
+
+@Serializable
+data class SharedLyricsResponseDto(
+    val exists: Boolean = false,
+    @SerialName("track_id") val trackId: String,
+    @SerialName("is_synced") val isSynced: Boolean = false,
+    val lines: List<SharedLyricLineDto> = emptyList(),
+    @SerialName("full_text") val fullText: String = "",
+    val source: String? = null,
+    val model: String? = null,
+    val language: String? = null,
+    @SerialName("updated_at_ms") val updatedAtMs: Long = 0L,
+)
+
+@Serializable
 data class CloudAlbumStatsDto(
     @SerialName("album_id") val albumId: String,
     val title: String? = null,
@@ -559,6 +588,41 @@ class PlatterStatsApi(
             .url(url)
             .header("Authorization", "Bearer $jwt")
             .delete()
+            .build()
+        executeAndDecode(req)
+    }
+
+    suspend fun getSharedLyrics(
+        jwt: String,
+        trackId: String,
+    ): SharedLyricsResponseDto = withContext(Dispatchers.IO) {
+        val url = normalizedBaseUrl.toHttpUrl().newBuilder()
+            .addPathSegment("v1")
+            .addPathSegment("lyrics")
+            .addPathSegment(trackId)
+            .build()
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $jwt")
+            .get()
+            .build()
+        executeAndDecode(req)
+    }
+
+    suspend fun putSharedLyrics(
+        jwt: String,
+        trackId: String,
+        payload: SharedLyricsUpsertRequestDto,
+    ): SharedLyricsResponseDto = withContext(Dispatchers.IO) {
+        val url = normalizedBaseUrl.toHttpUrl().newBuilder()
+            .addPathSegment("v1")
+            .addPathSegment("lyrics")
+            .addPathSegment(trackId)
+            .build()
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $jwt")
+            .put(json.encodeToString(payload).toRequestBody(JSON_MEDIA_TYPE))
             .build()
         executeAndDecode(req)
     }

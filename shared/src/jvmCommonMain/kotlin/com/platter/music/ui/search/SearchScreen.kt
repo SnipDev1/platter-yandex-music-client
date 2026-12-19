@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
@@ -426,6 +427,22 @@ fun SearchScreen(
                                                         imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                                                         contentDescription = if (isLiked) strings.unlikeDesc else strings.likeDesc,
                                                         tint = if (isLiked) LikedPink else colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                }
+                                                GlassCircleButton(
+                                                    onClick = {
+                                                        hideKeyboard()
+                                                        onLongPressTrack(track)
+                                                    },
+                                                    size = 38.dp,
+                                                    tint = colorScheme.primary,
+                                                    useContentBackdrop = false,
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.MoreVert,
+                                                        contentDescription = null,
+                                                        tint = colorScheme.onSurfaceVariant,
                                                         modifier = Modifier.size(18.dp),
                                                     )
                                                 }

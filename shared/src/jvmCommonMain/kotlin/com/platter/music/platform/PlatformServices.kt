@@ -3,6 +3,7 @@ package com.platter.music.platform
 import androidx.compose.runtime.Immutable
 import com.platter.music.data.update.ReleaseUpdate
 import com.platter.music.domain.ListeningRecap
+import com.platter.music.domain.model.LrcLine
 import com.platter.music.domain.model.Track
 import com.platter.music.ui.theme.PlatterStrings
 import java.io.File
@@ -220,4 +221,29 @@ interface PlatformUiActions {
         update: ReleaseUpdate,
         onProgress: (Float) -> Unit,
     ): String?
+}
+
+sealed interface WhisperAudioSource {
+    data class LocalFile(val file: File) : WhisperAudioSource
+    data class ContentUri(val uriString: String) : WhisperAudioSource
+}
+
+interface WhisperTranscriber {
+    val isSupported: Boolean
+
+    suspend fun transcribeToLrc(
+        audioSource: WhisperAudioSource,
+        modelFile: File,
+        onProgress: (Int) -> Unit,
+    ): List<LrcLine>
+}
+
+object NoOpWhisperTranscriber : WhisperTranscriber {
+    override val isSupported: Boolean = false
+
+    override suspend fun transcribeToLrc(
+        audioSource: WhisperAudioSource,
+        modelFile: File,
+        onProgress: (Int) -> Unit,
+    ): List<LrcLine> = emptyList()
 }

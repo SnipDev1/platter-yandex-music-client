@@ -42,6 +42,7 @@ import com.platter.music.platform.AndroidMediaHelper
 import com.platter.music.platform.AndroidPlatformPaths
 import com.platter.music.platform.AndroidSecureTokenStore
 import com.platter.music.platform.AndroidVinylAudioOutput
+import com.platter.music.platform.AndroidWhisperTranscriber
 import com.platter.music.platform.PlatformUiActions
 import com.platter.music.platform.PlatterHaptic
 import com.platter.music.platform.ShareOutcome
@@ -487,6 +488,7 @@ class PlatterApp : Application() {
             playbackBackend = backend,
             coverAccentExtractor = coverExtractor,
             uiActions = uiActions,
+            whisperTranscriber = AndroidWhisperTranscriber(this),
         )
 
         SingletonImageLoader.setSafe { context ->

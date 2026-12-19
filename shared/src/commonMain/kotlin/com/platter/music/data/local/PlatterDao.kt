@@ -18,7 +18,7 @@ interface PlatterDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertCrates(crates: List<CrateEntity>)
 
-    @Query("DELETE FROM crates WHERE type NOT IN ('MY_WAVE', 'OFFLINE', 'LOCAL_DEVICE')")
+    @Query("DELETE FROM crates WHERE type NOT IN ('MY_WAVE', 'OFFLINE', 'LOCAL_DEVICE', 'LOCAL_PLAYLIST')")
     suspend fun clearSyncedCrates()
 
     @Query("DELETE FROM crate_tracks WHERE crateId NOT IN (SELECT id FROM crates)")
@@ -50,6 +50,7 @@ interface PlatterDao {
                 isPopular = incoming.isPopular || prev.isPopular,
                 isLiked = incoming.isLiked || prev.isLiked,
                 isDisliked = incoming.isDisliked || prev.isDisliked,
+                localUri = incoming.localUri ?: prev.localUri,
             )
         }
         upsertTracks(merged)

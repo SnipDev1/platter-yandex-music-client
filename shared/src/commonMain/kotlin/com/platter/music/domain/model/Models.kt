@@ -59,6 +59,7 @@ enum class CrateType {
     LIKES,
     HISTORY,
     LOCAL_DEVICE,
+    LOCAL_PLAYLIST,
     SMART_PLAYLIST,
     USER_PLAYLIST,
     ALBUM,

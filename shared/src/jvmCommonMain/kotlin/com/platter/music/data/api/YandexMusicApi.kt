@@ -415,7 +415,7 @@ class YandexMusicApi(
         ownerLogin: String? = null,
     ): PlaylistDto {
         var lastError: Throwable? = null
-        var emptyCandidate: PlaylistDto? = null
+        var bestCandidate: PlaylistDto? = null
 
         suspend fun tryEndpoint(block: suspend () -> PlaylistDto?): PlaylistDto? {
             val res = try {
@@ -426,10 +426,15 @@ class YandexMusicApi(
                 if (lastError == null) lastError = t
                 null
             } ?: return null
-            if (res.tracks.isNotEmpty() || res.trackCount <= 0) {
+            if (bestCandidate == null || res.tracks.size > bestCandidate!!.tracks.size) {
+                bestCandidate = res
+            }
+            if (res.tracks.isNotEmpty() && (res.trackCount <= 0 || res.tracks.size >= res.trackCount)) {
                 return res
             }
-            if (emptyCandidate == null) emptyCandidate = res
+            if (res.trackCount <= 0 && res.tracks.isEmpty()) {
+                return res
+            }
             return null
         }
 
@@ -478,7 +483,7 @@ class YandexMusicApi(
             }?.let { return it }
         }
 
-        return emptyCandidate ?: throw (lastError ?: YandexApiException(404, "Не удалось загрузить плейлист"))
+        return bestCandidate ?: throw (lastError ?: YandexApiException(404, "Не удалось загрузить плейлист"))
     }
 
     suspend fun resolveExternalRedirectUrl(url: String): String? = withContext(Dispatchers.IO) {
@@ -1147,7 +1152,15 @@ class YandexMusicApi(
             ?: infos.firstOrNull()
             ?: throw YandexApiException(404, "Нет доступных аудиопотоков для трека $trackId")
 
-        val xmlText = fetchTextAbsolute(selected.downloadInfoUrl, authenticated = false)
+        val xmlText = try {
+            fetchTextAbsolute(selected.downloadInfoUrl, authenticated = false)
+        } catch (e: YandexApiException) {
+            if (e.statusCode == 401 || e.statusCode == 403) {
+                fetchTextAbsolute(selected.downloadInfoUrl, authenticated = true)
+            } else {
+                throw e
+            }
+        }
         val (host, path, ts, s) = parseDownloadInfoXml(xmlText)
         val directUrl = YandexSigner.signLegacyDownloadUrl(host, path, ts, s)
         StreamSource(
@@ -1559,20 +1572,29 @@ class YandexMusicApi(
         val artistNames = artists.mapNotNull { it.name?.takeIf(String::isNotBlank) }
             .joinToString(", ")
             .ifBlank { "Неизвестный исполнитель" }
-        val inBests = id.toLongOrNull()?.let { numericId ->
+        val isUgc = trackSource.equals("OWN", ignoreCase = true) ||
+            trackSource.equals("UGC", ignoreCase = true) ||
+            !filename.isNullOrBlank()
+        val resolvedId = id.ifBlank { realId.orEmpty() }
+        val fallbackTitle = filename
+            ?.substringBeforeLast('.')
+            ?.takeIf { it.isNotBlank() }
+            ?: "Без названия"
+        val resolvedTitle = formatTitleWithVersion(title, version, fallbackTitle)
+        val inBests = resolvedId.toLongOrNull()?.let { numericId ->
             albums.any { alb -> numericId in alb.bests }
         } == true
         return Track(
-            id = id,
+            id = resolvedId,
             albumId = firstAlbum?.id?.toString(),
-            title = formatTitleWithVersion(title, version, "Без названия"),
+            title = resolvedTitle,
             artists = artistNames,
             artistRefs = refs,
             albumTitle = firstAlbum?.let { formatTitleWithVersion(it.title, it.version, "") }
                 ?.takeIf { it.isNotBlank() },
             durationMs = durationMs,
             coverUri = coverUri ?: ogImage ?: firstAlbum?.coverUri,
-            available = available,
+            available = available || isUgc || availableForPremiumUsers == true,
             isPopular = isPopularOverride || best || inBests,
             playCount = playCount,
         )

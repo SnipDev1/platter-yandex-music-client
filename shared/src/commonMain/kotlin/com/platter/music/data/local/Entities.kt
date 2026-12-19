@@ -31,6 +31,7 @@ data class TrackEntity(
     val available: Boolean,
     val isPopular: Boolean = false,
     val playCount: Int = 0,
+    val localUri: String? = null,
     val updatedAtMs: Long,
 ) {
     fun toDomain(): Track {
@@ -51,6 +52,7 @@ data class TrackEntity(
             available = available,
             isPopular = isPopular,
             playCount = playCount,
+            localUri = localUri,
         )
     }
 }
@@ -69,6 +71,7 @@ fun Track.toEntity(nowMs: Long = currentEpochMs()): TrackEntity = TrackEntity(
     available = available,
     isPopular = isPopular,
     playCount = playCount,
+    localUri = localUri,
     updatedAtMs = nowMs,
 )
 

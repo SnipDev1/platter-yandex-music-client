@@ -765,7 +765,9 @@ private fun ArtistSimilarRouletteOverlay(
     }
     val expandAnim = remember { Animatable(0f) }
     val wheelRotationAnim = remember { Animatable(0f) }
+    var isUserDragging by remember { mutableStateOf(false) }
     var isExiting by remember { mutableStateOf(false) }
+    val animationsActive = LocalPlatterAnimationsActive.current
 
     val triggerDismiss: () -> Unit = {
         if (!isExiting) {
@@ -783,6 +785,23 @@ private fun ArtistSimilarRouletteOverlay(
             targetValue = 1f,
             animationSpec = spring(dampingRatio = 0.88f, stiffness = 240f),
         )
+    }
+    LaunchedEffect(isExiting, animationsActive) {
+        if (isExiting || !animationsActive) return@LaunchedEffect
+        var lastNs = 0L
+        while (isActive && !isExiting) {
+            withFrameNanos { frameNs ->
+                if (lastNs != 0L && !isUserDragging && expandAnim.value > 0.05f) {
+                    val dtSec = ((frameNs - lastNs).coerceIn(0L, 64_000_000L)) / 1_000_000_000f
+                    scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                        if (!isUserDragging && !isExiting) {
+                            wheelRotationAnim.snapTo((wheelRotationAnim.value + 7.5f * dtSec) % 360f)
+                        }
+                    }
+                }
+                lastNs = frameNs
+            }
+        }
     }
 
     BoxWithConstraints(
@@ -856,26 +875,20 @@ private fun ArtistSimilarRouletteOverlay(
                     val c = Offset(size.width * 0.5f, size.height * 0.5f)
                     drawCircle(
                         brush = Brush.radialGradient(
-                            0.0f to colorScheme.primary.copy(alpha = 0.22f * p),
-                            0.55f to colorScheme.primary.copy(alpha = 0.07f * p),
+                            0.0f to colorScheme.primary.copy(alpha = (if (deckColors.isDark) 0.16f else 0.12f) * p),
+                            0.6f to colorScheme.primary.copy(alpha = 0.04f * p),
                             1.0f to Color.Transparent,
                             center = c,
-                            radius = ringRadiusPx * 1.38f,
+                            radius = ringRadiusPx * 1.32f,
                         ),
-                        radius = ringRadiusPx * 1.38f,
+                        radius = ringRadiusPx * 1.32f,
                         center = c,
                     )
                     drawCircle(
-                        color = Color.White.copy(alpha = (if (deckColors.isDark) 0.14f else 0.42f) * p),
+                        color = Color.White.copy(alpha = (if (deckColors.isDark) 0.14f else 0.44f) * p),
                         radius = ringRadiusPx * (0.45f + 0.55f * p),
                         center = c,
-                        style = Stroke(width = 1.2.dp.toPx()),
-                    )
-                    drawCircle(
-                        color = colorScheme.primary.copy(alpha = 0.18f * p),
-                        radius = ringRadiusPx * 0.64f * p.coerceAtLeast(0.01f),
-                        center = c,
-                        style = Stroke(width = 0.9.dp.toPx()),
+                        style = Stroke(width = 1.dp.toPx()),
                     )
                 }
                 .pointerInput(centerOffset, wheelNodes) {
@@ -889,68 +902,69 @@ private fun ArtistSimilarRouletteOverlay(
                             (downPos.x - centerOffset.x).toDouble(),
                         ) * 180.0 / PI).toFloat()
 
-                        while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Main)
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) {
-                                if (!dragged && !isExiting) {
-                                    val tapOffsetFromCenter = downPos - centerOffset
-                                    if (hypot(tapOffsetFromCenter.x, tapOffsetFromCenter.y) <= heroCenterRadiusPx) {
-                                        triggerDismiss()
-                                    } else {
-                                        val p = expandAnim.value.coerceIn(0f, 1f)
-                                        val rot = wheelRotationAnim.value
-                                        var hitArtist: Crate? = null
-                                        for (i in wheelNodes.indices) {
-                                            val (nx, ny, _) = computeNodePose(i, p, rot)
-                                            if (hypot(tapOffsetFromCenter.x - nx, tapOffsetFromCenter.y - ny) <= nodeHitRadiusPx) {
-                                                hitArtist = wheelNodes[i]
-                                                break
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) {
+                                    if (!dragged && !isExiting) {
+                                        val tapOffsetFromCenter = downPos - centerOffset
+                                        if (hypot(tapOffsetFromCenter.x, tapOffsetFromCenter.y) <= heroCenterRadiusPx) {
+                                            triggerDismiss()
+                                        } else {
+                                            val p = expandAnim.value.coerceIn(0f, 1f)
+                                            val rot = wheelRotationAnim.value
+                                            var hitArtist: Crate? = null
+                                            for (i in wheelNodes.indices) {
+                                                val (nx, ny, _) = computeNodePose(i, p, rot)
+                                                if (hypot(tapOffsetFromCenter.x - nx, tapOffsetFromCenter.y - ny) <= nodeHitRadiusPx) {
+                                                    hitArtist = wheelNodes[i]
+                                                    break
+                                                }
+                                            }
+                                            val id = hitArtist?.ownerUid
+                                            if (id != null) {
+                                                onSelectArtist(id, hitArtist.title)
+                                            } else {
+                                                triggerDismiss()
                                             }
                                         }
-                                        val id = hitArtist?.ownerUid
-                                        if (id != null) {
-                                            onSelectArtist(id, hitArtist.title)
-                                        } else {
-                                            triggerDismiss()
+                                    }
+                                    break
+                                }
+                                val movedDist = hypot(change.position.x - downPos.x, change.position.y - downPos.y)
+                                if (!dragged && movedDist > touchSlopPx) {
+                                    dragged = true
+                                    isUserDragging = true
+                                }
+                                if (dragged) {
+                                    val deltaPos = change.positionChange()
+                                    if (deltaPos != Offset.Zero) {
+                                        val curDeg = (atan2(
+                                            (change.position.y - centerOffset.y).toDouble(),
+                                            (change.position.x - centerOffset.x).toDouble(),
+                                        ) * 180.0 / PI).toFloat()
+                                        var delta = curDeg - lastAngleDeg
+                                        if (delta > 180f) delta -= 360f
+                                        if (delta < -180f) delta += 360f
+                                        lastAngleDeg = curDeg
+                                        change.consume()
+                                        scope.launch {
+                                            wheelRotationAnim.snapTo(wheelRotationAnim.value + delta)
                                         }
                                     }
                                 }
-                                break
                             }
-                            val movedDist = hypot(change.position.x - downPos.x, change.position.y - downPos.y)
-                            if (!dragged && movedDist > touchSlopPx) {
-                                dragged = true
-                            }
-                            if (dragged) {
-                                val deltaPos = change.positionChange()
-                                if (deltaPos != Offset.Zero) {
-                                    val curDeg = (atan2(
-                                        (change.position.y - centerOffset.y).toDouble(),
-                                        (change.position.x - centerOffset.x).toDouble(),
-                                    ) * 180.0 / PI).toFloat()
-                                    var delta = curDeg - lastAngleDeg
-                                    if (delta > 180f) delta -= 360f
-                                    if (delta < -180f) delta += 360f
-                                    lastAngleDeg = curDeg
-                                    change.consume()
-                                    scope.launch {
-                                        wheelRotationAnim.snapTo(wheelRotationAnim.value + delta)
-                                    }
-                                }
-                            }
+                        } finally {
+                            isUserDragging = false
                         }
                     }
                 },
         )
 
-        val borderRimBrush = remember(deckColors.isDark, colorScheme.primary) {
-            Brush.linearGradient(
-                0f to Color.White.copy(alpha = if (deckColors.isDark) 0.45f else 0.90f),
-                0.5f to colorScheme.primary.copy(alpha = 0.45f),
-                1f to Color.White.copy(alpha = if (deckColors.isDark) 0.18f else 0.56f),
-            )
-        }
+        val borderRimColor = Color.White.copy(alpha = if (deckColors.isDark) 0.24f else 0.72f)
+        val labelBgColor = Color.White.copy(alpha = if (deckColors.isDark) 0.10f else 0.56f)
+        val labelBorderColor = Color.White.copy(alpha = if (deckColors.isDark) 0.18f else 0.62f)
 
         wheelNodes.forEachIndexed { idx, art ->
             val nodeUrl = art.coverUrl(200)
@@ -978,7 +992,7 @@ private fun ArtistSimilarRouletteOverlay(
                         .fillMaxSize()
                         .clip(CircleShape)
                         .background(colorScheme.surfaceVariant)
-                        .border(1.1.dp, borderRimBrush, CircleShape),
+                        .border(0.9.dp, borderRimColor, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (nodeUrl != null) {
@@ -1006,12 +1020,9 @@ private fun ArtistSimilarRouletteOverlay(
                             translationY = labelOffsetYPx
                             alpha = ((p - 0.42f) / 0.42f).coerceIn(0f, 1f)
                         }
-                        .liquidGlassSurface(
-                            shape = CircleShape,
-                            isDark = deckColors.isDark,
-                            tint = colorScheme.primary,
-                            strong = false,
-                        ),
+                        .clip(CircleShape)
+                        .background(labelBgColor)
+                        .border(0.75.dp, labelBorderColor, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -1048,12 +1059,8 @@ private fun ArtistSimilarRouletteOverlay(
                     .clip(CircleShape)
                     .background(colorScheme.surfaceVariant)
                     .border(
-                        1.8.dp,
-                        Brush.linearGradient(
-                            0f to colorScheme.primary.copy(alpha = 0.92f),
-                            0.5f to Color.White.copy(alpha = if (deckColors.isDark) 0.48f else 0.88f),
-                            1f to colorScheme.primary.copy(alpha = 0.64f),
-                        ),
+                        1.2.dp,
+                        Color.White.copy(alpha = if (deckColors.isDark) 0.28f else 0.78f),
                         CircleShape,
                     ),
                 contentAlignment = Alignment.Center,

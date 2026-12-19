@@ -80,6 +80,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -217,7 +218,7 @@ private fun partitionCollectionCrates(crates: List<Crate>): CollectionBuckets {
             CrateType.HISTORY -> if (historyCrate == null) historyCrate = c
             CrateType.OFFLINE -> if (offlineCrate == null) offlineCrate = c
             CrateType.SMART_PLAYLIST -> smartPlaylists += c
-            CrateType.USER_PLAYLIST -> userPlaylists += c
+            CrateType.USER_PLAYLIST, CrateType.LOCAL_PLAYLIST -> userPlaylists += c
             CrateType.ALBUM -> albums += c
             CrateType.ARTIST -> artists += c
             else -> Unit
@@ -267,6 +268,7 @@ fun CollectionScreen(
     waveOpenFractionProvider: () -> Float = { 0f },
     onWaveCapsuleBoundsChanged: ((Rect) -> Unit)? = null,
     onCreatePlaylist: (String) -> Unit,
+    onCreateLocalPlaylist: (String) -> Unit = onCreatePlaylist,
     onRenamePlaylist: (Crate, String) -> Unit = { _, _ -> },
     onChangePlaylistCover: (Crate) -> Unit = {},
     onStartWaveFromCrate: (Crate) -> Unit = {},
@@ -926,42 +928,57 @@ fun CollectionScreen(
     }
 
     if (showCreateDialog) {
+        var createLocal by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { showCreateDialog = false },
             containerColor = colorScheme.surface,
             title = { Text(strings.newPlaylistTitle, color = colorScheme.onSurface) },
             text = {
-                OutlinedTextField(
-                    value = newPlaylistTitle,
-                    onValueChange = { newPlaylistTitle = it },
-                    label = { Text(strings.playlistNameLabel) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(
-                        onDone = {
-                            val title = newPlaylistTitle.trim()
-                            if (title.isNotEmpty()) {
-                                onCreatePlaylist(title)
-                                newPlaylistTitle = ""
-                                showCreateDialog = false
-                            }
-                        },
-                    ),
-                    modifier = Modifier.trackTextInputFocus(),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = colorScheme.primary,
-                        unfocusedBorderColor = colorScheme.outline,
-                        focusedTextColor = colorScheme.onSurface,
-                        unfocusedTextColor = colorScheme.onSurface,
-                    ),
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = !createLocal,
+                            onClick = { createLocal = false },
+                            label = { Text(strings.playlistScopeYandex()) },
+                        )
+                        FilterChip(
+                            selected = createLocal,
+                            onClick = { createLocal = true },
+                            label = { Text(strings.playlistScopeLocal()) },
+                        )
+                    }
+                    OutlinedTextField(
+                        value = newPlaylistTitle,
+                        onValueChange = { newPlaylistTitle = it },
+                        label = { Text(strings.playlistNameLabel) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                val title = newPlaylistTitle.trim()
+                                if (title.isNotEmpty()) {
+                                    if (createLocal) onCreateLocalPlaylist(title) else onCreatePlaylist(title)
+                                    newPlaylistTitle = ""
+                                    showCreateDialog = false
+                                }
+                            },
+                        ),
+                        modifier = Modifier.trackTextInputFocus(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = colorScheme.primary,
+                            unfocusedBorderColor = colorScheme.outline,
+                            focusedTextColor = colorScheme.onSurface,
+                            unfocusedTextColor = colorScheme.onSurface,
+                        ),
+                    )
+                }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
                         val title = newPlaylistTitle.trim()
                         if (title.isNotEmpty()) {
-                            onCreatePlaylist(title)
+                            if (createLocal) onCreateLocalPlaylist(title) else onCreatePlaylist(title)
                             newPlaylistTitle = ""
                             showCreateDialog = false
                         }

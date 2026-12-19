@@ -238,6 +238,7 @@ fun RecordCrateSheet(
     var searchQuery by remember(crate.id) { mutableStateOf("") }
     var isSearchOpen by remember(crate.id) { mutableStateOf(false) }
     var selectedTrackIds by remember(crate.id) { mutableStateOf<List<String>>(emptyList()) }
+    var selectionModeActive by remember(crate.id) { mutableStateOf(false) }
     val selectedTracks = remember(tracks, selectedTrackIds) {
         if (selectedTrackIds.isEmpty()) emptyList()
         else {
@@ -274,7 +275,10 @@ fun RecordCrateSheet(
     }
     PlatformBackHandler(onBack = {
         when {
-            selectedTrackIds.isNotEmpty() -> selectedTrackIds = emptyList()
+            selectedTrackIds.isNotEmpty() || selectionModeActive -> {
+                selectedTrackIds = emptyList()
+                selectionModeActive = false
+            }
             isSearchOpen -> {
                 isSearchOpen = false
                 searchQuery = ""
@@ -688,6 +692,32 @@ fun RecordCrateSheet(
                                                 )
                                             }
                                         }
+                                        if (!fromTop && onEnqueueTracks != null && tracks.isNotEmpty()) {
+                                            IconButton(
+                                                onClick = {
+                                                    if (selectionModeActive) {
+                                                        selectionModeActive = false
+                                                        selectedTrackIds = emptyList()
+                                                    } else {
+                                                        selectionModeActive = true
+                                                    }
+                                                },
+                                                modifier = Modifier.size(38.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.CheckCircle,
+                                                    contentDescription = null,
+                                                    tint = if (selectionModeActive || selectedTrackIds.isNotEmpty()) {
+                                                        colorScheme.primary
+                                                    } else if (deckColors.isDark) {
+                                                        Color.White
+                                                    } else {
+                                                        colorScheme.onBackground
+                                                    },
+                                                    modifier = Modifier.size(20.dp),
+                                                )
+                                            }
+                                        }
                                         if (onEnqueueTracks != null && tracks.isNotEmpty()) {
                                             IconButton(
                                                 onClick = { onEnqueueTracks(tracks) },
@@ -733,7 +763,7 @@ fun RecordCrateSheet(
                                             }
                                         }
 
-                                        val hasPlaylistActions = crate.type == CrateType.USER_PLAYLIST &&
+                                        val hasPlaylistActions = (crate.type == CrateType.USER_PLAYLIST || crate.type == CrateType.LOCAL_PLAYLIST) &&
                                             (onRenamePlaylist != null || onChangePlaylistCover != null || onDeletePlaylist != null)
                                         if (hasPlaylistActions) {
                                             Box {
@@ -967,7 +997,7 @@ fun RecordCrateSheet(
                                     onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                                     onOpenTrackStats = onOpenTrackStats,
                                     onSelect = { origIdx, target ->
-                                        if (!fromTop && selectedTrackIds.isNotEmpty()) {
+                                        if (!fromTop && (selectionModeActive || selectedTrackIds.isNotEmpty())) {
                                             if (hapticsEnabled) {
                                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             }
@@ -1618,7 +1648,7 @@ internal fun QueueTrackRowCard(
                     track = track,
                     hapticsEnabled = hapticsEnabled,
                     enabled = !dragInteractionActive,
-                    onTap = { onLongPress(idx, track) },
+                    onTap = { onSelect(idx, track) },
                     onDragStart = if (!isQueueMode && onDragToQueueStart != null) { pos -> onDragToQueueStart(track, pos) } else null,
                     onDragMove = if (!isQueueMode) onDragToQueueMove else null,
                     onDragEnd = if (!isQueueMode && onDragToQueueEnd != null) { pos -> onDragToQueueEnd(track, pos) } else null,
@@ -1653,14 +1683,10 @@ internal fun QueueTrackRowCard(
                     enabled = !dragInteractionActive,
                     onClick = { onSelect(idx, track) },
                     onLongClick = {
-                        if (!isQueueMode && onToggleSelect != null) {
-                            if (hapticsEnabled) {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            }
-                            onToggleSelect(track)
-                        } else {
-                            onLongPress(idx, track)
+                        if (hapticsEnabled) {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         }
+                        onLongPress(idx, track)
                     },
                 ),
             verticalAlignment = Alignment.CenterVertically,
@@ -1737,6 +1763,19 @@ internal fun QueueTrackRowCard(
                     isLiked = isLiked,
                     onClick = { onToggleLike(track) },
                     modifier = Modifier.size(32.dp),
+                )
+            }
+
+            IconButton(
+                onClick = { onLongPress(idx, track) },
+                enabled = !dragInteractionActive,
+                modifier = Modifier.size(30.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.MoreVert,
+                    contentDescription = null,
+                    tint = colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                    modifier = Modifier.size(18.dp),
                 )
             }
 

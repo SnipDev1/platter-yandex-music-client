@@ -240,6 +240,18 @@ class FriendsController(
                             )
                         }
                     }
+                    "chat_read" -> {
+                        if (ev.chatId > 0L) {
+                            uiActions?.cancelChatNotification(ev.chatId)
+                            _state.update { cur ->
+                                cur.copy(
+                                    chats = cur.chats.map { c ->
+                                        if (c.id == ev.chatId) c.copy(unreadCount = 0) else c
+                                    },
+                                )
+                            }
+                        }
+                    }
                     "presence" -> {
                         _state.update { cur -> mergeFriendPresence(cur, ev.uid, ev.online) }
                         if (ev.online != false) {
@@ -251,7 +263,7 @@ class FriendsController(
                         }
                     }
                 }
-                if (ev.event != "presence") {
+                if (ev.event != "presence" && ev.event != "chat_read") {
                     refreshDebounceJob?.cancel()
                     refreshDebounceJob = scope.launch {
                         delay(220L)
@@ -280,6 +292,11 @@ class FriendsController(
             }
             lastLoadedAtMs = System.currentTimeMillis()
             applyLoadedMe(overview.me)
+            chatsResp?.forEach { c ->
+                if (c.unreadCount == 0) {
+                    uiActions?.cancelChatNotification(c.id)
+                }
+            }
             _state.update { cur ->
                 cur.copy(
                     me = overview.me,
@@ -643,9 +660,10 @@ class FriendsController(
         if (!silent) {
             _state.update { it.copy(activeChatId = chatId, isLoadingChat = true) }
         }
+        uiActions?.cancelChatNotification(chatId)
         return runCatching {
             val page = friendsApi.getChatMessages(chatId)
-            val maxMsgId = page.messages.firstOrNull()?.id ?: 0L
+            val maxMsgId = page.messages.maxOfOrNull { it.id } ?: 0L
             if (maxMsgId > 0L) {
                 runCatching { friendsApi.markChatRead(chatId, maxMsgId) }
             }

@@ -36,6 +36,24 @@ data class PlaybackResumeSnapshot(
     val queue: List<Track>,
 )
 
+@Serializable
+enum class WhisperModelSize(
+    val fileName: String,
+    val downloadUrl: String,
+    val approxMb: Int,
+) {
+    SMALL(
+        fileName = "ggml-small-q5_1.bin",
+        downloadUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin",
+        approxMb = 190,
+    ),
+    BASE(
+        fileName = "ggml-base-q5_1.bin",
+        downloadUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin",
+        approxMb = 60,
+    ),
+}
+
 @Immutable
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -58,6 +76,8 @@ data class AppSettings(
     val autoPreloadWifiOnly: Boolean = false,
     val holidayThemeEnabled: Boolean = true,
     val holidayBlizzardIntroSeen: Boolean = false,
+    val autoRecognizeLyricsEnabled: Boolean = false,
+    val whisperModelSize: WhisperModelSize = WhisperModelSize.SMALL,
     val accountInfo: AccountInfo? = null,
 )
 
@@ -179,6 +199,16 @@ class AppPreferences(
     fun setHolidayBlizzardIntroSeen(seen: Boolean) {
         store.putBoolean(KEY_HOLIDAY_BLIZZARD_INTRO_SEEN, seen)
         _settings.update { it.copy(holidayBlizzardIntroSeen = seen) }
+    }
+
+    fun setAutoRecognizeLyricsEnabled(enabled: Boolean) {
+        store.putBoolean(KEY_AUTO_RECOGNIZE_LYRICS, enabled)
+        _settings.update { it.copy(autoRecognizeLyricsEnabled = enabled) }
+    }
+
+    fun setWhisperModelSize(size: WhisperModelSize) {
+        store.putString(KEY_WHISPER_MODEL_SIZE, size.name)
+        _settings.update { it.copy(whisperModelSize = size) }
     }
 
     fun setAccountInfo(info: AccountInfo?) {
@@ -503,6 +533,10 @@ class AppPreferences(
             runCatching { json.decodeFromString<AccountInfo>(raw) }.getOrNull()
         }
 
+        val whisperModelSize = store.getString(KEY_WHISPER_MODEL_SIZE, null)?.let { name ->
+            WhisperModelSize.entries.firstOrNull { it.name == name }
+        } ?: WhisperModelSize.SMALL
+
         return AppSettings(
             themeMode = themeMode,
             coverAccentEnabled = store.getBoolean(KEY_COVER_ACCENT, true),
@@ -524,6 +558,8 @@ class AppPreferences(
             autoPreloadWifiOnly = store.getBoolean(KEY_AUTO_PRELOAD_WIFI_ONLY, false),
             holidayThemeEnabled = store.getBoolean(KEY_HOLIDAY_THEME_ENABLED, true),
             holidayBlizzardIntroSeen = store.getBoolean(KEY_HOLIDAY_BLIZZARD_INTRO_SEEN, false),
+            autoRecognizeLyricsEnabled = store.getBoolean(KEY_AUTO_RECOGNIZE_LYRICS, false),
+            whisperModelSize = whisperModelSize,
             accountInfo = account,
         )
     }
@@ -563,6 +599,8 @@ class AppPreferences(
         const val KEY_AUTO_PRELOAD_WIFI_ONLY = "auto_preload_wifi_only"
         const val KEY_HOLIDAY_THEME_ENABLED = "holiday_theme_enabled"
         const val KEY_HOLIDAY_BLIZZARD_INTRO_SEEN = "holiday_blizzard_intro_seen"
+        const val KEY_AUTO_RECOGNIZE_LYRICS = "auto_recognize_lyrics_enabled"
+        const val KEY_WHISPER_MODEL_SIZE = "whisper_model_size"
         const val KEY_DESKTOP_VOLUME_PERMIL = "desktop_volume_permil"
         const val KEY_CHAT_DRAFTS = "chat_drafts_json"
         const val FILE_CLOUD_STATS = "cloud_stats_cache.json"

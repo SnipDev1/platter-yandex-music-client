@@ -17,7 +17,7 @@ import androidx.sqlite.execSQL
         PlayEventEntity::class,
         TrackLyricsEntity::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = true,
 )
 @ConstructedBy(PlatterDatabaseConstructor::class)
@@ -112,6 +112,12 @@ abstract class PlatterDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("ALTER TABLE tracks ADD COLUMN localUri TEXT")
+            }
+        }
+
         fun allMigrations(): Array<Migration> = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -121,6 +127,7 @@ abstract class PlatterDatabase : RoomDatabase() {
             MIGRATION_6_7,
             MIGRATION_7_8,
             MIGRATION_8_9,
+            MIGRATION_9_10,
         )
     }
 }

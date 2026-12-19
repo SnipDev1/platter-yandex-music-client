@@ -133,6 +133,7 @@ import com.platter.music.data.api.FriendSummaryDto
 import com.platter.music.data.api.RztLookupState
 import com.platter.music.domain.model.ArtistRef
 import com.platter.music.domain.model.Crate
+import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.LyricsResult
 import com.platter.music.domain.model.RepeatMode
 import com.platter.music.domain.model.Track
@@ -1015,7 +1016,7 @@ fun TrackMenuSheet(
                             MenuSheetRow(
                                 icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
                                 title = strings.addToPlaylistAction,
-                                enabled = !isLocalTrack,
+                                enabled = true,
                                 onClick = {
                                     onDismiss()
                                     onAddToPlaylist()
@@ -1955,12 +1956,15 @@ fun AddToPlaylistDialog(
     track: Track,
     playlists: List<Crate>,
     onPickPlaylist: (Crate) -> Unit,
+    onCreateLocalPlaylist: ((String) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     var isPicked by remember(track.id) { mutableStateOf(false) }
+    var showQuickCreate by remember(track.id) { mutableStateOf(false) }
+    var quickCreateTitle by remember(track.id) { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = colorScheme.surface,
@@ -1974,53 +1978,95 @@ fun AddToPlaylistDialog(
             )
         },
         text = {
-            if (playlists.isEmpty()) {
-                Text(
-                    text = strings.createPlaylistFirstHint,
-                    color = colorScheme.onSurfaceVariant,
-                )
-            } else {
-                LazyColumn(
-                    modifier = Modifier.heightIn(max = 360.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(
-                        items = playlists,
-                        key = { it.id },
-                    ) { playlist ->
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .alpha(if (isPicked) 0.5f else 1f)
-                                .clickable(enabled = !isPicked) {
-                                    if (!isPicked) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (onCreateLocalPlaylist != null) {
+                    if (showQuickCreate) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = quickCreateTitle,
+                                onValueChange = { quickCreateTitle = it },
+                                label = { Text(strings.playlistNameLabel) },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                onClick = {
+                                    val title = quickCreateTitle.trim()
+                                    if (title.isNotEmpty() && !isPicked) {
                                         isPicked = true
-                                        onPickPlaylist(playlist)
+                                        onCreateLocalPlaylist(title)
                                     }
                                 },
-                            shape = RoundedCornerShape(10.dp),
-                            color = colorScheme.surfaceVariant,
-                            border = BorderStroke(1.dp, colorScheme.outline),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(
-                                    text = playlist.title,
-                                    color = colorScheme.onSurface,
-                                    fontSize = 14.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    "${playlist.trackCount}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colorScheme.onSurfaceVariant,
-                                )
+                                Text(strings.create, color = colorScheme.primary)
+                            }
+                        }
+                    } else {
+                        TextButton(onClick = { showQuickCreate = true }) {
+                            Text("+ ${strings.newLocalPlaylistCta()}", color = colorScheme.primary)
+                        }
+                    }
+                }
+                if (playlists.isEmpty()) {
+                    Text(
+                        text = strings.createPlaylistFirstHint,
+                        color = colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.heightIn(max = 320.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(
+                            items = playlists,
+                            key = { it.id },
+                        ) { playlist ->
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .alpha(if (isPicked) 0.5f else 1f)
+                                    .clickable(enabled = !isPicked) {
+                                        if (!isPicked) {
+                                            isPicked = true
+                                            onPickPlaylist(playlist)
+                                        }
+                                    },
+                                shape = RoundedCornerShape(10.dp),
+                                color = colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, colorScheme.outline),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = playlist.title,
+                                            color = colorScheme.onSurface,
+                                            fontSize = 14.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (playlist.type == CrateType.LOCAL_PLAYLIST) {
+                                            Text(
+                                                text = strings.playlistScopeLocal(),
+                                                color = colorScheme.primary,
+                                                fontSize = 10.5.sp,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        "${playlist.trackCount}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                         }
                     }

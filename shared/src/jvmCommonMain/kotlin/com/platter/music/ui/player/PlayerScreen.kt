@@ -153,6 +153,7 @@ import com.platter.music.domain.model.WaveTuning
 import com.platter.music.playback.AudioRhythmSnapshot
 import com.platter.music.playback.ListeningRoomState
 import com.platter.music.playback.PlayerState
+import com.platter.music.playback.WhisperRecognitionState
 import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.PlatterHaptic
@@ -272,6 +273,8 @@ fun PlayerScreen(
     currentTrackHasComments: Boolean = false,
     onToggleLyrics: () -> Unit = {},
     onLongPressLyrics: () -> Unit = {},
+    onRecognizeLyrics: (() -> Unit)? = null,
+    onCancelRecognizeLyrics: (() -> Unit)? = null,
     artistAvatarUrl: String? = null,
     onCycleRepeat: () -> Unit = {},
     onSetRepeatMode: (RepeatMode) -> Unit = {},
@@ -321,6 +324,7 @@ fun PlayerScreen(
     queueOpenFractionProvider: () -> Float = { 0f },
     isMenuFlipping: Boolean = false,
     menuFlipProgressProvider: () -> Float = { 0f },
+    discBackMenuContent: (@Composable (deckSize: Dp) -> Unit)? = null,
     onQueueCapsuleBoundsChanged: ((Rect) -> Unit)? = null,
     onDeckCenterChanged: ((Offset) -> Unit)? = null,
     bottomNavClearance: Dp = 0.dp,
@@ -411,8 +415,8 @@ fun PlayerScreen(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .pointerInput(showLyrics) {
-                if (showLyrics) return@pointerInput
+            .pointerInput(showLyrics, isMenuFlipping) {
+                if (showLyrics || isMenuFlipping) return@pointerInput
                 val triggerPx = 52.dp.toPx()
                 val slop = viewConfiguration.touchSlop
                 awaitEachGesture {
@@ -584,11 +588,14 @@ fun PlayerScreen(
                     onCommitLiveSwipeNext = onCommitLiveSwipeNext,
                     onCommitLiveSwipePrev = onCommitLiveSwipePrev,
                     onSeekToMs = onSeekToMs,
+                    onRecognizeLyrics = onRecognizeLyrics,
+                    onCancelRecognizeLyrics = onCancelRecognizeLyrics,
                     onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                     onOpenTrackStats = onOpenTrackStats,
                     onCenterCoverClick = { track?.let(onOpenTrackMenu) },
                     onDeckCenterChanged = onDeckCenterChanged,
                     menuFlipProgressProvider = menuFlipProgressProvider,
+                    discBackMenuContent = discBackMenuContent,
                     swipeFractionState = swipeFractionState,
                     buttonSwipeTrigger = buttonSwipeTrigger,
                     holdSeekDirectionProvider = { holdSeekDirectionState.intValue },
@@ -695,6 +702,9 @@ fun PlayerScreen(
                                             isLoading = playerState.isLyricsLoading,
                                             positionMsFlow = positionMsFlow,
                                             onSeekToMs = onSeekToMs,
+                                            whisperState = playerState.whisperRecognitionState,
+                                            onRecognizeLyrics = onRecognizeLyrics,
+                                            onCancelRecognizeLyrics = onCancelRecognizeLyrics,
                                             circular = false,
                                             tintColor = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary,
                                             modifier = Modifier
@@ -950,11 +960,14 @@ fun PlayerScreen(
                     onCommitLiveSwipeNext = onCommitLiveSwipeNext,
                     onCommitLiveSwipePrev = onCommitLiveSwipePrev,
                     onSeekToMs = onSeekToMs,
+                    onRecognizeLyrics = onRecognizeLyrics,
+                    onCancelRecognizeLyrics = onCancelRecognizeLyrics,
                     onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                     onOpenTrackStats = onOpenTrackStats,
                     onCenterCoverClick = { track?.let(onOpenTrackMenu) },
                     onDeckCenterChanged = onDeckCenterChanged,
                     menuFlipProgressProvider = menuFlipProgressProvider,
+                    discBackMenuContent = discBackMenuContent,
                     swipeFractionState = swipeFractionState,
                     buttonSwipeTrigger = buttonSwipeTrigger,
                     holdSeekDirectionProvider = { holdSeekDirectionState.intValue },
@@ -1088,11 +1101,14 @@ private fun PlayerDeckStage(
     onCommitLiveSwipeNext: () -> Unit,
     onCommitLiveSwipePrev: () -> Unit,
     onSeekToMs: (Long) -> Unit,
+    onRecognizeLyrics: (() -> Unit)? = null,
+    onCancelRecognizeLyrics: (() -> Unit)? = null,
     onCyclePlayStatsPeriod: () -> Unit,
     onOpenTrackStats: (Track) -> Unit,
     onCenterCoverClick: () -> Unit,
     onDeckCenterChanged: ((Offset) -> Unit)? = null,
     menuFlipProgressProvider: () -> Float = { 0f },
+    discBackMenuContent: (@Composable (deckSize: Dp) -> Unit)? = null,
     swipeFractionState: MutableFloatState? = null,
     buttonSwipeTrigger: Pair<Int, Int> = 0 to 0,
     holdSeekDirectionProvider: () -> Int = { 0 },
@@ -1101,7 +1117,7 @@ private fun PlayerDeckStage(
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val uiActions = LocalPlatformUiActions.current
-    val showDiscLyrics = showLyrics && !uiActions.isDesktop
+    val showDiscLyrics = showLyrics && !uiActions.isDesktop && !isMenuFlipping
     BoxWithConstraints(
         modifier = modifier,
         contentAlignment = Alignment.Center,
@@ -1372,11 +1388,15 @@ private fun PlayerDeckStage(
                     isLoading = playerState.isLyricsLoading,
                     positionMsFlow = positionMsFlow,
                     onSeekToMs = onSeekToMs,
+                    whisperState = playerState.whisperRecognitionState,
+                    onRecognizeLyrics = onRecognizeLyrics,
+                    onCancelRecognizeLyrics = onCancelRecognizeLyrics,
                     circular = true,
                     tintColor = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary,
                     modifier = Modifier.size(deckSize * 0.945f),
                 )
             }
+            discBackMenuContent?.invoke(deckSize)
             HolidaySnowDepthSlot(plane = 1, zIndex = 10f, ownerPage = 0)
         }
     }

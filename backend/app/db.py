@@ -20,6 +20,9 @@ from app.models import (
     PlaybackStateResponse,
     PlaybackStateUpsertRequest,
     PlaybackTrackIn,
+    SharedLyricLineModel,
+    SharedLyricsResponse,
+    SharedLyricsUpsertRequest,
     StatsSummaryResponse,
     WavePresetIn,
     WavePresetOut,
@@ -293,6 +296,18 @@ CREATE TABLE IF NOT EXISTS wave_presets (
 );
 
 CREATE INDEX IF NOT EXISTS idx_wave_presets_uid_updated ON wave_presets (uid, updated_at_ms DESC, preset_id ASC);
+
+CREATE TABLE IF NOT EXISTS shared_track_lyrics (
+    track_id TEXT PRIMARY KEY,
+    is_synced BOOLEAN NOT NULL,
+    lines_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    full_text TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL,
+    model TEXT,
+    language TEXT,
+    contributor_uid BIGINT REFERENCES users(uid) ON DELETE SET NULL,
+    updated_at_ms BIGINT NOT NULL
+);
 """
 
 
@@ -929,4 +944,142 @@ async def load_playback_state(pool: asyncpg.Pool, uid: int) -> PlaybackStateResp
         is_shuffle=bool(row["is_shuffle"]),
         crate=crate,
         queue=queue,
+    )
+
+
+_LYRICS_SOURCE_PRIORITY: dict[str, int] = {
+    "yandex": 3,
+    "fckcensor": 3,
+    "lrclib": 2,
+    "whisper": 1,
+}
+
+
+async def get_shared_track_lyrics(pool: asyncpg.Pool, track_id: str) -> SharedLyricsResponse:
+    async with _acquire_conn(pool) as conn:
+        row = await conn.fetchrow(
+            """
+            SELECT track_id, is_synced, lines_json::text AS lines_text, full_text,
+                   source, model, language, updated_at_ms
+            FROM shared_track_lyrics
+            WHERE track_id = $1
+            """,
+            track_id,
+        )
+    if row is None:
+        return SharedLyricsResponse(exists=False, track_id=track_id)
+    raw_lines = json.loads(row["lines_text"] or "[]")
+    lines = [SharedLyricLineModel.model_validate(item) for item in raw_lines]
+    return SharedLyricsResponse(
+        exists=True,
+        track_id=row["track_id"],
+        is_synced=bool(row["is_synced"]),
+        lines=lines,
+        full_text=row["full_text"] or "",
+        source=row["source"] or "whisper",
+        model=row["model"],
+        language=row["language"],
+        updated_at_ms=int(row["updated_at_ms"]),
+    )
+
+
+async def upsert_shared_track_lyrics(
+    pool: asyncpg.Pool,
+    track_id: str,
+    payload: SharedLyricsUpsertRequest,
+    contributor_uid: int,
+) -> tuple[SharedLyricsResponse, bool]:
+    now_ms = int(time.time() * 1000)
+    incoming_prio = _LYRICS_SOURCE_PRIORITY.get(payload.source, 1)
+    lines_json = json.dumps([line.model_dump() for line in payload.lines], ensure_ascii=False)
+    async with _acquire_conn(pool) as conn:
+        async with conn.transaction():
+            existing = await conn.fetchrow(
+                """
+                SELECT track_id, is_synced, lines_json::text AS lines_text, full_text,
+                       source, model, language, updated_at_ms
+                FROM shared_track_lyrics
+                WHERE track_id = $1
+                FOR UPDATE
+                """,
+                track_id,
+            )
+            if existing is not None:
+                existing_prio = _LYRICS_SOURCE_PRIORITY.get(str(existing["source"] or ""), 0)
+                if incoming_prio < existing_prio:
+                    raw_lines = json.loads(existing["lines_text"] or "[]")
+                    return (
+                        SharedLyricsResponse(
+                            exists=True,
+                            track_id=existing["track_id"],
+                            is_synced=bool(existing["is_synced"]),
+                            lines=[SharedLyricLineModel.model_validate(item) for item in raw_lines],
+                            full_text=existing["full_text"] or "",
+                            source=existing["source"] or "whisper",
+                            model=existing["model"],
+                            language=existing["language"],
+                            updated_at_ms=int(existing["updated_at_ms"]),
+                        ),
+                        False,
+                    )
+                if (
+                    incoming_prio == existing_prio
+                    and bool(existing["is_synced"])
+                    and not payload.is_synced
+                ):
+                    raw_lines = json.loads(existing["lines_text"] or "[]")
+                    return (
+                        SharedLyricsResponse(
+                            exists=True,
+                            track_id=existing["track_id"],
+                            is_synced=True,
+                            lines=[SharedLyricLineModel.model_validate(item) for item in raw_lines],
+                            full_text=existing["full_text"] or "",
+                            source=existing["source"] or "whisper",
+                            model=existing["model"],
+                            language=existing["language"],
+                            updated_at_ms=int(existing["updated_at_ms"]),
+                        ),
+                        False,
+                    )
+            await conn.execute(
+                """
+                INSERT INTO shared_track_lyrics (
+                    track_id, is_synced, lines_json, full_text,
+                    source, model, language, contributor_uid, updated_at_ms
+                )
+                VALUES ($1, $2, $3::jsonb, $4, $5, $6, $7, $8, $9)
+                ON CONFLICT (track_id) DO UPDATE SET
+                    is_synced = EXCLUDED.is_synced,
+                    lines_json = EXCLUDED.lines_json,
+                    full_text = EXCLUDED.full_text,
+                    source = EXCLUDED.source,
+                    model = EXCLUDED.model,
+                    language = EXCLUDED.language,
+                    contributor_uid = EXCLUDED.contributor_uid,
+                    updated_at_ms = EXCLUDED.updated_at_ms
+                """,
+                track_id,
+                payload.is_synced,
+                lines_json,
+                payload.full_text,
+                payload.source,
+                payload.model,
+                payload.language,
+                contributor_uid,
+                now_ms,
+            )
+    return (
+        SharedLyricsResponse(
+            exists=True,
+            track_id=track_id,
+            is_synced=payload.is_synced,
+            lines=payload.lines,
+            full_text=payload.full_text,
+            source=payload.source,
+            model=payload.model,
+            language=payload.language,
+            updated_at_ms=now_ms,
+        ),
+        True,
     )

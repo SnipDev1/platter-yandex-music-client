@@ -519,6 +519,7 @@ interface PlatterStrings {
             CrateType.LIKES -> "МНЕ НРАВИТСЯ"
             CrateType.HISTORY -> "ИСТОРИЯ"
             CrateType.LOCAL_DEVICE -> "НА УСТРОЙСТВЕ"
+            CrateType.LOCAL_PLAYLIST -> "ЛОКАЛЬНЫЙ ПЛЕЙЛИСТ"
             CrateType.SMART_PLAYLIST -> "ПОДБОРКА ЯНДЕКСА"
             CrateType.USER_PLAYLIST -> "ПЛЕЙЛИСТ"
             CrateType.ALBUM -> "АЛЬБОМ"
@@ -532,6 +533,7 @@ interface PlatterStrings {
             CrateType.LIKES -> "МЕНІ ПОДОБАЄТЬСЯ"
             CrateType.HISTORY -> "ІСТОРІЯ"
             CrateType.LOCAL_DEVICE -> "НА ПРИСТРОЇ"
+            CrateType.LOCAL_PLAYLIST -> "ЛОКАЛЬНИЙ ПЛЕЙЛІСТ"
             CrateType.SMART_PLAYLIST -> "ПІДБІРКА ЯНДЕКСА"
             CrateType.USER_PLAYLIST -> "ПЛЕЙЛІСТ"
             CrateType.ALBUM -> "АЛЬБОМ"
@@ -545,6 +547,7 @@ interface PlatterStrings {
             CrateType.LIKES -> "LIKES"
             CrateType.HISTORY -> "HISTORY"
             CrateType.LOCAL_DEVICE -> "ON DEVICE"
+            CrateType.LOCAL_PLAYLIST -> "LOCAL PLAYLIST"
             CrateType.SMART_PLAYLIST -> "YANDEX MIX"
             CrateType.USER_PLAYLIST -> "PLAYLIST"
             CrateType.ALBUM -> "ALBUM"
@@ -552,6 +555,66 @@ interface PlatterStrings {
             CrateType.OFFLINE -> "DOWNLOADED"
             CrateType.SEARCH -> "SEARCH"
         }
+    }
+
+    fun playlistScopeYandex(): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Яндекс"
+        AppLanguage.UKRAINIAN -> "Яндекс"
+        else -> "Yandex"
+    }
+
+    fun playlistScopeLocal(): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "На устройстве"
+        AppLanguage.UKRAINIAN -> "На пристрої"
+        else -> "Local"
+    }
+
+    fun newLocalPlaylistCta(): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Новый локальный плейлист"
+        AppLanguage.UKRAINIAN -> "Новий локальний плейліст"
+        else -> "New local playlist"
+    }
+
+    fun recognizeLyricsBtn(): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Распознать текст (AI)"
+        AppLanguage.UKRAINIAN -> "Розпізнати текст (AI)"
+        else -> "Recognize lyrics (AI)"
+    }
+
+    fun recognizingLyricsStatus(progressPct: Int): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Распознавание… $progressPct%"
+        AppLanguage.UKRAINIAN -> "Розпізнавання… $progressPct%"
+        else -> "Recognizing… $progressPct%"
+    }
+
+    fun whisperSectionTitle(): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Автораспознавание текста (Whisper)"
+        AppLanguage.UKRAINIAN -> "Авторозпізнавання тексту (Whisper)"
+        else -> "Auto Lyrics Recognition (Whisper)"
+    }
+
+    fun whisperAutoToggleTitle(): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Автораспознавание при открытии текста"
+        AppLanguage.UKRAINIAN -> "Авторозпізнавання при відкритті тексту"
+        else -> "Auto-recognize when opening lyrics"
+    }
+
+    fun whisperModelDownloadCta(): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Скачать модель"
+        AppLanguage.UKRAINIAN -> "Завантажити модель"
+        else -> "Download model"
+    }
+
+    fun whisperModelDeleteCta(): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Удалить"
+        AppLanguage.UKRAINIAN -> "Видалити"
+        else -> "Delete"
+    }
+
+    fun whisperModelInstalledLabel(): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Установлена"
+        AppLanguage.UKRAINIAN -> "Встановлена"
+        else -> "Installed"
     }
 
     fun crateTitle(crate: Crate): String = when (crate.id) {

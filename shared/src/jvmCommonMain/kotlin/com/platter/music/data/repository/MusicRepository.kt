@@ -11,8 +11,11 @@ import com.platter.music.data.api.CloudPlaybackStateUpsertRequest
 import com.platter.music.data.api.CloudStatsSummaryDto
 import com.platter.music.data.api.CloudSyncSnapshotRequest
 import com.platter.music.data.api.GlobalSearchResults
+import com.platter.music.data.api.LrclibApi
 import com.platter.music.data.api.PlatterStatsApi
 import com.platter.music.data.api.RotorBatch
+import com.platter.music.data.api.SharedLyricLineDto
+import com.platter.music.data.api.SharedLyricsUpsertRequestDto
 import com.platter.music.data.api.StatsApiException
 import com.platter.music.data.api.YandexMusicApi
 import com.platter.music.data.api.YandexMusicDeepLink
@@ -25,10 +28,14 @@ import com.platter.music.data.local.OfflineDownloadManager
 import com.platter.music.data.local.PlatterDao
 import com.platter.music.data.local.PlayEventEntity
 import com.platter.music.data.local.PlaybackResumeSnapshot
+import com.platter.music.data.local.WhisperModelManager
 import com.platter.music.data.local.toEntity
 import com.platter.music.platform.LocalAudioProvider
+import com.platter.music.platform.NoOpWhisperTranscriber
 import com.platter.music.platform.PlatformPaths
 import com.platter.music.platform.SecureTokenStore
+import com.platter.music.platform.WhisperAudioSource
+import com.platter.music.platform.WhisperTranscriber
 import com.platter.music.domain.ArtistListeningStats
 import com.platter.music.domain.DatedPlayRecord
 import com.platter.music.domain.ListeningStatsCalculator
@@ -40,8 +47,10 @@ import com.platter.music.domain.TrackListeningStats
 import com.platter.music.domain.model.AccountInfo
 import com.platter.music.domain.model.AppLanguage
 import com.platter.music.domain.model.ArtistRef
+import com.platter.music.domain.model.AudioQuality
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
+import com.platter.music.domain.model.LrcLine
 import com.platter.music.domain.model.LyricsResult
 import com.platter.music.domain.model.RepeatMode
 import com.platter.music.domain.model.StreamSource
@@ -95,6 +104,9 @@ class MusicRepository(
     val offlineManager: OfflineDownloadManager,
     private val statsApi: PlatterStatsApi = PlatterStatsApi(api.httpClient),
     val fckCensor: FckCensorRepository? = null,
+    private val lrclibApi: LrclibApi = LrclibApi(api.httpClient),
+    val whisperModelManager: WhisperModelManager = WhisperModelManager(paths, api.httpClient),
+    private val whisperTranscriber: WhisperTranscriber = NoOpWhisperTranscriber,
     private val onClearOAuthSession: () -> Unit = {},
     private val onTrackListened: ((String) -> Unit)? = null,
 ) {
@@ -956,6 +968,30 @@ class MusicRepository(
                 val local = refreshLocalDeviceTracks()
                 crate.copy(trackCount = local.size) to local
             }
+            CrateType.LOCAL_PLAYLIST -> {
+                val missingLocalUri = cached.any { it.id.startsWith("local_") && it.localUri.isNullOrBlank() }
+                val scannedById = if (missingLocalUri) {
+                    val scanned = _localDeviceTracks.value.ifEmpty {
+                        runCatching { refreshLocalDeviceTracks() }.getOrDefault(emptyList())
+                    }
+                    scanned.associateBy { it.id }
+                } else {
+                    emptyMap()
+                }
+                val hydrated = cached.map { t ->
+                    if (t.id.startsWith("local_") && t.localUri.isNullOrBlank()) {
+                        scannedById[t.id]?.let { s ->
+                            t.copy(localUri = s.localUri, coverUri = t.coverUri ?: s.coverUri)
+                        } ?: t
+                    } else {
+                        t
+                    }
+                }
+                if (missingLocalUri && hydrated.isNotEmpty()) {
+                    dao.upsertTracksPreservingFlags(hydrated.map { it.toEntity() })
+                }
+                crate.copy(trackCount = hydrated.size) to decorate(enrichPopularFlags(hydrated, cachedPopularIds))
+            }
             CrateType.HISTORY -> {
                 val hiddenHistoryIds = prefs.getHiddenHistoryTrackIds()
                 val refreshed = runCatching { api.getListeningHistoryDetailed(50) }.getOrNull()
@@ -1425,7 +1461,7 @@ class MusicRepository(
     }
 
     private fun applyCustomPlaylistCover(crate: Crate): Crate {
-        if (crate.type != CrateType.USER_PLAYLIST) return crate
+        if (crate.type != CrateType.USER_PLAYLIST && crate.type != CrateType.LOCAL_PLAYLIST) return crate
         val customUri = prefs.getCustomPlaylistCovers()[crate.id] ?: return crate
         if (customUri.startsWith("file://")) {
             val file = File(customUri.removePrefix("file://"))
@@ -1456,7 +1492,29 @@ class MusicRepository(
         created
     }
 
+    suspend fun createLocalPlaylist(title: String): Crate = withContext(Dispatchers.IO) {
+        val cleanTitle = title.trim().ifBlank { "Playlist" }
+        val crate = Crate(
+            id = "local_pl_${UUID.randomUUID().toString().replace("-", "").take(12)}",
+            type = CrateType.LOCAL_PLAYLIST,
+            title = cleanTitle,
+            subtitle = "",
+            coverUri = null,
+            trackCount = 0,
+            ownerUid = null,
+            kind = null,
+            revision = 1,
+        )
+        dao.upsertCrates(listOf(crate.toEntity(sortOrder = 15)))
+        crate
+    }
+
     suspend fun renamePlaylist(crate: Crate, newTitle: String): Crate = withContext(Dispatchers.IO) {
+        if (crate.type == CrateType.LOCAL_PLAYLIST) {
+            val renamed = crate.copy(title = newTitle.trim().ifBlank { crate.title })
+            upsertCratePreservingOrder(renamed, defaultSortOrder = 15)
+            return@withContext renamed
+        }
         val uid = crate.ownerUid ?: prefs.settings.value.accountInfo?.uid ?: error("No UID")
         val kind = crate.kind ?: error("Not a playlist")
         val renamed = applyCustomPlaylistCover(
@@ -1467,6 +1525,12 @@ class MusicRepository(
     }
 
     suspend fun deletePlaylist(crate: Crate) = withContext(Dispatchers.IO) {
+        if (crate.type == CrateType.LOCAL_PLAYLIST) {
+            deleteLocalCustomCoverFile(crate.id)
+            prefs.clearCustomPlaylistCover(crate.id)
+            dao.deleteCrateAndRefs(crate.id)
+            return@withContext
+        }
         val uid = crate.ownerUid ?: prefs.settings.value.accountInfo?.uid ?: error("No UID")
         val kind = crate.kind ?: error("Not a playlist")
         api.deletePlaylist(uid, kind)
@@ -1497,6 +1561,25 @@ class MusicRepository(
 
     suspend fun addTrackToPlaylist(crate: Crate, track: Track): Crate = withContext(Dispatchers.IO) {
         playlistMutationMutex.withLock {
+            if (crate.type == CrateType.LOCAL_PLAYLIST) {
+                val existing = dao.getTracksForCrate(crate.id)
+                val nextTracks = if (existing.any { it.id == track.id }) {
+                    existing
+                } else {
+                    listOf(track.toEntity()) + existing
+                }
+                dao.replaceCrateTracks(crate.id, nextTracks)
+                val updated = crate.copy(
+                    trackCount = nextTracks.size,
+                    coverUri = crate.coverUri ?: track.coverUri,
+                    revision = crate.revision + 1,
+                )
+                upsertCratePreservingOrder(updated, defaultSortOrder = 15)
+                return@withLock updated
+            }
+            if (track.id.startsWith("local_")) {
+                throw IllegalArgumentException("Device tracks can only be added to local playlists")
+            }
             val uid = crate.ownerUid ?: prefs.settings.value.accountInfo?.uid ?: error("No UID")
             val kind = crate.kind ?: error("Not a playlist")
             val dedupKey = "${crate.id}:${track.id}"
@@ -1534,6 +1617,16 @@ class MusicRepository(
     }
 
     suspend fun removeTrackFromPlaylist(crate: Crate, index: Int): Crate = withContext(Dispatchers.IO) {
+        if (crate.type == CrateType.LOCAL_PLAYLIST) {
+            val existing = dao.getTracksForCrate(crate.id).toMutableList()
+            if (index in existing.indices) {
+                existing.removeAt(index)
+                dao.replaceCrateTracks(crate.id, existing)
+            }
+            val updated = crate.copy(trackCount = existing.size, revision = crate.revision + 1)
+            upsertCratePreservingOrder(updated, defaultSortOrder = 15)
+            return@withContext updated
+        }
         val uid = crate.ownerUid ?: prefs.settings.value.accountInfo?.uid ?: error("No UID")
         val kind = crate.kind ?: error("Not a playlist")
         val updated = applyCustomPlaylistCover(
@@ -1559,6 +1652,17 @@ class MusicRepository(
         fromIndex: Int,
         toIndex: Int,
     ): Crate = withContext(Dispatchers.IO) {
+        if (crate.type == CrateType.LOCAL_PLAYLIST) {
+            val existing = dao.getTracksForCrate(crate.id).toMutableList()
+            if (fromIndex in existing.indices && toIndex in existing.indices && fromIndex != toIndex) {
+                val moved = existing.removeAt(fromIndex)
+                existing.add(toIndex, moved)
+                dao.replaceCrateTracks(crate.id, existing)
+            }
+            val updated = crate.copy(trackCount = existing.size, revision = crate.revision + 1)
+            upsertCratePreservingOrder(updated, defaultSortOrder = 15)
+            return@withContext updated
+        }
         val uid = crate.ownerUid ?: prefs.settings.value.accountInfo?.uid ?: error("No UID")
         val kind = crate.kind ?: error("Not a playlist")
         val updated = applyCustomPlaylistCover(
@@ -1656,7 +1760,7 @@ class MusicRepository(
         )
         prefs.savePlaybackResumeSnapshot(localSnapshot)
 
-        if (!pushRemote || crate.type == CrateType.LOCAL_DEVICE) return@withContext
+        if (!pushRemote || crate.type == CrateType.LOCAL_DEVICE || crate.type == CrateType.LOCAL_PLAYLIST) return@withContext
         val curTrack = queue[currentIndex]
         if (curTrack.id.startsWith("local_") || !curTrack.localUri.isNullOrBlank()) return@withContext
 
@@ -1783,8 +1887,13 @@ class MusicRepository(
     }
 
     suspend fun fetchLyrics(trackId: String): LyricsResult = withContext(Dispatchers.IO) {
+        val domain = dao.getTrackById(trackId)?.toDomain()
+        if (domain != null) {
+            return@withContext fetchLyrics(domain)
+        }
         val cachedEntity = dao.getTrackLyrics(trackId)
         val cached = cachedEntity?.let(offlineManager::decodeCachedLyrics)
+        if (trackId.startsWith("local_")) return@withContext cached ?: LyricsResult.Unavailable
         val fcHasLyrics = fckCensor?.hasLyricsOverride(trackId) == true
         if (offlineManager.getLocalFileIfReady(trackId) != null && cached != null && (!fcHasLyrics || cachedEntity.source == "fckcensor")) {
             return@withContext cached
@@ -1802,7 +1911,188 @@ class MusicRepository(
                 offlineManager.cacheTrackLyrics(trackId, remote, source = "yandex")
                 remote
             }
-            else -> cached ?: remote ?: LyricsResult.Unavailable
+            else -> cached ?: LyricsResult.Unavailable
+        }
+    }
+
+    suspend fun fetchLyrics(track: Track): LyricsResult = withContext(Dispatchers.IO) {
+        val trackId = track.id
+        val cachedEntity = dao.getTrackLyrics(trackId)
+        val cached = cachedEntity?.let(offlineManager::decodeCachedLyrics)
+        val cachedSource = cachedEntity?.source.orEmpty()
+        if (trackId.startsWith("local_")) {
+            if (cached != null && cachedSource == "lrclib") return@withContext cached
+            val lrclib = runCatching { lrclibApi.getLyrics(track) }.getOrNull()
+            if (lrclib is LyricsResult.Synced || lrclib is LyricsResult.Plain) {
+                offlineManager.cacheTrackLyrics(trackId, lrclib, source = "lrclib")
+                return@withContext lrclib
+            }
+            return@withContext cached ?: LyricsResult.Unavailable
+        }
+
+        val fcHasLyrics = fckCensor?.hasLyricsOverride(trackId) == true
+        if (offlineManager.getLocalFileIfReady(trackId) != null && cached != null && (!fcHasLyrics || cachedSource == "fckcensor")) {
+            return@withContext cached
+        }
+        if (cached != null && (cachedSource == "yandex" || cachedSource == "fckcensor" || cachedSource == "lrclib") && (!fcHasLyrics || cachedSource == "fckcensor")) {
+            return@withContext cached
+        }
+        if (fcHasLyrics) {
+            val fcRemote = runCatching { fckCensor?.fetchLyrics(trackId) }.getOrNull()
+            if (fcRemote is LyricsResult.Synced || fcRemote is LyricsResult.Plain) {
+                offlineManager.cacheTrackLyrics(trackId, fcRemote, source = "fckcensor")
+                return@withContext fcRemote
+            }
+        }
+        val yandexRemote = runCatching { api.getTrackLyrics(trackId) }.getOrNull()
+        if (yandexRemote is LyricsResult.Synced || yandexRemote is LyricsResult.Plain) {
+            offlineManager.cacheTrackLyrics(trackId, yandexRemote, source = "yandex")
+            return@withContext yandexRemote
+        }
+
+        val vpsResult = runCatching {
+            withStatsJwt { jwt, _ ->
+                statsApi.getSharedLyrics(jwt, trackId)
+            }
+        }.getOrNull()
+        if (vpsResult != null && vpsResult.exists) {
+            val decoded = when {
+                vpsResult.isSynced && vpsResult.lines.isNotEmpty() ->
+                    LyricsResult.Synced(vpsResult.lines.map { LrcLine(it.timeMs, it.text) })
+                vpsResult.fullText.isNotBlank() -> LyricsResult.Plain(vpsResult.fullText)
+                else -> null
+            }
+            if (decoded != null) {
+                offlineManager.cacheTrackLyrics(trackId, decoded, source = vpsResult.source ?: "whisper")
+                return@withContext decoded
+            }
+        }
+
+        val lrclib = runCatching { lrclibApi.getLyrics(track) }.getOrNull()
+        if (lrclib is LyricsResult.Synced || lrclib is LyricsResult.Plain) {
+            offlineManager.cacheTrackLyrics(trackId, lrclib, source = "lrclib")
+            uploadSharedLyricsAsync(trackId, lrclib, source = "lrclib", model = null)
+            return@withContext lrclib
+        }
+        cached ?: LyricsResult.Unavailable
+    }
+
+    private fun uploadSharedLyricsAsync(
+        trackId: String,
+        result: LyricsResult,
+        source: String,
+        model: String?,
+    ) {
+        if (trackId.startsWith("local_")) return
+        val payload = when (result) {
+            is LyricsResult.Synced -> SharedLyricsUpsertRequestDto(
+                isSynced = true,
+                lines = result.lines.take(1500).map { SharedLyricLineDto(it.timeMs.coerceAtLeast(0L), it.text.take(300)) },
+                fullText = "",
+                source = source,
+                model = model,
+            )
+            is LyricsResult.Plain -> SharedLyricsUpsertRequestDto(
+                isSynced = false,
+                lines = emptyList(),
+                fullText = result.text.take(32_000),
+                source = source,
+                model = model,
+            )
+            LyricsResult.Unavailable -> return
+        }
+        repoScope.launch {
+            runCatching {
+                withStatsJwt { jwt, _ ->
+                    statsApi.putSharedLyrics(jwt, trackId, payload)
+                }
+            }
+        }
+    }
+
+    suspend fun recognizeTrackLyricsWithWhisper(
+        track: Track,
+        onStageDownloading: (Int) -> Unit = {},
+        onStageTranscribing: (Int) -> Unit = {},
+    ): LyricsResult = withContext(Dispatchers.IO) {
+        if (!whisperTranscriber.isSupported) {
+            error("Whisper is not supported on this device")
+        }
+        val modelSize = prefs.settings.value.whisperModelSize
+        val modelFile = if (whisperModelManager.isModelInstalled(modelSize)) {
+            whisperModelManager.modelFile(modelSize)
+        } else {
+            whisperModelManager.downloadModel(modelSize) { pct ->
+                onStageDownloading(pct)
+            }
+        }
+        var tempAudioFile: File? = null
+        try {
+            onStageTranscribing(2)
+            val audioSource: WhisperAudioSource = when {
+                !track.localUri.isNullOrBlank() -> {
+                    val uri = track.localUri!!
+                    if (uri.startsWith("content://")) {
+                        WhisperAudioSource.ContentUri(uri)
+                    } else {
+                        val path = uri.removePrefix("file://")
+                        val f = File(path)
+                        if (!f.isFile) error("Local audio file not found")
+                        WhisperAudioSource.LocalFile(f)
+                    }
+                }
+                else -> {
+                    val offlineFile = offlineManager.getLocalFileIfReady(track.id)?.localPath?.let(::File)
+                    if (offlineFile != null && offlineFile.isFile) {
+                        WhisperAudioSource.LocalFile(offlineFile)
+                    } else {
+                        val stream = runCatching { api.resolveStreamSource(track.id, AudioQuality.NORMAL) }
+                            .getOrElse { resolvePlayableSource(track) }
+                        if (!stream.url.startsWith("http://") && !stream.url.startsWith("https://")) {
+                            val path = stream.url.removePrefix("file://")
+                            val f = File(path)
+                            if (f.isFile) WhisperAudioSource.LocalFile(f) else error("Audio source not found")
+                        } else {
+                            val ext = when {
+                                stream.codec.contains("flac", ignoreCase = true) -> "flac"
+                                stream.codec.contains("mp3", ignoreCase = true) -> "mp3"
+                                else -> "m4a"
+                            }
+                            val dl = File(paths.cacheDir, "whisper_src_${System.nanoTime()}.$ext")
+                            tempAudioFile = dl
+                            val req = okhttp3.Request.Builder().url(stream.url).get().build()
+                            api.httpClient.newCall(req).execute().use { resp ->
+                                if (!resp.isSuccessful) error("Failed to download audio (HTTP ${resp.code})")
+                                val body = resp.body ?: error("Empty audio response")
+                                dl.outputStream().use { out -> body.byteStream().copyTo(out) }
+                            }
+                            WhisperAudioSource.LocalFile(dl)
+                        }
+                    }
+                }
+            }
+            onStageTranscribing(10)
+            val rawSegments = whisperTranscriber.transcribeToLrc(audioSource, modelFile) { pct ->
+                onStageTranscribing((10 + (pct * 0.88f).toInt()).coerceIn(10, 98))
+            }
+            val cleaned = WhisperModelManager.cleanWhisperSegments(rawSegments)
+            if (cleaned.isEmpty()) {
+                return@withContext LyricsResult.Unavailable
+            }
+            val result = LyricsResult.Synced(cleaned)
+            offlineManager.cacheTrackLyrics(track.id, result, source = "whisper")
+            if (!track.id.startsWith("local_")) {
+                uploadSharedLyricsAsync(
+                    trackId = track.id,
+                    result = result,
+                    source = "whisper",
+                    model = modelSize.name.lowercase(),
+                )
+            }
+            onStageTranscribing(100)
+            result
+        } finally {
+            tempAudioFile?.let { runCatching { it.delete() } }
         }
     }
 

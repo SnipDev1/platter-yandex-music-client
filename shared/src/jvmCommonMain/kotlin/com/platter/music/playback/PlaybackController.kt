@@ -16,6 +16,7 @@ import com.platter.music.data.api.toCloudPlaybackDto
 import com.platter.music.data.local.AppPreferences
 import com.platter.music.data.local.OfflineDownloadManager
 import com.platter.music.data.local.PlaybackResumeSnapshot
+import com.platter.music.data.local.WhisperModelManager
 import com.platter.music.data.repository.MusicRepository
 import com.platter.music.domain.ListeningStatsCalculator
 import com.platter.music.domain.model.Crate
@@ -58,6 +59,14 @@ import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.withTimeoutOrNull
 
 @Immutable
+sealed interface WhisperRecognitionState {
+    data object Idle : WhisperRecognitionState
+    data class DownloadingModel(val trackId: String, val progressPct: Int) : WhisperRecognitionState
+    data class Transcribing(val trackId: String, val progressPct: Int) : WhisperRecognitionState
+    data class Error(val trackId: String, val message: String) : WhisperRecognitionState
+}
+
+@Immutable
 data class PlayerState(
     val activeCrate: Crate? = null,
     val queue: List<Track> = emptyList(),
@@ -74,6 +83,7 @@ data class PlayerState(
     val waveTuning: WaveTuning = WaveTuning(),
     val lyricsResult: LyricsResult = LyricsResult.Unavailable,
     val isLyricsLoading: Boolean = false,
+    val whisperRecognitionState: WhisperRecognitionState = WhisperRecognitionState.Idle,
     val coverPrimaryArgb: Int? = null,
     val coverSecondaryArgb: Int? = null,
     val coverIsLight: Boolean? = null,
@@ -171,6 +181,7 @@ class PlaybackController(
     private val roomClient: RoomSyncClient,
     private val coverAccentExtractor: CoverAccentExtractor,
     private val cloudSyncClient: CloudPlaybackSyncClient? = null,
+    private val whisperModelManager: WhisperModelManager? = null,
     private val isDesktop: Boolean = false,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -281,6 +292,9 @@ class PlaybackController(
     private var bootRestoreJob: Job? = null
     private var volumePersistJob: Job? = null
     private var lyricsJob: Job? = null
+    private var whisperJob: Job? = null
+    private var autoRecognizedTrackIds = HashSet<String>()
+    private var lyricsOverlayVisible: Boolean = false
     private var paletteJob: Job? = null
     private var prefetchJob: Job? = null
     private var prefetchNextJob: Job? = null
@@ -648,9 +662,7 @@ class PlaybackController(
         }
         syncServiceTrackState()
         extractCoverAccent(targetTrack.coverUrl(300))
-        if (!targetTrack.id.startsWith("local_")) {
-            fetchLyricsForTrack(targetTrack.id)
-        }
+        fetchLyricsForTrack(targetTrack)
     }
 
     private fun persistPlaybackSnapshot(pushRemote: Boolean, debounceMs: Long = 0L) {
@@ -1009,9 +1021,7 @@ class PlaybackController(
             }
             syncServiceTrackState()
             extractCoverAccent(targetTrack.coverUrl(300))
-            if (!targetTrack.id.startsWith("local_")) {
-                fetchLyricsForTrack(targetTrack.id)
-            }
+            fetchLyricsForTrack(targetTrack)
         }
     }
 
@@ -1125,11 +1135,7 @@ class PlaybackController(
             excludedWaveIds.clear()
             pendingAutoWave = null
             extractCoverAccent(targetTrack.coverUrl(300))
-            if (!targetTrack.id.startsWith("local_")) {
-                fetchLyricsForTrack(targetTrack.id)
-            } else {
-                _state.update { it.copy(isLyricsLoading = false, lyricsResult = LyricsResult.Unavailable) }
-            }
+            fetchLyricsForTrack(targetTrack)
         }
         val prevCover = curState.currentTrack?.coverUrl(600)
         _state.update { s ->
@@ -1229,9 +1235,7 @@ class PlaybackController(
             _positionMs.value = anchorPos
             if (curTrack?.id != remoteCurId) {
                 extractCoverAccent(resolvedTrack.coverUrl(300))
-                if (!resolvedTrack.id.startsWith("local_")) {
-                    fetchLyricsForTrack(resolvedTrack.id)
-                }
+                fetchLyricsForTrack(resolvedTrack)
             }
             _state.update { s ->
                 val trackSwitched = curTrack?.id != remoteCurId
@@ -1334,9 +1338,7 @@ class PlaybackController(
                 }
                 syncServiceTrackState()
                 extractCoverAccent(targetTrack.coverUrl(300))
-                if (!targetTrack.id.startsWith("local_")) {
-                    fetchLyricsForTrack(targetTrack.id)
-                }
+                fetchLyricsForTrack(targetTrack)
             }
             if (remoteHydratingKey == hydrationKey) remoteHydratingKey = null
         }
@@ -2848,11 +2850,7 @@ class PlaybackController(
         }
         syncNeighborPalettesIntoState()
         syncServiceTrackState()
-        if (!nextTrack.id.startsWith("local_")) {
-            fetchLyricsForTrack(nextTrack.id)
-        } else {
-            _state.update { it.copy(isLyricsLoading = false, lyricsResult = LyricsResult.Unavailable) }
-        }
+        fetchLyricsForTrack(nextTrack)
         extractCoverAccent(nextTrack.coverUrl(300))
         maybePrefetchWave(finalIdx)
         persistPlaybackSnapshot(pushRemote = true, debounceMs = 600L)
@@ -2934,7 +2932,7 @@ class PlaybackController(
         scrubAudioBuffer.reset(track.id)
         _positionMs.value = initialPositionMs.coerceAtLeast(0L)
         val cachedCurPalette = getCachedCoverPalette(track.coverUrl(300))
-        val hasLyricsCandidate = !track.id.startsWith("local_")
+        val hasLyricsCandidate = true
         _state.update {
             val baseUpdated = it.copy(
                 queue = trimmedQueue,
@@ -3167,7 +3165,7 @@ class PlaybackController(
                     delay(remainingSettleMs)
                 }
                 if (hasLyricsCandidate) {
-                    fetchLyricsForTrack(track.id, resetFirst = false)
+                    fetchLyricsForTrack(track, resetFirst = false)
                 }
                 maybePrefetchWave(safeLoadIdx)
                 persistPlaybackSnapshot(pushRemote = true, debounceMs = 600L)
@@ -3375,20 +3373,107 @@ class PlaybackController(
     }
 
     private fun fetchLyricsForTrack(
-        trackId: String,
+        track: Track,
         resetFirst: Boolean = true,
     ) {
         lyricsJob?.cancel()
+        whisperJob?.cancel()
+        _state.update { it.copy(whisperRecognitionState = WhisperRecognitionState.Idle) }
+        val trackId = track.id
         lyricsJob = scope.launch {
             if (resetFirst) {
                 _state.update { it.copy(isLyricsLoading = true, lyricsResult = LyricsResult.Unavailable) }
             }
-            val result = runPlaybackCatching { repository.fetchLyrics(trackId) }
+            val result = runPlaybackCatching { repository.fetchLyrics(track) }
                 .getOrDefault(LyricsResult.Unavailable)
             if (_state.value.currentTrack?.id == trackId) {
                 _state.update { it.copy(isLyricsLoading = false, lyricsResult = result) }
+                maybeAutoRecognizeLyrics(track)
             }
         }
+    }
+
+    fun onLyricsOverlayVisible(visible: Boolean) {
+        lyricsOverlayVisible = visible
+        if (visible) {
+            _state.value.currentTrack?.let(::maybeAutoRecognizeLyrics)
+        }
+    }
+
+    private fun maybeAutoRecognizeLyrics(track: Track) {
+        if (!lyricsOverlayVisible) return
+        val s = _state.value
+        if (s.currentTrack?.id != track.id) return
+        if (s.isLyricsLoading || s.lyricsResult !is LyricsResult.Unavailable) return
+        if (s.whisperRecognitionState !is WhisperRecognitionState.Idle) return
+        val appSettings = prefs.settings.value
+        if (!appSettings.autoRecognizeLyricsEnabled) return
+        val mgr = whisperModelManager ?: return
+        if (!mgr.isModelInstalled(appSettings.whisperModelSize)) return
+        if (!autoRecognizedTrackIds.add(track.id)) return
+        recognizeCurrentTrackLyrics()
+    }
+
+    fun recognizeCurrentTrackLyrics() {
+        val track = _state.value.currentTrack ?: return
+        whisperJob?.cancel()
+        whisperJob = scope.launch {
+            try {
+                val result = repository.recognizeTrackLyricsWithWhisper(
+                    track = track,
+                    onStageDownloading = { pct ->
+                        if (_state.value.currentTrack?.id == track.id) {
+                            _state.update {
+                                it.copy(whisperRecognitionState = WhisperRecognitionState.DownloadingModel(track.id, pct))
+                            }
+                        }
+                    },
+                    onStageTranscribing = { pct ->
+                        if (_state.value.currentTrack?.id == track.id) {
+                            _state.update {
+                                it.copy(whisperRecognitionState = WhisperRecognitionState.Transcribing(track.id, pct))
+                            }
+                        }
+                    },
+                )
+                if (_state.value.currentTrack?.id == track.id) {
+                    _state.update {
+                        it.copy(
+                            lyricsResult = if (result !is LyricsResult.Unavailable) result else it.lyricsResult,
+                            isLyricsLoading = false,
+                            whisperRecognitionState = if (result is LyricsResult.Unavailable) {
+                                WhisperRecognitionState.Error(track.id, "No speech detected")
+                            } else {
+                                WhisperRecognitionState.Idle
+                            },
+                        )
+                    }
+                }
+            } catch (ce: CancellationException) {
+                if (_state.value.currentTrack?.id == track.id) {
+                    _state.update { it.copy(whisperRecognitionState = WhisperRecognitionState.Idle) }
+                }
+                throw ce
+            } catch (t: Throwable) {
+                if (_state.value.currentTrack?.id == track.id) {
+                    _state.update {
+                        it.copy(
+                            whisperRecognitionState = WhisperRecognitionState.Error(
+                                track.id,
+                                t.localizedMessage ?: t.message ?: "Recognition failed",
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun cancelLyricsRecognition() {
+        whisperJob?.cancel()
+        whisperJob = null
+        whisperModelManager?.cancelDownload()
+        _state.update { it.copy(whisperRecognitionState = WhisperRecognitionState.Idle) }
     }
 
     private fun paletteCacheKey(coverUrl: String): String =
@@ -4459,7 +4544,7 @@ class PlaybackController(
             )
         }
         syncServiceTrackState()
-        if (!track.id.startsWith("local_")) fetchLyricsForTrack(track.id)
+        fetchLyricsForTrack(track)
         extractCoverAccent(track.coverUrl(300))
 
         guestLoadJob = scope.launch {

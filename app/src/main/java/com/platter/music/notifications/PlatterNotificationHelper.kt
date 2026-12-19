@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
@@ -268,7 +269,14 @@ object PlatterNotificationHelper {
             chatHistory.remove(chatId)
         }
         runCatching {
-            NotificationManagerCompat.from(context).cancel(chatNotificationId(chatId))
+            val nmCompat = NotificationManagerCompat.from(context)
+            nmCompat.cancel(chatNotificationId(chatId))
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.activeNotifications?.forEach { sbn ->
+                if (sbn.notification.extras?.getLong(EXTRA_CHAT_ID, 0L) == chatId) {
+                    nmCompat.cancel(sbn.tag, sbn.id)
+                }
+            }
         }
     }
 
@@ -397,6 +405,7 @@ object PlatterNotificationHelper {
             .setOnlyAlertOnce(onlyAlertOnce)
             .setContentIntent(createContentIntent(context, notifId, deepLink))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .addExtras(Bundle().apply { putLong(EXTRA_CHAT_ID, chatId) })
             .addAction(replyAction)
             .addAction(markReadAction)
             .build()

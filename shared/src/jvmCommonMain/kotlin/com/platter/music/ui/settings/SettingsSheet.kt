@@ -26,8 +26,10 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -54,6 +56,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.platter.music.data.api.FriendPrivacySettings
 import com.platter.music.data.local.AppSettings
+import com.platter.music.data.local.WhisperModelDownloadState
+import com.platter.music.data.local.WhisperModelSize
 import com.platter.music.data.repository.FckCensorStatus
 import com.platter.music.domain.model.AppLanguage
 import com.platter.music.domain.model.AudioQuality
@@ -97,6 +101,12 @@ fun SettingsScreen(
     onToggleFckCensor: (Boolean) -> Unit = {},
     onRefreshFckCensor: () -> Unit = {},
     onSetFckCensorMirror: (String) -> Unit = {},
+    whisperDownloadState: WhisperModelDownloadState = WhisperModelDownloadState(),
+    onToggleAutoRecognizeLyrics: (Boolean) -> Unit = {},
+    onSelectWhisperModelSize: (WhisperModelSize) -> Unit = {},
+    onDownloadWhisperModel: (WhisperModelSize) -> Unit = {},
+    onCancelWhisperDownload: () -> Unit = {},
+    onDeleteWhisperModel: (WhisperModelSize) -> Unit = {},
     onClearOffline: () -> Unit,
     onClearCloudStats: () -> Unit = {},
     onRescanLocalMusic: () -> Unit = {},
@@ -525,6 +535,110 @@ fun SettingsScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+
+        SettingToggleRow(
+            title = strings.whisperAutoToggleTitle(),
+            subtitle = strings.whisperSectionTitle(),
+            checked = settings.autoRecognizeLyricsEnabled,
+            onCheckedChange = onToggleAutoRecognizeLyrics,
+        )
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = Color.Transparent,
+            shadowElevation = 0.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .liquidGlass(
+                    cornerRadius = 18.dp,
+                    isDark = deckColors.isDark,
+                    useContentBackdrop = false,
+                    refractionThickness = 12.dp,
+                ),
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    WhisperModelSize.entries.forEach { size ->
+                        FilterChip(
+                            selected = settings.whisperModelSize == size,
+                            onClick = { onSelectWhisperModelSize(size) },
+                            label = {
+                                val label = if (size == WhisperModelSize.SMALL) "Small (~${size.approxMb} MB)" else "Base (~${size.approxMb} MB)"
+                                Text(label, fontSize = 12.sp)
+                            },
+                        )
+                    }
+                }
+                val selectedSize = settings.whisperModelSize
+                val isInstalled = selectedSize in whisperDownloadState.installedSizes
+                val isDownloadingSelected = whisperDownloadState.downloadingSize == selectedSize
+                if (isDownloadingSelected) {
+                    LinearProgressIndicator(
+                        progress = { (whisperDownloadState.progressPct / 100f).coerceIn(0f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(CircleShape),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "${whisperDownloadState.progressPct}%",
+                            fontSize = 12.sp,
+                            color = colorScheme.onSurfaceVariant,
+                        )
+                        TextButton(onClick = onCancelWhisperDownload) {
+                            Text(strings.cancel, fontSize = 12.sp)
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (isInstalled) {
+                            Text(
+                                text = strings.whisperModelInstalledLabel(),
+                                fontSize = 12.sp,
+                                color = colorScheme.primary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedButton(
+                                onClick = { onDeleteWhisperModel(selectedSize) },
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            ) {
+                                Text(strings.whisperModelDeleteCta(), fontSize = 12.sp)
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = { onDownloadWhisperModel(selectedSize) },
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            ) {
+                                Text("${strings.whisperModelDownloadCta()} (~${selectedSize.approxMb} MB)", fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+                whisperDownloadState.errorMessage?.takeIf { it.isNotBlank() }?.let { err ->
+                    Text(
+                        text = err,
+                        fontSize = 11.5.sp,
+                        color = colorScheme.error,
+                    )
                 }
             }
         }

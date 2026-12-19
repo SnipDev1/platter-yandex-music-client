@@ -32,10 +32,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -71,6 +73,7 @@ import com.platter.music.data.api.LrcParser
 import com.platter.music.domain.model.LrcLine
 import com.platter.music.domain.model.LyricsResult
 import com.platter.music.platform.supportsAmbientImageBlur
+import com.platter.music.playback.WhisperRecognitionState
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.formatDurationMs
@@ -102,6 +105,9 @@ fun LyricsOverlay(
     positionMsFlow: StateFlow<Long>? = null,
     onSeekToMs: ((Long) -> Unit)? = null,
     onRetry: (() -> Unit)? = null,
+    whisperState: WhisperRecognitionState = WhisperRecognitionState.Idle,
+    onRecognizeLyrics: (() -> Unit)? = null,
+    onCancelRecognizeLyrics: (() -> Unit)? = null,
     containerColor: Color? = null,
     circular: Boolean = false,
     tintColor: Color = Color.Unspecified,
@@ -142,32 +148,13 @@ fun LyricsOverlay(
             }
     } else {
         modifier
-            .liquidGlass(
-                cornerRadius = 22.dp,
-                isDark = deckColors.isDark,
-                tint = resolvedTint,
-                strong = false,
-                useContentBackdrop = false,
-                blurRadius = 0.dp,
-                refractionThickness = 14.dp,
-                dispersion = 3.2f,
-                shapeOverride = RoundedCornerShape(22.dp),
-            )
     }
 
     Surface(
         modifier = surfaceMod,
         shape = if (circular) CircleShape else RoundedCornerShape(22.dp),
-        color = if (circular) {
-            Color.Transparent
-        } else {
-            if (deckColors.isDark) Color(0xFF0E121B).copy(alpha = 0.56f) else Color.White.copy(alpha = 0.54f)
-        },
-        border = if (circular) {
-            null
-        } else {
-            BorderStroke(0.9.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.52f))
-        },
+        color = Color.Transparent,
+        border = null,
         shadowElevation = 0.dp,
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -196,6 +183,19 @@ fun LyricsOverlay(
                     }
             } else {
                 Modifier
+                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0.0f to Color.Transparent,
+                                0.08f to Color.Black,
+                                0.92f to Color.Black,
+                                1.0f to Color.Transparent,
+                            ),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    }
             }
 
             when {
@@ -354,14 +354,63 @@ fun LyricsOverlay(
                                 color = colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
                             )
-                            if (onRetry != null) {
-                                Spacer(modifier = Modifier.height(14.dp))
-                                OutlinedButton(
-                                    onClick = onRetry,
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary),
-                                    border = BorderStroke(1.dp, colorScheme.outline),
-                                ) {
-                                    Text(strings.retryAction)
+                            val activeDownloading = whisperState as? WhisperRecognitionState.DownloadingModel
+                            val activeTranscribing = whisperState as? WhisperRecognitionState.Transcribing
+                            val activeError = whisperState as? WhisperRecognitionState.Error
+                            when {
+                                activeDownloading != null || activeTranscribing != null -> {
+                                    val pct = activeDownloading?.progressPct ?: activeTranscribing?.progressPct ?: 0
+                                    Spacer(modifier = Modifier.height(14.dp))
+                                    Text(
+                                        text = strings.recognizingLyricsStatus(pct),
+                                        fontSize = 12.5.sp,
+                                        color = colorScheme.primary,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    LinearProgressIndicator(
+                                        progress = { (pct / 100f).coerceIn(0f, 1f) },
+                                        modifier = Modifier
+                                            .fillMaxWidth(0.72f)
+                                            .height(4.dp)
+                                            .clip(CircleShape),
+                                        color = colorScheme.primary,
+                                        trackColor = colorScheme.outline.copy(alpha = 0.35f),
+                                    )
+                                    if (onCancelRecognizeLyrics != null) {
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        TextButton(onClick = onCancelRecognizeLyrics) {
+                                            Text(strings.cancel, fontSize = 12.5.sp, color = colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                }
+                                else -> {
+                                    if (activeError != null) {
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Text(
+                                            text = activeError.message,
+                                            fontSize = 11.5.sp,
+                                            color = colorScheme.error,
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 2,
+                                        )
+                                    }
+                                    if (onRecognizeLyrics != null) {
+                                        Spacer(modifier = Modifier.height(14.dp))
+                                        OutlinedButton(
+                                            onClick = onRecognizeLyrics,
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary),
+                                            border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.55f)),
+                                        ) {
+                                            Text(strings.recognizeLyricsBtn())
+                                        }
+                                    }
+                                    if (onRetry != null) {
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        TextButton(onClick = onRetry) {
+                                            Text(strings.retryAction, color = colorScheme.onSurfaceVariant)
+                                        }
+                                    }
                                 }
                             }
                         }

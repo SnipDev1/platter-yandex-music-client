@@ -45,6 +45,7 @@ import com.platter.music.platform.DesktopBackDispatcher
 import com.platter.music.platform.DesktopCoverAccentExtractor
 import com.platter.music.platform.DesktopKeyValueStore
 import com.platter.music.platform.DesktopLocalAudioProvider
+import com.platter.music.platform.DesktopWhisperTranscriber
 import com.platter.music.platform.DesktopMediaKeysController
 import com.platter.music.platform.DesktopLinuxTray
 import com.platter.music.platform.DesktopMprisController
@@ -174,6 +175,7 @@ fun main(args: Array<String>) {
         scrubAudioBuffer = scrubAudioBuffer,
         preferences = prePrefs,
         httpClient = baseHttpClient,
+        whisperTranscriber = DesktopWhisperTranscriber(),
     )
     containerRef = container
 

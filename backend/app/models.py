@@ -1069,3 +1069,29 @@ class TrackCommentOut(BaseModel):
 class TrackCommentsResponse(BaseModel):
     track_id: str
     comments: list[TrackCommentOut] = Field(default_factory=list)
+
+
+class SharedLyricLineModel(BaseModel):
+    time_ms: int = Field(ge=0, le=86_400_000)
+    text: str = Field(max_length=300)
+
+
+class SharedLyricsUpsertRequest(BaseModel):
+    is_synced: bool
+    lines: list[SharedLyricLineModel] = Field(default_factory=list, max_length=1500)
+    full_text: str = Field(default="", max_length=32_000)
+    source: Literal["lrclib", "whisper", "yandex"]
+    model: str | None = Field(default=None, max_length=64)
+    language: str | None = Field(default=None, max_length=32)
+
+
+class SharedLyricsResponse(BaseModel):
+    exists: bool = False
+    track_id: str
+    is_synced: bool = False
+    lines: list[SharedLyricLineModel] = Field(default_factory=list)
+    full_text: str = ""
+    source: str | None = None
+    model: str | None = None
+    language: str | None = None
+    updated_at_ms: int = 0
