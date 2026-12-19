@@ -16,7 +16,6 @@ import com.platter.music.data.api.toCloudPlaybackDto
 import com.platter.music.data.local.AppPreferences
 import com.platter.music.data.local.OfflineDownloadManager
 import com.platter.music.data.local.PlaybackResumeSnapshot
-import com.platter.music.data.local.WhisperModelManager
 import com.platter.music.data.repository.MusicRepository
 import com.platter.music.domain.ListeningStatsCalculator
 import com.platter.music.domain.model.Crate
@@ -59,11 +58,24 @@ import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.withTimeoutOrNull
 
 @Immutable
-sealed interface WhisperRecognitionState {
-    data object Idle : WhisperRecognitionState
-    data class DownloadingModel(val trackId: String, val progressPct: Int) : WhisperRecognitionState
-    data class Transcribing(val trackId: String, val progressPct: Int) : WhisperRecognitionState
-    data class Error(val trackId: String, val message: String) : WhisperRecognitionState
+sealed interface ServerAsrState {
+    data object Idle : ServerAsrState
+    data class Preparing(val trackId: String) : ServerAsrState
+    data class Uploading(val trackId: String, val progressPct: Int) : ServerAsrState
+    data class Queued(
+        val trackId: String,
+        val jobId: String,
+        val position: Int,
+        val queueTotal: Int,
+        val etaSeconds: Int,
+    ) : ServerAsrState
+    data class Processing(
+        val trackId: String,
+        val jobId: String,
+        val progressPct: Int,
+        val etaSeconds: Int,
+    ) : ServerAsrState
+    data class Error(val trackId: String, val message: String) : ServerAsrState
 }
 
 @Immutable
@@ -83,7 +95,7 @@ data class PlayerState(
     val waveTuning: WaveTuning = WaveTuning(),
     val lyricsResult: LyricsResult = LyricsResult.Unavailable,
     val isLyricsLoading: Boolean = false,
-    val whisperRecognitionState: WhisperRecognitionState = WhisperRecognitionState.Idle,
+    val serverAsrState: ServerAsrState = ServerAsrState.Idle,
     val coverPrimaryArgb: Int? = null,
     val coverSecondaryArgb: Int? = null,
     val coverIsLight: Boolean? = null,
@@ -181,7 +193,6 @@ class PlaybackController(
     private val roomClient: RoomSyncClient,
     private val coverAccentExtractor: CoverAccentExtractor,
     private val cloudSyncClient: CloudPlaybackSyncClient? = null,
-    private val whisperModelManager: WhisperModelManager? = null,
     private val isDesktop: Boolean = false,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -292,9 +303,9 @@ class PlaybackController(
     private var bootRestoreJob: Job? = null
     private var volumePersistJob: Job? = null
     private var lyricsJob: Job? = null
-    private var whisperJob: Job? = null
-    private var autoRecognizedTrackIds = HashSet<String>()
-    private var lyricsOverlayVisible: Boolean = false
+    private var asrJob: Job? = null
+    @Volatile
+    private var activeAsrJobId: String? = null
     private var paletteJob: Job? = null
     private var prefetchJob: Job? = null
     private var prefetchNextJob: Job? = null
@@ -543,6 +554,16 @@ class PlaybackController(
         restoreLocalSnapshotOnBoot()
         startPositionTicker()
         observeSettingsForCrackle()
+        cloudSyncClient?.let { sync ->
+            scope.launch {
+                sync.lyricsUpdatedTrackIds.collect { updatedTrackId ->
+                    val cur = _state.value.currentTrack
+                    if (cur != null && cur.id == updatedTrackId) {
+                        fetchLyricsForTrack(cur, resetFirst = false)
+                    }
+                }
+            }
+        }
         observeAudioQualityChanges()
         observeAuthoritativeLikes()
     }
@@ -3377,8 +3398,11 @@ class PlaybackController(
         resetFirst: Boolean = true,
     ) {
         lyricsJob?.cancel()
-        whisperJob?.cancel()
-        _state.update { it.copy(whisperRecognitionState = WhisperRecognitionState.Idle) }
+        if (resetFirst) {
+            asrJob?.cancel()
+            activeAsrJobId = null
+            _state.update { it.copy(serverAsrState = ServerAsrState.Idle) }
+        }
         val trackId = track.id
         lyricsJob = scope.launch {
             if (resetFirst) {
@@ -3388,77 +3412,80 @@ class PlaybackController(
                 .getOrDefault(LyricsResult.Unavailable)
             if (_state.value.currentTrack?.id == trackId) {
                 _state.update { it.copy(isLyricsLoading = false, lyricsResult = result) }
-                maybeAutoRecognizeLyrics(track)
             }
         }
     }
 
-    fun onLyricsOverlayVisible(visible: Boolean) {
-        lyricsOverlayVisible = visible
-        if (visible) {
-            _state.value.currentTrack?.let(::maybeAutoRecognizeLyrics)
+    fun applyLyricsLocally(trackId: String, result: LyricsResult) {
+        if (_state.value.currentTrack?.id == trackId) {
+            _state.update { it.copy(lyricsResult = result, isLyricsLoading = false, serverAsrState = ServerAsrState.Idle) }
         }
     }
 
-    private fun maybeAutoRecognizeLyrics(track: Track) {
-        if (!lyricsOverlayVisible) return
-        val s = _state.value
-        if (s.currentTrack?.id != track.id) return
-        if (s.isLyricsLoading || s.lyricsResult !is LyricsResult.Unavailable) return
-        if (s.whisperRecognitionState !is WhisperRecognitionState.Idle) return
-        val appSettings = prefs.settings.value
-        if (!appSettings.autoRecognizeLyricsEnabled) return
-        val mgr = whisperModelManager ?: return
-        if (!mgr.isModelInstalled(appSettings.whisperModelSize)) return
-        if (!autoRecognizedTrackIds.add(track.id)) return
-        recognizeCurrentTrackLyrics()
+    fun refreshCurrentTrackLyrics() {
+        val cur = _state.value.currentTrack ?: return
+        fetchLyricsForTrack(cur, resetFirst = false)
     }
 
     fun recognizeCurrentTrackLyrics() {
         val track = _state.value.currentTrack ?: return
-        whisperJob?.cancel()
-        whisperJob = scope.launch {
+        asrJob?.cancel()
+        asrJob = scope.launch {
             try {
-                val result = repository.recognizeTrackLyricsWithWhisper(
+                val result = repository.recognizeTrackLyricsOnServer(
                     track = track,
-                    onStageDownloading = { pct ->
+                    onPreparing = {
+                        if (_state.value.currentTrack?.id == track.id) {
+                            _state.update { it.copy(serverAsrState = ServerAsrState.Preparing(track.id)) }
+                        }
+                    },
+                    onUploading = { pct ->
+                        if (_state.value.currentTrack?.id == track.id) {
+                            _state.update { it.copy(serverAsrState = ServerAsrState.Uploading(track.id, pct)) }
+                        }
+                    },
+                    onQueued = { jobId, pos, total, eta ->
+                        activeAsrJobId = jobId
                         if (_state.value.currentTrack?.id == track.id) {
                             _state.update {
-                                it.copy(whisperRecognitionState = WhisperRecognitionState.DownloadingModel(track.id, pct))
+                                it.copy(serverAsrState = ServerAsrState.Queued(track.id, jobId, pos, total, eta))
                             }
                         }
                     },
-                    onStageTranscribing = { pct ->
+                    onProcessing = { jobId, pct, eta ->
+                        activeAsrJobId = jobId
                         if (_state.value.currentTrack?.id == track.id) {
                             _state.update {
-                                it.copy(whisperRecognitionState = WhisperRecognitionState.Transcribing(track.id, pct))
+                                it.copy(serverAsrState = ServerAsrState.Processing(track.id, jobId, pct, eta))
                             }
                         }
                     },
                 )
+                activeAsrJobId = null
                 if (_state.value.currentTrack?.id == track.id) {
                     _state.update {
                         it.copy(
                             lyricsResult = if (result !is LyricsResult.Unavailable) result else it.lyricsResult,
                             isLyricsLoading = false,
-                            whisperRecognitionState = if (result is LyricsResult.Unavailable) {
-                                WhisperRecognitionState.Error(track.id, "No speech detected")
+                            serverAsrState = if (result is LyricsResult.Unavailable) {
+                                ServerAsrState.Error(track.id, "No speech detected")
                             } else {
-                                WhisperRecognitionState.Idle
+                                ServerAsrState.Idle
                             },
                         )
                     }
                 }
             } catch (ce: CancellationException) {
                 if (_state.value.currentTrack?.id == track.id) {
-                    _state.update { it.copy(whisperRecognitionState = WhisperRecognitionState.Idle) }
+                    _state.update { it.copy(serverAsrState = ServerAsrState.Idle) }
                 }
                 throw ce
             } catch (t: Throwable) {
+                activeAsrJobId = null
                 if (_state.value.currentTrack?.id == track.id) {
                     _state.update {
                         it.copy(
-                            whisperRecognitionState = WhisperRecognitionState.Error(
+                            serverAsrState = ServerAsrState.Error(
                                 track.id,
                                 t.localizedMessage ?: t.message ?: "Recognition failed",
                             ),
@@ -3470,10 +3497,14 @@ class PlaybackController(
     }
 
     fun cancelLyricsRecognition() {
-        whisperJob?.cancel()
-        whisperJob = null
-        whisperModelManager?.cancelDownload()
-        _state.update { it.copy(whisperRecognitionState = WhisperRecognitionState.Idle) }
+        val jid = activeAsrJobId
+        activeAsrJobId = null
+        asrJob?.cancel()
+        asrJob = null
+        if (!jid.isNullOrBlank()) {
+            scope.launch { repository.cancelServerAsrJob(jid) }
+        }
+        _state.update { it.copy(serverAsrState = ServerAsrState.Idle) }
     }
 
     private fun paletteCacheKey(coverUrl: String): String =

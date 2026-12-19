@@ -153,7 +153,6 @@ import com.platter.music.domain.model.WaveTuning
 import com.platter.music.playback.AudioRhythmSnapshot
 import com.platter.music.playback.ListeningRoomState
 import com.platter.music.playback.PlayerState
-import com.platter.music.playback.WhisperRecognitionState
 import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.PlatterHaptic
@@ -275,6 +274,8 @@ fun PlayerScreen(
     onLongPressLyrics: () -> Unit = {},
     onRecognizeLyrics: (() -> Unit)? = null,
     onCancelRecognizeLyrics: (() -> Unit)? = null,
+    onEditLyrics: (() -> Unit)? = null,
+    onOpenCustomLyrics: (() -> Unit)? = null,
     artistAvatarUrl: String? = null,
     onCycleRepeat: () -> Unit = {},
     onSetRepeatMode: (RepeatMode) -> Unit = {},
@@ -590,6 +591,8 @@ fun PlayerScreen(
                     onSeekToMs = onSeekToMs,
                     onRecognizeLyrics = onRecognizeLyrics,
                     onCancelRecognizeLyrics = onCancelRecognizeLyrics,
+                    onEditLyrics = onEditLyrics,
+                    onOpenCustomLyrics = onOpenCustomLyrics,
                     onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                     onOpenTrackStats = onOpenTrackStats,
                     onCenterCoverClick = { track?.let(onOpenTrackMenu) },
@@ -702,9 +705,11 @@ fun PlayerScreen(
                                             isLoading = playerState.isLyricsLoading,
                                             positionMsFlow = positionMsFlow,
                                             onSeekToMs = onSeekToMs,
-                                            whisperState = playerState.whisperRecognitionState,
+                                            asrState = playerState.serverAsrState,
                                             onRecognizeLyrics = onRecognizeLyrics,
                                             onCancelRecognizeLyrics = onCancelRecognizeLyrics,
+                                            onEditLyrics = onEditLyrics,
+                                            onOpenCustomLyrics = onOpenCustomLyrics,
                                             circular = false,
                                             tintColor = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary,
                                             modifier = Modifier
@@ -962,6 +967,8 @@ fun PlayerScreen(
                     onSeekToMs = onSeekToMs,
                     onRecognizeLyrics = onRecognizeLyrics,
                     onCancelRecognizeLyrics = onCancelRecognizeLyrics,
+                    onEditLyrics = onEditLyrics,
+                    onOpenCustomLyrics = onOpenCustomLyrics,
                     onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                     onOpenTrackStats = onOpenTrackStats,
                     onCenterCoverClick = { track?.let(onOpenTrackMenu) },
@@ -1103,6 +1110,8 @@ private fun PlayerDeckStage(
     onSeekToMs: (Long) -> Unit,
     onRecognizeLyrics: (() -> Unit)? = null,
     onCancelRecognizeLyrics: (() -> Unit)? = null,
+    onEditLyrics: (() -> Unit)? = null,
+    onOpenCustomLyrics: (() -> Unit)? = null,
     onCyclePlayStatsPeriod: () -> Unit,
     onOpenTrackStats: (Track) -> Unit,
     onCenterCoverClick: () -> Unit,
@@ -1388,9 +1397,11 @@ private fun PlayerDeckStage(
                     isLoading = playerState.isLyricsLoading,
                     positionMsFlow = positionMsFlow,
                     onSeekToMs = onSeekToMs,
-                    whisperState = playerState.whisperRecognitionState,
+                    asrState = playerState.serverAsrState,
                     onRecognizeLyrics = onRecognizeLyrics,
                     onCancelRecognizeLyrics = onCancelRecognizeLyrics,
+                    onEditLyrics = onEditLyrics,
+                    onOpenCustomLyrics = onOpenCustomLyrics,
                     circular = true,
                     tintColor = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary,
                     modifier = Modifier.size(deckSize * 0.945f),

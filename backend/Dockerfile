@@ -3,7 +3,9 @@ FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
-RUN useradd -u 10001 -m -s /sbin/nologin appuser
+RUN useradd -u 10001 -m -s /sbin/nologin appuser \
+    && mkdir -p /var/lib/platter-whisper \
+    && chown -R 10001:10001 /var/lib/platter-whisper
 
 WORKDIR /app
 

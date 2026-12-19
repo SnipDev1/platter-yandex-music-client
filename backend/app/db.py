@@ -308,6 +308,68 @@ CREATE TABLE IF NOT EXISTS shared_track_lyrics (
     contributor_uid BIGINT REFERENCES users(uid) ON DELETE SET NULL,
     updated_at_ms BIGINT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS custom_lyrics_entries (
+    id BIGSERIAL PRIMARY KEY,
+    track_id TEXT NOT NULL,
+    author_uid BIGINT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+    is_synced BOOLEAN NOT NULL,
+    lines_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    full_text TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    upvotes INTEGER NOT NULL DEFAULT 0,
+    downvotes INTEGER NOT NULL DEFAULT 0,
+    score INTEGER NOT NULL DEFAULT 0,
+    created_at_ms BIGINT NOT NULL,
+    updated_at_ms BIGINT NOT NULL,
+    UNIQUE (track_id, author_uid)
+);
+
+CREATE INDEX IF NOT EXISTS idx_custom_lyrics_track_score ON custom_lyrics_entries (track_id, score DESC, updated_at_ms DESC);
+
+CREATE TABLE IF NOT EXISTS custom_lyrics_votes (
+    entry_id BIGINT NOT NULL REFERENCES custom_lyrics_entries(id) ON DELETE CASCADE,
+    uid BIGINT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+    vote SMALLINT NOT NULL CHECK (vote IN (-1, 1)),
+    updated_at_ms BIGINT NOT NULL,
+    PRIMARY KEY (entry_id, uid)
+);
+
+CREATE TABLE IF NOT EXISTS user_track_lyrics (
+    uid BIGINT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+    track_id TEXT NOT NULL,
+    mode TEXT NOT NULL CHECK (mode IN ('personal', 'custom_ref')),
+    custom_entry_id BIGINT REFERENCES custom_lyrics_entries(id) ON DELETE SET NULL,
+    is_synced BOOLEAN NOT NULL DEFAULT FALSE,
+    lines_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    full_text TEXT NOT NULL DEFAULT '',
+    updated_at_ms BIGINT NOT NULL,
+    PRIMARY KEY (uid, track_id)
+);
+
+CREATE TABLE IF NOT EXISTS lyrics_asr_jobs (
+    job_id TEXT PRIMARY KEY,
+    track_id TEXT NOT NULL,
+    owner_uid BIGINT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+    is_private BOOLEAN NOT NULL DEFAULT FALSE,
+    status TEXT NOT NULL,
+    audio_path TEXT,
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    total_chunks INTEGER NOT NULL DEFAULT 0,
+    received_chunks INTEGER NOT NULL DEFAULT 0,
+    total_bytes BIGINT NOT NULL DEFAULT 0,
+    progress_pct INTEGER NOT NULL DEFAULT 0,
+    processing_ms INTEGER,
+    error_message TEXT,
+    result_lines_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    result_language TEXT,
+    created_at_ms BIGINT NOT NULL,
+    updated_at_ms BIGINT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_asr_jobs_status_created ON lyrics_asr_jobs (status, created_at_ms ASC);
+CREATE INDEX IF NOT EXISTS idx_asr_jobs_track_status ON lyrics_asr_jobs (track_id, status);
+CREATE INDEX IF NOT EXISTS idx_asr_jobs_owner_status ON lyrics_asr_jobs (owner_uid, status);
 """
 
 

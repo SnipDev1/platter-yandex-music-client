@@ -85,7 +85,26 @@ from app.friends import (
     send_friend_request,
     update_self_profile,
 )
+from app.lyrics_service import (
+    MAX_ASR_CHUNK_BYTES,
+    cancel_asr_job,
+    commit_asr_job,
+    delete_custom_lyrics,
+    delete_user_track_lyrics,
+    get_asr_job_status,
+    get_effective_track_lyrics,
+    init_asr_job,
+    list_custom_lyrics,
+    publish_custom_lyrics,
+    sanitize_lyrics_lines,
+    sanitize_lyrics_text,
+    save_user_track_lyrics,
+    vote_custom_lyrics,
+    write_asr_chunk,
+)
 from app.models import (
+    AsrJobInitRequest,
+    AsrJobStatusResponse,
     AuthResponse,
     ChatAddMembersRequest,
     ChatAttachmentModel,
@@ -102,6 +121,10 @@ from app.models import (
     ChatSendMessageRequest,
     ChatSummaryOut,
     ChatUpdateGroupRequest,
+    CustomLyricsEntryOut,
+    CustomLyricsListResponse,
+    CustomLyricsPublishRequest,
+    CustomLyricsVoteRequest,
     FriendDetailProfileResponse,
     FriendInboxResponse,
     FriendProfileUpdateRequest,
@@ -129,12 +152,16 @@ from app.models import (
     TrackCommentCreateRequest,
     TrackCommentOut,
     TrackCommentsResponse,
+    UserLyricsUpsertRequest,
     UserPublicProfileResponse,
     WavePresetIn,
     WavePresetsResponse,
 )
 from app.rate_limit import (
+    asr_ip_limiter,
+    asr_uid_limiter,
     auth_ip_limiter,
+    lyrics_publish_limiter,
     public_ip_limiter,
     read_uid_limiter,
     write_ip_limiter,
@@ -211,6 +238,16 @@ app = FastAPI(
     openapi_url=None,
     lifespan=lifespan,
 )
+
+
+@app.middleware("http")
+async def _security_headers_middleware(request: Request, call_next):
+    resp = await call_next(request)
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    path = request.url.path
+    if path.startswith("/v1/auth/") or path.startswith("/v1/lyrics/"):
+        resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 @app.get("/health")
@@ -849,34 +886,180 @@ async def post_track_comment(
     return comment
 
 
+@app.post("/v1/lyrics/asr/jobs/init", response_model=AsrJobStatusResponse)
+async def post_asr_job_init(
+    request: Request,
+    body: AsrJobInitRequest,
+    uid: int = Depends(require_uid),
+) -> AsrJobStatusResponse:
+    asr_ip_limiter.check(client_ip(request))
+    asr_uid_limiter.check(str(uid))
+    return await init_asr_job(
+        request.app.state.pool,
+        uid,
+        body.track_id,
+        body.duration_ms,
+        body.total_chunks,
+        body.total_bytes,
+    )
+
+
+@app.put("/v1/lyrics/asr/jobs/{job_id}/chunks/{chunk_index}")
+async def put_asr_job_chunk(
+    request: Request,
+    job_id: str = Path(min_length=32, max_length=64),
+    chunk_index: int = Path(ge=0, le=19),
+    uid: int = Depends(require_uid),
+) -> dict[str, Any]:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    buf = bytearray()
+    async for piece in request.stream():
+        if len(buf) + len(piece) > MAX_ASR_CHUNK_BYTES:
+            raise HTTPException(status_code=413, detail="Chunk exceeds 1.5 MB limit")
+        buf.extend(piece)
+    return await write_asr_chunk(request.app.state.pool, uid, job_id, chunk_index, bytes(buf))
+
+
+@app.post("/v1/lyrics/asr/jobs/{job_id}/commit", response_model=AsrJobStatusResponse)
+async def post_asr_job_commit(
+    request: Request,
+    job_id: str = Path(min_length=32, max_length=64),
+    uid: int = Depends(require_uid),
+) -> AsrJobStatusResponse:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    return await commit_asr_job(request.app.state.pool, uid, job_id)
+
+
+@app.get("/v1/lyrics/asr/jobs/{job_id}", response_model=AsrJobStatusResponse)
+async def get_asr_job(
+    request: Request,
+    job_id: str = Path(min_length=32, max_length=64),
+    uid: int = Depends(require_uid),
+) -> AsrJobStatusResponse:
+    read_uid_limiter.check(str(uid))
+    return await get_asr_job_status(request.app.state.pool, uid, job_id)
+
+
+@app.delete("/v1/lyrics/asr/jobs/{job_id}")
+async def delete_asr_job(
+    request: Request,
+    job_id: str = Path(min_length=32, max_length=64),
+    uid: int = Depends(require_uid),
+) -> dict[str, str]:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    return await cancel_asr_job(request.app.state.pool, uid, job_id)
+
+
+@app.put("/v1/lyrics/me/{track_id}", response_model=SharedLyricsResponse)
+async def put_my_track_lyrics(
+    request: Request,
+    body: UserLyricsUpsertRequest,
+    track_id: str = Path(pattern=r"^[A-Za-z0-9:_-]{1,64}$"),
+    uid: int = Depends(require_uid),
+) -> SharedLyricsResponse:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    saved = await save_user_track_lyrics(request.app.state.pool, uid, track_id, body)
+    await _get_sync_hub(request.app).notify_uids(
+        [uid],
+        {"type": "lyrics_updated", "track_id": track_id},
+    )
+    return saved
+
+
+@app.delete("/v1/lyrics/me/{track_id}")
+async def delete_my_track_lyrics(
+    request: Request,
+    track_id: str = Path(pattern=r"^[A-Za-z0-9:_-]{1,64}$"),
+    uid: int = Depends(require_uid),
+) -> dict[str, str]:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    await delete_user_track_lyrics(request.app.state.pool, uid, track_id)
+    await _get_sync_hub(request.app).notify_uids(
+        [uid],
+        {"type": "lyrics_updated", "track_id": track_id},
+    )
+    return {"status": "deleted"}
+
+
+@app.post("/v1/lyrics/custom/{entry_id}/vote")
+async def post_vote_custom_lyrics(
+    request: Request,
+    body: CustomLyricsVoteRequest,
+    entry_id: int = Path(ge=1),
+    uid: int = Depends(require_uid),
+) -> dict[str, int]:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    return await vote_custom_lyrics(request.app.state.pool, uid, entry_id, body.vote)
+
+
+@app.get("/v1/lyrics/{track_id}/custom", response_model=CustomLyricsListResponse)
+async def get_custom_lyrics_list(
+    request: Request,
+    track_id: str = Path(pattern=r"^[A-Za-z0-9:_-]{1,64}$"),
+    uid: int = Depends(require_uid),
+) -> CustomLyricsListResponse:
+    read_uid_limiter.check(str(uid))
+    return await list_custom_lyrics(request.app.state.pool, uid, track_id)
+
+
+@app.post("/v1/lyrics/{track_id}/custom", response_model=CustomLyricsEntryOut)
+async def post_publish_custom_lyrics(
+    request: Request,
+    body: CustomLyricsPublishRequest,
+    track_id: str = Path(pattern=r"^[A-Za-z0-9:_-]{1,64}$"),
+    uid: int = Depends(require_uid),
+) -> CustomLyricsEntryOut:
+    write_ip_limiter.check(client_ip(request))
+    lyrics_publish_limiter.check(str(uid))
+    return await publish_custom_lyrics(request.app.state.pool, uid, track_id, body)
+
+
+@app.delete("/v1/lyrics/{track_id}/custom/{entry_id}")
+async def delete_custom_lyrics_entry(
+    request: Request,
+    track_id: str = Path(pattern=r"^[A-Za-z0-9:_-]{1,64}$"),
+    entry_id: int = Path(ge=1),
+    uid: int = Depends(require_uid),
+) -> dict[str, str]:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    await delete_custom_lyrics(request.app.state.pool, uid, track_id, entry_id)
+    return {"status": "deleted"}
+
+
 @app.get("/v1/lyrics/{track_id}", response_model=SharedLyricsResponse)
 async def get_shared_lyrics(
     request: Request,
-    track_id: str = Path(min_length=1, max_length=160),
+    track_id: str = Path(pattern=r"^[A-Za-z0-9:_-]{1,64}$"),
     uid: int = Depends(require_uid),
 ) -> SharedLyricsResponse:
     read_uid_limiter.check(str(uid))
-    if track_id.startswith("local_"):
-        return SharedLyricsResponse(exists=False, track_id=track_id)
-    return await get_shared_track_lyrics(request.app.state.pool, track_id)
+    return await get_effective_track_lyrics(request.app.state.pool, uid, track_id)
 
 
 @app.put("/v1/lyrics/{track_id}", response_model=SharedLyricsResponse)
 async def put_shared_lyrics(
     request: Request,
     body: SharedLyricsUpsertRequest,
-    track_id: str = Path(min_length=1, max_length=160),
+    track_id: str = Path(pattern=r"^[A-Za-z0-9:_-]{1,64}$"),
     uid: int = Depends(require_uid),
 ) -> SharedLyricsResponse:
     write_ip_limiter.check(client_ip(request))
     write_uid_limiter.check(str(uid))
     if track_id.startswith("local_"):
         raise HTTPException(status_code=400, detail="Local tracks cannot be uploaded to shared lyrics cache")
-    has_lines = body.is_synced and len(body.lines) > 0 and any(line.text.strip() for line in body.lines)
-    has_text = not body.is_synced and bool(body.full_text.strip())
-    if not has_lines and not has_text:
+    clean_lines = sanitize_lyrics_lines(body.lines) if body.is_synced else []
+    clean_text = "" if body.is_synced else sanitize_lyrics_text(body.full_text).strip()[:32_000]
+    if (body.is_synced and not clean_lines) or (not body.is_synced and not clean_text):
         raise HTTPException(status_code=422, detail="Lyrics payload is empty")
-    stored, _ = await upsert_shared_track_lyrics(request.app.state.pool, track_id, body, uid)
+    sanitized = body.model_copy(update={"lines": clean_lines, "full_text": clean_text})
+    stored, _ = await upsert_shared_track_lyrics(request.app.state.pool, track_id, sanitized, uid)
     return stored
 
 

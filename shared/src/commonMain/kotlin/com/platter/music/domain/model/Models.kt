@@ -177,12 +177,32 @@ data class LrcLine(
     val text: String,
 )
 
+enum class LyricsSourceKind {
+    OFFICIAL,
+    LRCLIB,
+    AI,
+    PERSONAL,
+    CUSTOM,
+}
+
 @Immutable
 sealed interface LyricsResult {
     @Immutable
-    data class Synced(val lines: List<LrcLine>) : LyricsResult
+    data class Synced(
+        val lines: List<LrcLine>,
+        val sourceKind: LyricsSourceKind = LyricsSourceKind.OFFICIAL,
+        val sourceLabel: String? = null,
+        val customEntryId: Long? = null,
+    ) : LyricsResult
+
     @Immutable
-    data class Plain(val text: String) : LyricsResult
+    data class Plain(
+        val text: String,
+        val sourceKind: LyricsSourceKind = LyricsSourceKind.OFFICIAL,
+        val sourceLabel: String? = null,
+        val customEntryId: Long? = null,
+    ) : LyricsResult
+
     data object Unavailable : LyricsResult
 }
 

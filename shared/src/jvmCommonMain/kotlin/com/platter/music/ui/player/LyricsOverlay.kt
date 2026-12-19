@@ -30,8 +30,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -73,7 +78,8 @@ import com.platter.music.data.api.LrcParser
 import com.platter.music.domain.model.LrcLine
 import com.platter.music.domain.model.LyricsResult
 import com.platter.music.platform.supportsAmbientImageBlur
-import com.platter.music.playback.WhisperRecognitionState
+import com.platter.music.domain.model.LyricsSourceKind
+import com.platter.music.playback.ServerAsrState
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.formatDurationMs
@@ -105,9 +111,11 @@ fun LyricsOverlay(
     positionMsFlow: StateFlow<Long>? = null,
     onSeekToMs: ((Long) -> Unit)? = null,
     onRetry: (() -> Unit)? = null,
-    whisperState: WhisperRecognitionState = WhisperRecognitionState.Idle,
+    asrState: ServerAsrState = ServerAsrState.Idle,
     onRecognizeLyrics: (() -> Unit)? = null,
     onCancelRecognizeLyrics: (() -> Unit)? = null,
+    onEditLyrics: (() -> Unit)? = null,
+    onOpenCustomLyrics: (() -> Unit)? = null,
     containerColor: Color? = null,
     circular: Boolean = false,
     tintColor: Color = Color.Unspecified,
@@ -354,29 +362,53 @@ fun LyricsOverlay(
                                 color = colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
                             )
-                            val activeDownloading = whisperState as? WhisperRecognitionState.DownloadingModel
-                            val activeTranscribing = whisperState as? WhisperRecognitionState.Transcribing
-                            val activeError = whisperState as? WhisperRecognitionState.Error
+                            val activePreparing = asrState as? ServerAsrState.Preparing
+                            val activeUploading = asrState as? ServerAsrState.Uploading
+                            val activeQueued = asrState as? ServerAsrState.Queued
+                            val activeProcessing = asrState as? ServerAsrState.Processing
+                            val activeError = asrState as? ServerAsrState.Error
                             when {
-                                activeDownloading != null || activeTranscribing != null -> {
-                                    val pct = activeDownloading?.progressPct ?: activeTranscribing?.progressPct ?: 0
+                                activePreparing != null || activeUploading != null || activeQueued != null || activeProcessing != null -> {
+                                    val statusText = when {
+                                        activePreparing != null -> strings.lyricsPreparingServerMsg()
+                                        activeUploading != null -> strings.lyricsUploadingServerMsg(activeUploading.progressPct)
+                                        activeQueued != null -> strings.lyricsQueueStatusMsg(activeQueued.position, activeQueued.queueTotal, activeQueued.etaSeconds)
+                                        activeProcessing != null -> strings.lyricsProcessingStatusMsg(activeProcessing.progressPct, activeProcessing.etaSeconds)
+                                        else -> ""
+                                    }
+                                    val barProgress = when {
+                                        activeUploading != null -> activeUploading.progressPct / 100f
+                                        activeProcessing != null -> activeProcessing.progressPct / 100f
+                                        else -> null
+                                    }
                                     Spacer(modifier = Modifier.height(14.dp))
                                     Text(
-                                        text = strings.recognizingLyricsStatus(pct),
+                                        text = statusText,
                                         fontSize = 12.5.sp,
                                         color = colorScheme.primary,
                                         textAlign = TextAlign.Center,
                                     )
                                     Spacer(modifier = Modifier.height(8.dp))
-                                    LinearProgressIndicator(
-                                        progress = { (pct / 100f).coerceIn(0f, 1f) },
-                                        modifier = Modifier
-                                            .fillMaxWidth(0.72f)
-                                            .height(4.dp)
-                                            .clip(CircleShape),
-                                        color = colorScheme.primary,
-                                        trackColor = colorScheme.outline.copy(alpha = 0.35f),
-                                    )
+                                    if (barProgress != null) {
+                                        LinearProgressIndicator(
+                                            progress = { barProgress.coerceIn(0f, 1f) },
+                                            modifier = Modifier
+                                                .fillMaxWidth(0.72f)
+                                                .height(4.dp)
+                                                .clip(CircleShape),
+                                            color = colorScheme.primary,
+                                            trackColor = colorScheme.outline.copy(alpha = 0.35f),
+                                        )
+                                    } else {
+                                        LinearProgressIndicator(
+                                            modifier = Modifier
+                                                .fillMaxWidth(0.72f)
+                                                .height(4.dp)
+                                                .clip(CircleShape),
+                                            color = colorScheme.primary,
+                                            trackColor = colorScheme.outline.copy(alpha = 0.35f),
+                                        )
+                                    }
                                     if (onCancelRecognizeLyrics != null) {
                                         Spacer(modifier = Modifier.height(6.dp))
                                         TextButton(onClick = onCancelRecognizeLyrics) {
@@ -405,14 +437,85 @@ fun LyricsOverlay(
                                             Text(strings.recognizeLyricsBtn())
                                         }
                                     }
+                                    if (onEditLyrics != null) {
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        TextButton(onClick = onEditLyrics) {
+                                            Text(strings.addLyricsManuallyAction(), fontSize = 12.5.sp, color = colorScheme.onSurface)
+                                        }
+                                    }
+                                    if (onOpenCustomLyrics != null) {
+                                        TextButton(onClick = onOpenCustomLyrics) {
+                                            Text(strings.customLyricsTitle(), fontSize = 12.5.sp, color = colorScheme.primary)
+                                        }
+                                    }
                                     if (onRetry != null) {
-                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Spacer(modifier = Modifier.height(4.dp))
                                         TextButton(onClick = onRetry) {
                                             Text(strings.retryAction, color = colorScheme.onSurfaceVariant)
                                         }
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+            val sourceCaption = when (lyricsResult) {
+                is LyricsResult.Synced -> when (lyricsResult.sourceKind) {
+                    LyricsSourceKind.PERSONAL -> strings.lyricsSourceMine()
+                    LyricsSourceKind.CUSTOM -> "Custom · ${lyricsResult.sourceLabel.orEmpty()}".trimEnd(' ', '·')
+                    LyricsSourceKind.AI -> "AI"
+                    LyricsSourceKind.LRCLIB -> "LRCLIB"
+                    LyricsSourceKind.OFFICIAL -> null
+                }
+                is LyricsResult.Plain -> when (lyricsResult.sourceKind) {
+                    LyricsSourceKind.PERSONAL -> strings.lyricsSourceMine()
+                    LyricsSourceKind.CUSTOM -> "Custom · ${lyricsResult.sourceLabel.orEmpty()}".trimEnd(' ', '·')
+                    LyricsSourceKind.AI -> "AI"
+                    LyricsSourceKind.LRCLIB -> "LRCLIB"
+                    LyricsSourceKind.OFFICIAL -> null
+                }
+                LyricsResult.Unavailable -> null
+            }
+            if ((lyricsResult is LyricsResult.Synced || lyricsResult is LyricsResult.Plain) && (onEditLyrics != null || onOpenCustomLyrics != null || sourceCaption != null)) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = if (circular) 18.dp else 4.dp, start = 12.dp, end = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (sourceCaption != null) {
+                        Text(
+                            text = sourceCaption,
+                            fontSize = 10.5.sp,
+                            color = colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                        )
+                    }
+                    if (onEditLyrics != null) {
+                        IconButton(
+                            onClick = onEditLyrics,
+                            modifier = Modifier.size(26.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = strings.editLyricsAction(),
+                                tint = colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                    }
+                    if (onOpenCustomLyrics != null) {
+                        IconButton(
+                            onClick = onOpenCustomLyrics,
+                            modifier = Modifier.size(26.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lyrics,
+                                contentDescription = strings.customLyricsTitle(),
+                                tint = colorScheme.primary.copy(alpha = 0.82f),
+                                modifier = Modifier.size(14.dp),
+                            )
                         }
                     }
                 }

@@ -84,7 +84,6 @@ kotlin {
                 implementation("androidx.camera:camera-camera2:1.4.1")
                 implementation("androidx.camera:camera-lifecycle:1.4.1")
                 implementation("androidx.camera:camera-view:1.4.1")
-                implementation("dev.ffmpegkit-maintained:whisper-android:1.0.0")
             }
         }
 
@@ -118,9 +117,6 @@ kotlin {
 
                 // Local audio tag & embedded artwork extraction
                 implementation("net.jthink:jaudiotagger:3.0.1")
-
-                // On-device whisper.cpp lyrics recognition
-                implementation("io.github.givimad:whisper-jni:1.7.1")
             }
         }
 

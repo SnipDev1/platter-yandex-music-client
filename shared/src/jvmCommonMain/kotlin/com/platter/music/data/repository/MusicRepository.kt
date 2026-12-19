@@ -10,13 +10,20 @@ import com.platter.music.data.api.CloudPlayEventDto
 import com.platter.music.data.api.CloudPlaybackStateUpsertRequest
 import com.platter.music.data.api.CloudStatsSummaryDto
 import com.platter.music.data.api.CloudSyncSnapshotRequest
+import com.platter.music.data.api.AsrJobInitRequestDto
+import com.platter.music.data.api.CustomLyricsEntryDto
+import com.platter.music.data.api.CustomLyricsListResponseDto
+import com.platter.music.data.api.CustomLyricsPublishRequestDto
+import com.platter.music.data.api.CustomLyricsVoteResponseDto
 import com.platter.music.data.api.GlobalSearchResults
 import com.platter.music.data.api.LrclibApi
 import com.platter.music.data.api.PlatterStatsApi
 import com.platter.music.data.api.RotorBatch
 import com.platter.music.data.api.SharedLyricLineDto
+import com.platter.music.data.api.SharedLyricsResponseDto
 import com.platter.music.data.api.SharedLyricsUpsertRequestDto
 import com.platter.music.data.api.StatsApiException
+import com.platter.music.data.api.UserLyricsUpsertRequestDto
 import com.platter.music.data.api.YandexMusicApi
 import com.platter.music.data.api.YandexMusicDeepLink
 import com.platter.music.data.api.YandexMusicLinkParser
@@ -28,14 +35,10 @@ import com.platter.music.data.local.OfflineDownloadManager
 import com.platter.music.data.local.PlatterDao
 import com.platter.music.data.local.PlayEventEntity
 import com.platter.music.data.local.PlaybackResumeSnapshot
-import com.platter.music.data.local.WhisperModelManager
 import com.platter.music.data.local.toEntity
 import com.platter.music.platform.LocalAudioProvider
-import com.platter.music.platform.NoOpWhisperTranscriber
 import com.platter.music.platform.PlatformPaths
 import com.platter.music.platform.SecureTokenStore
-import com.platter.music.platform.WhisperAudioSource
-import com.platter.music.platform.WhisperTranscriber
 import com.platter.music.domain.ArtistListeningStats
 import com.platter.music.domain.DatedPlayRecord
 import com.platter.music.domain.ListeningStatsCalculator
@@ -52,6 +55,7 @@ import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.LrcLine
 import com.platter.music.domain.model.LyricsResult
+import com.platter.music.domain.model.LyricsSourceKind
 import com.platter.music.domain.model.RepeatMode
 import com.platter.music.domain.model.StreamSource
 import com.platter.music.domain.model.Track
@@ -105,8 +109,7 @@ class MusicRepository(
     private val statsApi: PlatterStatsApi = PlatterStatsApi(api.httpClient),
     val fckCensor: FckCensorRepository? = null,
     private val lrclibApi: LrclibApi = LrclibApi(api.httpClient),
-    val whisperModelManager: WhisperModelManager = WhisperModelManager(paths, api.httpClient),
-    private val whisperTranscriber: WhisperTranscriber = NoOpWhisperTranscriber,
+    private val copyLocalAudioToTempFile: (String, File, Long) -> Boolean = { _, _, _ -> false },
     private val onClearOAuthSession: () -> Unit = {},
     private val onTrackListened: ((String) -> Unit)? = null,
 ) {
@@ -1915,28 +1918,80 @@ class MusicRepository(
         }
     }
 
+    private fun decodeVpsLyrics(dto: SharedLyricsResponseDto): Pair<LyricsResult, String>? {
+        if (!dto.exists) return null
+        val (kind, label, customId, cacheSource) = when (dto.origin ?: dto.source) {
+            "personal" -> arrayOf<Any?>(LyricsSourceKind.PERSONAL, null, null, "personal")
+            "custom" -> {
+                val author = dto.authorHandle?.takeIf { it.isNotBlank() }?.let { "@$it" }
+                    ?: dto.authorName?.takeIf { it.isNotBlank() }
+                val cid = dto.customEntryId
+                arrayOf<Any?>(LyricsSourceKind.CUSTOM, author, cid, "custom:${cid ?: 0}:${author.orEmpty()}")
+            }
+            "lrclib" -> arrayOf<Any?>(LyricsSourceKind.LRCLIB, "LRCLIB", null, "lrclib")
+            "whisper" -> arrayOf<Any?>(LyricsSourceKind.AI, "AI", null, "whisper")
+            else -> arrayOf<Any?>(LyricsSourceKind.OFFICIAL, null, null, dto.source ?: "yandex")
+        }
+        val k = kind as LyricsSourceKind
+        val l = label as String?
+        val cId = customId as Long?
+        val cs = cacheSource as String
+        val result = when {
+            dto.isSynced && dto.lines.isNotEmpty() ->
+                LyricsResult.Synced(
+                    lines = dto.lines.map { LrcLine(it.timeMs, it.text) },
+                    sourceKind = k,
+                    sourceLabel = l,
+                    customEntryId = cId,
+                )
+            dto.fullText.isNotBlank() ->
+                LyricsResult.Plain(
+                    text = dto.fullText,
+                    sourceKind = k,
+                    sourceLabel = l,
+                    customEntryId = cId,
+                )
+            else -> return null
+        }
+        return result to cs
+    }
+
     suspend fun fetchLyrics(track: Track): LyricsResult = withContext(Dispatchers.IO) {
         val trackId = track.id
         val cachedEntity = dao.getTrackLyrics(trackId)
         val cached = cachedEntity?.let(offlineManager::decodeCachedLyrics)
         val cachedSource = cachedEntity?.source.orEmpty()
+
+        // Always consult VPS first for synced personal / selected custom lyrics override.
+        val vpsResult = runCatching {
+            withStatsJwt { jwt, _ -> statsApi.getSharedLyrics(jwt, trackId) }
+        }.getOrNull()
+        val vpsDecoded = vpsResult?.let(::decodeVpsLyrics)
+        if (vpsDecoded != null && (vpsResult.origin == "personal" || vpsResult.origin == "custom")) {
+            offlineManager.cacheTrackLyrics(trackId, vpsDecoded.first, source = vpsDecoded.second)
+            return@withContext vpsDecoded.first
+        }
+        // Offline fallback preserves personal/custom cache.
+        if (vpsResult == null && cached != null && (cachedSource == "personal" || cachedSource.startsWith("custom:"))) {
+            return@withContext cached
+        }
+
         if (trackId.startsWith("local_")) {
             if (cached != null && cachedSource == "lrclib") return@withContext cached
             val lrclib = runCatching { lrclibApi.getLyrics(track) }.getOrNull()
-            if (lrclib is LyricsResult.Synced || lrclib is LyricsResult.Plain) {
-                offlineManager.cacheTrackLyrics(trackId, lrclib, source = "lrclib")
-                return@withContext lrclib
+            if (lrclib is LyricsResult.Synced) {
+                val res = lrclib.copy(sourceKind = LyricsSourceKind.LRCLIB, sourceLabel = "LRCLIB")
+                offlineManager.cacheTrackLyrics(trackId, res, source = "lrclib")
+                return@withContext res
+            } else if (lrclib is LyricsResult.Plain) {
+                val res = lrclib.copy(sourceKind = LyricsSourceKind.LRCLIB, sourceLabel = "LRCLIB")
+                offlineManager.cacheTrackLyrics(trackId, res, source = "lrclib")
+                return@withContext res
             }
             return@withContext cached ?: LyricsResult.Unavailable
         }
 
         val fcHasLyrics = fckCensor?.hasLyricsOverride(trackId) == true
-        if (offlineManager.getLocalFileIfReady(trackId) != null && cached != null && (!fcHasLyrics || cachedSource == "fckcensor")) {
-            return@withContext cached
-        }
-        if (cached != null && (cachedSource == "yandex" || cachedSource == "fckcensor" || cachedSource == "lrclib") && (!fcHasLyrics || cachedSource == "fckcensor")) {
-            return@withContext cached
-        }
         if (fcHasLyrics) {
             val fcRemote = runCatching { fckCensor?.fetchLyrics(trackId) }.getOrNull()
             if (fcRemote is LyricsResult.Synced || fcRemote is LyricsResult.Plain) {
@@ -1944,155 +1999,305 @@ class MusicRepository(
                 return@withContext fcRemote
             }
         }
+        if (offlineManager.getLocalFileIfReady(trackId) != null && cached != null && (!fcHasLyrics || cachedSource == "fckcensor")) {
+            return@withContext cached
+        }
+        if (cached != null && (cachedSource == "yandex" || cachedSource == "fckcensor" || cachedSource == "lrclib") && (!fcHasLyrics || cachedSource == "fckcensor")) {
+            return@withContext cached
+        }
         val yandexRemote = runCatching { api.getTrackLyrics(trackId) }.getOrNull()
         if (yandexRemote is LyricsResult.Synced || yandexRemote is LyricsResult.Plain) {
             offlineManager.cacheTrackLyrics(trackId, yandexRemote, source = "yandex")
             return@withContext yandexRemote
         }
 
-        val vpsResult = runCatching {
-            withStatsJwt { jwt, _ ->
-                statsApi.getSharedLyrics(jwt, trackId)
-            }
-        }.getOrNull()
-        if (vpsResult != null && vpsResult.exists) {
-            val decoded = when {
-                vpsResult.isSynced && vpsResult.lines.isNotEmpty() ->
-                    LyricsResult.Synced(vpsResult.lines.map { LrcLine(it.timeMs, it.text) })
-                vpsResult.fullText.isNotBlank() -> LyricsResult.Plain(vpsResult.fullText)
-                else -> null
-            }
-            if (decoded != null) {
-                offlineManager.cacheTrackLyrics(trackId, decoded, source = vpsResult.source ?: "whisper")
-                return@withContext decoded
-            }
+        if (vpsDecoded != null) {
+            offlineManager.cacheTrackLyrics(trackId, vpsDecoded.first, source = vpsDecoded.second)
+            return@withContext vpsDecoded.first
         }
 
         val lrclib = runCatching { lrclibApi.getLyrics(track) }.getOrNull()
-        if (lrclib is LyricsResult.Synced || lrclib is LyricsResult.Plain) {
-            offlineManager.cacheTrackLyrics(trackId, lrclib, source = "lrclib")
-            uploadSharedLyricsAsync(trackId, lrclib, source = "lrclib", model = null)
-            return@withContext lrclib
+        when (lrclib) {
+            is LyricsResult.Synced -> {
+                val res = lrclib.copy(sourceKind = LyricsSourceKind.LRCLIB, sourceLabel = "LRCLIB")
+                offlineManager.cacheTrackLyrics(trackId, res, source = "lrclib")
+                uploadSharedLrclibAsync(trackId, res)
+                res
+            }
+            is LyricsResult.Plain -> {
+                val res = lrclib.copy(sourceKind = LyricsSourceKind.LRCLIB, sourceLabel = "LRCLIB")
+                offlineManager.cacheTrackLyrics(trackId, res, source = "lrclib")
+                uploadSharedLrclibAsync(trackId, res)
+                res
+            }
+            else -> cached ?: LyricsResult.Unavailable
         }
-        cached ?: LyricsResult.Unavailable
     }
 
-    private fun uploadSharedLyricsAsync(
-        trackId: String,
-        result: LyricsResult,
-        source: String,
-        model: String?,
-    ) {
+    private fun uploadSharedLrclibAsync(trackId: String, result: LyricsResult) {
         if (trackId.startsWith("local_")) return
         val payload = when (result) {
             is LyricsResult.Synced -> SharedLyricsUpsertRequestDto(
                 isSynced = true,
                 lines = result.lines.take(1500).map { SharedLyricLineDto(it.timeMs.coerceAtLeast(0L), it.text.take(300)) },
                 fullText = "",
-                source = source,
-                model = model,
+                source = "lrclib",
             )
             is LyricsResult.Plain -> SharedLyricsUpsertRequestDto(
                 isSynced = false,
                 lines = emptyList(),
                 fullText = result.text.take(32_000),
-                source = source,
-                model = model,
+                source = "lrclib",
             )
             LyricsResult.Unavailable -> return
         }
         repoScope.launch {
             runCatching {
-                withStatsJwt { jwt, _ ->
-                    statsApi.putSharedLyrics(jwt, trackId, payload)
-                }
+                withStatsJwt { jwt, _ -> statsApi.putSharedLyrics(jwt, trackId, payload) }
             }
         }
     }
 
-    suspend fun recognizeTrackLyricsWithWhisper(
+    suspend fun savePersonalLyrics(
         track: Track,
-        onStageDownloading: (Int) -> Unit = {},
-        onStageTranscribing: (Int) -> Unit = {},
+        isSynced: Boolean,
+        lines: List<LrcLine>,
+        fullText: String,
     ): LyricsResult = withContext(Dispatchers.IO) {
-        if (!whisperTranscriber.isSupported) {
-            error("Whisper is not supported on this device")
-        }
-        val modelSize = prefs.settings.value.whisperModelSize
-        val modelFile = if (whisperModelManager.isModelInstalled(modelSize)) {
-            whisperModelManager.modelFile(modelSize)
+        val result: LyricsResult = if (isSynced) {
+            LyricsResult.Synced(lines, sourceKind = LyricsSourceKind.PERSONAL)
         } else {
-            whisperModelManager.downloadModel(modelSize) { pct ->
-                onStageDownloading(pct)
-            }
+            LyricsResult.Plain(fullText, sourceKind = LyricsSourceKind.PERSONAL)
         }
-        var tempAudioFile: File? = null
+        offlineManager.cacheTrackLyrics(track.id, result, source = "personal")
+        val dto = UserLyricsUpsertRequestDto(
+            isSynced = isSynced,
+            lines = if (isSynced) lines.take(1500).map { SharedLyricLineDto(it.timeMs.coerceAtLeast(0L), it.text.take(300)) } else emptyList(),
+            fullText = if (isSynced) "" else fullText.take(32_000),
+        )
+        runCatching {
+            withStatsJwt { jwt, _ -> statsApi.putUserLyrics(jwt, track.id, dto) }
+        }
+        result
+    }
+
+    suspend fun applyCustomLyrics(track: Track, entry: CustomLyricsEntryDto): LyricsResult = withContext(Dispatchers.IO) {
+        val author = entry.authorHandle?.takeIf { it.isNotBlank() }?.let { "@$it" }
+            ?: entry.authorName.takeIf { it.isNotBlank() }
+        val result: LyricsResult = if (entry.isSynced && entry.lines.isNotEmpty()) {
+            LyricsResult.Synced(
+                lines = entry.lines.map { LrcLine(it.timeMs, it.text) },
+                sourceKind = LyricsSourceKind.CUSTOM,
+                sourceLabel = author,
+                customEntryId = entry.id,
+            )
+        } else {
+            LyricsResult.Plain(
+                text = entry.fullText,
+                sourceKind = LyricsSourceKind.CUSTOM,
+                sourceLabel = author,
+                customEntryId = entry.id,
+            )
+        }
+        offlineManager.cacheTrackLyrics(track.id, result, source = "custom:${entry.id}:${author.orEmpty()}")
+        withStatsJwt { jwt, _ ->
+            statsApi.putUserLyrics(jwt, track.id, UserLyricsUpsertRequestDto(customEntryId = entry.id))
+        }
+        result
+    }
+
+    suspend fun resetCustomOrPersonalLyrics(track: Track): LyricsResult = withContext(Dispatchers.IO) {
+        dao.deleteTrackLyrics(track.id)
+        runCatching {
+            withStatsJwt { jwt, _ -> statsApi.deleteUserLyrics(jwt, track.id) }
+        }
+        fetchLyrics(track)
+    }
+
+    suspend fun listCustomLyrics(trackId: String): CustomLyricsListResponseDto = withContext(Dispatchers.IO) {
+        withStatsJwt { jwt, _ -> statsApi.getCustomLyrics(jwt, trackId) }
+            ?: CustomLyricsListResponseDto(trackId = trackId)
+    }
+
+    suspend fun publishCustomLyrics(
+        track: Track,
+        isSynced: Boolean,
+        lines: List<LrcLine>,
+        fullText: String,
+        note: String,
+    ): CustomLyricsEntryDto = withContext(Dispatchers.IO) {
+        val payload = CustomLyricsPublishRequestDto(
+            isSynced = isSynced,
+            lines = if (isSynced) lines.take(1500).map { SharedLyricLineDto(it.timeMs.coerceAtLeast(0L), it.text.take(300)) } else emptyList(),
+            fullText = if (isSynced) "" else fullText.take(32_000),
+            note = note.trim().take(160),
+        )
+        withStatsJwt { jwt, _ -> statsApi.publishCustomLyrics(jwt, track.id, payload) }
+            ?: error("Sign in to publish Custom Lyrics")
+    }
+
+    suspend fun deleteCustomLyrics(trackId: String, entryId: Long) = withContext(Dispatchers.IO) {
+        withStatsJwt { jwt, _ -> statsApi.deleteCustomLyrics(jwt, trackId, entryId) }
+    }
+
+    suspend fun voteCustomLyrics(entryId: Long, vote: Int): CustomLyricsVoteResponseDto = withContext(Dispatchers.IO) {
+        withStatsJwt { jwt, _ -> statsApi.voteCustomLyrics(jwt, entryId, vote) }
+            ?: error("Sign in to vote")
+    }
+
+    suspend fun cancelServerAsrJob(jobId: String) = withContext(Dispatchers.IO) {
+        if (jobId.isBlank()) return@withContext
+        runCatching {
+            withStatsJwt { jwt, _ -> statsApi.cancelAsrJob(jwt, jobId) }
+        }
+    }
+
+    suspend fun recognizeTrackLyricsOnServer(
+        track: Track,
+        onPreparing: () -> Unit = {},
+        onUploading: (Int) -> Unit = {},
+        onQueued: (jobId: String, position: Int, total: Int, etaSeconds: Int) -> Unit = { _, _, _, _ -> },
+        onProcessing: (jobId: String, progressPct: Int, etaSeconds: Int) -> Unit = { _, _, _ -> },
+    ): LyricsResult = withContext(Dispatchers.IO) {
+        onPreparing()
+        val maxBytes = 20L * 1024L * 1024L
+        var tempFile: File? = null
         try {
-            onStageTranscribing(2)
-            val audioSource: WhisperAudioSource = when {
+            val audioFile: File = when {
                 !track.localUri.isNullOrBlank() -> {
                     val uri = track.localUri!!
                     if (uri.startsWith("content://")) {
-                        WhisperAudioSource.ContentUri(uri)
+                        val tmp = File(paths.cacheDir, "asr_src_${System.nanoTime()}.bin")
+                        tempFile = tmp
+                        if (!copyLocalAudioToTempFile(uri, tmp, maxBytes)) {
+                            error("Unable to read local audio (or >20 MB)")
+                        }
+                        tmp
                     } else {
-                        val path = uri.removePrefix("file://")
-                        val f = File(path)
-                        if (!f.isFile) error("Local audio file not found")
-                        WhisperAudioSource.LocalFile(f)
+                        val f = File(uri.removePrefix("file://"))
+                        if (!f.isFile || f.length() > maxBytes) error("Local audio missing or >20 MB")
+                        f
                     }
                 }
                 else -> {
                     val offlineFile = offlineManager.getLocalFileIfReady(track.id)?.localPath?.let(::File)
-                    if (offlineFile != null && offlineFile.isFile) {
-                        WhisperAudioSource.LocalFile(offlineFile)
+                    if (offlineFile != null && offlineFile.isFile && offlineFile.length() <= maxBytes) {
+                        offlineFile
                     } else {
                         val stream = runCatching { api.resolveStreamSource(track.id, AudioQuality.NORMAL) }
                             .getOrElse { resolvePlayableSource(track) }
                         if (!stream.url.startsWith("http://") && !stream.url.startsWith("https://")) {
-                            val path = stream.url.removePrefix("file://")
-                            val f = File(path)
-                            if (f.isFile) WhisperAudioSource.LocalFile(f) else error("Audio source not found")
+                            val f = File(stream.url.removePrefix("file://"))
+                            if (f.isFile && f.length() <= maxBytes) f else error("Audio source missing or >20 MB")
                         } else {
-                            val ext = when {
-                                stream.codec.contains("flac", ignoreCase = true) -> "flac"
-                                stream.codec.contains("mp3", ignoreCase = true) -> "mp3"
-                                else -> "m4a"
-                            }
-                            val dl = File(paths.cacheDir, "whisper_src_${System.nanoTime()}.$ext")
-                            tempAudioFile = dl
+                            val dl = File(paths.cacheDir, "asr_src_${System.nanoTime()}.bin")
+                            tempFile = dl
                             val req = okhttp3.Request.Builder().url(stream.url).get().build()
                             api.httpClient.newCall(req).execute().use { resp ->
-                                if (!resp.isSuccessful) error("Failed to download audio (HTTP ${resp.code})")
+                                if (!resp.isSuccessful) error("Audio download failed (HTTP ${resp.code})")
                                 val body = resp.body ?: error("Empty audio response")
-                                dl.outputStream().use { out -> body.byteStream().copyTo(out) }
+                                dl.outputStream().use { out ->
+                                    val buf = ByteArray(64 * 1024)
+                                    var total = 0L
+                                    val src = body.byteStream()
+                                    while (true) {
+                                        val n = src.read(buf)
+                                        if (n < 0) break
+                                        total += n
+                                        if (total > maxBytes) error("Audio exceeds 20 MB server limit")
+                                        out.write(buf, 0, n)
+                                    }
+                                }
                             }
-                            WhisperAudioSource.LocalFile(dl)
+                            dl
                         }
                     }
                 }
             }
-            onStageTranscribing(10)
-            val rawSegments = whisperTranscriber.transcribeToLrc(audioSource, modelFile) { pct ->
-                onStageTranscribing((10 + (pct * 0.88f).toInt()).coerceIn(10, 98))
+
+            val totalBytes = audioFile.length()
+            if (totalBytes < 16L || totalBytes > maxBytes) {
+                error("Invalid audio size for recognition")
             }
-            val cleaned = WhisperModelManager.cleanWhisperSegments(rawSegments)
-            if (cleaned.isEmpty()) {
-                return@withContext LyricsResult.Unavailable
-            }
-            val result = LyricsResult.Synced(cleaned)
-            offlineManager.cacheTrackLyrics(track.id, result, source = "whisper")
-            if (!track.id.startsWith("local_")) {
-                uploadSharedLyricsAsync(
-                    trackId = track.id,
-                    result = result,
-                    source = "whisper",
-                    model = modelSize.name.lowercase(),
+            val chunkSize = 1_250_000
+            val totalChunks = ((totalBytes + chunkSize - 1) / chunkSize).toInt().coerceIn(1, 20)
+            val initResp = withStatsJwt { jwt, _ ->
+                statsApi.initAsrJob(
+                    jwt,
+                    AsrJobInitRequestDto(
+                        trackId = track.id,
+                        durationMs = track.durationMs.coerceIn(1_000L, 1_800_000L),
+                        totalChunks = totalChunks,
+                        totalBytes = totalBytes,
+                    ),
                 )
+            } ?: error("Sign in to use server lyrics recognition")
+
+            if (initResp.status == "already_cached" && initResp.lines.isNotEmpty()) {
+                val res = LyricsResult.Synced(
+                    lines = initResp.lines.map { LrcLine(it.timeMs, it.text) },
+                    sourceKind = LyricsSourceKind.AI,
+                    sourceLabel = "AI",
+                )
+                offlineManager.cacheTrackLyrics(track.id, res, source = "whisper")
+                return@withContext res
             }
-            onStageTranscribing(100)
-            result
+
+            val jobId = initResp.jobId
+            if (initResp.status == "uploading") {
+                audioFile.inputStream().use { input ->
+                    val buf = ByteArray(chunkSize)
+                    for (idx in 0 until totalChunks) {
+                        var readTotal = 0
+                        while (readTotal < chunkSize) {
+                            val n = input.read(buf, readTotal, chunkSize - readTotal)
+                            if (n < 0) break
+                            readTotal += n
+                        }
+                        if (readTotal <= 0) break
+                        val chunk = if (readTotal == buf.size) buf else buf.copyOf(readTotal)
+                        withStatsJwt { jwt, _ ->
+                            statsApi.uploadAsrChunk(jwt, jobId, idx, chunk)
+                        }
+                        onUploading((((idx + 1) * 100) / totalChunks).coerceIn(1, 100))
+                    }
+                }
+                val committed = withStatsJwt { jwt, _ -> statsApi.commitAsrJob(jwt, jobId) }
+                    ?: error("Failed to enqueue job")
+                onQueued(jobId, committed.queuePosition, committed.queueTotal, committed.etaSeconds)
+            } else if (initResp.status == "queued") {
+                onQueued(jobId, initResp.queuePosition, initResp.queueTotal, initResp.etaSeconds)
+            } else if (initResp.status == "processing") {
+                onProcessing(jobId, initResp.progressPct, initResp.etaSeconds)
+            }
+
+            while (true) {
+                kotlinx.coroutines.delay(2500L)
+                val st = withStatsJwt { jwt, _ -> statsApi.getAsrJobStatus(jwt, jobId) }
+                    ?: error("Lost connection to server queue")
+                when (st.status) {
+                    "queued" -> onQueued(jobId, st.queuePosition, st.queueTotal, st.etaSeconds)
+                    "processing" -> onProcessing(jobId, st.progressPct, st.etaSeconds)
+                    "completed" -> {
+                        if (st.lines.isEmpty()) return@withContext LyricsResult.Unavailable
+                        val lines = st.lines.map { LrcLine(it.timeMs, it.text) }
+                        val res = if (track.id.startsWith("local_")) {
+                            savePersonalLyrics(track, isSynced = true, lines = lines, fullText = "")
+                        } else {
+                            LyricsResult.Synced(lines, sourceKind = LyricsSourceKind.AI, sourceLabel = "AI").also {
+                                offlineManager.cacheTrackLyrics(track.id, it, source = "whisper")
+                            }
+                        }
+                        return@withContext res
+                    }
+                    "cancelled" -> throw CancellationException("Recognition cancelled")
+                    "failed" -> error(st.errorMessage ?: "Server recognition failed")
+                }
+            }
+            @Suppress("UNREACHABLE_CODE")
+            LyricsResult.Unavailable
         } finally {
-            tempAudioFile?.let { runCatching { it.delete() } }
+            tempFile?.let { runCatching { it.delete() } }
         }
     }
 

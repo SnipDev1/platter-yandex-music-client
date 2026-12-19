@@ -37,6 +37,9 @@ services:
       - .env
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-platter}:${POSTGRES_PASSWORD}@db:5432/platter_stats
+      ASR_QUEUE_DIR: /var/lib/platter-whisper
+    volumes:
+      - platter_whisper_queue:/var/lib/platter-whisper
     networks:
       - internal
     read_only: true
@@ -59,9 +62,45 @@ services:
       timeout: 5s
       retries: 3
 
+  whisper-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.whisper
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-platter}:${POSTGRES_PASSWORD}@db:5432/platter_stats
+      ASR_QUEUE_DIR: /var/lib/platter-whisper
+      WHISPER_THREADS: "2"
+    volumes:
+      - platter_whisper_queue:/var/lib/platter-whisper
+    networks:
+      - internal
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1024m
+    cpus: 1.5
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
 networks:
   internal:
     driver: bridge
 
 volumes:
   platter_pgdata:
+  platter_whisper_queue:

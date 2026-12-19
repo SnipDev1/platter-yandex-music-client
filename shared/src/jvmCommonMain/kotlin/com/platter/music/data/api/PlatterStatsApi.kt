@@ -176,9 +176,98 @@ data class SharedLyricsResponseDto(
     val lines: List<SharedLyricLineDto> = emptyList(),
     @SerialName("full_text") val fullText: String = "",
     val source: String? = null,
+    val origin: String? = null,
+    @SerialName("custom_entry_id") val customEntryId: Long? = null,
+    @SerialName("author_name") val authorName: String? = null,
+    @SerialName("author_handle") val authorHandle: String? = null,
+    @SerialName("custom_count") val customCount: Int = 0,
     val model: String? = null,
     val language: String? = null,
     @SerialName("updated_at_ms") val updatedAtMs: Long = 0L,
+)
+
+@Serializable
+data class UserLyricsUpsertRequestDto(
+    @SerialName("is_synced") val isSynced: Boolean = false,
+    val lines: List<SharedLyricLineDto> = emptyList(),
+    @SerialName("full_text") val fullText: String = "",
+    @SerialName("custom_entry_id") val customEntryId: Long? = null,
+)
+
+@Serializable
+data class CustomLyricsPublishRequestDto(
+    @SerialName("is_synced") val isSynced: Boolean,
+    val lines: List<SharedLyricLineDto> = emptyList(),
+    @SerialName("full_text") val fullText: String = "",
+    val note: String = "",
+)
+
+@Serializable
+data class CustomLyricsEntryDto(
+    val id: Long,
+    @SerialName("track_id") val trackId: String,
+    @SerialName("author_uid") val authorUid: Long,
+    @SerialName("author_name") val authorName: String = "",
+    @SerialName("author_handle") val authorHandle: String? = null,
+    @SerialName("author_avatar_url") val authorAvatarUrl: String? = null,
+    @SerialName("is_synced") val isSynced: Boolean,
+    val lines: List<SharedLyricLineDto> = emptyList(),
+    @SerialName("full_text") val fullText: String = "",
+    val note: String = "",
+    val upvotes: Int = 0,
+    val downvotes: Int = 0,
+    val score: Int = 0,
+    @SerialName("my_vote") val myVote: Int = 0,
+    @SerialName("is_mine") val isMine: Boolean = false,
+    @SerialName("is_selected") val isSelected: Boolean = false,
+    @SerialName("created_at_ms") val createdAtMs: Long = 0L,
+    @SerialName("updated_at_ms") val updatedAtMs: Long = 0L,
+)
+
+@Serializable
+data class CustomLyricsListResponseDto(
+    @SerialName("track_id") val trackId: String,
+    val entries: List<CustomLyricsEntryDto> = emptyList(),
+    @SerialName("selected_entry_id") val selectedEntryId: Long? = null,
+)
+
+@Serializable
+data class CustomLyricsVoteRequestDto(
+    val vote: Int,
+)
+
+@Serializable
+data class CustomLyricsVoteResponseDto(
+    @SerialName("entry_id") val entryId: Long,
+    val upvotes: Int,
+    val downvotes: Int,
+    val score: Int,
+    @SerialName("my_vote") val myVote: Int,
+)
+
+@Serializable
+data class AsrJobInitRequestDto(
+    @SerialName("track_id") val trackId: String,
+    @SerialName("duration_ms") val durationMs: Long,
+    @SerialName("total_chunks") val totalChunks: Int,
+    @SerialName("total_bytes") val totalBytes: Long,
+)
+
+@Serializable
+data class AsrJobStatusDto(
+    @SerialName("job_id") val jobId: String,
+    @SerialName("track_id") val trackId: String,
+    val status: String,
+    @SerialName("is_private") val isPrivate: Boolean = false,
+    @SerialName("received_chunks") val receivedChunks: Int = 0,
+    @SerialName("total_chunks") val totalChunks: Int = 0,
+    @SerialName("progress_pct") val progressPct: Int = 0,
+    @SerialName("queue_position") val queuePosition: Int = 0,
+    @SerialName("queue_total") val queueTotal: Int = 0,
+    @SerialName("eta_seconds") val etaSeconds: Int = 0,
+    @SerialName("error_message") val errorMessage: String? = null,
+    val lines: List<SharedLyricLineDto> = emptyList(),
+    val language: String? = null,
 )
 
 @Serializable
@@ -625,6 +714,221 @@ class PlatterStatsApi(
             .put(json.encodeToString(payload).toRequestBody(JSON_MEDIA_TYPE))
             .build()
         executeAndDecode(req)
+    }
+
+    suspend fun putUserLyrics(
+        jwt: String,
+        trackId: String,
+        payload: UserLyricsUpsertRequestDto,
+    ): SharedLyricsResponseDto = withContext(Dispatchers.IO) {
+        val url = normalizedBaseUrl.toHttpUrl().newBuilder()
+            .addPathSegment("v1")
+            .addPathSegment("lyrics")
+            .addPathSegment("me")
+            .addPathSegment(trackId)
+            .build()
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $jwt")
+            .put(json.encodeToString(payload).toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        executeAndDecode(req)
+    }
+
+    suspend fun deleteUserLyrics(
+        jwt: String,
+        trackId: String,
+    ): Unit = withContext(Dispatchers.IO) {
+        val url = normalizedBaseUrl.toHttpUrl().newBuilder()
+            .addPathSegment("v1")
+            .addPathSegment("lyrics")
+            .addPathSegment("me")
+            .addPathSegment(trackId)
+            .build()
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $jwt")
+            .delete()
+            .build()
+        statsClient.newCall(req).await().use { resp ->
+            if (!resp.isSuccessful) throw StatsApiException(resp.code, "Stats API HTTP ${resp.code}")
+        }
+    }
+
+    suspend fun getCustomLyrics(
+        jwt: String,
+        trackId: String,
+    ): CustomLyricsListResponseDto = withContext(Dispatchers.IO) {
+        val url = normalizedBaseUrl.toHttpUrl().newBuilder()
+            .addPathSegment("v1")
+            .addPathSegment("lyrics")
+            .addPathSegment(trackId)
+            .addPathSegment("custom")
+            .build()
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $jwt")
+            .get()
+            .build()
+        executeAndDecode(req)
+    }
+
+    suspend fun publishCustomLyrics(
+        jwt: String,
+        trackId: String,
+        payload: CustomLyricsPublishRequestDto,
+    ): CustomLyricsEntryDto = withContext(Dispatchers.IO) {
+        val url = normalizedBaseUrl.toHttpUrl().newBuilder()
+            .addPathSegment("v1")
+            .addPathSegment("lyrics")
+            .addPathSegment(trackId)
+            .addPathSegment("custom")
+            .build()
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $jwt")
+            .post(json.encodeToString(payload).toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        executeAndDecode(req)
+    }
+
+    suspend fun deleteCustomLyrics(
+        jwt: String,
+        trackId: String,
+        entryId: Long,
+    ): Unit = withContext(Dispatchers.IO) {
+        val url = normalizedBaseUrl.toHttpUrl().newBuilder()
+            .addPathSegment("v1")
+            .addPathSegment("lyrics")
+            .addPathSegment(trackId)
+            .addPathSegment("custom")
+            .addPathSegment(entryId.toString())
+            .build()
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $jwt")
+            .delete()
+            .build()
+        statsClient.newCall(req).await().use { resp ->
+            if (!resp.isSuccessful) throw StatsApiException(resp.code, "Stats API HTTP ${resp.code}")
+        }
+    }
+
+    suspend fun voteCustomLyrics(
+        jwt: String,
+        entryId: Long,
+        vote: Int,
+    ): CustomLyricsVoteResponseDto = withContext(Dispatchers.IO) {
+        val url = normalizedBaseUrl.toHttpUrl().newBuilder()
+            .addPathSegment("v1")
+            .addPathSegment("lyrics")
+            .addPathSegment("custom")
+            .addPathSegment(entryId.toString())
+            .addPathSegment("vote")
+            .build()
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $jwt")
+            .post(json.encodeToString(CustomLyricsVoteRequestDto(vote)).toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        executeAndDecode(req)
+    }
+
+    suspend fun initAsrJob(
+        jwt: String,
+        payload: AsrJobInitRequestDto,
+    ): AsrJobStatusDto = withContext(Dispatchers.IO) {
+        val url = "$normalizedBaseUrl/v1/lyrics/asr/jobs/init"
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $jwt")
+            .post(json.encodeToString(payload).toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        executeAndDecode(req)
+    }
+
+    suspend fun uploadAsrChunk(
+        jwt: String,
+        jobId: String,
+        chunkIndex: Int,
+        bytes: ByteArray,
+    ): Unit = withContext(Dispatchers.IO) {
+        val url = normalizedBaseUrl.toHttpUrl().newBuilder()
+            .addPathSegment("v1")
+            .addPathSegment("lyrics")
+            .addPathSegment("asr")
+            .addPathSegment("jobs")
+            .addPathSegment(jobId)
+            .addPathSegment("chunks")
+            .addPathSegment(chunkIndex.toString())
+            .build()
+        val body = bytes.toRequestBody("application/octet-stream".toMediaType())
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $jwt")
+            .put(body)
+            .build()
+        statsClient.newCall(req).await().use { resp ->
+            if (!resp.isSuccessful) throw StatsApiException(resp.code, "Chunk upload HTTP ${resp.code}")
+        }
+    }
+
+    suspend fun commitAsrJob(
+        jwt: String,
+        jobId: String,
+    ): AsrJobStatusDto = withContext(Dispatchers.IO) {
+        val url = normalizedBaseUrl.toHttpUrl().newBuilder()
+            .addPathSegment("v1")
+            .addPathSegment("lyrics")
+            .addPathSegment("asr")
+            .addPathSegment("jobs")
+            .addPathSegment(jobId)
+            .addPathSegment("commit")
+            .build()
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $jwt")
+            .post("{}".toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        executeAndDecode(req)
+    }
+
+    suspend fun getAsrJobStatus(
+        jwt: String,
+        jobId: String,
+    ): AsrJobStatusDto = withContext(Dispatchers.IO) {
+        val url = normalizedBaseUrl.toHttpUrl().newBuilder()
+            .addPathSegment("v1")
+            .addPathSegment("lyrics")
+            .addPathSegment("asr")
+            .addPathSegment("jobs")
+            .addPathSegment(jobId)
+            .build()
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $jwt")
+            .get()
+            .build()
+        executeAndDecode(req)
+    }
+
+    suspend fun cancelAsrJob(
+        jwt: String,
+        jobId: String,
+    ): Unit = withContext(Dispatchers.IO) {
+        val url = normalizedBaseUrl.toHttpUrl().newBuilder()
+            .addPathSegment("v1")
+            .addPathSegment("lyrics")
+            .addPathSegment("asr")
+            .addPathSegment("jobs")
+            .addPathSegment(jobId)
+            .build()
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $jwt")
+            .delete()
+            .build()
+        runCatching { statsClient.newCall(req).await().close() }
     }
 
     private suspend inline fun <reified T> executeAndDecode(request: Request): T {

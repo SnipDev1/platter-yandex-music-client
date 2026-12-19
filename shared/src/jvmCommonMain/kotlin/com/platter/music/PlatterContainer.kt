@@ -11,7 +11,6 @@ import com.platter.music.data.api.YnisonSyncClient
 import com.platter.music.data.local.AppPreferences
 import com.platter.music.data.local.OfflineDownloadManager
 import com.platter.music.data.local.PlatterDatabase
-import com.platter.music.data.local.WhisperModelManager
 import com.platter.music.data.repository.FckCensorRepository
 import com.platter.music.data.repository.MusicRepository
 import com.platter.music.playback.FriendsController
@@ -21,13 +20,11 @@ import com.platter.music.playback.VinylSoundEngine
 import com.platter.music.platform.CoverAccentExtractor
 import com.platter.music.platform.KeyValueStore
 import com.platter.music.platform.LocalAudioProvider
-import com.platter.music.platform.NoOpWhisperTranscriber
 import com.platter.music.platform.PlatformPaths
 import com.platter.music.platform.PlatformUiActions
 import com.platter.music.platform.PlaybackBackend
 import com.platter.music.platform.SecureTokenStore
 import com.platter.music.platform.VinylAudioOutput
-import com.platter.music.platform.WhisperTranscriber
 import com.platter.music.ui.theme.resolveStrings
 import okhttp3.OkHttpClient
 
@@ -44,7 +41,6 @@ class PlatterContainer(
     val scrubAudioBuffer: ScrubAudioBuffer = ScrubAudioBuffer(),
     val preferences: AppPreferences = AppPreferences(keyValueStore, blobDir = paths.filesDir),
     httpClient: OkHttpClient? = null,
-    val whisperTranscriber: WhisperTranscriber = NoOpWhisperTranscriber,
 ) {
     val api = YandexMusicApi(
         tokenProvider = { tokenStore.getToken() },
@@ -52,7 +48,6 @@ class PlatterContainer(
     )
     val statsApi = PlatterStatsApi(httpClient = api.httpClient)
     val lrclibApi = LrclibApi(httpClient = api.httpClient)
-    val whisperModelManager = WhisperModelManager(paths = paths, httpClient = api.httpClient)
     val rztClient = RztClient(
         httpClient = api.httpClient,
         jwtProvider = { force -> repository.getOrRefreshStatsJwt(force) },
@@ -88,8 +83,7 @@ class PlatterContainer(
         statsApi = statsApi,
         fckCensor = fckCensor,
         lrclibApi = lrclibApi,
-        whisperModelManager = whisperModelManager,
-        whisperTranscriber = whisperTranscriber,
+        copyLocalAudioToTempFile = uiActions::copyLocalAudioToTempFile,
         onClearOAuthSession = uiActions::clearOAuthSession,
         onTrackListened = { trackId -> trackListenedCallback(trackId) },
     )
@@ -130,7 +124,6 @@ class PlatterContainer(
         roomClient = roomClient,
         coverAccentExtractor = coverAccentExtractor,
         cloudSyncClient = cloudSyncClient,
-        whisperModelManager = whisperModelManager,
         isDesktop = uiActions.isDesktop,
     ).also { controller ->
         logicalVolumeProvider = { if (uiActions.isDesktop) controller.volumeFlow.value else 1f }

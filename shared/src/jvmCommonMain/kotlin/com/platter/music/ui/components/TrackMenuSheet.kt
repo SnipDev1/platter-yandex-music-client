@@ -247,6 +247,7 @@ fun TrackMenuSheet(
     onOpenShareSheet: (() -> Unit)? = null,
     commentsCount: Int = 0,
     onOpenComments: (() -> Unit)? = null,
+    onOpenCustomLyrics: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1062,6 +1063,17 @@ fun TrackMenuSheet(
                                 enabled = !track.id.startsWith("local_"),
                                 onClick = { showLyricsModal = true },
                             )
+                            if (onOpenCustomLyrics != null) {
+                                HorizontalDivider(color = hairlineColor)
+                                MenuSheetRow(
+                                    icon = Icons.Rounded.Lyrics,
+                                    title = if (isLocalTrack) strings.editLyricsAction() else strings.customLyricsTitle(),
+                                    onClick = {
+                                        onDismiss()
+                                        onOpenCustomLyrics()
+                                    },
+                                )
+                            }
                             HorizontalDivider(color = hairlineColor)
                             MenuSheetRow(
                                 icon = Icons.Rounded.Info,

@@ -51,4 +51,20 @@ object LrcParser {
         }
         return result
     }
+
+    fun formatTimestamp(timeMs: Long): String {
+        val safe = timeMs.coerceAtLeast(0L)
+        val totalSec = safe / 1000L
+        val mins = totalSec / 60L
+        val secs = totalSec % 60L
+        val centis = (safe % 1000L) / 10L
+        return "%02d:%02d.%02d".format(mins, secs, centis)
+    }
+
+    fun format(lines: List<LrcLine>): String =
+        lines.sortedBy { it.timeMs }
+            .joinToString("\n") { "[${formatTimestamp(it.timeMs)}] ${it.text}" }
+
+    fun shift(lines: List<LrcLine>, deltaMs: Long): List<LrcLine> =
+        lines.map { line -> line.copy(timeMs = (line.timeMs + deltaMs).coerceAtLeast(0L)) }
 }

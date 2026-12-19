@@ -255,6 +255,7 @@ interface PlatterDao {
 
     @Query(
         "DELETE FROM track_lyrics WHERE trackId NOT IN (SELECT trackId FROM offline_files) " +
+            "AND COALESCE(source, '') != 'personal' AND COALESCE(source, '') NOT LIKE 'custom:%' " +
             "AND trackId NOT IN (SELECT trackId FROM track_lyrics ORDER BY updatedAtMs DESC LIMIT :keepLimit)",
     )
     suspend fun trimUncachedLyrics(keepLimit: Int = 200)

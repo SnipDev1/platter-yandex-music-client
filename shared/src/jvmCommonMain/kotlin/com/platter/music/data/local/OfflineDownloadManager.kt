@@ -5,6 +5,7 @@ import com.platter.music.data.repository.FckCensorRepository
 import com.platter.music.domain.model.AudioQuality
 import com.platter.music.domain.model.LrcLine
 import com.platter.music.domain.model.LyricsResult
+import com.platter.music.domain.model.LyricsSourceKind
 import com.platter.music.domain.model.StreamSource
 import com.platter.music.domain.model.Track
 import com.platter.music.platform.PlatformPaths
@@ -230,15 +231,37 @@ class OfflineDownloadManager(
         }
     }
 
-    fun decodeCachedLyrics(entity: TrackLyricsEntity): LyricsResult? = when {
-        entity.isSynced -> {
-            val lines = runCatching { lyricsJson.decodeFromString<List<LrcLine>>(entity.linesJson) }
-                .getOrNull()
-                ?.takeIf { it.isNotEmpty() }
-            lines?.let { LyricsResult.Synced(it) }
+    fun decodeCachedLyrics(entity: TrackLyricsEntity): LyricsResult? {
+        val rawSource = entity.source.orEmpty()
+        val (kind, label, customId) = parseCachedSource(rawSource)
+        return when {
+            entity.isSynced -> {
+                val lines = runCatching { lyricsJson.decodeFromString<List<LrcLine>>(entity.linesJson) }
+                    .getOrNull()
+                    ?.takeIf { it.isNotEmpty() }
+                lines?.let { LyricsResult.Synced(it, sourceKind = kind, sourceLabel = label, customEntryId = customId) }
+            }
+            entity.fullText.isNotBlank() -> LyricsResult.Plain(
+                entity.fullText,
+                sourceKind = kind,
+                sourceLabel = label,
+                customEntryId = customId,
+            )
+            else -> null
         }
-        entity.fullText.isNotBlank() -> LyricsResult.Plain(entity.fullText)
-        else -> null
+    }
+
+    private fun parseCachedSource(raw: String): Triple<LyricsSourceKind, String?, Long?> = when {
+        raw == "personal" -> Triple(LyricsSourceKind.PERSONAL, null, null)
+        raw.startsWith("custom:") -> {
+            val rest = raw.removePrefix("custom:")
+            val idStr = rest.substringBefore(":")
+            val author = rest.substringAfter(":", "").takeIf { it.isNotBlank() }
+            Triple(LyricsSourceKind.CUSTOM, author, idStr.toLongOrNull())
+        }
+        raw == "whisper" -> Triple(LyricsSourceKind.AI, "AI", null)
+        raw == "lrclib" -> Triple(LyricsSourceKind.LRCLIB, "LRCLIB", null)
+        else -> Triple(LyricsSourceKind.OFFICIAL, null, null)
     }
 
     private fun resolveOfflineFile(name: String): File {

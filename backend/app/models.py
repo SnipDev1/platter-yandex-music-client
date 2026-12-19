@@ -1080,7 +1080,7 @@ class SharedLyricsUpsertRequest(BaseModel):
     is_synced: bool
     lines: list[SharedLyricLineModel] = Field(default_factory=list, max_length=1500)
     full_text: str = Field(default="", max_length=32_000)
-    source: Literal["lrclib", "whisper", "yandex"]
+    source: Literal["lrclib"]
     model: str | None = Field(default=None, max_length=64)
     language: str | None = Field(default=None, max_length=32)
 
@@ -1092,6 +1092,79 @@ class SharedLyricsResponse(BaseModel):
     lines: list[SharedLyricLineModel] = Field(default_factory=list)
     full_text: str = ""
     source: str | None = None
+    origin: str | None = None
+    custom_entry_id: int | None = None
+    author_name: str | None = None
+    author_handle: str | None = None
+    custom_count: int = 0
     model: str | None = None
     language: str | None = None
     updated_at_ms: int = 0
+
+
+class UserLyricsUpsertRequest(BaseModel):
+    is_synced: bool = False
+    lines: list[SharedLyricLineModel] = Field(default_factory=list, max_length=1500)
+    full_text: str = Field(default="", max_length=32_000)
+    custom_entry_id: int | None = Field(default=None, ge=1)
+
+
+class CustomLyricsPublishRequest(BaseModel):
+    is_synced: bool
+    lines: list[SharedLyricLineModel] = Field(default_factory=list, max_length=1500)
+    full_text: str = Field(default="", max_length=32_000)
+    note: str = Field(default="", max_length=160)
+
+
+class CustomLyricsEntryOut(BaseModel):
+    id: int
+    track_id: str
+    author_uid: int
+    author_name: str
+    author_handle: str | None = None
+    author_avatar_url: str | None = None
+    is_synced: bool
+    lines: list[SharedLyricLineModel] = Field(default_factory=list)
+    full_text: str = ""
+    note: str = ""
+    upvotes: int = 0
+    downvotes: int = 0
+    score: int = 0
+    my_vote: int = 0
+    is_mine: bool = False
+    is_selected: bool = False
+    created_at_ms: int = 0
+    updated_at_ms: int = 0
+
+
+class CustomLyricsListResponse(BaseModel):
+    track_id: str
+    entries: list[CustomLyricsEntryOut] = Field(default_factory=list)
+    selected_entry_id: int | None = None
+
+
+class CustomLyricsVoteRequest(BaseModel):
+    vote: Literal[-1, 0, 1]
+
+
+class AsrJobInitRequest(BaseModel):
+    track_id: str = Field(min_length=1, max_length=64)
+    duration_ms: int = Field(ge=1000, le=1_800_000)
+    total_chunks: int = Field(ge=1, le=20)
+    total_bytes: int = Field(ge=16, le=20 * 1024 * 1024)
+
+
+class AsrJobStatusResponse(BaseModel):
+    job_id: str
+    track_id: str
+    status: str
+    is_private: bool = False
+    received_chunks: int = 0
+    total_chunks: int = 0
+    progress_pct: int = 0
+    queue_position: int = 0
+    queue_total: int = 0
+    eta_seconds: int = 0
+    error_message: str | None = None
+    lines: list[SharedLyricLineModel] = Field(default_factory=list)
+    language: str | None = None

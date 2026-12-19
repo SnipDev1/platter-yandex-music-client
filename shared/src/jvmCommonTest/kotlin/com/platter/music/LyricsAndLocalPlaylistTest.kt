@@ -1,8 +1,8 @@
 package com.platter.music
 
+import com.platter.music.data.api.LrcParser
 import com.platter.music.data.api.LrclibApi
 import com.platter.music.data.api.LrclibTrackDto
-import com.platter.music.data.local.WhisperModelManager
 import com.platter.music.data.local.toEntity
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.LrcLine
@@ -43,23 +43,18 @@ class LyricsAndLocalPlaylistTest {
     }
 
     @Test
-    fun cleanWhisperSegmentsDropsNoiseAndCollapsesRepeats() {
-        val raw = listOf(
-            LrcLine(0L, "[музыка]"),
-            LrcLine(1000L, "♪ (music) ♪"),
-            LrcLine(2000L, "Hello world"),
-            LrcLine(4000L, "Hello world"),
-            LrcLine(6000L, "Hello world"),
-            LrcLine(8000L, "Hello world"),
-            LrcLine(7000L, "Next line"),
-            LrcLine(9000L, "аплодисменты"),
+    fun lrcFormatAndShiftRoundTrip() {
+        val lines = listOf(
+            LrcLine(timeMs = 1_250L, text = "First"),
+            LrcLine(timeMs = 65_400L, text = "Second"),
         )
-        val cleaned = WhisperModelManager.cleanWhisperSegments(raw)
-        assertEquals(3, cleaned.size)
-        assertEquals("Hello world", cleaned[0].text)
-        assertEquals("Hello world", cleaned[1].text)
-        assertEquals("Next line", cleaned[2].text)
-        assertEquals(7000L, cleaned[2].timeMs)
+        val formatted = LrcParser.format(lines)
+        assertEquals("[00:01.25] First\n[01:05.40] Second", formatted)
+        val shifted = LrcParser.shift(lines, -2_000L)
+        assertEquals(0L, shifted[0].timeMs)
+        assertEquals(63_400L, shifted[1].timeMs)
+        val reparsed = LrcParser.parse(formatted)
+        assertEquals(lines, reparsed)
     }
 
     @Test

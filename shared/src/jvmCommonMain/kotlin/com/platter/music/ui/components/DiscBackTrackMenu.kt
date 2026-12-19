@@ -113,6 +113,7 @@ fun DiscBackTrackMenu(
     rztState: RztLookupState = RztLookupState.Idle,
     onOpenRzt: () -> Unit = {},
     onToggleLyrics: (() -> Unit)? = null,
+    onOpenCustomLyrics: (() -> Unit)? = null,
     sleepTimerState: SleepTimerState = SleepTimerState(),
     onSetSleepTimerMinutes: ((Int) -> Unit)? = null,
     onSetSleepTimerEndOfTrack: (() -> Unit)? = null,
@@ -503,6 +504,20 @@ fun DiscBackTrackMenu(
                         onClick = {
                             onDismiss()
                             onToggleLyrics()
+                        },
+                    )
+                }
+
+                if (onOpenCustomLyrics != null) {
+                    DiscMenuPillRow(
+                        icon = Icons.Rounded.Lyrics,
+                        label = if (isLocalTrack) strings.editLyricsAction() else strings.customLyricsTitle(),
+                        fill = pillFill,
+                        border = pillBorder,
+                        compact = compact,
+                        onClick = {
+                            onDismiss()
+                            onOpenCustomLyrics()
                         },
                     )
                 }

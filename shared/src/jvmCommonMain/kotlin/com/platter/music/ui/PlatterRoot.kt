@@ -179,6 +179,7 @@ import coil3.request.crossfade
 import com.platter.music.PlatterContainer
 import com.platter.music.data.api.ArtistPageData
 import com.platter.music.data.api.ChatAttachmentDto
+import com.platter.music.data.api.CustomLyricsEntryDto
 import com.platter.music.data.api.FriendPrivacySettings
 import com.platter.music.data.api.FriendSummaryDto
 import com.platter.music.data.api.GlobalSearchResults
@@ -193,6 +194,8 @@ import com.platter.music.domain.ListeningRecap
 import com.platter.music.domain.ListeningRecapCalculator
 import com.platter.music.domain.ListeningStatsSnapshot
 import com.platter.music.domain.PlayStatsPeriod
+import com.platter.music.domain.model.LyricsResult
+import com.platter.music.domain.model.LyricsSourceKind
 import com.platter.music.domain.TrackDetailedAnalytics
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
@@ -245,7 +248,9 @@ import com.platter.music.ui.components.RztReleaseScreen
 import com.platter.music.ui.components.ShareToChatDialog
 import com.platter.music.ui.components.SocialDrawerRoute
 import com.platter.music.ui.components.SocialHubSheet
+import com.platter.music.ui.components.CustomLyricsSheet
 import com.platter.music.ui.components.DiscBackTrackMenu
+import com.platter.music.ui.components.LyricsEditorSheet
 import com.platter.music.ui.components.TrackMenuSheet
 import com.platter.music.ui.components.TrackStatsSheet
 import com.platter.music.ui.components.VinylTrackCover
@@ -447,6 +452,8 @@ fun PlatterRoot(
     var rztRefreshEpoch by remember { mutableIntStateOf(0) }
     var quickCommentTrack by remember { mutableStateOf<Track?>(null) }
     var commentsSheetTrack by remember { mutableStateOf<Track?>(null) }
+    var lyricsEditorTarget by remember { mutableStateOf<Pair<Track, LyricsResult>?>(null) }
+    var customLyricsTarget by remember { mutableStateOf<Track?>(null) }
     var isLoadingTrackComments by remember { mutableStateOf(false) }
     var playStatsPeriod by remember { mutableStateOf(PlayStatsPeriod.MONTH) }
     var isSyncing by remember { mutableStateOf(false) }
@@ -2007,10 +2014,6 @@ fun PlatterRoot(
                     showLyrics = false
                 }
 
-                LaunchedEffect(showLyrics) {
-                    app.playbackController.onLyricsOverlayVisible(showLyrics)
-                }
-
                 PlatformBackHandler(
                     enabled = !showSearch &&
                         !showSettings &&
@@ -2070,6 +2073,20 @@ fun PlatterRoot(
                                     onToggleLyrics = { showLyrics = !showLyrics },
                                     onRecognizeLyrics = app.playbackController::recognizeCurrentTrackLyrics,
                                     onCancelRecognizeLyrics = app.playbackController::cancelLyricsRecognition,
+                                    onEditLyrics = {
+                                        val cur = playerState.currentTrack
+                                        if (cur != null) lyricsEditorTarget = cur to playerState.lyricsResult
+                                    },
+                                    onOpenCustomLyrics = {
+                                        val cur = playerState.currentTrack
+                                        if (cur != null) {
+                                            if (cur.id.startsWith("local_")) {
+                                                lyricsEditorTarget = cur to playerState.lyricsResult
+                                            } else {
+                                                customLyricsTarget = cur
+                                            }
+                                        }
+                                    },
                                     onLongPressLyrics = {
                                         val tr = playerState.currentTrack
                                         if (tr != null && !tr.id.startsWith("local_") && isAuthenticated) {
@@ -2245,6 +2262,14 @@ fun PlatterRoot(
                                                 rztState = discRztState,
                                                 onOpenRzt = { activeRztTrack = liveDiscTrack },
                                                 onToggleLyrics = { showLyrics = !showLyrics },
+                                                onOpenCustomLyrics = {
+                                                    if (liveDiscTrack.id.startsWith("local_")) {
+                                                        val init = if (playerState.currentTrack?.id == liveDiscTrack.id) playerState.lyricsResult else LyricsResult.Unavailable
+                                                        lyricsEditorTarget = liveDiscTrack to init
+                                                    } else {
+                                                        customLyricsTarget = liveDiscTrack
+                                                    }
+                                                },
                                                 sleepTimerState = sleepTimerState,
                                                 onSetSleepTimerMinutes = { minutes ->
                                                     app.playbackController.setSleepTimerMinutes(minutes)
@@ -4030,6 +4055,14 @@ fun PlatterRoot(
                 } else {
                     null
                 },
+                onOpenCustomLyrics = {
+                    if (liveMenuTrack.id.startsWith("local_")) {
+                        val init = if (playerState.currentTrack?.id == liveMenuTrack.id) playerState.lyricsResult else LyricsResult.Unavailable
+                        lyricsEditorTarget = liveMenuTrack to init
+                    } else {
+                        customLyricsTarget = liveMenuTrack
+                    }
+                },
                 onDismiss = {
                     activeMenuTrack = null
                     activeMenuFromDisc = false
@@ -4091,6 +4124,145 @@ fun PlatterRoot(
                     snackbarHostState.showSnackbar(err.localizedMessage ?: strings.addTrackFailedMsg)
                 }
         }
+    }
+
+    customLyricsTarget?.let { target ->
+        var entries by remember(target.id) { mutableStateOf<List<CustomLyricsEntryDto>>(emptyList()) }
+        var isLoading by remember(target.id) { mutableStateOf(true) }
+        var errorMsg by remember(target.id) { mutableStateOf<String?>(null) }
+        var selectedId by remember(target.id) { mutableStateOf<Long?>(null) }
+        LaunchedEffect(target.id) {
+            isLoading = true
+            errorMsg = null
+            runUiCatching { app.repository.listCustomLyrics(target.id) }
+                .onSuccess { resp ->
+                    entries = resp.entries
+                    selectedId = resp.selectedEntryId
+                }
+                .onFailure { err ->
+                    errorMsg = err.localizedMessage ?: err.message ?: "Failed to load Custom Lyrics"
+                }
+            isLoading = false
+        }
+        val curLyrics = if (playerState.currentTrack?.id == target.id) playerState.lyricsResult else LyricsResult.Unavailable
+        val hasOverride = selectedId != null || when (curLyrics) {
+            is LyricsResult.Synced -> curLyrics.sourceKind == LyricsSourceKind.PERSONAL || curLyrics.sourceKind == LyricsSourceKind.CUSTOM
+            is LyricsResult.Plain -> curLyrics.sourceKind == LyricsSourceKind.PERSONAL || curLyrics.sourceKind == LyricsSourceKind.CUSTOM
+            LyricsResult.Unavailable -> false
+        }
+        CustomLyricsSheet(
+            track = target,
+            entries = entries,
+            isLoading = isLoading,
+            errorMessage = errorMsg,
+            hasOverride = hasOverride,
+            onApplyEntry = { entry ->
+                scope.launch {
+                    runUiCatching { app.repository.applyCustomLyrics(target, entry) }
+                        .onSuccess { applied ->
+                            app.playbackController.applyLyricsLocally(target.id, applied)
+                            snackbarHostState.showSnackbar(strings.lyricsSavedMsg())
+                        }
+                        .onFailure { err ->
+                            snackbarHostState.showSnackbar(err.localizedMessage ?: "Failed to apply lyrics")
+                        }
+                }
+            },
+            onForkEntry = { baseLyrics ->
+                customLyricsTarget = null
+                lyricsEditorTarget = target to baseLyrics
+            },
+            onVoteEntry = { entryId, vote ->
+                scope.launch {
+                    runUiCatching { app.repository.voteCustomLyrics(entryId, vote) }
+                        .onSuccess { resp ->
+                            entries = entries.map { e ->
+                                if (e.id == resp.entryId) {
+                                    e.copy(
+                                        upvotes = resp.upvotes,
+                                        downvotes = resp.downvotes,
+                                        score = resp.score,
+                                        myVote = resp.myVote,
+                                    )
+                                } else e
+                            }.sortedWith(compareByDescending<CustomLyricsEntryDto> { it.score }.thenByDescending { it.upvotes })
+                        }
+                }
+            },
+            onDeleteEntry = { entryId ->
+                scope.launch {
+                    runUiCatching { app.repository.deleteCustomLyrics(target.id, entryId) }
+                        .onSuccess {
+                            entries = entries.filterNot { it.id == entryId }
+                            if (selectedId == entryId) {
+                                selectedId = null
+                                app.playbackController.refreshCurrentTrackLyrics()
+                            }
+                        }
+                }
+            },
+            onWriteOwn = {
+                customLyricsTarget = null
+                lyricsEditorTarget = target to curLyrics
+            },
+            onResetToOriginal = {
+                scope.launch {
+                    runUiCatching { app.repository.resetCustomOrPersonalLyrics(target) }
+                        .onSuccess { reset ->
+                            app.playbackController.applyLyricsLocally(target.id, reset)
+                        }
+                }
+            },
+            onDismiss = { customLyricsTarget = null },
+            modifier = Modifier.zIndex(52f),
+        )
+    }
+
+    lyricsEditorTarget?.let { (target, initialLyrics) ->
+        LyricsEditorSheet(
+            track = target,
+            initialLyrics = initialLyrics,
+            isPlaying = playerState.isPlaying,
+            positionMsFlow = app.playbackController.positionMsFlow,
+            onTogglePlayPause = { app.playbackController.togglePlayPause() },
+            onSaveMine = { isSynced, lines, fullText ->
+                scope.launch {
+                    runUiCatching { app.repository.savePersonalLyrics(target, isSynced, lines, fullText) }
+                        .onSuccess { saved ->
+                            app.playbackController.applyLyricsLocally(target.id, saved)
+                            snackbarHostState.showSnackbar(strings.lyricsSavedMsg())
+                        }
+                        .onFailure { err ->
+                            snackbarHostState.showSnackbar(err.localizedMessage ?: "Failed to save lyrics")
+                        }
+                }
+            },
+            onSaveAndPublish = if (!target.id.startsWith("local_")) {
+                { isSynced, lines, fullText, note ->
+                    scope.launch {
+                        runUiCatching {
+                            val saved = app.repository.savePersonalLyrics(target, isSynced, lines, fullText)
+                            app.playbackController.applyLyricsLocally(target.id, saved)
+                            app.repository.publishCustomLyrics(target, isSynced, lines, fullText, note)
+                        }.onSuccess {
+                            snackbarHostState.showSnackbar(strings.lyricsPublishedMsg())
+                        }.onFailure { err ->
+                            snackbarHostState.showSnackbar(err.localizedMessage ?: "Failed to publish lyrics")
+                        }
+                    }
+                }
+            } else null,
+            onResetToOriginal = {
+                scope.launch {
+                    runUiCatching { app.repository.resetCustomOrPersonalLyrics(target) }
+                        .onSuccess { reset ->
+                            app.playbackController.applyLyricsLocally(target.id, reset)
+                        }
+                }
+            },
+            onDismiss = { lyricsEditorTarget = null },
+            modifier = Modifier.zIndex(54f),
+        )
     }
 
     addToPlaylistTrack?.let { targetTrack ->
@@ -4697,14 +4869,6 @@ private fun PlatterSettingsOverlay(
                     scope.launch { app.repository.refreshFckCensorCatalog() }
                 },
                 onSetFckCensorMirror = { url -> app.preferences.setFckCensorMirrorUrl(url) },
-                whisperDownloadState = app.whisperModelManager.state.collectAsStateWithLifecycle().value,
-                onToggleAutoRecognizeLyrics = { app.preferences.setAutoRecognizeLyricsEnabled(it) },
-                onSelectWhisperModelSize = { app.preferences.setWhisperModelSize(it) },
-                onDownloadWhisperModel = { size ->
-                    scope.launch { runCatching { app.whisperModelManager.downloadModel(size) } }
-                },
-                onCancelWhisperDownload = { app.whisperModelManager.cancelDownload() },
-                onDeleteWhisperModel = { app.whisperModelManager.deleteModel(it) },
                 onClearOffline = { scope.launch { app.offlineManager.clearAll() } },
                 onClearCloudStats = {
                     scope.launch {

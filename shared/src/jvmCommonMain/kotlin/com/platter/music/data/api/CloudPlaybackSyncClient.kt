@@ -153,6 +153,9 @@ class CloudPlaybackSyncClient(
     private val _friendEvents = MutableSharedFlow<FriendRealtimeEvent>(extraBufferCapacity = 32)
     val friendEvents: SharedFlow<FriendRealtimeEvent> = _friendEvents.asSharedFlow()
 
+    private val _lyricsUpdatedTrackIds = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    val lyricsUpdatedTrackIds: SharedFlow<String> = _lyricsUpdatedTrackIds.asSharedFlow()
+
     val isConnected: Boolean
         get() = activeSocket != null
 
@@ -281,6 +284,10 @@ class CloudPlaybackSyncClient(
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     if (activeSocket !== webSocket || intentionalStop) return
+                    parseIncomingLyricsUpdatedTrackId(text)?.let { trackId ->
+                        _lyricsUpdatedTrackIds.tryEmit(trackId)
+                        return
+                    }
                     parseIncomingFriendEvent(text)?.let { ev ->
                         _friendEvents.tryEmit(ev)
                         return
@@ -327,6 +334,11 @@ class CloudPlaybackSyncClient(
             ws.cancel()
         }
     }
+
+    internal fun parseIncomingLyricsUpdatedTrackId(text: String): String? = runCatching {
+        val frame = json.decodeFromString<CloudSyncIncomingFrameWire>(text)
+        if (frame.type != "lyrics_updated") null else frame.trackId.takeIf { it.isNotBlank() }
+    }.getOrNull()
 
     internal fun parseIncomingFriendEvent(text: String): FriendRealtimeEvent? = runCatching {
         val frame = json.decodeFromString<CloudSyncIncomingFrameWire>(text)

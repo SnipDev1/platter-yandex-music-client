@@ -42,7 +42,6 @@ import com.platter.music.platform.AndroidMediaHelper
 import com.platter.music.platform.AndroidPlatformPaths
 import com.platter.music.platform.AndroidSecureTokenStore
 import com.platter.music.platform.AndroidVinylAudioOutput
-import com.platter.music.platform.AndroidWhisperTranscriber
 import com.platter.music.platform.PlatformUiActions
 import com.platter.music.platform.PlatterHaptic
 import com.platter.music.platform.ShareOutcome
@@ -476,6 +475,30 @@ class PlatterApp : Application() {
                 AndroidMediaHelper.launchApkInstaller(this@PlatterApp, file)
                 return null
             }
+
+            override fun copyLocalAudioToTempFile(uriString: String, destFile: File, maxBytes: Long): Boolean {
+                return runCatching {
+                    val uri = Uri.parse(uriString)
+                    val input = contentResolver.openInputStream(uri) ?: return@runCatching false
+                    input.use { src ->
+                        destFile.outputStream().use { dst ->
+                            val buf = ByteArray(64 * 1024)
+                            var total = 0L
+                            while (true) {
+                                val n = src.read(buf)
+                                if (n < 0) break
+                                total += n
+                                if (total > maxBytes) {
+                                    runCatching { destFile.delete() }
+                                    return@runCatching false
+                                }
+                                dst.write(buf, 0, n)
+                            }
+                        }
+                    }
+                    destFile.isFile && destFile.length() > 16L
+                }.getOrDefault(false)
+            }
         }
 
         container = PlatterContainer(
@@ -488,7 +511,6 @@ class PlatterApp : Application() {
             playbackBackend = backend,
             coverAccentExtractor = coverExtractor,
             uiActions = uiActions,
-            whisperTranscriber = AndroidWhisperTranscriber(this),
         )
 
         SingletonImageLoader.setSafe { context ->

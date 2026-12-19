@@ -617,6 +617,161 @@ interface PlatterStrings {
         else -> "Installed"
     }
 
+    fun customLyricsTitle(): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Custom Lyrics"
+        AppLanguage.UKRAINIAN -> "Custom Lyrics"
+        else -> "Custom Lyrics"
+    }
+
+    fun editLyricsAction(): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Редактировать текст"
+        AppLanguage.UKRAINIAN -> "Редагувати текст"
+        else -> "Edit lyrics"
+    }
+
+    fun addLyricsManuallyAction(): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Добавить текст вручную"
+        AppLanguage.UKRAINIAN -> "Додати текст вручну"
+        else -> "Add lyrics manually"
+    }
+
+    fun lyricsTabPlain(): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Обычный текст"
+        AppLanguage.UKRAINIAN -> "Звичайний текст"
+        else -> "Plain text"
+    }
+
+    fun lyricsTabSynced(): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Таймкоды"
+        AppLanguage.UKRAINIAN -> "Таймкоди"
+        else -> "Timecodes"
+    }
+
+    fun lyricsStampTimeAction(): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Зафиксировать"
+        AppLanguage.UKRAINIAN -> "Зафіксувати"
+        else -> "Stamp time"
+    }
+
+    fun lyricsSaveMineAction(): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Сохранить себе"
+        AppLanguage.UKRAINIAN -> "Зберегти собі"
+        else -> "Save for me"
+    }
+
+    fun lyricsSaveAndPublishAction(): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Сохранить и опубликовать"
+        AppLanguage.UKRAINIAN -> "Зберегти й опублікувати"
+        else -> "Save & publish"
+    }
+
+    fun lyricsResetToOriginalAction(): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Сбросить к оригиналу"
+        AppLanguage.UKRAINIAN -> "Скинути до оригіналу"
+        else -> "Reset to original"
+    }
+
+    fun lyricsApplyAction(): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Применить"
+        AppLanguage.UKRAINIAN -> "Застосувати"
+        else -> "Apply"
+    }
+
+    fun lyricsUseAsBaseAction(): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Взять за основу"
+        AppLanguage.UKRAINIAN -> "Взяти за основу"
+        else -> "Use as base"
+    }
+
+    fun lyricsWriteOwnCta(): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Написать свой вариант"
+        AppLanguage.UKRAINIAN -> "Написати свій варіант"
+        else -> "Write your own"
+    }
+
+    fun lyricsSourceMine(): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Мой текст"
+        AppLanguage.UKRAINIAN -> "Мій текст"
+        else -> "My lyrics"
+    }
+
+    fun lyricsNoteLabel(): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Комментарий (необязательно)"
+        AppLanguage.UKRAINIAN -> "Коментар (необов'язково)"
+        else -> "Note (optional)"
+    }
+
+    fun lyricsSyncedBadge(): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Синхр."
+        AppLanguage.UKRAINIAN -> "Синхр."
+        else -> "Synced"
+    }
+
+    fun lyricsPlainBadge(): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Текст"
+        AppLanguage.UKRAINIAN -> "Текст"
+        else -> "Plain"
+    }
+
+    fun lyricsEmptyCommunityHint(): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Пока никто не опубликовал свой вариант для этого трека."
+        AppLanguage.UKRAINIAN -> "Поки що ніхто не опублікував свій варіант для цього треку."
+        else -> "No community lyrics published for this track yet."
+    }
+
+    fun lyricsPreparingServerMsg(): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Подготовка аудио…"
+        AppLanguage.UKRAINIAN -> "Підготовка аудіо…"
+        else -> "Preparing audio…"
+    }
+
+    fun lyricsUploadingServerMsg(pct: Int): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Загрузка на сервер… $pct%"
+        AppLanguage.UKRAINIAN -> "Завантаження на сервер… $pct%"
+        else -> "Uploading to server… $pct%"
+    }
+
+    fun formatEtaShort(seconds: Int): String {
+        val s = seconds.coerceAtLeast(1)
+        val m = s / 60
+        val rem = s % 60
+        return when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> if (m > 0) "${m} мин ${rem} с" else "${rem} с"
+            AppLanguage.UKRAINIAN -> if (m > 0) "${m} хв ${rem} с" else "${rem} с"
+            else -> if (m > 0) "${m}m ${rem}s" else "${rem}s"
+        }
+    }
+
+    fun lyricsQueueStatusMsg(position: Int, total: Int, etaSec: Int): String {
+        val eta = formatEtaShort(etaSec)
+        return when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "В очереди: #$position из $total · ~$eta"
+            AppLanguage.UKRAINIAN -> "У черзі: #$position з $total · ~$eta"
+            else -> "Queued: #$position of $total · ~$eta"
+        }
+    }
+
+    fun lyricsProcessingStatusMsg(pct: Int, etaSec: Int): String {
+        val eta = formatEtaShort(etaSec)
+        return when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Распознавание… $pct% · ~$eta"
+            AppLanguage.UKRAINIAN -> "Розпізнавання… $pct% · ~$eta"
+            else -> "Recognizing… $pct% · ~$eta"
+        }
+    }
+
+    fun lyricsSavedMsg(): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Текст сохранен и синхронизирован"
+        AppLanguage.UKRAINIAN -> "Текст збережено і синхронізовано"
+        else -> "Lyrics saved & synced"
+    }
+
+    fun lyricsPublishedMsg(): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Опубликовано в Custom Lyrics"
+        AppLanguage.UKRAINIAN -> "Опубліковано в Custom Lyrics"
+        else -> "Published to Custom Lyrics"
+    }
+
     fun crateTitle(crate: Crate): String = when (crate.id) {
         MusicRepository.MY_WAVE_CRATE_ID -> myWaveTitle
         MusicRepository.LIKES_CRATE_ID -> likesTitle
