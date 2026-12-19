@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import time
 from typing import Any
 
@@ -16,7 +17,6 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s [whisp
 log = logging.getLogger("whisper-worker")
 
 GROQ_API_URL = os.environ.get("GROQ_API_URL", "https://api.groq.com/openai/v1/audio/transcriptions").strip()
-GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "").strip()
 GROQ_WHISPER_MODEL = os.environ.get("GROQ_WHISPER_MODEL", "whisper-large-v3-turbo").strip() or "whisper-large-v3-turbo"
 TMP_DIR = os.environ.get("WHISPER_TMP_DIR", "/tmp")
 FFMPEG_TIMEOUT_SEC = 60.0
@@ -24,6 +24,60 @@ GROQ_TIMEOUT_SEC = 120.0
 MAX_AUDIO_SECONDS = 720
 MAX_MP3_BYTES = 24 * 1024 * 1024
 POLL_INTERVAL_SEC = 2.0
+
+
+def load_groq_api_keys(single_key: str | None = None, multi_keys: str | None = None) -> list[str]:
+    """Load Groq API keys from GROQ_API_KEY and GROQ_API_KEYS, deduplicated in order."""
+    single = os.environ.get("GROQ_API_KEY", "") if single_key is None else single_key
+    multi = os.environ.get("GROQ_API_KEYS", "") if multi_keys is None else multi_keys
+    seen: set[str] = set()
+    keys: list[str] = []
+    for source in (single, multi):
+        for raw in re.split(r"[\s,;]+", source):
+            val = raw.strip()
+            if val and val not in seen:
+                seen.add(val)
+                keys.append(val)
+    return keys
+
+
+class _GroqKeyPool:
+    def __init__(self, keys: list[str]) -> None:
+        self.keys = list(keys)
+        self.cooldown_until = [0.0] * len(self.keys)
+        self.active_idx = 0
+
+    def next_candidates(self, now: float) -> list[int]:
+        n = len(self.keys)
+        if n == 0:
+            return []
+        ordered = [(self.active_idx + offset) % n for offset in range(n)]
+        return [idx for idx in ordered if self.cooldown_until[idx] <= now]
+
+    def mark_success(self, idx: int) -> None:
+        self.active_idx = idx
+        self.cooldown_until[idx] = 0.0
+
+    def mark_rate_limited(self, idx: int, now: float, retry_after_raw: str) -> float:
+        try:
+            delay = max(5.0, min(86400.0, float(retry_after_raw)))
+        except ValueError:
+            delay = 60.0
+        self.cooldown_until[idx] = now + delay
+        self.active_idx = (idx + 1) % len(self.keys)
+        return delay
+
+    def mark_auth_failed(self, idx: int, now: float) -> None:
+        self.cooldown_until[idx] = now + 3600.0
+        self.active_idx = (idx + 1) % len(self.keys)
+
+    def min_wait_seconds(self, now: float) -> float:
+        if not self.cooldown_until:
+            return 0.0
+        return max(0.0, min(self.cooldown_until) - now)
+
+
+_KEY_POOL = _GroqKeyPool(load_groq_api_keys())
 
 
 def _unlink_quiet(path: str | None) -> None:
@@ -213,9 +267,9 @@ async def _run_process(args: list[str], timeout_sec: float) -> tuple[int, str]:
         raise TimeoutError(f"Process timed out after {timeout_sec}s")
 
 
-def _post_groq_sync(mp3_path: str) -> tuple[int, dict[str, Any] | None, str]:
+def _post_groq_sync(mp3_path: str, api_key: str) -> tuple[int, dict[str, Any] | None, str]:
     headers = {
-        "Authorization": f"Bearer {GROQ_API_KEY}",
+        "Authorization": f"Bearer {api_key}",
         "User-Agent": "PlatterWorker/1.0",
     }
     data_fields = {
@@ -238,25 +292,61 @@ def _post_groq_sync(mp3_path: str) -> tuple[int, dict[str, Any] | None, str]:
     return resp.status_code, None, resp.headers.get("Retry-After", "").strip()
 
 
-async def _call_groq_transcribe(http_client: httpx.AsyncClient | None, mp3_path: str) -> dict[str, Any]:
-    if not GROQ_API_KEY:
-        raise RuntimeError("GROQ_API_KEY is not configured")
-    for attempt in range(3):
-        status_code, payload, raw_retry = await asyncio.to_thread(_post_groq_sync, mp3_path)
-        if status_code == 200 and payload is not None:
-            return payload
-        if status_code == 429 and attempt < 2:
-            try:
-                delay = max(3.0, min(60.0, float(raw_retry)))
-            except ValueError:
-                delay = 8.0 * (attempt + 1)
-            log.warning("Groq rate limited (429), retrying in %.1fs", delay)
-            await asyncio.sleep(delay)
-            continue
-        if status_code in (401, 403):
-            raise RuntimeError(f"Groq auth error ({status_code})")
-        raise RuntimeError(f"Groq transcription error (HTTP {status_code})")
-    raise RuntimeError("Groq transcription rate limited")
+async def _call_groq_transcribe(
+    http_client: httpx.AsyncClient | None,
+    mp3_path: str,
+    key_pool: _GroqKeyPool | None = None,
+) -> dict[str, Any]:
+    pool = key_pool if key_pool is not None else _KEY_POOL
+    if not pool.keys:
+        raise RuntimeError("GROQ_API_KEY / GROQ_API_KEYS is not configured")
+    waited = False
+    last_status: int | None = None
+    for _ in range(2):
+        now = time.monotonic()
+        candidates = pool.next_candidates(now)
+        if not candidates:
+            wait_sec = pool.min_wait_seconds(now)
+            if not waited and wait_sec <= 60.0:
+                waited = True
+                log.warning("All %d Groq keys on cooldown; waiting %.1fs", len(pool.keys), wait_sec)
+                await asyncio.sleep(max(1.0, wait_sec))
+                candidates = pool.next_candidates(time.monotonic())
+                if not candidates:
+                    candidates = [min(range(len(pool.keys)), key=lambda i: pool.cooldown_until[i])]
+            else:
+                if last_status in (401, 403):
+                    raise RuntimeError(f"Groq auth error ({last_status})")
+                raise RuntimeError("Groq transcription rate limited (all keys exhausted)")
+        for idx in candidates:
+            status_code, payload, raw_retry = await asyncio.to_thread(_post_groq_sync, mp3_path, pool.keys[idx])
+            if status_code == 200 and payload is not None:
+                pool.mark_success(idx)
+                return payload
+            last_status = status_code
+            if status_code == 429:
+                delay = pool.mark_rate_limited(idx, time.monotonic(), raw_retry)
+                log.warning(
+                    "Groq key #%d/%d rate limited (429), cooldown %.1fs; failing over",
+                    idx + 1,
+                    len(pool.keys),
+                    delay,
+                )
+                continue
+            if status_code in (401, 403):
+                pool.mark_auth_failed(idx, time.monotonic())
+                log.warning("Groq key #%d/%d auth error (%d); failing over", idx + 1, len(pool.keys), status_code)
+                continue
+            if status_code >= 500:
+                log.warning("Groq key #%d/%d server error (%d)", idx + 1, len(pool.keys), status_code)
+                await asyncio.sleep(2.0)
+                continue
+            raise RuntimeError(f"Groq transcription error (HTTP {status_code})")
+    if last_status in (401, 403):
+        raise RuntimeError(f"Groq auth error ({last_status})")
+    if last_status == 429:
+        raise RuntimeError("Groq transcription rate limited (all keys exhausted)")
+    raise RuntimeError(f"Groq transcription error (HTTP {last_status or 0})")
 
 
 async def _process_job(pool: asyncpg.Pool, http_client: httpx.AsyncClient, job: asyncpg.Record) -> None:
@@ -331,13 +421,13 @@ async def main() -> None:
     dsn = os.environ.get("DATABASE_URL", "").strip()
     if not dsn:
         raise RuntimeError("DATABASE_URL must be configured")
-    if not GROQ_API_KEY:
-        raise RuntimeError("GROQ_API_KEY must be configured")
+    if not _KEY_POOL.keys:
+        raise RuntimeError("GROQ_API_KEY / GROQ_API_KEYS must be configured")
     os.makedirs(ASR_QUEUE_DIR, exist_ok=True)
     pool = await asyncpg.create_pool(dsn=dsn, min_size=1, max_size=4, command_timeout=30)
     try:
         await _startup_sweep(pool)
-        log.info("Whisper worker ready (provider=groq model=%s)", GROQ_WHISPER_MODEL)
+        log.info("Whisper worker ready (provider=groq model=%s keys=%d)", GROQ_WHISPER_MODEL, len(_KEY_POOL.keys))
         async with httpx.AsyncClient(timeout=GROQ_TIMEOUT_SEC) as http_client:
             while True:
                 job = await _claim_next_job(pool)

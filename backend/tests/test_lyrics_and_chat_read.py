@@ -447,3 +447,79 @@ def test_parse_groq_transcription_response() -> None:
     plain_lines, plain_lang = parse_groq_transcription_response({"language": "en", "text": "Hello world"})
     assert plain_lang == "en"
     assert plain_lines == [{"time_ms": 0, "text": "Hello world"}]
+
+
+def test_load_groq_api_keys_dedup_and_order() -> None:
+    from app.whisper_worker import load_groq_api_keys
+
+    keys = load_groq_api_keys("k1", "k2, k1; k3\n k2  k4")
+    assert keys == ["k1", "k2", "k3", "k4"]
+    assert load_groq_api_keys("", " , ; ") == []
+
+
+def test_groq_key_failover_on_429_and_stickiness(monkeypatch) -> None:
+    import asyncio
+    from app import whisper_worker
+
+    calls: list[str] = []
+
+    def fake_post(mp3_path: str, api_key: str):
+        calls.append(api_key)
+        if api_key == "key1":
+            return 429, None, "1800"
+        return 200, {"text": "ok", "segments": []}, ""
+
+    async def fail_sleep(_delay: float) -> None:
+        raise AssertionError("Should not sleep when failover key succeeds")
+
+    monkeypatch.setattr(whisper_worker, "_post_groq_sync", fake_post)
+    monkeypatch.setattr(whisper_worker.asyncio, "sleep", fail_sleep)
+    pool = whisper_worker._GroqKeyPool(["key1", "key2"])
+
+    res1 = asyncio.run(whisper_worker._call_groq_transcribe(None, "dummy.mp3", key_pool=pool))
+    assert res1 == {"text": "ok", "segments": []}
+    assert calls == ["key1", "key2"]
+
+    calls.clear()
+    res2 = asyncio.run(whisper_worker._call_groq_transcribe(None, "dummy.mp3", key_pool=pool))
+    assert res2 == {"text": "ok", "segments": []}
+    assert calls == ["key2"]
+
+
+def test_groq_key_failover_all_exhausted_long_cooldown(monkeypatch) -> None:
+    import asyncio
+    import pytest
+    from app import whisper_worker
+
+    def fake_post(mp3_path: str, api_key: str):
+        return 429, None, "3600"
+
+    async def fail_sleep(_delay: float) -> None:
+        raise AssertionError("Should not sleep on long cooldown")
+
+    monkeypatch.setattr(whisper_worker, "_post_groq_sync", fake_post)
+    monkeypatch.setattr(whisper_worker.asyncio, "sleep", fail_sleep)
+    pool = whisper_worker._GroqKeyPool(["key1", "key2"])
+
+    with pytest.raises(RuntimeError, match="all keys exhausted"):
+        asyncio.run(whisper_worker._call_groq_transcribe(None, "dummy.mp3", key_pool=pool))
+
+
+def test_groq_key_failover_on_401(monkeypatch) -> None:
+    import asyncio
+    from app import whisper_worker
+
+    calls: list[str] = []
+
+    def fake_post(mp3_path: str, api_key: str):
+        calls.append(api_key)
+        if api_key == "key1":
+            return 401, None, ""
+        return 200, {"text": "ok", "segments": []}, ""
+
+    monkeypatch.setattr(whisper_worker, "_post_groq_sync", fake_post)
+    pool = whisper_worker._GroqKeyPool(["key1", "key2"])
+
+    res = asyncio.run(whisper_worker._call_groq_transcribe(None, "dummy.mp3", key_pool=pool))
+    assert res == {"text": "ok", "segments": []}
+    assert calls == ["key1", "key2"]
