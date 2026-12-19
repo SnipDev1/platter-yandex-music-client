@@ -144,11 +144,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.platter.music.data.api.FriendSummaryDto
+import com.platter.music.data.repository.MusicRepository
 import com.platter.music.domain.ListeningStatsSnapshot
 import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
+import com.platter.music.domain.model.SearchSourceFilter
 import com.platter.music.domain.model.Track
+import com.platter.music.domain.model.TrackProvider
 import com.platter.music.domain.model.WaveTuning
 import com.platter.music.playback.FriendsUiState
 import com.platter.music.platform.LocalPlatterAnimationsActive
@@ -162,6 +165,7 @@ import com.platter.music.ui.components.DiscMedalStyle
 import com.platter.music.ui.components.DownloadedTrayIconVector
 import com.platter.music.ui.components.FriendInitialsAvatar
 import com.platter.music.ui.components.LikedPink
+import com.platter.music.ui.components.SourceFilterMenuButton
 import com.platter.music.ui.components.TopAlbumsSection
 import com.platter.music.ui.components.TopArtistsSection
 import com.platter.music.ui.components.TopTracksSection
@@ -194,7 +198,7 @@ val LocalOpenAllAlbumsSheet = compositionLocalOf<((AllAlbumsSheetRequest) -> Uni
 
 @Immutable
 private data class CollectionBuckets(
-    val likesCrate: Crate?,
+    val likesCrates: List<Crate>,
     val historyCrate: Crate?,
     val offlineCrate: Crate?,
     val smartPlaylists: List<Crate>,
@@ -204,7 +208,7 @@ private data class CollectionBuckets(
 )
 
 private fun partitionCollectionCrates(crates: List<Crate>): CollectionBuckets {
-    var likesCrate: Crate? = null
+    val likesCrates = ArrayList<Crate>()
     var historyCrate: Crate? = null
     var offlineCrate: Crate? = null
     val smartPlaylists = ArrayList<Crate>()
@@ -213,7 +217,7 @@ private fun partitionCollectionCrates(crates: List<Crate>): CollectionBuckets {
     val artists = ArrayList<Crate>()
     for (c in crates) {
         when (c.type) {
-            CrateType.LIKES -> if (likesCrate == null) likesCrate = c
+            CrateType.LIKES -> likesCrates += c
             CrateType.HISTORY -> if (historyCrate == null) historyCrate = c
             CrateType.OFFLINE -> if (offlineCrate == null) offlineCrate = c
             CrateType.SMART_PLAYLIST -> smartPlaylists += c
@@ -224,7 +228,7 @@ private fun partitionCollectionCrates(crates: List<Crate>): CollectionBuckets {
         }
     }
     return CollectionBuckets(
-        likesCrate = likesCrate,
+        likesCrates = likesCrates,
         historyCrate = historyCrate,
         offlineCrate = offlineCrate,
         smartPlaylists = smartPlaylists,
@@ -267,6 +271,11 @@ fun CollectionScreen(
     waveOpenFractionProvider: () -> Float = { 0f },
     onWaveCapsuleBoundsChanged: ((Rect) -> Unit)? = null,
     onCreatePlaylist: (String) -> Unit,
+    onCreatePlaylistForProvider: ((String, TrackProvider) -> Unit)? = null,
+    hasYandexAuth: Boolean = true,
+    hasSoundCloudAuth: Boolean = false,
+    sourceFilter: SearchSourceFilter = SearchSourceFilter.ALL,
+    onSelectSourceFilter: (SearchSourceFilter) -> Unit = {},
     onRenamePlaylist: (Crate, String) -> Unit = { _, _ -> },
     onChangePlaylistCover: (Crate) -> Unit = {},
     onStartWaveFromCrate: (Crate) -> Unit = {},
@@ -290,13 +299,33 @@ fun CollectionScreen(
     var showAllTopTracksSheet by remember { mutableStateOf(false) }
     var showAllTopAlbumsSheet by remember { mutableStateOf(false) }
     var newPlaylistTitle by remember { mutableStateOf("") }
+    var newPlaylistProvider by remember { mutableStateOf(TrackProvider.YANDEX) }
     var playlistActionTarget by remember { mutableStateOf<Crate?>(null) }
     var playlistRenameTarget by remember { mutableStateOf<Crate?>(null) }
     var renamePlaylistDraft by remember { mutableStateOf("") }
     var playlistDeleteTarget by remember { mutableStateOf<Crate?>(null) }
 
-    val buckets = remember(crates) { partitionCollectionCrates(crates) }
-    val likesCrate = buckets.likesCrate
+    val bothProvidersActive = hasYandexAuth && hasSoundCloudAuth
+    val filteredCrates = remember(crates, sourceFilter, bothProvidersActive) {
+        if (!bothProvidersActive || sourceFilter == SearchSourceFilter.ALL) {
+            crates
+        } else {
+            crates.filter { c ->
+                when {
+                    c.id == MusicRepository.ALL_LIKES_CRATE_ID -> false
+                    c.type == CrateType.MY_WAVE || c.type == CrateType.HISTORY || c.type == CrateType.OFFLINE -> true
+                    sourceFilter == SearchSourceFilter.SOUNDCLOUD -> c.isSoundCloud
+                    sourceFilter == SearchSourceFilter.YANDEX -> !c.isSoundCloud
+                    else -> true
+                }
+            }
+        }
+    }
+    val buckets = remember(filteredCrates) { partitionCollectionCrates(filteredCrates) }
+    val allLikesCrate = buckets.likesCrates.firstOrNull { it.id == MusicRepository.ALL_LIKES_CRATE_ID }
+    val ymLikesCrate = buckets.likesCrates.firstOrNull { it.id == MusicRepository.LIKES_CRATE_ID }
+    val scLikesCrate = buckets.likesCrates.firstOrNull { it.id == MusicRepository.SC_LIKES_CRATE_ID }
+    val primaryLikesCrate = allLikesCrate ?: ymLikesCrate ?: scLikesCrate
     val historyCrate = buckets.historyCrate
     val offlineCrate = buckets.offlineCrate
     val smartPlaylists = buckets.smartPlaylists
@@ -332,13 +361,14 @@ fun CollectionScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    if (likesCrate != null) {
+                    if (primaryLikesCrate != null) {
+                        val likeTint = if (primaryLikesCrate.isSoundCloud) Color(0xFFFF5500) else LikedPink
                         QuickCollectionTile(
-                            title = strings.crateTitle(likesCrate),
-                            subtitle = strings.formatTrackCount(likesCrate.trackCount),
-                            tint = LikedPink,
-                            icon = { Icon(Icons.Rounded.Favorite, contentDescription = null, tint = LikedPink, modifier = Modifier.size(19.dp)) },
-                            onClick = { onOpenCrate(likesCrate) },
+                            title = strings.crateTitle(primaryLikesCrate),
+                            subtitle = strings.formatTrackCount(primaryLikesCrate.trackCount),
+                            tint = likeTint,
+                            icon = { Icon(Icons.Rounded.Favorite, contentDescription = null, tint = likeTint, modifier = Modifier.size(19.dp)) },
+                            onClick = { onOpenCrate(primaryLikesCrate) },
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -368,6 +398,38 @@ fun CollectionScreen(
                             modifier = Modifier.weight(1f),
                         )
                     }
+                }
+                if (bothProvidersActive && allLikesCrate != null && ymLikesCrate != null && scLikesCrate != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        QuickCollectionTile(
+                            title = strings.crateTitle(ymLikesCrate),
+                            subtitle = strings.formatTrackCount(ymLikesCrate.trackCount),
+                            tint = LikedPink,
+                            icon = { Icon(Icons.Rounded.Favorite, contentDescription = null, tint = LikedPink, modifier = Modifier.size(19.dp)) },
+                            onClick = { onOpenCrate(ymLikesCrate) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        QuickCollectionTile(
+                            title = strings.crateTitle(scLikesCrate),
+                            subtitle = strings.formatTrackCount(scLikesCrate.trackCount),
+                            tint = Color(0xFFFF5500),
+                            icon = { Icon(Icons.Rounded.Favorite, contentDescription = null, tint = Color(0xFFFF5500), modifier = Modifier.size(19.dp)) },
+                            onClick = { onOpenCrate(scLikesCrate) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                } else if (allLikesCrate == null && ymLikesCrate != null && scLikesCrate != null && primaryLikesCrate != scLikesCrate) {
+                    QuickCollectionTile(
+                        title = strings.crateTitle(scLikesCrate),
+                        subtitle = strings.formatTrackCount(scLikesCrate.trackCount),
+                        tint = Color(0xFFFF5500),
+                        icon = { Icon(Icons.Rounded.Favorite, contentDescription = null, tint = Color(0xFFFF5500), modifier = Modifier.size(19.dp)) },
+                        onClick = { onOpenCrate(scLikesCrate) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -700,7 +762,15 @@ fun CollectionScreen(
 
         // Quick Shelf (Hero Wave card moved into expandable top capsule)
         item(key = "quick_shelf", contentType = "quickShelf") {
-            quickShelfBlock(Modifier.fillMaxWidth())
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (bothProvidersActive) {
+                    SourceFilterMenuButton(
+                        selectedFilter = sourceFilter,
+                        onSelectFilter = onSelectSourceFilter,
+                    )
+                }
+                quickShelfBlock(Modifier.fillMaxWidth())
+            }
         }
 
         // Smart Playlists (2-column lazy grid on portrait phones so horizontal swipe returns cleanly to Player)
@@ -931,37 +1001,77 @@ fun CollectionScreen(
             containerColor = colorScheme.surface,
             title = { Text(strings.newPlaylistTitle, color = colorScheme.onSurface) },
             text = {
-                OutlinedTextField(
-                    value = newPlaylistTitle,
-                    onValueChange = { newPlaylistTitle = it },
-                    label = { Text(strings.playlistNameLabel) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(
-                        onDone = {
-                            val title = newPlaylistTitle.trim()
-                            if (title.isNotEmpty()) {
-                                onCreatePlaylist(title)
-                                newPlaylistTitle = ""
-                                showCreateDialog = false
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (bothProvidersActive && onCreatePlaylistForProvider != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            listOf(
+                                TrackProvider.YANDEX to strings.sourceYandex,
+                                TrackProvider.SOUNDCLOUD to strings.sourceSoundCloud,
+                            ).forEach { (prov, label) ->
+                                val selected = newPlaylistProvider == prov
+                                val tint = if (prov == TrackProvider.SOUNDCLOUD) Color(0xFFFF5500) else colorScheme.primary
+                                Surface(
+                                    onClick = { newPlaylistProvider = prov },
+                                    modifier = Modifier.weight(1f),
+                                    shape = CircleShape,
+                                    color = if (selected) tint.copy(alpha = 0.22f) else colorScheme.surfaceVariant,
+                                    border = BorderStroke(1.dp, if (selected) tint else colorScheme.outline),
+                                ) {
+                                    Text(
+                                        text = label,
+                                        textAlign = TextAlign.Center,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (selected) tint else colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(vertical = 8.dp),
+                                    )
+                                }
                             }
-                        },
-                    ),
-                    modifier = Modifier.trackTextInputFocus(),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = colorScheme.primary,
-                        unfocusedBorderColor = colorScheme.outline,
-                        focusedTextColor = colorScheme.onSurface,
-                        unfocusedTextColor = colorScheme.onSurface,
-                    ),
-                )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = newPlaylistTitle,
+                        onValueChange = { newPlaylistTitle = it },
+                        label = { Text(strings.playlistNameLabel) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                val title = newPlaylistTitle.trim()
+                                if (title.isNotEmpty()) {
+                                    if (onCreatePlaylistForProvider != null && bothProvidersActive) {
+                                        onCreatePlaylistForProvider(title, newPlaylistProvider)
+                                    } else {
+                                        onCreatePlaylist(title)
+                                    }
+                                    newPlaylistTitle = ""
+                                    showCreateDialog = false
+                                }
+                            },
+                        ),
+                        modifier = Modifier.fillMaxWidth().trackTextInputFocus(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = colorScheme.primary,
+                            unfocusedBorderColor = colorScheme.outline,
+                            focusedTextColor = colorScheme.onSurface,
+                            unfocusedTextColor = colorScheme.onSurface,
+                        ),
+                    )
+                }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
                         val title = newPlaylistTitle.trim()
                         if (title.isNotEmpty()) {
-                            onCreatePlaylist(title)
+                            if (onCreatePlaylistForProvider != null && bothProvidersActive) {
+                                onCreatePlaylistForProvider(title, newPlaylistProvider)
+                            } else {
+                                onCreatePlaylist(title)
+                            }
                             newPlaylistTitle = ""
                             showCreateDialog = false
                         }

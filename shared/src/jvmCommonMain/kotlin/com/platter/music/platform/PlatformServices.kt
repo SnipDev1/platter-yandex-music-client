@@ -29,6 +29,10 @@ interface SecureTokenStore {
     fun getToken(): String?
     fun hasStoredToken(): Boolean = !getToken().isNullOrBlank()
     fun clearToken()
+    fun saveSoundCloudToken(token: String) {}
+    fun getSoundCloudToken(): String? = null
+    fun hasSoundCloudToken(): Boolean = !getSoundCloudToken().isNullOrBlank()
+    fun clearSoundCloudToken() {}
     fun saveStatsSession(uid: Long, jwt: String)
     fun saveStatsSession(uid: Long, jwt: String, expiresAtMs: Long) {
         saveStatsSession(uid, jwt)

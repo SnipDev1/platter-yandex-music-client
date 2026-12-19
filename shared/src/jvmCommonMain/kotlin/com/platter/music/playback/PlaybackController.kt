@@ -67,6 +67,8 @@ data class PlayerState(
     val isBuffering: Boolean = false,
     val durationMs: Long = 0L,
     val streamBadge: String = "",
+    val currentStreamPreviewOnly: Boolean = false,
+    val currentStreamFallbackSource: String? = null,
     val isTonearmOnRecord: Boolean = false,
     val isScrubbing: Boolean = false,
     val waveSessionId: String? = null,
@@ -901,7 +903,7 @@ class PlaybackController(
         if (!paused) {
             lastLocalTakeoverWallMs = maxOf(lastLocalTakeoverWallMs, System.currentTimeMillis())
         }
-        if (!track.id.startsWith("local_") && prefs.settings.value.autoSyncAcrossDevices) {
+        if (!track.id.startsWith("local_") && !track.isSoundCloud && repository.hasYandexAuth() && prefs.settings.value.autoSyncAcrossDevices) {
             if (fullQueue) {
                 ynisonClient.publishFullState(
                     crate = crate,
@@ -942,7 +944,7 @@ class PlaybackController(
                 }
             }
         }
-        if (autoSync && !_roomState.value.isActive) {
+        if (autoSync && repository.hasYandexAuth() && !_roomState.value.isActive) {
             ynisonClient.start(onConnected = onConnectedRepublish) { remote ->
                 scope.launch {
                     applyRemoteYnisonState(remote)
@@ -2356,6 +2358,17 @@ class PlaybackController(
         }
     }
 
+    fun toggleRepostTrack(track: Track) {
+        if (!track.isSoundCloud) return
+        scope.launch {
+            runPlaybackCatching {
+                repository.toggleRepost(track)
+            }.onFailure { err ->
+                _state.update { it.copy(errorMessage = err.localizedMessage) }
+            }
+        }
+    }
+
     fun toggleDislikeCurrent() {
         val track = _state.value.currentTrack ?: return
         scope.launch {
@@ -2843,7 +2856,9 @@ class PlaybackController(
                 coverWhiteness = cachedCurPalette?.coverWhiteness ?: it.coverWhiteness,
                 recordSwapDirection = 1,
                 recordSwapEpoch = it.recordSwapEpoch + 1,
-                streamBadge = cachedSource?.let { src -> formatStreamBadge(src.codec, src.bitrate, src.isOffline) } ?: "",
+                streamBadge = cachedSource?.let(::formatStreamBadge) ?: "",
+                currentStreamPreviewOnly = cachedSource?.isPreviewOnly == true,
+                currentStreamFallbackSource = cachedSource?.fallbackSource,
             )
         }
         syncNeighborPalettesIntoState()
@@ -3080,7 +3095,7 @@ class PlaybackController(
                 }
                 controller.prepare()
 
-                val badge = formatStreamBadge(source.codec, source.bitrate, source.isOffline)
+                val badge = formatStreamBadge(source)
 
                 if (useBarrier && isRoomHost) {
                     awaitMediaControllerReady(track.id)
@@ -3142,8 +3157,17 @@ class PlaybackController(
                 if (remainingSettleMs > 0L) {
                     delay(remainingSettleMs)
                 }
-                if (_state.value.streamBadge != badge) {
-                    _state.update { it.copy(streamBadge = badge) }
+                if (_state.value.streamBadge != badge ||
+                    _state.value.currentStreamPreviewOnly != source.isPreviewOnly ||
+                    _state.value.currentStreamFallbackSource != source.fallbackSource
+                ) {
+                    _state.update {
+                        it.copy(
+                            streamBadge = badge,
+                            currentStreamPreviewOnly = source.isPreviewOnly,
+                            currentStreamFallbackSource = source.fallbackSource,
+                        )
+                    }
                     syncServiceTrackState()
                 }
                 schedulePrefetchNextTrack()
@@ -4497,8 +4521,15 @@ class PlaybackController(
                 awaitMediaControllerReady(track.id)
                 if (guestLoadingTrackId == track.id) guestLoadingTrackId = null
 
-                val badge = formatStreamBadge(source.codec, source.bitrate, source.isOffline)
-                _state.update { it.copy(streamBadge = badge, isBuffering = false) }
+                val badge = formatStreamBadge(source)
+                _state.update {
+                    it.copy(
+                        streamBadge = badge,
+                        currentStreamPreviewOnly = source.isPreviewOnly,
+                        currentStreamFallbackSource = source.fallbackSource,
+                        isBuffering = false,
+                    )
+                }
                 syncServiceTrackState()
                 schedulePrefetchNextTrack()
 
@@ -4606,6 +4637,13 @@ class PlaybackController(
             }
         }
     }
+
+    private fun formatStreamBadge(source: StreamSource): String =
+        formatStreamBadge(source.codec, source.bitrate, source.isOffline) + when {
+            source.fallbackSource == "yandex" -> " · YM"
+            source.isPreviewOnly -> " · 30s"
+            else -> ""
+        }
 
     private fun formatStreamBadge(codec: String, bitrate: Int, isOffline: Boolean): String {
         val s = currentStrings()

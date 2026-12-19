@@ -183,6 +183,7 @@ import com.platter.music.data.api.FriendPrivacySettings
 import com.platter.music.data.api.FriendSummaryDto
 import com.platter.music.data.api.GlobalSearchResults
 import com.platter.music.data.api.RztLookupState
+import com.platter.music.data.api.SoundCloudResolvedEntity
 import com.platter.music.data.api.YandexMusicDeepLink
 import com.platter.music.data.api.YandexMusicLinkParser
 import com.platter.music.data.local.AppSettings
@@ -197,9 +198,12 @@ import com.platter.music.domain.TrackDetailedAnalytics
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.RepeatMode
+import com.platter.music.domain.model.SearchSourceFilter
 import com.platter.music.domain.model.ThemeMode
 import com.platter.music.domain.model.Track
+import com.platter.music.domain.model.TrackProvider
 import com.platter.music.domain.model.WavePreset
+import com.platter.music.domain.model.WaveSourceMode
 import com.platter.music.domain.model.formatYandexCoverUrl
 import com.platter.music.playback.AudioRhythmSnapshot
 import com.platter.music.playback.FriendsUiState
@@ -211,6 +215,8 @@ import com.platter.music.playback.RoomSyncRules
 import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.platform.PlatformBackHandler
+import com.platter.music.platform.PlatformOAuthWebView
+import com.platter.music.platform.PlatformSoundCloudOAuthWebView
 import com.platter.music.platform.PlatformUiActions
 import com.platter.music.platform.PlatterHaptic
 import com.platter.music.platform.buildAmbientCoverImageRequest
@@ -664,7 +670,14 @@ fun PlatterRoot(
         }
     }
     val likedTrackIds by app.repository.likedIdsFlow.collectAsStateWithLifecycle(initialValue = emptySet())
+    val repostedTrackIds by app.repository.repostedIdsFlow.collectAsStateWithLifecycle(initialValue = emptySet())
     val likedAlbumIds by app.repository.likedAlbumIdsFlow.collectAsStateWithLifecycle(initialValue = emptySet())
+    val hasYandexAuth = remember(settings.accountInfo, settings.soundCloudAccountInfo, crates) {
+        app.repository.hasYandexAuth()
+    }
+    val hasSoundCloudAuth = remember(settings.soundCloudAccountInfo, settings.accountInfo, crates) {
+        app.repository.hasSoundCloudAuth()
+    }
     val likedArtistIds by app.repository.likedArtistIdsFlow.collectAsStateWithLifecycle(initialValue = emptySet())
     val dislikedArtistIds by app.repository.dislikedArtistIdsFlow.collectAsStateWithLifecycle(initialValue = emptySet())
     val wavePresets by app.repository.wavePresetsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -895,6 +908,21 @@ fun PlatterRoot(
                     isAuthenticating = true
                     authError = null
                     runUiCatching { app.repository.authenticateWithToken(token) }
+                        .onSuccess {
+                            isAuthenticated = true
+                            app.playbackController.playWave()
+                        }
+                        .onFailure { err ->
+                            authError = err.localizedMessage ?: strings.authFailed
+                        }
+                    isAuthenticating = false
+                }
+            },
+            onSubmitSoundCloudToken = { scToken ->
+                scope.launch {
+                    isAuthenticating = true
+                    authError = null
+                    runUiCatching { app.repository.authenticateWithSoundCloudToken(scToken) }
                         .onSuccess {
                             isAuthenticated = true
                             app.playbackController.playWave()
@@ -1378,6 +1406,40 @@ fun PlatterRoot(
                         pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal)
                     } else {
                         snackbarHostState.showSnackbar(strings.roomPermissionDeniedMsg)
+                    }
+                }
+
+                is YandexMusicDeepLink.SoundCloudUrl -> {
+                    val entity = runUiCatching { app.repository.resolveSoundCloudLink(link.url) }.getOrNull()
+                    when (entity) {
+                        is SoundCloudResolvedEntity.ResolvedTrack -> {
+                            if (changeSourceLocked) {
+                                activeMenuRemoveAction = null
+                                activeMenuFromDisc = false
+                                discMenuFlipProgressState.floatValue = 0f
+                                activeMenuTrack = entity.track
+                            } else {
+                                showSearch = false
+                                openedCrate = null
+                                artistStack = emptyList()
+                                showQueueSheet = false
+                                app.playbackController.playSingleTrack(entity.track)
+                                pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal)
+                            }
+                        }
+                        is SoundCloudResolvedEntity.ResolvedPlaylist -> {
+                            showSearch = false
+                            showQueueSheet = false
+                            artistStack = emptyList()
+                            openedCrate = entity.crate
+                            openedCrateTracks = entity.tracks
+                            isCrateLoading = false
+                        }
+                        is SoundCloudResolvedEntity.ResolvedArtist -> {
+                            showSearch = false
+                            openArtist(entity.artistId, entity.name)
+                        }
+                        null -> snackbarHostState.showSnackbar(strings.linkOpenFailedMsg)
                     }
                 }
 
@@ -2179,6 +2241,8 @@ fun PlatterRoot(
                                 onOpenLocalDevice = ::openLocalDeviceCrate,
                                 onOpenSettings = { showSettings = true },
                                 onOpenSearch = { showSearch = true },
+                                sourceFilter = settings.collectionSourceFilter,
+                                onSelectSourceFilter = { app.preferences.setCollectionSourceFilter(it) },
                                 onOpenRecap = { openRecap() },
                                 onOpenArtist = ::openArtist,
                                 onPlayMyWave = {
@@ -2210,6 +2274,17 @@ fun PlatterRoot(
                                             }
                                     }
                                 },
+                                onCreatePlaylistForProvider = { title, provider ->
+                                    scope.launch {
+                                        runUiCatching { app.repository.createPlaylist(title, targetProvider = provider) }
+                                            .onSuccess { snackbarHostState.showSnackbar(strings.playlistCreatedNamedMsg(title)) }
+                                            .onFailure { err ->
+                                                snackbarHostState.showSnackbar(err.localizedMessage ?: strings.playlistCreateFailedMsg())
+                                            }
+                                    }
+                                },
+                                hasYandexAuth = hasYandexAuth,
+                                hasSoundCloudAuth = hasSoundCloudAuth,
                                 onRenamePlaylist = ::handleRenamePlaylist,
                                 onChangePlaylistCover = { target ->
                                     launchCoverPicker(target)
@@ -2935,16 +3010,19 @@ fun PlatterRoot(
                         listeningStats = listeningStats,
                         hapticsEnabled = settings.hapticsEnabled,
                         audioEnergyProvider = energyProvider,
+                        hasYandexAuth = hasYandexAuth,
+                        sourceFilter = settings.searchSourceFilter,
+                        onSelectSourceFilter = { app.preferences.setSearchSourceFilter(it) },
                         onCyclePlayStatsPeriod = cycleStatsPeriod,
                         onOpenTrackStats = { statsTrack = it },
                         onClose = { showSearch = false },
-                        onSearch = { q, type ->
+                        onSearch = { q, type, source ->
                             searchJob?.cancel()
                             var job: Job? = null
                             job = scope.launch {
                                 isSearching = true
                                 try {
-                                    runUiCatching { app.repository.search(q, type) }
+                                    runUiCatching { app.repository.search(q, type, source) }
                                         .onSuccess { if (searchJob === job) searchResults = it }
                                         .onFailure { err ->
                                             if (searchJob === job) {
@@ -3561,6 +3639,9 @@ fun PlatterRoot(
             showWaveTuner = showWaveTuner,
             waveTuning = playerState.waveTuning,
             wavePresets = wavePresets,
+            showWaveSourceSelector = hasYandexAuth && hasSoundCloudAuth,
+            waveSourceMode = settings.waveSourceMode,
+            onSelectWaveSourceMode = { app.preferences.setWaveSourceMode(it) },
             waveCapsuleBounds = waveCapsuleBoundsRef.value,
             waveOpenFractionState = waveOpenFractionState,
             incomingReactionState = incomingReactionState,
@@ -3766,6 +3847,8 @@ fun PlatterRoot(
                     scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
                 },
                 onToggleLike = { app.playbackController.toggleLikeTrack(liveMenuTrack) },
+                isReposted = repostedTrackIds.contains(liveMenuTrack.id),
+                onToggleRepost = { app.playbackController.toggleRepostTrack(liveMenuTrack) },
                 onDownload = {
                     app.offlineManager.enqueueTrack(liveMenuTrack)
                     scope.launch { snackbarHostState.showSnackbar(strings.downloadingNamedMsg(liveMenuTrack.title)) }
@@ -4185,6 +4268,9 @@ private fun PlatterWaveAndToastHost(
     showWaveTuner: Boolean,
     waveTuning: com.platter.music.domain.model.WaveTuning,
     wavePresets: List<WavePreset>,
+    showWaveSourceSelector: Boolean = false,
+    waveSourceMode: WaveSourceMode = WaveSourceMode.AUTO,
+    onSelectWaveSourceMode: (WaveSourceMode) -> Unit = {},
     waveCapsuleBounds: androidx.compose.ui.geometry.Rect?,
     waveOpenFractionState: MutableFloatState,
     incomingReactionState: IncomingReactionState,
@@ -4204,6 +4290,9 @@ private fun PlatterWaveAndToastHost(
             onOpenProgressChanged = { frac -> waveOpenFractionState.floatValue = frac },
             onSavePreset = onSavePreset,
             onDeletePreset = onDeletePreset,
+            showWaveSourceSelector = showWaveSourceSelector,
+            waveSourceMode = waveSourceMode,
+            onSelectWaveSourceMode = onSelectWaveSourceMode,
             onApply = onApplyWave,
             onDismiss = onDismissWaveTuner,
             modifier = Modifier.zIndex(30f),
@@ -4405,6 +4494,16 @@ private fun PlatterSettingsOverlay(
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     val scope = rememberCoroutineScope()
+    var showConnectYandexWebView by remember { mutableStateOf(false) }
+    var showConnectScWebView by remember { mutableStateOf(false) }
+    var isConnectingYandex by remember { mutableStateOf(false) }
+    var isConnectingSoundCloud by remember { mutableStateOf(false) }
+    val hasYandexAuth = remember(settings.accountInfo, settings.soundCloudAccountInfo, userCrates) {
+        app.repository.hasYandexAuth()
+    }
+    val hasSoundCloudAuth = remember(settings.soundCloudAccountInfo, settings.accountInfo, userCrates) {
+        app.repository.hasSoundCloudAuth()
+    }
 
     PlatformBackHandler(onBack = onDismiss)
     val settingsScrollBackdrop = rememberLiquidGlassBackdrop()
@@ -4515,6 +4614,28 @@ private fun PlatterSettingsOverlay(
                 onToggleHiddenPlaylist = { kind ->
                     scope.launch { app.friendsController.toggleHiddenPlaylist(kind) }
                 },
+                hasYandexAuth = hasYandexAuth,
+                hasSoundCloudAuth = hasSoundCloudAuth,
+                isConnectingYandex = isConnectingYandex,
+                isConnectingSoundCloud = isConnectingSoundCloud,
+                onConnectYandex = { showConnectYandexWebView = true },
+                onDisconnectYandex = {
+                    scope.launch {
+                        runUiCatching { app.repository.disconnectYandex() }
+                            .onFailure { err -> snackbarHostState.showSnackbar(err.localizedMessage ?: strings.authFailed) }
+                    }
+                },
+                onConnectSoundCloud = { showConnectScWebView = true },
+                onDisconnectSoundCloud = {
+                    scope.launch {
+                        runUiCatching { app.repository.disconnectSoundCloud() }
+                            .onFailure { err -> snackbarHostState.showSnackbar(err.localizedMessage ?: strings.authFailed) }
+                    }
+                },
+                onSelectSoundCloudRouting = { mode -> app.preferences.setSoundCloudRoutingMode(mode) },
+                onSetSoundCloudProxyUrl = { url -> app.preferences.setSoundCloudProxyUrl(url) },
+                onTestSoundCloudConnection = { app.soundCloudApi.testConnection() },
+                onToggleSoundCloudGoFallback = { enabled -> app.preferences.setSoundCloudGoFallbackEnabled(enabled) },
                 onLogout = {
                     scope.launch {
                         onLoggedOut()
@@ -4581,6 +4702,44 @@ private fun PlatterSettingsOverlay(
                     modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
                 )
             }
+        }
+
+        if (showConnectYandexWebView) {
+            PlatformOAuthWebView(
+                oauthUrl = "https://oauth.yandex.ru/authorize?response_type=token&client_id=23cabbbdc6cd418abb4b39c32c41195d",
+                onTokenCaptured = { tok ->
+                    showConnectYandexWebView = false
+                    scope.launch {
+                        isConnectingYandex = true
+                        try {
+                            runUiCatching { app.repository.connectYandexToken(tok) }
+                                .onSuccess { snackbarHostState.showSnackbar("${strings.yandexMusic}: ${it.login}") }
+                                .onFailure { err -> snackbarHostState.showSnackbar(err.localizedMessage ?: strings.authFailed) }
+                        } finally {
+                            isConnectingYandex = false
+                        }
+                    }
+                },
+                onClose = { showConnectYandexWebView = false },
+            )
+        }
+        if (showConnectScWebView) {
+            PlatformSoundCloudOAuthWebView(
+                onTokenCaptured = { tok ->
+                    showConnectScWebView = false
+                    scope.launch {
+                        isConnectingSoundCloud = true
+                        try {
+                            runUiCatching { app.repository.authenticateWithSoundCloudToken(tok) }
+                                .onSuccess { snackbarHostState.showSnackbar("${strings.soundCloudName}: @${it.username}") }
+                                .onFailure { err -> snackbarHostState.showSnackbar(err.localizedMessage ?: strings.authFailed) }
+                        } finally {
+                            isConnectingSoundCloud = false
+                        }
+                    }
+                },
+                onClose = { showConnectScWebView = false },
+            )
         }
     }
 }

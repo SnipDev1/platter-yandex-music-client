@@ -20,11 +20,15 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.Message
 import android.util.Log
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -120,7 +124,12 @@ import coil3.request.allowRgb565
 import coil3.request.transformations
 import coil3.size.Size as CoilSize
 import coil3.transform.Transformation
+import com.platter.music.ui.auth.cleanAndroidWebViewUserAgent
+import com.platter.music.ui.auth.extractSoundCloudTokenFromAuthHeader
+import com.platter.music.ui.auth.extractSoundCloudTokenFromCookies
+import com.platter.music.ui.auth.extractSoundCloudTokenFromUrl
 import com.platter.music.ui.auth.extractTokenFromOAuthRedirect
+import com.platter.music.ui.auth.normalizeSoundCloudToken
 import com.platter.music.ui.components.DISC_RING_MID_FRAC
 import com.platter.music.ui.components.DISC_RING_WIDTH_FRAC
 import com.platter.music.ui.components.DiscMedalStyle
@@ -1680,6 +1689,350 @@ actual fun PlatformOAuthWebView(
                         onClick = {
                             loadError = null
                             webViewRef?.loadUrl(oauthUrl)
+                        },
+                    ) {
+                        Text(strings.retryAction)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun clearSoundCloudOAuthCookies() {
+    runCatching {
+        val cm = CookieManager.getInstance()
+        val origins = listOf(
+            "https://soundcloud.com",
+            "https://m.soundcloud.com",
+            "https://secure.soundcloud.com",
+        )
+        for (origin in origins) {
+            cm.setCookie(origin, "oauth_token=; Max-Age=0; Path=/")
+            cm.setCookie(origin, "oauth_token=; Max-Age=0; Path=/; Domain=.soundcloud.com")
+        }
+        cm.flush()
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+actual fun PlatformSoundCloudOAuthWebView(
+    onTokenCaptured: (String) -> Unit,
+    onClose: () -> Unit,
+) {
+    val scSignInUrl = "https://soundcloud.com/signin"
+    val scCookieOrigins = remember {
+        listOf(
+            "https://soundcloud.com",
+            "https://m.soundcloud.com",
+            "https://secure.soundcloud.com",
+            "https://api-v2.soundcloud.com",
+            "https://api-mobi.soundcloud.com",
+            "https://api-auth.soundcloud.com",
+        )
+    }
+    val scUpsellHosts = remember {
+        setOf("play.google.com", "soundcloud.app.link", "itunes.apple.com", "apps.apple.com")
+    }
+    val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
+    val latestOnTokenCaptured by rememberUpdatedState(onTokenCaptured)
+    val latestOnClose by rememberUpdatedState(onClose)
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    val capturedRef = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    var loadProgress by remember { mutableIntStateOf(0) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var popupWebView by remember { mutableStateOf<WebView?>(null) }
+
+    fun deliverToken(rawToken: String?): Boolean {
+        val token = normalizeSoundCloudToken(rawToken) ?: return false
+        if (!capturedRef.compareAndSet(false, true)) return true
+        clearSoundCloudOAuthCookies()
+        mainHandler.post {
+            popupWebView?.let { pop ->
+                runCatching {
+                    pop.stopLoading()
+                    pop.destroy()
+                }
+                popupWebView = null
+            }
+            latestOnTokenCaptured(token)
+        }
+        return true
+    }
+
+    fun checkSoundCloudCookies(): Boolean {
+        if (capturedRef.get()) return true
+        val cm = CookieManager.getInstance()
+        runCatching { cm.flush() }
+        for (origin in scCookieOrigins) {
+            val cookieStr = runCatching { cm.getCookie(origin) }.getOrNull()
+            val token = extractSoundCloudTokenFromCookies(cookieStr)
+            if (token != null && deliverToken(token)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    fun configureSoundCloudWebView(wv: WebView, isPopup: Boolean) {
+        wv.setBackgroundColor(colorScheme.background.toArgb())
+        val cm = CookieManager.getInstance()
+        cm.setAcceptCookie(true)
+        cm.setAcceptThirdPartyCookies(wv, true)
+        wv.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            databaseEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            setSupportMultipleWindows(true)
+            javaScriptCanOpenWindowsAutomatically = true
+            userAgentString = cleanAndroidWebViewUserAgent(userAgentString)
+        }
+        wv.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                if (!isPopup) loadProgress = newProgress
+            }
+
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message?,
+            ): Boolean {
+                val ctx = view?.context ?: return false
+                val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                val child = WebView(ctx).also { configureSoundCloudWebView(it, isPopup = true) }
+                transport.webView = child
+                resultMsg.sendToTarget()
+                popupWebView = child
+                return true
+            }
+
+            override fun onCloseWindow(window: WebView?) {
+                val current = popupWebView
+                if (current != null && (window == null || window === current)) {
+                    popupWebView = null
+                    runCatching {
+                        current.stopLoading()
+                        current.destroy()
+                    }
+                }
+            }
+        }
+        wv.webViewClient = object : WebViewClient() {
+            private fun inspectUrl(url: String?): Boolean {
+                val token = extractSoundCloudTokenFromUrl(url)
+                if (token != null && deliverToken(token)) return true
+                return checkSoundCloudCookies()
+            }
+
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?,
+            ): Boolean {
+                val uri = request?.url ?: return false
+                val raw = uri.toString()
+                if (inspectUrl(raw)) return true
+                val scheme = uri.scheme?.lowercase().orEmpty()
+                if (scheme != "http" && scheme != "https") {
+                    return true
+                }
+                val host = uri.host?.lowercase().orEmpty()
+                if (host in scUpsellHosts) {
+                    return true
+                }
+                return false
+            }
+
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?,
+            ): WebResourceResponse? {
+                if (!capturedRef.get() && request != null) {
+                    val host = request.url?.host?.lowercase().orEmpty()
+                    if (host == "soundcloud.com" || host.endsWith(".soundcloud.com")) {
+                        val authHeader = request.requestHeaders?.entries
+                            ?.firstOrNull { it.key.equals("authorization", ignoreCase = true) }
+                            ?.value
+                        val token = extractSoundCloudTokenFromAuthHeader(authHeader)
+                        if (token != null) {
+                            deliverToken(token)
+                        }
+                    }
+                }
+                return null
+            }
+
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                if (!isPopup) loadError = null
+                inspectUrl(url)
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                if (inspectUrl(url)) return
+                val host = runCatching { java.net.URI(url.orEmpty()).host?.lowercase().orEmpty() }.getOrDefault("")
+                if (!capturedRef.get() && (host == "soundcloud.com" || host == "m.soundcloud.com" || host == "secure.soundcloud.com")) {
+                    view?.evaluateJavascript(
+                        "(function(){try{return (document.cookie||'')+'\\n'+(localStorage.getItem('oauth_token')||'');}catch(e){return '';}})()",
+                    ) { jsRes ->
+                        val cleaned = jsRes?.trim()?.trim('"')
+                            ?.replace("\\n", "\n")
+                            ?.replace("\\\"", "\"")
+                            .orEmpty()
+                        val cookieLine = cleaned.substringBefore('\n')
+                        val lsToken = cleaned.substringAfter('\n', "")
+                        val found = extractSoundCloudTokenFromCookies(cookieLine) ?: normalizeSoundCloudToken(lsToken)
+                        if (found != null) {
+                            deliverToken(found)
+                        }
+                    }
+                }
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                inspectUrl(url)
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?,
+            ) {
+                if (!isPopup && request?.isForMainFrame == true && !capturedRef.get()) {
+                    loadError = error?.description?.toString()?.takeIf { it.isNotBlank() }
+                        ?: strings.retryAction
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        while (!capturedRef.get()) {
+            kotlinx.coroutines.delay(700L)
+            if (checkSoundCloudCookies()) break
+        }
+    }
+
+    PlatformBackHandler(
+        onBack = {
+            val pop = popupWebView
+            if (pop != null) {
+                if (pop.canGoBack()) {
+                    pop.goBack()
+                } else {
+                    popupWebView = null
+                    runCatching {
+                        pop.stopLoading()
+                        pop.destroy()
+                    }
+                }
+                return@PlatformBackHandler
+            }
+            val wv = webViewRef
+            if (wv != null && wv.canGoBack()) {
+                loadError = null
+                wv.goBack()
+            } else {
+                latestOnClose()
+            }
+        },
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colorScheme.background)
+            .systemBarsPadding()
+            .imePadding(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(colorScheme.surface)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = strings.soundCloudLoginTitle,
+                color = colorScheme.onSurface,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 15.sp,
+                modifier = Modifier.padding(start = 8.dp),
+            )
+            IconButton(onClick = latestOnClose) {
+                Icon(Icons.Rounded.Close, contentDescription = strings.close, tint = colorScheme.onSurface)
+            }
+        }
+        if (loadProgress in 1..99) {
+            LinearProgressIndicator(
+                progress = { loadProgress / 100f },
+                modifier = Modifier.fillMaxWidth().height(2.dp),
+                color = colorScheme.primary,
+                trackColor = colorScheme.surfaceVariant,
+            )
+        }
+        Box(modifier = Modifier.fillMaxSize()) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    clearSoundCloudOAuthCookies()
+                    WebView(ctx).apply {
+                        configureSoundCloudWebView(this, isPopup = false)
+                        webViewRef = this
+                        loadUrl(scSignInUrl)
+                    }
+                },
+                onRelease = { view ->
+                    if (webViewRef === view) webViewRef = null
+                    view.stopLoading()
+                    view.webChromeClient = null
+                    view.webViewClient = WebViewClient()
+                    view.destroy()
+                },
+            )
+
+            val activePopup = popupWebView
+            if (activePopup != null) {
+                key(activePopup) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { activePopup },
+                        onRelease = { pop ->
+                            runCatching {
+                                pop.stopLoading()
+                                pop.webChromeClient = null
+                                pop.webViewClient = WebViewClient()
+                                pop.destroy()
+                            }
+                        },
+                    )
+                }
+            }
+
+            if (loadError != null && activePopup == null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(colorScheme.background)
+                        .padding(24.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = loadError.orEmpty(),
+                        color = colorScheme.onSurfaceVariant,
+                        fontSize = 14.sp,
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Button(
+                        onClick = {
+                            loadError = null
+                            webViewRef?.loadUrl(scSignInUrl)
                         },
                     ) {
                         Text(strings.retryAction)

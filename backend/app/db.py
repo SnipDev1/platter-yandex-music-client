@@ -20,6 +20,7 @@ from app.models import (
     PlaybackStateResponse,
     PlaybackStateUpsertRequest,
     PlaybackTrackIn,
+    ProviderIdentityOut,
     StatsSummaryResponse,
     WavePresetIn,
     WavePresetOut,
@@ -293,6 +294,17 @@ CREATE TABLE IF NOT EXISTS wave_presets (
 );
 
 CREATE INDEX IF NOT EXISTS idx_wave_presets_uid_updated ON wave_presets (uid, updated_at_ms DESC, preset_id ASC);
+
+CREATE TABLE IF NOT EXISTS provider_identities (
+    provider TEXT NOT NULL,
+    provider_uid TEXT NOT NULL,
+    platter_uid BIGINT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+    login TEXT,
+    linked_at_ms BIGINT NOT NULL,
+    PRIMARY KEY (provider, provider_uid)
+);
+
+CREATE INDEX IF NOT EXISTS idx_provider_identities_platter_uid ON provider_identities (platter_uid);
 """
 
 
@@ -328,6 +340,120 @@ async def touch_user(pool: asyncpg.Pool, uid: int, login: str = "") -> None:
             login,
             now_ms,
         )
+
+
+async def resolve_platter_uid(
+    pool: asyncpg.Pool,
+    provider: str,
+    provider_uid: str,
+) -> int | None:
+    async with _acquire_conn(pool) as conn:
+        val = await conn.fetchval(
+            "SELECT platter_uid FROM provider_identities WHERE provider = $1 AND provider_uid = $2",
+            provider,
+            provider_uid,
+        )
+    return int(val) if val is not None else None
+
+
+async def upsert_provider_identity(
+    pool: asyncpg.Pool,
+    provider: str,
+    provider_uid: str,
+    platter_uid: int,
+    login: str | None = None,
+) -> None:
+    now_ms = int(time.time() * 1000)
+    cleaned_login = (login or "").strip()[:120] or None
+    async with _acquire_conn(pool) as conn:
+        await conn.execute(
+            """
+            INSERT INTO provider_identities (provider, provider_uid, platter_uid, login, linked_at_ms)
+            VALUES ($1, $2, $3, $4, $5)
+            ON CONFLICT (provider, provider_uid) DO UPDATE SET
+                login = COALESCE(EXCLUDED.login, provider_identities.login)
+            WHERE provider_identities.platter_uid = EXCLUDED.platter_uid
+            """,
+            provider,
+            provider_uid,
+            platter_uid,
+            cleaned_login,
+            now_ms,
+        )
+
+
+async def link_provider_identity(
+    pool: asyncpg.Pool,
+    platter_uid: int,
+    provider: str,
+    provider_uid: str,
+    login: str | None = None,
+) -> None:
+    now_ms = int(time.time() * 1000)
+    cleaned_login = (login or "").strip()[:120] or None
+    async with _acquire_conn(pool) as conn:
+        async with conn.transaction():
+            existing = await conn.fetchval(
+                "SELECT platter_uid FROM provider_identities WHERE provider = $1 AND provider_uid = $2",
+                provider,
+                provider_uid,
+            )
+            if existing is not None and int(existing) != platter_uid:
+                raise PermissionError(f"{provider} account is already linked to another Platter profile")
+            await conn.execute(
+                """
+                INSERT INTO provider_identities (provider, provider_uid, platter_uid, login, linked_at_ms)
+                VALUES ($1, $2, $3, $4, $5)
+                ON CONFLICT (provider, provider_uid) DO UPDATE SET
+                    login = COALESCE(EXCLUDED.login, provider_identities.login)
+                """,
+                provider,
+                provider_uid,
+                platter_uid,
+                cleaned_login,
+                now_ms,
+            )
+
+
+async def get_user_providers(pool: asyncpg.Pool, platter_uid: int) -> list[ProviderIdentityOut]:
+    async with _acquire_conn(pool) as conn:
+        rows = await conn.fetch(
+            """
+            SELECT provider, provider_uid, login, linked_at_ms
+            FROM provider_identities
+            WHERE platter_uid = $1
+            ORDER BY linked_at_ms ASC, provider ASC
+            """,
+            platter_uid,
+        )
+    return [
+        ProviderIdentityOut(
+            provider=str(r["provider"]),
+            provider_uid=str(r["provider_uid"]),
+            login=r["login"],
+            linked_at_ms=int(r["linked_at_ms"]),
+        )
+        for r in rows
+    ]
+
+
+async def unlink_provider_identity(pool: asyncpg.Pool, platter_uid: int, provider: str) -> bool:
+    async with _acquire_conn(pool) as conn:
+        async with conn.transaction():
+            rows = await conn.fetch(
+                "SELECT provider, provider_uid FROM provider_identities WHERE platter_uid = $1",
+                platter_uid,
+            )
+            if len(rows) <= 1:
+                raise ValueError("Cannot unlink the last authentication provider")
+            if not any(str(r["provider"]) == provider for r in rows):
+                return False
+            await conn.execute(
+                "DELETE FROM provider_identities WHERE platter_uid = $1 AND provider = $2",
+                platter_uid,
+                provider,
+            )
+            return True
 
 
 def _artists_json_str(artists: list) -> str:

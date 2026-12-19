@@ -87,6 +87,7 @@ import com.platter.music.domain.ListeningStatsSnapshot
 import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
+import com.platter.music.domain.model.SearchSourceFilter
 import com.platter.music.domain.model.Track
 import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.ui.collection.CollectionCard
@@ -94,6 +95,7 @@ import com.platter.music.ui.components.FckCensorBadge
 import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.LocalIsFckCensorTrack
 import com.platter.music.ui.components.LocalPopularTrackIds
+import com.platter.music.ui.components.SourceFilterMenuButton
 import com.platter.music.ui.components.VinylTrackCover
 import com.platter.music.ui.components.likedPulseBorderAndTint
 import com.platter.music.ui.components.rememberLikedPulseAlphaState
@@ -121,10 +123,13 @@ fun SearchScreen(
     listeningStats: ListeningStatsSnapshot = ListeningStatsSnapshot.EMPTY,
     hapticsEnabled: Boolean,
     audioEnergyProvider: () -> Float = { 0f },
+    hasYandexAuth: Boolean = true,
+    sourceFilter: SearchSourceFilter = SearchSourceFilter.ALL,
+    onSelectSourceFilter: (SearchSourceFilter) -> Unit = {},
     onCyclePlayStatsPeriod: () -> Unit = {},
     onOpenTrackStats: (Track) -> Unit = {},
     onClose: () -> Unit = {},
-    onSearch: (query: String, type: String) -> Unit,
+    onSearch: (query: String, type: String, source: SearchSourceFilter) -> Unit,
     onPlayTrack: (Track, List<Track>) -> Unit,
     onOpenCrate: (Crate) -> Unit,
     onOpenArtist: (Long, String) -> Unit,
@@ -152,11 +157,11 @@ fun SearchScreen(
         keyboardController?.hide()
     }
 
-    LaunchedEffect(query, selectedType) {
+    LaunchedEffect(query, selectedType, sourceFilter) {
         val trimmed = query.trim()
         if (trimmed.length >= 2) {
             delay(350L)
-            onSearch(trimmed, selectedType)
+            onSearch(trimmed, selectedType, sourceFilter)
         }
     }
 
@@ -397,6 +402,21 @@ fun SearchScreen(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             ) {
+                                                if (track.isSoundCloud) {
+                                                    Surface(
+                                                        shape = CircleShape,
+                                                        color = Color(0xFFFF5500).copy(alpha = 0.16f),
+                                                        border = BorderStroke(0.8.dp, Color(0xFFFF5500).copy(alpha = 0.55f)),
+                                                    ) {
+                                                        Text(
+                                                            text = strings.sourceSoundCloud,
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = Color(0xFFFF5500),
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                        )
+                                                    }
+                                                }
                                                 if (LocalIsFckCensorTrack.current(track.id)) {
                                                     FckCensorBadge(compact = true)
                                                 }
@@ -489,7 +509,7 @@ fun SearchScreen(
                         }
                     }
 
-                    if (results.tracks.isEmpty() && results.albums.isEmpty() && results.playlists.isEmpty() && results.artists.isEmpty()) {
+                    if (!isSearching && results.tracks.isEmpty() && results.albums.isEmpty() && results.playlists.isEmpty() && results.artists.isEmpty()) {
                         item(contentType = "emptyState") {
                             Box(
                                 modifier = Modifier
@@ -604,7 +624,7 @@ fun SearchScreen(
                                         hideKeyboard()
                                         val trimmed = query.trim()
                                         if (trimmed.length >= 2) {
-                                            onSearch(trimmed, selectedType)
+                                            onSearch(trimmed, selectedType, sourceFilter)
                                         }
                                     },
                                 ),
@@ -635,7 +655,7 @@ fun SearchScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
             val filters = remember(strings) {
                 listOf(
                     "all" to strings.filterAll,
@@ -645,41 +665,57 @@ fun SearchScreen(
                     "playlist" to strings.filterPlaylists,
                 )
             }
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(filters, key = { it.first }, contentType = { "filterChip" }) { (key, label) ->
-                    val selected = selectedType == key
-                    Box(
-                        modifier = Modifier
-                            .height(34.dp)
-                            .liquidGlass(
-                                cornerRadius = 17.dp,
-                                isDark = deckColors.isDark,
-                                tint = if (selected) colorScheme.primary else Color.Transparent,
-                                strong = selected,
-                                blurRadius = 10.dp,
-                                refractionThickness = 12.dp,
-                                dispersion = 3.8f,
-                                shapeOverride = CircleShape,
-                                explicitBackdrop = searchScrollBackdrop,
-                                backdropMinIntervalMs = 60L,
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (hasYandexAuth) {
+                    SourceFilterMenuButton(
+                        selectedFilter = sourceFilter,
+                        onSelectFilter = onSelectSourceFilter,
+                        explicitBackdrop = searchScrollBackdrop,
+                    )
+                }
+                LazyRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    items(filters, key = { it.first }, contentType = { "filterChip" }) { (key, label) ->
+                        val selected = selectedType == key
+                        Box(
+                            modifier = Modifier
+                                .height(28.dp)
+                                .liquidGlass(
+                                    cornerRadius = 14.dp,
+                                    isDark = deckColors.isDark,
+                                    tint = if (selected) colorScheme.primary else Color.Transparent,
+                                    strong = selected,
+                                    blurRadius = 10.dp,
+                                    refractionThickness = 11.dp,
+                                    dispersion = 3.6f,
+                                    shapeOverride = CircleShape,
+                                    explicitBackdrop = searchScrollBackdrop,
+                                    backdropMinIntervalMs = 60L,
+                                )
+                                .then(
+                                    if (selected) {
+                                        Modifier.border(0.85.dp, colorScheme.primary.copy(alpha = 0.78f), CircleShape)
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .clickable(role = Role.Tab) { selectedType = key }
+                                .padding(horizontal = 10.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 11.5.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (selected) colorScheme.primary else colorScheme.onSurface,
                             )
-                            .then(
-                                if (selected) {
-                                    Modifier.border(1.dp, colorScheme.primary.copy(alpha = 0.78f), CircleShape)
-                                } else {
-                                    Modifier
-                                },
-                            )
-                            .clickable(role = Role.Tab) { selectedType = key }
-                            .padding(horizontal = 14.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = label,
-                            fontSize = 12.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (selected) colorScheme.primary else colorScheme.onSurface,
-                        )
+                        }
                     }
                 }
             }

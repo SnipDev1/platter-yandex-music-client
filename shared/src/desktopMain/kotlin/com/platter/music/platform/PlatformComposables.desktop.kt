@@ -86,7 +86,10 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.request.ImageRequest
+import com.platter.music.ui.auth.extractSoundCloudTokenFromAuthHeader
+import com.platter.music.ui.auth.extractSoundCloudTokenFromUrl
 import com.platter.music.ui.auth.extractTokenFromOAuthRedirect
+import com.platter.music.ui.auth.normalizeSoundCloudToken
 import com.platter.music.ui.components.DISC_RING_MID_FRAC
 import com.platter.music.ui.components.DISC_RING_WIDTH_FRAC
 import com.platter.music.ui.components.DiscMedalStyle
@@ -126,6 +129,10 @@ import org.cef.browser.CefBrowser
 import org.cef.browser.CefFrame
 import org.cef.handler.CefDisplayHandlerAdapter
 import org.cef.handler.CefRequestHandlerAdapter
+import org.cef.handler.CefResourceRequestHandler
+import org.cef.handler.CefResourceRequestHandlerAdapter
+import org.cef.misc.BoolRef
+import org.cef.misc.StringRef
 import org.cef.network.CefCookieManager
 import org.cef.network.CefRequest
 import org.jetbrains.skia.FilterTileMode
@@ -1495,6 +1502,267 @@ actual fun PlatformOAuthWebView(
                         ): Boolean = handleUrl(request?.url)
                     })
                     val browser = client.createBrowser(oauthUrl, false, false)
+                    client to browser
+                }
+
+                DisposableEffect(clientAndBrowser) {
+                    onDispose {
+                        runCatching { clientAndBrowser.second.close(true) }
+                        runCatching { clientAndBrowser.first.dispose() }
+                    }
+                }
+
+                SwingPanel(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = {
+                        JPanel(BorderLayout()).apply {
+                            add(clientAndBrowser.second.uiComponent, BorderLayout.CENTER)
+                        }
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+actual fun PlatformSoundCloudOAuthWebView(
+    onTokenCaptured: (String) -> Unit,
+    onClose: () -> Unit,
+) {
+    val scSignInUrl = "https://soundcloud.com/signin"
+    PlatformBackHandler(onBack = onClose)
+    val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
+    val uiActions = LocalPlatformUiActions.current
+    val jcefDir = LocalDesktopJcefDir.current
+    val currentOnToken by rememberUpdatedState(onTokenCaptured)
+
+    val capturedRef = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    var progressLabel by remember { mutableStateOf<String?>(null) }
+    var progressPct by remember { mutableFloatStateOf(0f) }
+    var cefApp by remember { mutableStateOf<CefApp?>(null) }
+    var loadFailed by remember { mutableStateOf(false) }
+    var retryNonce by remember { mutableIntStateOf(0) }
+
+    fun deliverSoundCloudToken(rawToken: String?) {
+        val token = normalizeSoundCloudToken(rawToken) ?: return
+        if (capturedRef.compareAndSet(false, true)) {
+            runCatching {
+                CefCookieManager.getGlobalManager()?.apply {
+                    deleteCookies("https://soundcloud.com", "oauth_token")
+                    deleteCookies("https://m.soundcloud.com", "oauth_token")
+                    deleteCookies("https://secure.soundcloud.com", "oauth_token")
+                    flushStore(null)
+                }
+            }
+            SwingUtilities.invokeLater {
+                currentOnToken(token)
+            }
+        }
+    }
+
+    fun pollSoundCloudCookie() {
+        if (capturedRef.get()) return
+        runCatching {
+            CefCookieManager.getGlobalManager()?.visitAllCookies(
+                object : org.cef.callback.CefCookieVisitor {
+                    override fun visit(
+                        cookie: org.cef.network.CefCookie?,
+                        count: Int,
+                        total: Int,
+                        delete: BoolRef?,
+                    ): Boolean {
+                        val name = cookie?.name
+                        val domain = cookie?.domain?.lowercase().orEmpty()
+                        if (name == "oauth_token" && (domain == "soundcloud.com" || domain.endsWith(".soundcloud.com"))) {
+                            val token = normalizeSoundCloudToken(cookie?.value)
+                            if (token != null) {
+                                delete?.set(true)
+                                deliverSoundCloudToken(token)
+                                return false
+                            }
+                        }
+                        return true
+                    }
+                },
+            )
+        }
+    }
+
+    LaunchedEffect(jcefDir, retryNonce) {
+        loadFailed = false
+        val acquired = DesktopOAuthBrowserHost.acquire(jcefDir) { state, pct ->
+            val label = state.name.lowercase().replaceFirstChar { it.uppercase() }
+            val normPct = (pct / 100f).coerceIn(0f, 1f)
+            SwingUtilities.invokeLater {
+                progressLabel = label
+                progressPct = normPct
+            }
+        }
+        if (acquired == null) {
+            loadFailed = true
+        } else {
+            runCatching {
+                CefCookieManager.getGlobalManager()?.apply {
+                    deleteCookies("https://soundcloud.com", "oauth_token")
+                    deleteCookies("https://m.soundcloud.com", "oauth_token")
+                    deleteCookies("https://secure.soundcloud.com", "oauth_token")
+                    flushStore(null)
+                }
+            }
+            cefApp = acquired
+        }
+    }
+
+    LaunchedEffect(cefApp) {
+        if (cefApp != null) {
+            while (!capturedRef.get()) {
+                kotlinx.coroutines.delay(900L)
+                pollSoundCloudCookie()
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colorScheme.background),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(colorScheme.surface)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = strings.soundCloudLoginTitle,
+                color = colorScheme.onSurface,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 15.sp,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { uiActions.openExternalUrl(scSignInUrl) }) {
+                    Icon(Icons.Rounded.OpenInBrowser, contentDescription = null)
+                    Spacer(Modifier.padding(horizontal = 4.dp))
+                    Text(strings.openInBrowserFallback)
+                }
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Rounded.Close, contentDescription = strings.close, tint = colorScheme.onSurface)
+                }
+            }
+        }
+
+        val activeApp = cefApp
+        when {
+            loadFailed -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(
+                        modifier = Modifier.widthIn(max = 420.dp).padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text(
+                            text = strings.jcefUnavailableMsg,
+                            color = colorScheme.onSurface,
+                            textAlign = TextAlign.Center,
+                        )
+                        Button(onClick = { uiActions.openExternalUrl(scSignInUrl) }) {
+                            Icon(Icons.Rounded.OpenInBrowser, contentDescription = null)
+                            Spacer(Modifier.padding(horizontal = 4.dp))
+                            Text(strings.openInBrowserFallback)
+                        }
+                        OutlinedButton(onClick = { retryNonce++ }) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null)
+                        }
+                    }
+                }
+            }
+
+            activeApp == null -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(
+                        modifier = Modifier.widthIn(max = 420.dp).padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text(
+                            text = strings.jcefPreparingMsg,
+                            color = colorScheme.onSurface,
+                            textAlign = TextAlign.Center,
+                        )
+                        LinearProgressIndicator(
+                            progress = { if (progressPct > 0f) progressPct else 0.15f },
+                            modifier = Modifier.fillMaxWidth().height(6.dp),
+                        )
+                        progressLabel?.let { lbl ->
+                            Text(lbl, color = colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                        }
+                        OutlinedButton(onClick = { uiActions.openExternalUrl(scSignInUrl) }) {
+                            Text(strings.openInBrowserFallback)
+                        }
+                    }
+                }
+            }
+
+            else -> {
+                val clientAndBrowser = remember(activeApp) {
+                    val client = activeApp.createClient()
+                    client.addDisplayHandler(object : CefDisplayHandlerAdapter() {
+                        override fun onAddressChange(browser: CefBrowser?, frame: CefFrame?, url: String?) {
+                            extractSoundCloudTokenFromUrl(url)?.let(::deliverSoundCloudToken)
+                            pollSoundCloudCookie()
+                        }
+                    })
+                    client.addRequestHandler(object : CefRequestHandlerAdapter() {
+                        override fun onBeforeBrowse(
+                            browser: CefBrowser?,
+                            frame: CefFrame?,
+                            request: CefRequest?,
+                            userGesture: Boolean,
+                            isRedirect: Boolean,
+                        ): Boolean {
+                            val reqUrl = request?.url
+                            val urlToken = extractSoundCloudTokenFromUrl(reqUrl)
+                            if (urlToken != null) {
+                                deliverSoundCloudToken(urlToken)
+                                return true
+                            }
+                            pollSoundCloudCookie()
+                            return false
+                        }
+
+                        override fun getResourceRequestHandler(
+                            browser: CefBrowser?,
+                            frame: CefFrame?,
+                            request: CefRequest?,
+                            isNavigation: Boolean,
+                            isDownload: Boolean,
+                            requestInitiator: String?,
+                            disableDefaultHandling: BoolRef?,
+                        ): CefResourceRequestHandler {
+                            return object : CefResourceRequestHandlerAdapter() {
+                                override fun onBeforeResourceLoad(
+                                    browser: CefBrowser?,
+                                    frame: CefFrame?,
+                                    request: CefRequest?,
+                                ): Boolean {
+                                    if (!capturedRef.get() && request != null) {
+                                        val host = runCatching { java.net.URI(request.url.orEmpty()).host?.lowercase().orEmpty() }.getOrDefault("")
+                                        if (host == "soundcloud.com" || host.endsWith(".soundcloud.com")) {
+                                            val authHeader = request.getHeaderByName("Authorization")
+                                                ?: request.getHeaderByName("authorization")
+                                            extractSoundCloudTokenFromAuthHeader(authHeader)?.let(::deliverSoundCloudToken)
+                                        }
+                                    }
+                                    return false
+                                }
+                            }
+                        }
+                    })
+                    val browser = client.createBrowser(scSignInUrl, false, false)
                     client to browser
                 }
 

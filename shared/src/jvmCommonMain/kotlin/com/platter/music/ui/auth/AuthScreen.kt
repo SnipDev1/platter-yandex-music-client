@@ -57,6 +57,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.platter.music.platform.PlatformOAuthWebView
+import com.platter.music.platform.PlatformSoundCloudOAuthWebView
 import com.platter.music.ui.components.trackTextInputFocus
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
@@ -69,12 +70,15 @@ fun AuthScreen(
     isLoading: Boolean,
     errorMessage: String?,
     onSubmitToken: (String) -> Unit,
+    onSubmitSoundCloudToken: (String) -> Unit = {},
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     var showWebView by remember { mutableStateOf(false) }
+    var showScWebView by remember { mutableStateOf(false) }
     var showManualInput by remember { mutableStateOf(false) }
+    var manualProviderIsSc by remember { mutableStateOf(false) }
     var manualToken by remember { mutableStateOf("") }
 
     if (showWebView) {
@@ -85,6 +89,16 @@ fun AuthScreen(
                 onSubmitToken(token)
             },
             onClose = { showWebView = false },
+        )
+        return
+    }
+    if (showScWebView) {
+        PlatformSoundCloudOAuthWebView(
+            onTokenCaptured = { token ->
+                showScWebView = false
+                onSubmitSoundCloudToken(token)
+            },
+            onClose = { showScWebView = false },
         )
         return
     }
@@ -180,6 +194,29 @@ fun AuthScreen(
                     }
                 }
 
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedButton(
+                    onClick = { showScWebView = true },
+                    enabled = !isLoading,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 50.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.2.dp, androidx.compose.ui.graphics.Color(0xFFFF5500).copy(alpha = 0.65f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = colorScheme.onBackground,
+                    ),
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.Login,
+                        contentDescription = null,
+                        tint = androidx.compose.ui.graphics.Color(0xFFFF5500),
+                    )
+                    Spacer(modifier = Modifier.size(10.dp))
+                    Text(strings.signInSoundCloud, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+
                 Spacer(modifier = Modifier.height(12.dp))
 
                 TextButton(onClick = { showManualInput = !showManualInput }) {
@@ -207,11 +244,42 @@ fun AuthScreen(
                         border = BorderStroke(1.dp, colorScheme.outline),
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                OutlinedButton(
+                                    onClick = { manualProviderIsSc = false },
+                                    modifier = Modifier.weight(1f),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (!manualProviderIsSc) colorScheme.primary else colorScheme.outline,
+                                    ),
+                                ) {
+                                    Text(
+                                        text = strings.sourceYandex,
+                                        color = if (!manualProviderIsSc) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { manualProviderIsSc = true },
+                                    modifier = Modifier.weight(1f),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (manualProviderIsSc) androidx.compose.ui.graphics.Color(0xFFFF5500) else colorScheme.outline,
+                                    ),
+                                ) {
+                                    Text(
+                                        text = strings.sourceSoundCloud,
+                                        color = if (manualProviderIsSc) androidx.compose.ui.graphics.Color(0xFFFF5500) else colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
                             OutlinedTextField(
                                 value = manualToken,
                                 onValueChange = { manualToken = it },
                                 label = { Text(strings.oauthTokenLabel) },
-                                placeholder = { Text("y0_AgAAA...") },
+                                placeholder = { Text(if (manualProviderIsSc) strings.soundCloudTokenPlaceholder else "y0_AgAAA...") },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(
                                     imeAction = ImeAction.Done,
@@ -221,8 +289,10 @@ fun AuthScreen(
                                 keyboardActions = KeyboardActions(
                                     onDone = {
                                         if (!isLoading && manualToken.isNotBlank()) {
-                                            val cleaned = extractTokenIfUrl(manualToken)
-                                            if (cleaned.isNotBlank()) onSubmitToken(cleaned)
+                                            val cleaned = extractTokenIfUrl(manualToken, isSoundCloud = manualProviderIsSc)
+                                            if (cleaned.isNotBlank()) {
+                                                if (manualProviderIsSc) onSubmitSoundCloudToken(cleaned) else onSubmitToken(cleaned)
+                                            }
                                         }
                                     },
                                 ),
@@ -239,8 +309,10 @@ fun AuthScreen(
                             Spacer(modifier = Modifier.height(12.dp))
                             OutlinedButton(
                                 onClick = {
-                                    val cleaned = extractTokenIfUrl(manualToken)
-                                    if (cleaned.isNotBlank()) onSubmitToken(cleaned)
+                                    val cleaned = extractTokenIfUrl(manualToken, isSoundCloud = manualProviderIsSc)
+                                    if (cleaned.isNotBlank()) {
+                                        if (manualProviderIsSc) onSubmitSoundCloudToken(cleaned) else onSubmitToken(cleaned)
+                                    }
                                 },
                                 enabled = !isLoading && manualToken.isNotBlank(),
                                 modifier = Modifier.fillMaxWidth(),
@@ -319,7 +391,61 @@ internal fun extractTokenFromOAuthRedirect(url: String): String? {
     return match?.groupValues?.getOrNull(1)
 }
 
-private fun extractTokenIfUrl(input: String): String {
+private fun extractTokenIfUrl(input: String, isSoundCloud: Boolean = false): String {
     val trimmed = input.trim()
+    if (isSoundCloud) {
+        return extractSoundCloudTokenFromUrl(trimmed) ?: normalizeSoundCloudToken(trimmed) ?: trimmed
+    }
     return extractTokenFromOAuthRedirect(trimmed) ?: trimmed
+}
+
+internal fun normalizeSoundCloudToken(raw: String?): String? {
+    var value = raw?.trim()?.trim('"', '\'') ?: return null
+    if (value.startsWith("oauth ", ignoreCase = true)) {
+        value = value.substring(6).trim()
+    } else if (value.startsWith("bearer ", ignoreCase = true)) {
+        value = value.substring(7).trim()
+    }
+    if ('%' in value) {
+        value = runCatching { java.net.URLDecoder.decode(value, "UTF-8") }.getOrDefault(value)
+    }
+    value = value.trim().trim('"', '\'')
+    if (value.length !in 8..4096 || value.any { it.isWhitespace() }) return null
+    return value
+}
+
+internal fun extractSoundCloudTokenFromCookies(cookieHeader: String?): String? {
+    val raw = cookieHeader ?: return null
+    val match = Regex("""(?:^|;\s*)oauth_token=([^;\s]+)""").find(raw) ?: return null
+    return normalizeSoundCloudToken(match.groupValues.getOrNull(1))
+}
+
+internal fun extractSoundCloudTokenFromAuthHeader(headerValue: String?): String? {
+    val trimmed = headerValue?.trim() ?: return null
+    if (!trimmed.startsWith("oauth ", ignoreCase = true) && !trimmed.startsWith("bearer ", ignoreCase = true)) {
+        return null
+    }
+    return normalizeSoundCloudToken(trimmed)
+}
+
+internal fun extractSoundCloudTokenFromUrl(url: String?): String? {
+    val raw = url?.trim() ?: return null
+    val parsed = runCatching { java.net.URI(raw) }.getOrNull() ?: return null
+    if (!parsed.scheme.equals("https", ignoreCase = true)) return null
+    val host = parsed.host?.lowercase().orEmpty()
+    if (host != "soundcloud.com" && !host.endsWith(".soundcloud.com")) return null
+    val match = Regex("""[#&?](?:oauth_token|access_token)=([^&#\s]+)""").find(raw) ?: return null
+    return normalizeSoundCloudToken(match.groupValues.getOrNull(1))
+}
+
+internal fun cleanAndroidWebViewUserAgent(defaultUa: String?): String {
+    val fallback =
+        "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+    val raw = defaultUa?.trim()?.takeIf { it.isNotEmpty() } ?: return fallback
+    return raw
+        .replace(Regex(""";\s*wv\b""", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("""Version/\d+(?:\.\d+)*\s*""", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("""\s{2,}"""), " ")
+        .trim()
+        .ifEmpty { fallback }
 }

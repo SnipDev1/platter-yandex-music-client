@@ -1022,10 +1022,7 @@ private fun TopArtistRow(
                 border = BorderStroke(1.dp, colorScheme.outline),
             ) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    val url = artist.coverUri?.let { raw ->
-                        val sized = raw.replace("%%", "200x200")
-                        if (sized.startsWith("http")) sized else "https://$sized"
-                    }
+                    val url = com.platter.music.domain.model.formatYandexCoverUrl(artist.coverUri, 200)
                     if (url != null) {
                         AsyncImage(
                             model = url,

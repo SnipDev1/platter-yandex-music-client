@@ -7,8 +7,12 @@ import com.platter.music.domain.model.AppLanguage
 import com.platter.music.domain.model.AudioQuality
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.RepeatMode
+import com.platter.music.domain.model.SearchSourceFilter
+import com.platter.music.domain.model.SoundCloudAccountInfo
+import com.platter.music.domain.model.SoundCloudRoutingMode
 import com.platter.music.domain.model.ThemeMode
 import com.platter.music.domain.model.Track
+import com.platter.music.domain.model.WaveSourceMode
 import com.platter.music.platform.KeyValueStore
 import java.io.File
 import java.nio.file.Files
@@ -59,6 +63,13 @@ data class AppSettings(
     val holidayThemeEnabled: Boolean = true,
     val holidayBlizzardIntroSeen: Boolean = false,
     val accountInfo: AccountInfo? = null,
+    val soundCloudAccountInfo: SoundCloudAccountInfo? = null,
+    val soundCloudRoutingMode: SoundCloudRoutingMode = SoundCloudRoutingMode.DIRECT,
+    val soundCloudProxyUrl: String = "",
+    val soundCloudGoFallbackEnabled: Boolean = true,
+    val waveSourceMode: WaveSourceMode = WaveSourceMode.AUTO,
+    val collectionSourceFilter: SearchSourceFilter = SearchSourceFilter.ALL,
+    val searchSourceFilter: SearchSourceFilter = SearchSourceFilter.ALL,
 )
 
 class AppPreferences(
@@ -188,6 +199,50 @@ class AppPreferences(
             store.putString(KEY_ACCOUNT, json.encodeToString(info))
         }
         _settings.update { it.copy(accountInfo = info) }
+    }
+
+    fun setSoundCloudAccountInfo(info: SoundCloudAccountInfo?) {
+        if (info == null) {
+            store.remove(KEY_SC_ACCOUNT)
+        } else {
+            store.putString(KEY_SC_ACCOUNT, json.encodeToString(info))
+        }
+        _settings.update { it.copy(soundCloudAccountInfo = info) }
+    }
+
+    fun setSoundCloudRoutingMode(mode: SoundCloudRoutingMode) {
+        store.putString(KEY_SC_ROUTING_MODE, mode.name)
+        _settings.update { it.copy(soundCloudRoutingMode = mode) }
+    }
+
+    fun setSoundCloudProxyUrl(url: String) {
+        val cleaned = url.trim().take(240)
+        if (cleaned.isEmpty()) {
+            store.remove(KEY_SC_PROXY_URL)
+        } else {
+            store.putString(KEY_SC_PROXY_URL, cleaned)
+        }
+        _settings.update { it.copy(soundCloudProxyUrl = cleaned) }
+    }
+
+    fun setSoundCloudGoFallbackEnabled(enabled: Boolean) {
+        store.putBoolean(KEY_SC_GO_FALLBACK_ENABLED, enabled)
+        _settings.update { it.copy(soundCloudGoFallbackEnabled = enabled) }
+    }
+
+    fun setWaveSourceMode(mode: WaveSourceMode) {
+        store.putString(KEY_WAVE_SOURCE_MODE, mode.name)
+        _settings.update { it.copy(waveSourceMode = mode) }
+    }
+
+    fun getCachedSoundCloudClientId(): String? =
+        store.getString(KEY_SC_CLIENT_ID, null)?.takeIf { it.isNotBlank() }
+
+    fun saveCachedSoundCloudClientId(clientId: String) {
+        val cleaned = clientId.trim()
+        if (cleaned.isNotEmpty()) {
+            store.putString(KEY_SC_CLIENT_ID, cleaned)
+        }
     }
 
     fun getHiddenHistoryTrackIds(): Set<String> =
@@ -456,6 +511,16 @@ class AppPreferences(
     fun getDesktopVolume(): Float =
         store.getLong(KEY_DESKTOP_VOLUME_PERMIL, 1000L).coerceIn(0L, 1000L) / 1000f
 
+    fun setCollectionSourceFilter(filter: SearchSourceFilter) {
+        store.putString(KEY_COLLECTION_SOURCE_FILTER, filter.name)
+        _settings.update { it.copy(collectionSourceFilter = filter) }
+    }
+
+    fun setSearchSourceFilter(filter: SearchSourceFilter) {
+        store.putString(KEY_SEARCH_SOURCE_FILTER, filter.name)
+        _settings.update { it.copy(searchSourceFilter = filter) }
+    }
+
     fun setDesktopVolume(volume: Float) {
         store.putLong(KEY_DESKTOP_VOLUME_PERMIL, (volume.coerceIn(0f, 1f) * 1000f).toLong())
     }
@@ -503,6 +568,26 @@ class AppPreferences(
             runCatching { json.decodeFromString<AccountInfo>(raw) }.getOrNull()
         }
 
+        val scAccount = store.getString(KEY_SC_ACCOUNT, null)?.let { raw ->
+            runCatching { json.decodeFromString<SoundCloudAccountInfo>(raw) }.getOrNull()
+        }
+
+        val scRoutingMode = store.getString(KEY_SC_ROUTING_MODE, null)?.let { name ->
+            SoundCloudRoutingMode.entries.firstOrNull { it.name == name }
+        } ?: SoundCloudRoutingMode.DIRECT
+
+        val waveSourceMode = store.getString(KEY_WAVE_SOURCE_MODE, null)?.let { name ->
+            WaveSourceMode.entries.firstOrNull { it.name == name }
+        } ?: WaveSourceMode.AUTO
+
+        val collectionSourceFilter = store.getString(KEY_COLLECTION_SOURCE_FILTER, null)?.let { name ->
+            SearchSourceFilter.entries.firstOrNull { it.name == name }
+        } ?: SearchSourceFilter.ALL
+
+        val searchSourceFilter = store.getString(KEY_SEARCH_SOURCE_FILTER, null)?.let { name ->
+            SearchSourceFilter.entries.firstOrNull { it.name == name }
+        } ?: SearchSourceFilter.ALL
+
         return AppSettings(
             themeMode = themeMode,
             coverAccentEnabled = store.getBoolean(KEY_COVER_ACCENT, true),
@@ -525,6 +610,13 @@ class AppPreferences(
             holidayThemeEnabled = store.getBoolean(KEY_HOLIDAY_THEME_ENABLED, true),
             holidayBlizzardIntroSeen = store.getBoolean(KEY_HOLIDAY_BLIZZARD_INTRO_SEEN, false),
             accountInfo = account,
+            soundCloudAccountInfo = scAccount,
+            soundCloudRoutingMode = scRoutingMode,
+            soundCloudProxyUrl = store.getString(KEY_SC_PROXY_URL, null).orEmpty(),
+            soundCloudGoFallbackEnabled = store.getBoolean(KEY_SC_GO_FALLBACK_ENABLED, true),
+            waveSourceMode = waveSourceMode,
+            collectionSourceFilter = collectionSourceFilter,
+            searchSourceFilter = searchSourceFilter,
         )
     }
 
@@ -563,6 +655,14 @@ class AppPreferences(
         const val KEY_AUTO_PRELOAD_WIFI_ONLY = "auto_preload_wifi_only"
         const val KEY_HOLIDAY_THEME_ENABLED = "holiday_theme_enabled"
         const val KEY_HOLIDAY_BLIZZARD_INTRO_SEEN = "holiday_blizzard_intro_seen"
+        const val KEY_SC_ACCOUNT = "sc_account_info"
+        const val KEY_SC_ROUTING_MODE = "sc_routing_mode"
+        const val KEY_SC_PROXY_URL = "sc_proxy_url"
+        const val KEY_SC_GO_FALLBACK_ENABLED = "sc_go_fallback_enabled"
+        const val KEY_WAVE_SOURCE_MODE = "wave_source_mode"
+        const val KEY_COLLECTION_SOURCE_FILTER = "collection_source_filter"
+        const val KEY_SEARCH_SOURCE_FILTER = "search_source_filter"
+        const val KEY_SC_CLIENT_ID = "sc_client_id"
         const val KEY_DESKTOP_VOLUME_PERMIL = "desktop_volume_permil"
         const val KEY_CHAT_DRAFTS = "chat_drafts_json"
         const val FILE_CLOUD_STATS = "cloud_stats_cache.json"

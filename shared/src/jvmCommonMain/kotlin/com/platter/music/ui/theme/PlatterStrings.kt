@@ -69,6 +69,36 @@ interface PlatterStrings {
     val connectAccount: String
     val yandexIdLoginTitle: String
     val authFailed: String
+    val signInSoundCloud: String
+    val soundCloudLoginTitle: String
+    val soundCloudTokenPlaceholder: String
+    val musicServicesSection: String
+    val soundCloudName: String
+    val connectedLabel: String
+    val notConnectedLabel: String
+    val connectAction: String
+    val disconnectAction: String
+    val scRoutingTitle: String
+    val scRoutingDirect: String
+    val scRoutingRelay: String
+    val scRoutingProxy: String
+    val scProxyUrlLabel: String
+    val scTestConnection: String
+    val scGoFallbackTitle: String
+    val scGoFallbackSubtitle: String
+    val sourceAll: String
+    val sourceYandex: String
+    val sourceSoundCloud: String
+    val waveSourceTitle: String
+    val waveSourceAuto: String
+    val waveSourceMix: String
+    val repostAction: String
+    val repostedAction: String
+    val scLikesTitle: String
+    val ymLikesTitle: String
+    val scFeedTitle: String
+    val scRepostsTitle: String
+    val playlistProviderLabel: String
     // Collection
     val libraryHeader: String
     val collectionTitle: String
@@ -556,7 +586,11 @@ interface PlatterStrings {
 
     fun crateTitle(crate: Crate): String = when (crate.id) {
         MusicRepository.MY_WAVE_CRATE_ID -> myWaveTitle
-        MusicRepository.LIKES_CRATE_ID -> likesTitle
+        MusicRepository.ALL_LIKES_CRATE_ID -> likesTitle
+        MusicRepository.LIKES_CRATE_ID -> if (crate.title.endsWith("YM")) ymLikesTitle else likesTitle
+        MusicRepository.SC_LIKES_CRATE_ID -> if (crate.title.endsWith("SC")) scLikesTitle else likesTitle
+        MusicRepository.SC_FEED_CRATE_ID -> scFeedTitle
+        MusicRepository.SC_REPOSTS_CRATE_ID -> scRepostsTitle
         MusicRepository.HISTORY_CRATE_ID -> historyTitle
         MusicRepository.OFFLINE_CRATE_ID -> downloadedTitle
         MusicRepository.LOCAL_DEVICE_CRATE_ID -> onDeviceTitle
@@ -2704,6 +2738,36 @@ object EnglishStrings : PlatterStrings {
     override val connectAccount = "Connect Account"
     override val yandexIdLoginTitle = "Yandex ID Sign In"
     override val authFailed = "Failed to sign in to Yandex Music"
+    override val signInSoundCloud = "Sign in with SoundCloud"
+    override val soundCloudLoginTitle = "SoundCloud Sign In"
+    override val soundCloudTokenPlaceholder = "2-298482-..."
+    override val musicServicesSection = "Music Services"
+    override val soundCloudName = "SoundCloud"
+    override val connectedLabel = "Connected"
+    override val notConnectedLabel = "Not connected"
+    override val connectAction = "Connect"
+    override val disconnectAction = "Disconnect"
+    override val scRoutingTitle = "SoundCloud routing"
+    override val scRoutingDirect = "Direct"
+    override val scRoutingRelay = "Platter Server"
+    override val scRoutingProxy = "Proxy"
+    override val scProxyUrlLabel = "http://host:port or socks5://host:port"
+    override val scTestConnection = "Test"
+    override val scGoFallbackTitle = "Full tracks instead of Go+ 30s"
+    override val scGoFallbackSubtitle = "Replace 30-second Go+ previews with YM or alternative SC uploads"
+    override val sourceAll = "All"
+    override val sourceYandex = "YM"
+    override val sourceSoundCloud = "SC"
+    override val waveSourceTitle = "Wave source"
+    override val waveSourceAuto = "Auto"
+    override val waveSourceMix = "Mix"
+    override val repostAction = "Repost"
+    override val repostedAction = "Reposted"
+    override val scLikesTitle = "Likes SC"
+    override val ymLikesTitle = "Likes YM"
+    override val scFeedTitle = "SoundCloud Feed"
+    override val scRepostsTitle = "SoundCloud Reposts"
+    override val playlistProviderLabel = "Service"
     override val libraryHeader = "LIBRARY"
     override val collectionTitle = "Collection"
     override val forYouSection = "Made for you"
@@ -3050,6 +3114,36 @@ object RussianStrings : PlatterStrings {
     override val connectAccount = "Подключить аккаунт"
     override val yandexIdLoginTitle = "Вход в Яндекс ID"
     override val authFailed = "Не удалось войти в Яндекс Музыку"
+    override val signInSoundCloud = "Войти через SoundCloud"
+    override val soundCloudLoginTitle = "Вход в SoundCloud"
+    override val soundCloudTokenPlaceholder = "2-298482-..."
+    override val musicServicesSection = "Музыкальные сервисы"
+    override val soundCloudName = "SoundCloud"
+    override val connectedLabel = "Подключён"
+    override val notConnectedLabel = "Не подключён"
+    override val connectAction = "Подключить"
+    override val disconnectAction = "Отключить"
+    override val scRoutingTitle = "Сеть SoundCloud"
+    override val scRoutingDirect = "Напрямую"
+    override val scRoutingRelay = "Сервер Platter"
+    override val scRoutingProxy = "Прокси"
+    override val scProxyUrlLabel = "http://host:port или socks5://host:port"
+    override val scTestConnection = "Проверить"
+    override val scGoFallbackTitle = "Полные треки вместо Go+ 30с"
+    override val scGoFallbackSubtitle = "Искать полную версию в ЯМ или альтернативных загрузках SC"
+    override val sourceAll = "Все"
+    override val sourceYandex = "ЯМ"
+    override val sourceSoundCloud = "SC"
+    override val waveSourceTitle = "Источник Волны"
+    override val waveSourceAuto = "Авто"
+    override val waveSourceMix = "Микс"
+    override val repostAction = "Репост"
+    override val repostedAction = "В репостах"
+    override val scLikesTitle = "Мне нравится SC"
+    override val ymLikesTitle = "Мне нравится YM"
+    override val scFeedTitle = "Лента SoundCloud"
+    override val scRepostsTitle = "Репосты SoundCloud"
+    override val playlistProviderLabel = "Сервис"
     override val libraryHeader = "МЕДИАТЕКА"
     override val collectionTitle = "Коллекция"
     override val forYouSection = "Для вас"
@@ -3396,6 +3490,36 @@ object UkrainianStrings : PlatterStrings {
     override val connectAccount = "Підключити акаунт"
     override val yandexIdLoginTitle = "Вхід у Яндекс ID"
     override val authFailed = "Не вдалося увійти в Яндекс Музику"
+    override val signInSoundCloud = "Увійти через SoundCloud"
+    override val soundCloudLoginTitle = "Вхід у SoundCloud"
+    override val soundCloudTokenPlaceholder = "2-298482-..."
+    override val musicServicesSection = "Музичні сервіси"
+    override val soundCloudName = "SoundCloud"
+    override val connectedLabel = "Підключено"
+    override val notConnectedLabel = "Не підключено"
+    override val connectAction = "Підключити"
+    override val disconnectAction = "Відключити"
+    override val scRoutingTitle = "Мережа SoundCloud"
+    override val scRoutingDirect = "Напряму"
+    override val scRoutingRelay = "Сервер Platter"
+    override val scRoutingProxy = "Проксі"
+    override val scProxyUrlLabel = "http://host:port або socks5://host:port"
+    override val scTestConnection = "Перевірити"
+    override val scGoFallbackTitle = "Повні треки замість Go+ 30с"
+    override val scGoFallbackSubtitle = "Шукати повну версію в ЯМ або інших завантаженнях SC"
+    override val sourceAll = "Усі"
+    override val sourceYandex = "ЯМ"
+    override val sourceSoundCloud = "SC"
+    override val waveSourceTitle = "Джерело Хвилі"
+    override val waveSourceAuto = "Авто"
+    override val waveSourceMix = "Мікс"
+    override val repostAction = "Репост"
+    override val repostedAction = "У репостах"
+    override val scLikesTitle = "Мені подобається SC"
+    override val ymLikesTitle = "Мені подобається YM"
+    override val scFeedTitle = "Стрічка SoundCloud"
+    override val scRepostsTitle = "Репости SoundCloud"
+    override val playlistProviderLabel = "Сервіс"
     override val libraryHeader = "МЕДІАТЕКА"
     override val collectionTitle = "Колекція"
     override val forYouSection = "Для вас"

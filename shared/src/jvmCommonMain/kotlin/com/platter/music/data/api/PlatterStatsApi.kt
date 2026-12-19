@@ -13,6 +13,7 @@ import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.Track
 import java.io.IOException
+import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -23,6 +24,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -112,6 +114,41 @@ data class CloudAuthResponseDto(
     @SerialName("token_type") val tokenType: String = "Bearer",
     val uid: Long,
     @SerialName("expires_at_ms") val expiresAtMs: Long = 0L,
+)
+
+@Serializable
+data class CloudTokenAuthRequest(
+    val token: String,
+)
+
+@Serializable
+data class CloudProviderIdentityDto(
+    val provider: String,
+    @SerialName("provider_uid") val providerUid: String,
+    val login: String? = null,
+    @SerialName("linked_at_ms") val linkedAtMs: Long = 0L,
+)
+
+@Serializable
+data class CloudProvidersResponseDto(
+    val providers: List<CloudProviderIdentityDto> = emptyList(),
+)
+
+@Serializable
+data class CloudScProxyRequest(
+    val url: String,
+    val method: String = "GET",
+    @SerialName("sc_token") val scToken: String? = null,
+    val body: JsonElement? = null,
+    @SerialName("sign_media_url") val signMediaUrl: Boolean = false,
+)
+
+@Serializable
+data class CloudScProxyResponse(
+    @SerialName("status_code") val statusCode: Int,
+    @SerialName("content_type") val contentType: String = "",
+    val body: String = "",
+    @SerialName("signed_url") val signedUrl: String? = null,
 )
 
 @Serializable
@@ -423,6 +460,81 @@ class PlatterStatsApi(
                 .build()
             executeAndDecode(req)
         }
+
+    suspend fun authenticateWithSoundCloudToken(scToken: String): CloudAuthResponseDto =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url("$normalizedBaseUrl/v1/auth/soundcloud")
+                .post(json.encodeToString(CloudTokenAuthRequest(scToken)).toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+            executeAndDecode(req)
+        }
+
+    suspend fun getProviders(jwt: String): List<CloudProviderIdentityDto> =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url("$normalizedBaseUrl/v1/auth/providers")
+                .header("Authorization", "Bearer $jwt")
+                .get()
+                .build()
+            executeAndDecode<CloudProvidersResponseDto>(req).providers
+        }
+
+    suspend fun linkSoundCloud(jwt: String, scToken: String): List<CloudProviderIdentityDto> =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url("$normalizedBaseUrl/v1/auth/link/soundcloud")
+                .header("Authorization", "Bearer $jwt")
+                .post(json.encodeToString(CloudTokenAuthRequest(scToken)).toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+            executeAndDecode<CloudProvidersResponseDto>(req).providers
+        }
+
+    suspend fun linkYandex(jwt: String, yandexToken: String): List<CloudProviderIdentityDto> =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url("$normalizedBaseUrl/v1/auth/link/yandex")
+                .header("Authorization", "Bearer $jwt")
+                .post(json.encodeToString(CloudTokenAuthRequest(yandexToken)).toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+            executeAndDecode<CloudProvidersResponseDto>(req).providers
+        }
+
+    suspend fun unlinkProvider(jwt: String, provider: String): List<CloudProviderIdentityDto> =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url("$normalizedBaseUrl/v1/auth/link/$provider")
+                .header("Authorization", "Bearer $jwt")
+                .delete()
+                .build()
+            executeAndDecode<CloudProvidersResponseDto>(req).providers
+        }
+
+    fun buildSoundCloudImageRelayUrl(rawImageUrl: String): String =
+        "$normalizedBaseUrl/v1/sc/image?url=${URLEncoder.encode(rawImageUrl, "UTF-8")}"
+
+    suspend fun proxySoundCloud(
+        jwt: String,
+        url: String,
+        method: String = "GET",
+        scToken: String? = null,
+        bodyJson: JsonElement? = null,
+        signMediaUrl: Boolean = false,
+    ): CloudScProxyResponse = withContext(Dispatchers.IO) {
+        val payload = CloudScProxyRequest(
+            url = url,
+            method = method,
+            scToken = scToken,
+            body = bodyJson,
+            signMediaUrl = signMediaUrl,
+        )
+        val req = Request.Builder()
+            .url("$normalizedBaseUrl/v1/sc/proxy")
+            .header("Authorization", "Bearer $jwt")
+            .post(json.encodeToString(payload).toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        executeAndDecode(req)
+    }
 
     suspend fun ingestEvents(
         jwt: String,

@@ -58,7 +58,10 @@ import com.platter.music.data.repository.FckCensorStatus
 import com.platter.music.domain.model.AppLanguage
 import com.platter.music.domain.model.AudioQuality
 import com.platter.music.domain.model.Crate
+import com.platter.music.domain.model.SoundCloudRoutingMode
 import com.platter.music.domain.model.ThemeMode
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.ui.components.FriendPrivacySettingsContent
 import com.platter.music.ui.components.trackTextInputFocus
@@ -104,6 +107,18 @@ fun SettingsScreen(
     userCrates: List<Crate> = emptyList(),
     onUpdateFriendPrivacy: (FriendPrivacySettings) -> Unit = {},
     onToggleHiddenPlaylist: (Int) -> Unit = {},
+    hasYandexAuth: Boolean = true,
+    hasSoundCloudAuth: Boolean = false,
+    isConnectingYandex: Boolean = false,
+    isConnectingSoundCloud: Boolean = false,
+    onConnectYandex: () -> Unit = {},
+    onDisconnectYandex: () -> Unit = {},
+    onConnectSoundCloud: () -> Unit = {},
+    onDisconnectSoundCloud: () -> Unit = {},
+    onSelectSoundCloudRouting: (SoundCloudRoutingMode) -> Unit = {},
+    onSetSoundCloudProxyUrl: (String) -> Unit = {},
+    onTestSoundCloudConnection: (suspend () -> Result<String>)? = null,
+    onToggleSoundCloudGoFallback: (Boolean) -> Unit = {},
     onLogout: () -> Unit,
     topContentPadding: Dp = 12.dp,
     bottomContentPadding: Dp = 16.dp,
@@ -113,9 +128,13 @@ fun SettingsScreen(
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     val uiActions = LocalPlatformUiActions.current
+    val scope = rememberCoroutineScope()
     var confirmClearCloud by remember { mutableStateOf(false) }
     var confirmClearOffline by remember { mutableStateOf(false) }
     var confirmLogout by remember { mutableStateOf(false) }
+    var scProxyDraft by remember(settings.soundCloudProxyUrl) { mutableStateOf(settings.soundCloudProxyUrl) }
+    var scTestStatus by remember { mutableStateOf<String?>(null) }
+    var isTestingSc by remember { mutableStateOf(false) }
     var minimizeToTray by remember { mutableStateOf(uiActions.isMinimizeToTrayEnabled()) }
     var localMusicFolders by remember { mutableStateOf(uiActions.getLocalMusicFolders()) }
 
@@ -189,6 +208,217 @@ fun SettingsScreen(
                 }
             }
         }
+
+        // Music Services card (Yandex Music + SoundCloud + Routing + Go+ Fallback)
+        Text(strings.musicServicesSection, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = Color.Transparent,
+            shadowElevation = 0.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .liquidGlass(
+                    cornerRadius = 22.dp,
+                    isDark = deckColors.isDark,
+                    useContentBackdrop = false,
+                    refractionThickness = 14.dp,
+                ),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(strings.yandexMusic, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        Text(
+                            text = if (hasYandexAuth) {
+                                "${strings.connectedLabel}${settings.accountInfo?.login?.takeIf { it.isNotBlank() && !hasSoundCloudAuth || hasYandexAuth }?.let { " · $it" }.orEmpty()}"
+                            } else {
+                                strings.notConnectedLabel
+                            },
+                            fontSize = 12.sp,
+                            color = if (hasYandexAuth) colorScheme.primary else colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (hasYandexAuth) {
+                        if (hasSoundCloudAuth) {
+                            TextButton(onClick = onDisconnectYandex) {
+                                Text(strings.disconnectAction, color = colorScheme.error)
+                            }
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = onConnectYandex,
+                            enabled = !isConnectingYandex,
+                            shape = CircleShape,
+                        ) {
+                            if (isConnectingYandex) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                            } else {
+                                Text(strings.connectAction)
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(strings.soundCloudName, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        val scUser = settings.soundCloudAccountInfo?.username
+                        Text(
+                            text = if (hasSoundCloudAuth) {
+                                "${strings.connectedLabel}${scUser?.let { " · @$it" }.orEmpty()}"
+                            } else {
+                                strings.notConnectedLabel
+                            },
+                            fontSize = 12.sp,
+                            color = if (hasSoundCloudAuth) Color(0xFFFF5500) else colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (hasSoundCloudAuth) {
+                        if (hasYandexAuth) {
+                            TextButton(onClick = onDisconnectSoundCloud) {
+                                Text(strings.disconnectAction, color = colorScheme.error)
+                            }
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = onConnectSoundCloud,
+                            enabled = !isConnectingSoundCloud,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, Color(0xFFFF5500).copy(alpha = 0.6f)),
+                        ) {
+                            if (isConnectingSoundCloud) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Color(0xFFFF5500),
+                                )
+                            } else {
+                                Text(strings.connectAction, color = Color(0xFFFF5500))
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = strings.scRoutingTitle,
+                    fontSize = 12.5.sp,
+                    color = colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.Medium,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(CircleShape)
+                        .background(colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                        .padding(4.dp),
+                ) {
+                    val routingModes = listOf(
+                        SoundCloudRoutingMode.DIRECT to strings.scRoutingDirect,
+                        SoundCloudRoutingMode.PLATTER_RELAY to strings.scRoutingRelay,
+                        SoundCloudRoutingMode.CUSTOM_PROXY to strings.scRoutingProxy,
+                    )
+                    routingModes.forEach { (mode, label) ->
+                        val selected = settings.soundCloudRoutingMode == mode
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(CircleShape)
+                                .background(if (selected) Color(0xFFFF5500).copy(alpha = 0.90f) else Color.Transparent)
+                                .clickable { onSelectSoundCloudRouting(mode) }
+                                .padding(vertical = 7.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (selected) Color.White else colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+
+                if (settings.soundCloudRoutingMode == SoundCloudRoutingMode.CUSTOM_PROXY) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = scProxyDraft,
+                            onValueChange = { scProxyDraft = it },
+                            label = { Text(strings.scProxyUrlLabel, fontSize = 12.sp) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).trackTextInputFocus(),
+                        )
+                        OutlinedButton(
+                            onClick = { onSetSoundCloudProxyUrl(scProxyDraft) },
+                            shape = CircleShape,
+                        ) {
+                            Text(strings.apply)
+                        }
+                    }
+                }
+
+                if (onTestSoundCloudConnection != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = scTestStatus ?: "SoundCloud API",
+                            fontSize = 12.sp,
+                            color = colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        OutlinedButton(
+                            enabled = !isTestingSc,
+                            onClick = {
+                                scope.launch {
+                                    isTestingSc = true
+                                    val res = onTestSoundCloudConnection.invoke()
+                                    scTestStatus = res.getOrElse { it.localizedMessage ?: "Error" }
+                                    isTestingSc = false
+                                }
+                            },
+                            shape = CircleShape,
+                        ) {
+                            Text(if (isTestingSc) "…" else strings.scTestConnection)
+                        }
+                    }
+                }
+            }
+        }
+
+        SettingToggleRow(
+            title = strings.scGoFallbackTitle,
+            subtitle = strings.scGoFallbackSubtitle,
+            checked = settings.soundCloudGoFallbackEnabled,
+            onCheckedChange = onToggleSoundCloudGoFallback,
+        )
 
         // Theme selector
         Text(strings.themeSection, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)

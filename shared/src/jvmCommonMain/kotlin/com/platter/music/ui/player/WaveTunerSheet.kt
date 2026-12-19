@@ -97,6 +97,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineStart
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.WavePreset
+import com.platter.music.domain.model.WaveSourceMode
 import com.platter.music.domain.model.WaveTuning
 import com.platter.music.ui.components.rememberVerticalSheetSwipeState
 import com.platter.music.ui.components.trackTextInputFocus
@@ -117,6 +118,9 @@ fun WaveTunerSheet(
     onOpenProgressChanged: ((Float) -> Unit)? = null,
     onSavePreset: (name: String, tuning: WaveTuning) -> Unit = { _, _ -> },
     onDeletePreset: (presetId: String) -> Unit = {},
+    showWaveSourceSelector: Boolean = false,
+    waveSourceMode: WaveSourceMode = WaveSourceMode.AUTO,
+    onSelectWaveSourceMode: (WaveSourceMode) -> Unit = {},
     onApply: (WaveTuning) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
@@ -468,6 +472,9 @@ fun WaveTunerSheet(
                                     },
                                     onSavePreset = onSavePreset,
                                     onDeletePreset = onDeletePreset,
+                                    showWaveSourceSelector = showWaveSourceSelector,
+                                    waveSourceMode = waveSourceMode,
+                                    onSelectWaveSourceMode = onSelectWaveSourceMode,
                                     onApply = {
                                         onApply(WaveTuning(moodEnergy = mood, diversity = diversity, language = language))
                                         triggerDismiss()
@@ -624,6 +631,9 @@ fun WaveTunerSheet(
                             },
                             onSavePreset = onSavePreset,
                             onDeletePreset = onDeletePreset,
+                            showWaveSourceSelector = showWaveSourceSelector,
+                            waveSourceMode = waveSourceMode,
+                            onSelectWaveSourceMode = onSelectWaveSourceMode,
                             onApply = {
                                 onApply(WaveTuning(moodEnergy = mood, diversity = diversity, language = language))
                                 triggerDismiss()
@@ -658,6 +668,9 @@ private fun WaveTunerControlsBody(
     onReset: () -> Unit,
     onSavePreset: (name: String, tuning: WaveTuning) -> Unit,
     onDeletePreset: (presetId: String) -> Unit,
+    showWaveSourceSelector: Boolean = false,
+    waveSourceMode: WaveSourceMode = WaveSourceMode.AUTO,
+    onSelectWaveSourceMode: (WaveSourceMode) -> Unit = {},
     onApply: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -677,6 +690,23 @@ private fun WaveTunerControlsBody(
             verticalArrangement = Arrangement.spacedBy(14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            if (showWaveSourceSelector) {
+                TunerGroupCard(title = strings.waveSourceTitle) {
+                    val modes = listOf(
+                        WaveSourceMode.AUTO to strings.waveSourceAuto,
+                        WaveSourceMode.YANDEX to strings.sourceYandex,
+                        WaveSourceMode.SOUNDCLOUD to strings.sourceSoundCloud,
+                        WaveSourceMode.MIX to strings.waveSourceMix,
+                    )
+                    modes.forEach { (mode, label) ->
+                        TunerPill(
+                            label = label,
+                            selected = waveSourceMode == mode,
+                            onClick = { onSelectWaveSourceMode(mode) },
+                        )
+                    }
+                }
+            }
             TunerGroupCard(title = strings.waveTunerMood) {
                 val moods = listOf(
                     null to strings.moodAny,

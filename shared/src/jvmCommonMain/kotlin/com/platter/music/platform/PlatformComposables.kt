@@ -238,6 +238,12 @@ expect fun PlatformOAuthWebView(
     onClose: () -> Unit,
 )
 
+@Composable
+expect fun PlatformSoundCloudOAuthWebView(
+    onTokenCaptured: (String) -> Unit,
+    onClose: () -> Unit,
+)
+
 expect fun readPlatformRztCookies(): String?
 
 expect fun readPlatformRztUserAgent(): String?

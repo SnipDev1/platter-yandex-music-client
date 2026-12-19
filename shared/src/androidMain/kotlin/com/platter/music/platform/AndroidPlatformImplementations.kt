@@ -128,6 +128,9 @@ class AndroidSecureTokenStore(context: Context) : SecureTokenStore {
     private var cachedToken: String? = null
 
     @Volatile
+    private var cachedSoundCloudToken: String? = null
+
+    @Volatile
     private var cachedStatsJwt: String? = null
 
     @Volatile
@@ -167,6 +170,38 @@ class AndroidSecureTokenStore(context: Context) : SecureTokenStore {
         cachedToken = null
         prefs.edit().remove(KEY_TOKEN_ENC).apply()
         clearStatsSession()
+    }
+
+    override fun saveSoundCloudToken(token: String) {
+        val trimmed = token.trim()
+        require(trimmed.isNotEmpty()) { "SoundCloud token cannot be empty" }
+        val encoded = encryptString(trimmed)
+        prefs.edit().putString(KEY_SC_TOKEN_ENC, encoded).apply()
+        cachedSoundCloudToken = trimmed
+    }
+
+    override fun getSoundCloudToken(): String? {
+        cachedSoundCloudToken?.let { return it }
+        val encoded = prefs.getString(KEY_SC_TOKEN_ENC, null) ?: return null
+        return when (val result = decryptStringDetailed(encoded)) {
+            is DecryptResult.Ok -> {
+                cachedSoundCloudToken = result.value
+                result.value
+            }
+            DecryptResult.PermanentFailure -> {
+                prefs.edit().remove(KEY_SC_TOKEN_ENC).apply()
+                null
+            }
+            DecryptResult.TransientFailure -> null
+        }
+    }
+
+    override fun hasSoundCloudToken(): Boolean =
+        cachedSoundCloudToken != null || !prefs.getString(KEY_SC_TOKEN_ENC, null).isNullOrBlank()
+
+    override fun clearSoundCloudToken() {
+        cachedSoundCloudToken = null
+        prefs.edit().remove(KEY_SC_TOKEN_ENC).apply()
     }
 
     override fun saveStatsSession(uid: Long, jwt: String) {
@@ -321,6 +356,7 @@ class AndroidSecureTokenStore(context: Context) : SecureTokenStore {
     private companion object {
         const val PREFS_NAME = "platter_secure_prefs"
         const val KEY_TOKEN_ENC = "oauth_token_enc"
+        const val KEY_SC_TOKEN_ENC = "sc_oauth_token_enc"
         const val KEY_STATS_JWT_ENC = "stats_jwt_enc"
         const val KEY_STATS_UID = "stats_jwt_uid"
         const val KEY_STATS_EXPIRES_AT = "stats_jwt_expires_at_ms"

@@ -26,6 +26,7 @@ import coil3.request.allowRgb565
 import com.platter.music.data.local.AppPreferences
 import com.platter.music.data.local.OfflineCoverCoilInterceptor
 import com.platter.music.data.local.PlatterDatabase
+import com.platter.music.data.local.SoundCloudCoverCoilInterceptor
 import com.platter.music.data.local.createAndroidPlatterDatabase
 import com.platter.music.data.repository.MusicRepository
 import com.platter.music.data.update.AppUpdater
@@ -499,8 +500,15 @@ class PlatterApp : Application() {
                             diskCacheProvider = { runCatching { SingletonImageLoader.get(context).diskCache }.getOrNull() },
                         ),
                     )
+                    add(
+                        SoundCloudCoverCoilInterceptor(
+                            prefs = container.preferences,
+                            statsApi = container.statsApi,
+                            statsJwtProvider = { force -> container.repository.getOrRefreshStatsJwt(force) },
+                        ),
+                    )
                     add(AndroidLocalAudioCoverFetcher.Factory(context))
-                    add(OkHttpNetworkFetcherFactory(callFactory = { container.api.httpClient }))
+                    add(OkHttpNetworkFetcherFactory(callFactory = { container.soundCloudApi.directHttpClient }))
                 }
                 .memoryCache {
                     MemoryCache.Builder()

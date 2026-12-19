@@ -13,6 +13,10 @@ import com.platter.music.data.api.CloudSyncSnapshotRequest
 import com.platter.music.data.api.GlobalSearchResults
 import com.platter.music.data.api.PlatterStatsApi
 import com.platter.music.data.api.RotorBatch
+import com.platter.music.data.api.SoundCloudApi
+import com.platter.music.data.api.SoundCloudApiException
+import com.platter.music.data.api.SoundCloudFallbackMatcher
+import com.platter.music.data.api.SoundCloudResolvedEntity
 import com.platter.music.data.api.StatsApiException
 import com.platter.music.data.api.YandexMusicApi
 import com.platter.music.data.api.YandexMusicDeepLink
@@ -44,10 +48,19 @@ import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.LyricsResult
 import com.platter.music.domain.model.RepeatMode
+import com.platter.music.domain.model.SearchSourceFilter
+import com.platter.music.domain.model.SoundCloudAccountInfo
 import com.platter.music.domain.model.StreamSource
 import com.platter.music.domain.model.Track
+import com.platter.music.domain.model.TrackProvider
 import com.platter.music.domain.model.WavePreset
+import com.platter.music.domain.model.WaveSourceMode
 import com.platter.music.domain.model.WaveTuning
+import com.platter.music.domain.model.fromSoundCloudArtistId
+import com.platter.music.domain.model.fromSoundCloudTrackId
+import com.platter.music.domain.model.isSoundCloudArtistId
+import com.platter.music.domain.model.isSoundCloudTrackId
+import com.platter.music.domain.model.toSoundCloudArtistId
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -95,9 +108,19 @@ class MusicRepository(
     val offlineManager: OfflineDownloadManager,
     private val statsApi: PlatterStatsApi = PlatterStatsApi(api.httpClient),
     val fckCensor: FckCensorRepository? = null,
+    val soundCloudApi: SoundCloudApi? = null,
     private val onClearOAuthSession: () -> Unit = {},
     private val onTrackListened: ((String) -> Unit)? = null,
 ) {
+    private data class ScWaveSessionState(
+        val seedTrackIds: MutableList<Long>,
+        val seenTrackIds: MutableSet<Long>,
+        var cursor: Int = 0,
+        val mixYmSessionId: String? = null,
+        val isMix: Boolean = false,
+    )
+
+    private val scWaveStates = ConcurrentHashMap<String, ScWaveSessionState>()
     private val failedFckCensorAudioIds = ConcurrentHashMap.newKeySet<String>()
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val likeMutex = Mutex()
@@ -110,6 +133,9 @@ class MusicRepository(
 
     private val _likedTrackIds = MutableStateFlow<Set<String>>(emptySet())
     val likedIdsFlow: StateFlow<Set<String>> = _likedTrackIds.asStateFlow()
+
+    private val _repostedTrackIds = MutableStateFlow<Set<String>>(emptySet())
+    val repostedIdsFlow: StateFlow<Set<String>> = _repostedTrackIds.asStateFlow()
 
     private val _likedArtistIds = MutableStateFlow<Set<Long>>(emptySet())
     val likedArtistIdsFlow: StateFlow<Set<Long>> = _likedArtistIds.asStateFlow()
@@ -247,15 +273,15 @@ class MusicRepository(
     suspend fun getOrRefreshStatsJwt(forceRefresh: Boolean = false): String? {
         if (!prefs.settings.value.cloudStatsEnabled) return null
         val uid = prefs.settings.value.accountInfo?.uid ?: return null
-        val yandexToken = tokenStore.getToken()?.takeIf { it.isNotBlank() } ?: return null
+        if (!hasToken()) return null
         if (forceRefresh) {
             return statsAuthMutex.withLock {
                 tokenStore.clearStatsSession()
-                fetchAndSaveStatsJwtLocked(uid, yandexToken)
+                fetchAndSaveStatsJwtLocked(uid)
             }
         }
         val cached = getValidCachedStatsJwt(uid)
-        return cached ?: refreshStatsJwt(uid, yandexToken)
+        return cached ?: refreshStatsJwt(uid)
     }
 
     private fun getValidCachedStatsJwt(uid: Long): String? {
@@ -267,8 +293,8 @@ class MusicRepository(
     private suspend fun <T> withStatsJwt(block: suspend (jwt: String, uid: Long) -> T): T? {
         if (!prefs.settings.value.cloudStatsEnabled) return null
         val uid = prefs.settings.value.accountInfo?.uid ?: return null
-        val yandexToken = tokenStore.getToken()?.takeIf { it.isNotBlank() } ?: return null
-        val jwt = getValidCachedStatsJwt(uid) ?: refreshStatsJwt(uid, yandexToken) ?: return null
+        if (!hasToken()) return null
+        val jwt = getValidCachedStatsJwt(uid) ?: refreshStatsJwt(uid) ?: return null
         return try {
             block(jwt, uid)
         } catch (ce: CancellationException) {
@@ -279,7 +305,7 @@ class MusicRepository(
                     if (tokenStore.getStatsJwt(uid) == jwt) {
                         tokenStore.clearStatsSession()
                     }
-                    getValidCachedStatsJwt(uid) ?: fetchAndSaveStatsJwtLocked(uid, yandexToken)
+                    getValidCachedStatsJwt(uid) ?: fetchAndSaveStatsJwtLocked(uid)
                 } ?: return null
                 try {
                     block(fresh, uid)
@@ -296,20 +322,29 @@ class MusicRepository(
         }
     }
 
-    private suspend fun refreshStatsJwt(uid: Long, yandexToken: String): String? = statsAuthMutex.withLock {
+    private suspend fun refreshStatsJwt(uid: Long): String? = statsAuthMutex.withLock {
         getValidCachedStatsJwt(uid)?.let { return it }
-        fetchAndSaveStatsJwtLocked(uid, yandexToken)
+        fetchAndSaveStatsJwtLocked(uid)
     }
 
-    private suspend fun fetchAndSaveStatsJwtLocked(uid: Long, yandexToken: String): String? {
+    private suspend fun fetchAndSaveStatsJwtLocked(uid: Long): String? {
+        val yandexToken = tokenStore.getToken()?.takeIf { it.isNotBlank() }
+        val scToken = tokenStore.getSoundCloudToken()?.takeIf { it.isNotBlank() }
         val auth = try {
-            statsApi.authenticateWithYandexToken(yandexToken)
+            when {
+                yandexToken != null -> statsApi.authenticateWithYandexToken(yandexToken)
+                scToken != null -> statsApi.authenticateWithSoundCloudToken(scToken)
+                else -> null
+            }
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Throwable) {
             null
         } ?: return null
-        if (auth.uid != uid) return null
+        if (uid > 0L && auth.uid != uid) {
+            // If unified platter UID updated on server (e.g. linked account), still accept if matching
+            if (prefs.settings.value.accountInfo?.uid != uid) return null
+        }
         tokenStore.saveStatsSession(auth.uid, auth.accessToken, auth.expiresAtMs)
         return auth.accessToken
     }
@@ -597,7 +632,7 @@ class MusicRepository(
         val missingIds = _listeningStats.value.topArtists
             .take(50)
             .map { it.artistId }
-            .filter { it > 0L && known[it].isNullOrBlank() && attemptedAvatarHydrationIds.add(it) }
+            .filter { it > 0L && !isSoundCloudArtistId(it) && known[it].isNullOrBlank() && attemptedAvatarHydrationIds.add(it) }
             .distinct()
         if (missingIds.isEmpty()) return
 
@@ -627,9 +662,16 @@ class MusicRepository(
         }
     }
 
-    fun hasToken(): Boolean = tokenStore.hasStoredToken()
+    fun hasYandexAuth(): Boolean = tokenStore.hasStoredToken()
+
+    fun hasSoundCloudAuth(): Boolean = tokenStore.hasSoundCloudToken()
+
+    fun hasToken(): Boolean = hasYandexAuth() || hasSoundCloudAuth()
 
     suspend fun authenticateWithToken(token: String): AccountInfo {
+        if (hasSoundCloudAuth() && !hasYandexAuth()) {
+            return connectYandexToken(token)
+        }
         tokenStore.saveToken(token)
         return try {
             val account = api.getAccountStatus()
@@ -638,22 +680,138 @@ class MusicRepository(
             account
         } catch (t: Throwable) {
             tokenStore.clearToken()
-            prefs.setAccountInfo(null)
+            if (!hasSoundCloudAuth()) prefs.setAccountInfo(null)
             throw t
         }
+    }
+
+    suspend fun authenticateWithSoundCloudToken(scToken: String): SoundCloudAccountInfo {
+        val sc = soundCloudApi ?: error("SoundCloud API unavailable")
+        val cleaned = com.platter.music.ui.auth.normalizeSoundCloudToken(scToken)
+            ?: throw IllegalArgumentException("SoundCloud token cannot be empty")
+        val prevScAccount = prefs.settings.value.soundCloudAccountInfo
+        val prevScToken = tokenStore.getSoundCloudToken()
+        val prevAccount = prefs.settings.value.accountInfo
+        tokenStore.saveSoundCloudToken(cleaned)
+        return try {
+            val scInfo = sc.getMe(cleaned)
+            prefs.setSoundCloudAccountInfo(scInfo)
+            if (hasYandexAuth()) {
+                val jwt = getOrRefreshStatsJwt()
+                if (!jwt.isNullOrBlank()) {
+                    try {
+                        statsApi.linkSoundCloud(jwt, cleaned)
+                    } catch (err: StatsApiException) {
+                        if (err.code == 409) {
+                            throw IllegalStateException("This SoundCloud account is already linked to another Platter user")
+                        }
+                    } catch (_: Throwable) {
+                    }
+                }
+            } else {
+                val cloudAuth = runCatching { statsApi.authenticateWithSoundCloudToken(cleaned) }.getOrNull()
+                val platterUid = cloudAuth?.uid ?: (9_000_000_000_000_000L + scInfo.userId)
+                if (cloudAuth != null) {
+                    tokenStore.saveStatsSession(cloudAuth.uid, cloudAuth.accessToken, cloudAuth.expiresAtMs)
+                }
+                prefs.setAccountInfo(
+                    AccountInfo(
+                        uid = platterUid,
+                        login = scInfo.username,
+                        displayName = scInfo.fullName?.takeIf { it.isNotBlank() } ?: scInfo.username,
+                        hasPlus = scInfo.hasGoPlus,
+                        avatarUrl = scInfo.avatarUrl,
+                    ),
+                )
+            }
+            syncLibrary()
+            scInfo
+        } catch (t: Throwable) {
+            if (prevScToken != null) tokenStore.saveSoundCloudToken(prevScToken) else tokenStore.clearSoundCloudToken()
+            prefs.setSoundCloudAccountInfo(prevScAccount)
+            if (!hasYandexAuth()) prefs.setAccountInfo(prevAccount)
+            throw t
+        }
+    }
+
+    suspend fun connectYandexToken(ymToken: String): AccountInfo {
+        val cleaned = ymToken.trim()
+        require(cleaned.isNotEmpty()) { "Yandex token cannot be empty" }
+        val prevToken = tokenStore.getToken()
+        val prevAccount = prefs.settings.value.accountInfo
+        tokenStore.saveToken(cleaned)
+        return try {
+            val ymAccount = api.getAccountStatus()
+            val curPlatterUid = prevAccount?.uid
+            if (hasSoundCloudAuth() && curPlatterUid != null) {
+                val jwt = getOrRefreshStatsJwt()
+                if (!jwt.isNullOrBlank()) {
+                    try {
+                        statsApi.linkYandex(jwt, cleaned)
+                    } catch (err: StatsApiException) {
+                        if (err.code == 409) {
+                            throw IllegalStateException("This Yandex account is already linked to another Platter user")
+                        }
+                    } catch (_: Throwable) {
+                    }
+                }
+                prefs.setAccountInfo(ymAccount.copy(uid = curPlatterUid))
+            } else {
+                prefs.setAccountInfo(ymAccount)
+            }
+            syncLibrary()
+            prefs.settings.value.accountInfo ?: ymAccount
+        } catch (t: Throwable) {
+            if (prevToken != null) tokenStore.saveToken(prevToken) else tokenStore.clearToken()
+            prefs.setAccountInfo(prevAccount)
+            throw t
+        }
+    }
+
+    suspend fun disconnectSoundCloud() {
+        check(hasYandexAuth()) { "Cannot disconnect the only connected music service" }
+        withStatsJwt { jwt, _ -> runCatching { statsApi.unlinkProvider(jwt, "soundcloud") } }
+        tokenStore.clearSoundCloudToken()
+        prefs.setSoundCloudAccountInfo(null)
+        _repostedTrackIds.value = emptySet()
+        runCatching { syncLibrary() }
+    }
+
+    suspend fun disconnectYandex() {
+        check(hasSoundCloudAuth()) { "Cannot disconnect the only connected music service" }
+        withStatsJwt { jwt, _ -> runCatching { statsApi.unlinkProvider(jwt, "yandex") } }
+        tokenStore.clearToken()
+        val scInfo = prefs.settings.value.soundCloudAccountInfo
+        if (scInfo != null) {
+            val curUid = prefs.settings.value.accountInfo?.uid ?: (9_000_000_000_000_000L + scInfo.userId)
+            prefs.setAccountInfo(
+                AccountInfo(
+                    uid = curUid,
+                    login = scInfo.username,
+                    displayName = scInfo.fullName?.takeIf { it.isNotBlank() } ?: scInfo.username,
+                    hasPlus = scInfo.hasGoPlus,
+                    avatarUrl = scInfo.avatarUrl,
+                ),
+            )
+        }
+        runCatching { syncLibrary() }
     }
 
     suspend fun logout() {
         sessionEpoch.incrementAndGet()
         repoScope.coroutineContext.cancelChildren()
         tokenStore.clearToken()
+        tokenStore.clearSoundCloudToken()
         tokenStore.clearStatsSession()
         runCatching { onClearOAuthSession() }
         prefs.setAccountInfo(null)
+        prefs.setSoundCloudAccountInfo(null)
         _likedTrackIds.value = emptySet()
+        _repostedTrackIds.value = emptySet()
         _likedArtistIds.value = emptySet()
         _dislikedArtistIds.value = emptySet()
         _wavePresets.value = emptyList()
+        scWaveStates.clear()
         _hasSyncedLikes.value = false
         _personalTopTrackIds.value = emptySet()
         _playScores.value = emptyMap()
@@ -694,55 +852,123 @@ class MusicRepository(
     suspend fun syncLibrary(): AccountInfo = withContext(Dispatchers.IO) {
         initJob?.join()
         val epoch = sessionEpoch.get()
+        val ymAuthed = hasYandexAuth()
+        val scAuthed = hasSoundCloudAuth() && soundCloudApi != null
+        check(ymAuthed || scAuthed) { "Not authenticated" }
+
         coroutineScope {
-        val account = api.getAccountStatus()
+        val existingCrates = runCatching { dao.observeCrates().first().map { it.toDomain() } }.getOrDefault(emptyList())
+
+        val ymAccountDeferred = if (ymAuthed) async { api.getAccountStatus() } else null
+        val scMeDeferred = if (scAuthed) async { runCatching { soundCloudApi!!.getMe() }.getOrNull() } else null
+
+        val scMe = scMeDeferred?.await()
+        if (scMe != null) {
+            prefs.setSoundCloudAccountInfo(scMe)
+        }
+        val ymAccount = ymAccountDeferred?.await()
+        val preservedUid = prefs.settings.value.accountInfo?.uid
+        val account: AccountInfo = when {
+            ymAccount != null -> {
+                val unifiedUid = if (scAuthed && preservedUid != null && preservedUid > 0L) preservedUid else ymAccount.uid
+                ymAccount.copy(uid = unifiedUid)
+            }
+            scMe != null -> {
+                val scUid = preservedUid?.takeIf { it > 0L } ?: (9_000_000_000_000_000L + scMe.userId)
+                AccountInfo(
+                    uid = scUid,
+                    login = scMe.username,
+                    displayName = scMe.fullName?.takeIf { it.isNotBlank() } ?: scMe.username,
+                    hasPlus = scMe.hasGoPlus,
+                    avatarUrl = scMe.avatarUrl,
+                )
+            }
+            else -> prefs.settings.value.accountInfo ?: error("Account info unavailable")
+        }
         prefs.setAccountInfo(account)
 
-        val likedItemsDeferred = async { runCatching { api.getLikedTrackShortItems(account.uid) }.getOrNull() }
-        val dislikedIdsDeferred = async { runCatching { api.getDislikedTrackIds(account.uid) }.getOrNull() }
-        val historyDeferred = async { runCatching { api.getListeningHistoryDetailed(50) }.getOrNull() }
-        val userPlaylistsDeferred = async { runCatching { api.getUserPlaylists(account.uid) }.getOrNull() }
-        val likedPlaylistsDeferred = async { runCatching { api.getLikedPlaylists(account.uid) }.getOrNull() }
-        val smartPlaylistsDeferred = async { runCatching { api.getSmartPlaylists() }.getOrNull() }
-        val likedAlbumsDeferred = async { runCatching { api.getLikedAlbums(account.uid) }.getOrNull() }
-        val likedArtistsDeferred = async { runCatching { api.getLikedArtists(account.uid) }.getOrNull() }
-        val dislikedArtistsDeferred = async { runCatching { api.getDislikedArtistIds(account.uid) }.getOrNull() }
+        val ymUid = ymAccount?.uid
+        val likedItemsDeferred = if (ymUid != null) async { runCatching { api.getLikedTrackShortItems(ymUid) }.getOrNull() } else null
+        val dislikedIdsDeferred = if (ymUid != null) async { runCatching { api.getDislikedTrackIds(ymUid) }.getOrNull() } else null
+        val historyDeferred = if (ymAuthed) async { runCatching { api.getListeningHistoryDetailed(50) }.getOrNull() } else null
+        val userPlaylistsDeferred = if (ymUid != null) async { runCatching { api.getUserPlaylists(ymUid) }.getOrNull() } else null
+        val likedPlaylistsDeferred = if (ymUid != null) async { runCatching { api.getLikedPlaylists(ymUid) }.getOrNull() } else null
+        val smartPlaylistsDeferred = if (ymAuthed) async { runCatching { api.getSmartPlaylists() }.getOrNull() } else null
+        val likedAlbumsDeferred = if (ymUid != null) async { runCatching { api.getLikedAlbums(ymUid) }.getOrNull() } else null
+        val likedArtistsDeferred = if (ymUid != null) async { runCatching { api.getLikedArtists(ymUid) }.getOrNull() } else null
+        val dislikedArtistsDeferred = if (ymUid != null) async { runCatching { api.getDislikedArtistIds(ymUid) }.getOrNull() } else null
+
+        val scUserId = scMe?.userId ?: prefs.settings.value.soundCloudAccountInfo?.userId
+        val scLikesDeferred = if (scAuthed && scUserId != null) async { runCatching { soundCloudApi!!.getLikedTracks(scUserId, 200) }.getOrNull() } else null
+        val scFeedDeferred = if (scAuthed) async { runCatching { soundCloudApi!!.getStreamFeed(60) }.getOrNull() } else null
+        val scRepostsDeferred = if (scAuthed && scUserId != null) async { runCatching { soundCloudApi!!.getUserReposts(scUserId, 100) }.getOrNull() } else null
+        val scPlaylistsDeferred = if (scAuthed && scUserId != null) async { runCatching { soundCloudApi!!.getUserPlaylists(scUserId) }.getOrNull() } else null
+        val scFollowingsDeferred = if (scAuthed && scUserId != null) async { runCatching { soundCloudApi!!.getFollowings(scUserId, 100) }.getOrNull() } else null
+
         val wavePresetsDeferred = async {
             if (!prefs.settings.value.cloudStatsEnabled) null
             else withStatsJwt { jwt, _ -> statsApi.getWavePresets(jwt).presets.map { it.toDomain() } }
         }
 
-        val existingCrates = runCatching { dao.observeCrates().first().map { it.toDomain() } }.getOrDefault(emptyList())
-        val likedItems = likedItemsDeferred.await()
+        val likedItems = likedItemsDeferred?.await()
         val likedShortIds = likedItems?.map { short ->
             if (!short.albumId.isNullOrBlank()) "${short.id}:${short.albumId}" else short.id
         }
         val playCountById = likedItems?.associate { it.id to it.playCount } ?: lastLikesPlayCounts
-        val dislikedIdsResult = dislikedIdsDeferred.await()
+        val dislikedIdsResult = dislikedIdsDeferred?.await()
         val dislikedIds = dislikedIdsResult ?: emptySet()
         val hiddenHistoryIds = prefs.getHiddenHistoryTrackIds()
-        val historyTriple = historyDeferred.await()
+        val historyTriple = historyDeferred?.await()
         val historyTracks = historyTriple?.first.orEmpty().filterNot { it.id in hiddenHistoryIds }
         val historyCounts = historyTriple?.second.orEmpty().filterKeys { it !in hiddenHistoryIds }
         val historyDated = historyTriple?.third.orEmpty().filterNot { it.trackId in hiddenHistoryIds }
-        val ownPlaylists = userPlaylistsDeferred.await()
-        val likedPlaylists = likedPlaylistsDeferred.await()
-        val userPlaylists = if (ownPlaylists != null || likedPlaylists != null) {
-            val cachedUser = existingCrates.filter { it.type == CrateType.USER_PLAYLIST }
-            val resolvedOwn = ownPlaylists ?: cachedUser.filter { it.ownerUid == account.uid }
-            val resolvedLiked = likedPlaylists ?: cachedUser.filter { it.ownerUid != account.uid }
-            (resolvedOwn + resolvedLiked).distinctBy { it.id }.map(::applyCustomPlaylistCover)
-        } else {
-            existingCrates.filter { it.type == CrateType.USER_PLAYLIST }
-        }
-        val smartPlaylists = smartPlaylistsDeferred.await()
-            ?: existingCrates.filter { it.type == CrateType.SMART_PLAYLIST }
-        val likedAlbums = likedAlbumsDeferred.await()
-            ?: existingCrates.filter { it.type == CrateType.ALBUM }
-        val likedArtists = likedArtistsDeferred.await()
-            ?: existingCrates.filter { it.type == CrateType.ARTIST }
-        _likedArtistIds.value = likedArtists.mapNotNull { it.ownerUid }.toSet()
-        dislikedArtistsDeferred.await()?.let { _dislikedArtistIds.value = it }
+        val ownPlaylists = userPlaylistsDeferred?.await()
+        val likedPlaylists = likedPlaylistsDeferred?.await()
+        val ymUserPlaylists = if (ymAuthed) {
+            if (ownPlaylists != null || likedPlaylists != null) {
+                val cachedUser = existingCrates.filter { it.type == CrateType.USER_PLAYLIST && !it.isSoundCloud }
+                val resolvedOwn = ownPlaylists ?: cachedUser.filter { it.ownerUid == ymUid }
+                val resolvedLiked = likedPlaylists ?: cachedUser.filter { it.ownerUid != ymUid }
+                (resolvedOwn + resolvedLiked).distinctBy { it.id }.map(::applyCustomPlaylistCover)
+            } else {
+                existingCrates.filter { it.type == CrateType.USER_PLAYLIST && !it.isSoundCloud }
+            }
+        } else emptyList()
+        val smartPlaylists = if (ymAuthed) {
+            smartPlaylistsDeferred?.await()
+                ?: existingCrates.filter { it.type == CrateType.SMART_PLAYLIST && !it.isSoundCloud }
+        } else emptyList()
+        val likedAlbums = if (ymAuthed) {
+            likedAlbumsDeferred?.await()
+                ?: existingCrates.filter { it.type == CrateType.ALBUM && !it.isSoundCloud }
+        } else emptyList()
+        val ymLikedArtists = if (ymAuthed) {
+            likedArtistsDeferred?.await()
+                ?: existingCrates.filter { it.type == CrateType.ARTIST && !it.isSoundCloud }
+        } else emptyList()
+
+        val scLikes = scLikesDeferred?.await()
+        val scFeed = scFeedDeferred?.await()
+        val scReposts = scRepostsDeferred?.await()
+        val scPlaylists = if (scAuthed) {
+            (scPlaylistsDeferred?.await()
+                ?: existingCrates.filter { it.type == CrateType.USER_PLAYLIST && it.isSoundCloud })
+                .map(::applyCustomPlaylistCover)
+        } else emptyList()
+        val scFollowings = if (scAuthed) {
+            scFollowingsDeferred?.await()
+                ?: existingCrates.filter { it.type == CrateType.ARTIST && it.isSoundCloud }
+        } else emptyList()
+
+        val scLikedIds = scLikes?.mapTo(HashSet()) { it.id }
+            ?: _likedTrackIds.value.filterTo(HashSet()) { isSoundCloudTrackId(it) }
+        val repostedIds = scReposts?.mapTo(HashSet()) { it.id } ?: _repostedTrackIds.value
+        _repostedTrackIds.value = repostedIds
+
+        val allLikedArtists = (ymLikedArtists + scFollowings).distinctBy { it.id }
+        _likedArtistIds.value = allLikedArtists.mapNotNull { it.ownerUid }.toSet()
+        dislikedArtistsDeferred?.await()?.let { _dislikedArtistIds.value = it }
+
         val localPresets = prefs.getWavePresets(account.uid)
         val cloudPresets = wavePresetsDeferred.await()
         val mergedPresets = if (cloudPresets != null) {
@@ -752,12 +978,12 @@ class MusicRepository(
         }
         _wavePresets.value = mergedPresets
         prefs.saveWavePresets(account.uid, mergedPresets)
-        val likedArtistAvatars = likedArtists.mapNotNull { art ->
+        val likedArtistAvatars = allLikedArtists.mapNotNull { art ->
             val aid = art.ownerUid
             val cov = art.coverUri?.takeIf { it.isNotBlank() }
             if (aid != null && cov != null) aid to cov else null
         }.toMap()
-        val likedArtistNames = likedArtists.mapNotNull { art ->
+        val likedArtistNames = allLikedArtists.mapNotNull { art ->
             val aid = art.ownerUid
             if (aid != null && art.title.isNotBlank()) aid to art.title else null
         }.toMap()
@@ -768,13 +994,12 @@ class MusicRepository(
             prefs.saveCachedArtistAvatars(account.uid, verifiedAvatars)
         }
 
-        val likedNumericIds = if (likedShortIds != null) {
-            likedShortIds.map { it.substringBefore(":") }.toSet().also {
-                _likedTrackIds.value = it
-                _hasSyncedLikes.value = true
-            }
-        } else {
-            _likedTrackIds.value
+        val ymLikedIds = likedShortIds?.mapTo(HashSet()) { it.substringBefore(":") }
+            ?: if (ymAuthed) _likedTrackIds.value.filterTo(HashSet()) { !isSoundCloudTrackId(it) } else emptySet()
+        val combinedLikedIds = ymLikedIds + scLikedIds
+        if (likedShortIds != null || scLikes != null) {
+            _likedTrackIds.value = combinedLikedIds
+            _hasSyncedLikes.value = true
         }
 
         val cloudSummary = syncCloudStats(
@@ -794,23 +1019,76 @@ class MusicRepository(
         val localRecentTracks = loadRecentTracksForHistory(hiddenHistoryIds, cloudSummary?.recentTrackIds.orEmpty())
         val mergedHistory = PersonalTopCalculator.mergeHistoryOrder(localRecentTracks, historyTracks, limit = 100)
 
+        val existingAllLikesCrate = existingCrates.firstOrNull { it.id == ALL_LIKES_CRATE_ID }
         val existingLikesCrate = existingCrates.firstOrNull { it.id == LIKES_CRATE_ID }
-        val resolvedLikesCount = likedShortIds?.size ?: existingLikesCrate?.trackCount ?: _likedTrackIds.value.size
+        val resolvedYmLikesCount = likedShortIds?.size ?: existingLikesCrate?.trackCount ?: ymLikedIds.size
+        val resolvedScLikesCount = scLikes?.size ?: existingCrates.firstOrNull { it.id == SC_LIKES_CRATE_ID }?.trackCount ?: scLikedIds.size
         val myWaveCrate = Crate(
             id = MY_WAVE_CRATE_ID,
             type = CrateType.MY_WAVE,
             title = "Моя волна",
             subtitle = "",
-            seeds = listOf("user:onyourwave"),
+            seeds = listOf(if (ymAuthed) "user:onyourwave" else "sc:wave"),
         )
-        val likesCrate = Crate(
-            id = LIKES_CRATE_ID,
-            type = CrateType.LIKES,
-            title = "Мне нравится",
-            subtitle = com.platter.music.ui.theme.formatTrackCount(resolvedLikesCount),
-            trackCount = resolvedLikesCount,
-            ownerUid = account.uid,
-        )
+        val allLikesCrate = if (ymAuthed && scAuthed) {
+            val totalLikes = (resolvedYmLikesCount + resolvedScLikesCount).coerceAtLeast(
+                existingAllLikesCrate?.trackCount ?: 0,
+            )
+            Crate(
+                id = ALL_LIKES_CRATE_ID,
+                type = CrateType.LIKES,
+                title = "Мне нравится",
+                subtitle = com.platter.music.ui.theme.formatTrackCount(totalLikes),
+                trackCount = totalLikes,
+                ownerUid = account.uid,
+            )
+        } else null
+        val likesCrate = if (ymAuthed) {
+            Crate(
+                id = LIKES_CRATE_ID,
+                type = CrateType.LIKES,
+                title = if (scAuthed) "Мне нравится YM" else "Мне нравится",
+                subtitle = com.platter.music.ui.theme.formatTrackCount(resolvedYmLikesCount),
+                trackCount = resolvedYmLikesCount,
+                ownerUid = ymUid ?: account.uid,
+            )
+        } else null
+        val scLikesCrate = if (scAuthed) {
+            val cnt = resolvedScLikesCount
+            Crate(
+                id = SC_LIKES_CRATE_ID,
+                type = CrateType.LIKES,
+                title = if (ymAuthed) "Мне нравится SC" else "Мне нравится",
+                subtitle = com.platter.music.ui.theme.formatTrackCount(cnt),
+                trackCount = cnt,
+                ownerUid = scUserId?.let(::toSoundCloudArtistId),
+                seeds = listOf("sc_likes"),
+            )
+        } else null
+        val scFeedCrate = if (scAuthed) {
+            val cnt = scFeed?.size ?: existingCrates.firstOrNull { it.id == SC_FEED_CRATE_ID }?.trackCount ?: 0
+            Crate(
+                id = SC_FEED_CRATE_ID,
+                type = CrateType.SMART_PLAYLIST,
+                title = "Лента SoundCloud",
+                subtitle = com.platter.music.ui.theme.formatTrackCount(cnt),
+                trackCount = cnt,
+                ownerUid = scUserId?.let(::toSoundCloudArtistId),
+                seeds = listOf("sc_feed"),
+            )
+        } else null
+        val scRepostsCrate = if (scAuthed) {
+            val cnt = scReposts?.size ?: existingCrates.firstOrNull { it.id == SC_REPOSTS_CRATE_ID }?.trackCount ?: repostedIds.size
+            Crate(
+                id = SC_REPOSTS_CRATE_ID,
+                type = CrateType.SMART_PLAYLIST,
+                title = "Репосты SoundCloud",
+                subtitle = com.platter.music.ui.theme.formatTrackCount(cnt),
+                trackCount = cnt,
+                ownerUid = scUserId?.let(::toSoundCloudArtistId),
+                seeds = listOf("sc_reposts"),
+            )
+        } else null
         val historyCrate = Crate(
             id = HISTORY_CRATE_ID,
             type = CrateType.HISTORY,
@@ -828,13 +1106,17 @@ class MusicRepository(
 
         val allCrates = buildList {
             add(myWaveCrate)
-            add(likesCrate)
+            allLikesCrate?.let(::add)
+            likesCrate?.let(::add)
+            scLikesCrate?.let(::add)
             add(historyCrate)
             add(offlineCrate)
+            scFeedCrate?.let(::add)
+            scRepostsCrate?.let(::add)
             addAll(smartPlaylists)
-            addAll(userPlaylists)
+            addAll((ymUserPlaylists + scPlaylists).distinctBy { it.id })
             addAll(likedAlbums)
-            addAll(likedArtists)
+            addAll(allLikedArtists)
         }.mapIndexed { idx, crate -> crate.toEntity(sortOrder = idx) }
 
         dao.replaceSyncedCrates(allCrates)
@@ -844,7 +1126,7 @@ class MusicRepository(
                 HISTORY_CRATE_ID,
                 mergedHistory.map { t ->
                     t.copy(
-                        isLiked = likedNumericIds.contains(t.id),
+                        isLiked = combinedLikedIds.contains(t.id),
                         isDisliked = dislikedIds.contains(t.id),
                     ).toEntity()
                 },
@@ -853,8 +1135,19 @@ class MusicRepository(
             dao.clearCrateRefs(HISTORY_CRATE_ID)
         }
 
-        // Hydrate initial liked tracks so the Likes list works right away offline too.
+        if (scLikes != null) {
+            dao.replaceCrateTracks(SC_LIKES_CRATE_ID, scLikes.map { it.copy(isLiked = true).toEntity() })
+        }
+        if (scFeed != null) {
+            dao.replaceCrateTracks(SC_FEED_CRATE_ID, scFeed.map { it.copy(isLiked = combinedLikedIds.contains(it.id)).toEntity() })
+        }
+        if (scReposts != null) {
+            dao.replaceCrateTracks(SC_REPOSTS_CRATE_ID, scReposts.map { it.copy(isLiked = combinedLikedIds.contains(it.id)).toEntity() })
+        }
+
+        // Hydrate initial Yandex liked tracks so the Likes list works right away offline too.
         if (sessionEpoch.get() != epoch) return@coroutineScope account
+        var initialYmLikedTracks: List<Track>? = null
         if (likedShortIds != null) {
             if (likedShortIds.isNotEmpty()) {
                 runCatching {
@@ -865,6 +1158,7 @@ class MusicRepository(
                             playCount = playCountById[track.id] ?: track.playCount,
                         )
                     }
+                    initialYmLikedTracks = tracks
                     if (dao.getCrateTrackCount(LIKES_CRATE_ID) <= 100) {
                         dao.replaceCrateTracks(LIKES_CRATE_ID, tracks.map { it.toEntity() })
                     } else {
@@ -872,11 +1166,21 @@ class MusicRepository(
                     }
                 }
             } else {
+                initialYmLikedTracks = emptyList()
                 dao.replaceCrateTracks(LIKES_CRATE_ID, emptyList())
             }
         }
+        if (allLikesCrate != null) {
+            val ymCachedOrFresh = initialYmLikedTracks ?: dao.getTracksForCrate(LIKES_CRATE_ID).map { it.toDomain() }
+            val scCachedOrFresh = scLikes?.map { it.copy(isLiked = true) }
+                ?: dao.getTracksForCrate(SC_LIKES_CRATE_ID).map { it.toDomain() }
+            val combinedTracks = (ymCachedOrFresh + scCachedOrFresh).distinctBy { it.id }
+            if (combinedTracks.isNotEmpty() || (initialYmLikedTracks != null && scLikes != null)) {
+                dao.replaceCrateTracks(ALL_LIKES_CRATE_ID, combinedTracks.map { it.toEntity() })
+            }
+        }
         dao.syncLikedAndDislikedFlags(
-            likedIds = if (likedShortIds != null) likedNumericIds else null,
+            likedIds = if (likedShortIds != null || scLikes != null) combinedLikedIds else null,
             dislikedIds = dislikedIdsResult,
         )
         runCatching {
@@ -958,7 +1262,11 @@ class MusicRepository(
             }
             CrateType.HISTORY -> {
                 val hiddenHistoryIds = prefs.getHiddenHistoryTrackIds()
-                val refreshed = runCatching { api.getListeningHistoryDetailed(50) }.getOrNull()
+                val refreshed = if (hasYandexAuth()) {
+                    runCatching { api.getListeningHistoryDetailed(50) }.getOrNull()
+                } else {
+                    null
+                }
                 val datedFiltered = refreshed?.third?.filterNot { it.trackId in hiddenHistoryIds }.orEmpty()
                 val cloudSummary = syncCloudStats(
                     historyDated = datedFiltered,
@@ -993,31 +1301,135 @@ class MusicRepository(
                 crate.copy(trackCount = decorated.size) to decorated
             }
             CrateType.LIKES -> {
-                val uid = prefs.settings.value.accountInfo?.uid ?: crate.ownerUid
-                val refreshed = if (uid != null) {
-                    runCatching {
-                        val items = api.getLikedTrackShortItems(uid)
-                        val ids = items.map { short ->
-                            if (!short.albumId.isNullOrBlank()) "${short.id}:${short.albumId}" else short.id
+                if (crate.id == ALL_LIKES_CRATE_ID) {
+                    val uid = prefs.settings.value.accountInfo?.uid
+                    val sc = soundCloudApi
+                    val scUid = prefs.settings.value.soundCloudAccountInfo?.userId?.takeIf { it > 0L }
+                    val (ymRefreshed, scRefreshed) = coroutineScope {
+                        val ymDef = if (hasYandexAuth() && uid != null) {
+                            async {
+                                runCatching {
+                                    val items = api.getLikedTrackShortItems(uid)
+                                    val ids = items.map { short ->
+                                        if (!short.albumId.isNullOrBlank()) "${short.id}:${short.albumId}" else short.id
+                                    }
+                                    val counts = items.associate { it.id to it.playCount }
+                                    fetchTracksByIdsPatched(ids).map { t ->
+                                        t.copy(isLiked = true, playCount = counts[t.id] ?: t.playCount)
+                                    }
+                                }.getOrNull()
+                            }
+                        } else null
+                        val scDef = if (sc != null && hasSoundCloudAuth() && scUid != null) {
+                            async { runCatching { sc.getLikedTracks(scUid, 200) }.getOrNull() }
+                        } else null
+                        ymDef?.await() to scDef?.await()
+                    }
+                    if (ymRefreshed != null || scRefreshed != null) {
+                        val nonSc = ymRefreshed?.map { it.id } ?: _likedTrackIds.value.filter { !isSoundCloudTrackId(it) }
+                        val scIds = scRefreshed?.map { it.id } ?: _likedTrackIds.value.filter { isSoundCloudTrackId(it) }
+                        _likedTrackIds.value = (nonSc + scIds).toSet()
+                        if (ymRefreshed != null) {
+                            dao.replaceCrateTracks(LIKES_CRATE_ID, decorate(enrichPopularFlags(ymRefreshed, cachedPopularIds)).map { it.toEntity() })
                         }
-                        val counts = items.associate { it.id to it.playCount }
-                        _likedTrackIds.value = items.mapTo(HashSet()) { it.id }
-                        fetchTracksByIdsPatched(ids).map { t ->
-                            t.copy(isLiked = true, playCount = counts[t.id] ?: t.playCount)
+                        if (scRefreshed != null) {
+                            dao.replaceCrateTracks(SC_LIKES_CRATE_ID, decorate(enrichPopularFlags(scRefreshed, cachedPopularIds)).map { it.toEntity() })
                         }
-                    }.getOrNull()
+                        val ymList = ymRefreshed ?: dao.getTracksForCrate(LIKES_CRATE_ID).map { it.toDomain() }
+                        val scList = scRefreshed ?: dao.getTracksForCrate(SC_LIKES_CRATE_ID).map { it.toDomain() }
+                        val combined = decorate(enrichPopularFlags((ymList + scList).distinctBy { it.id }, cachedPopularIds))
+                        dao.replaceCrateTracks(ALL_LIKES_CRATE_ID, combined.map { it.toEntity() })
+                        crate.copy(trackCount = combined.size) to combined
+                    } else {
+                        crate to decorate(enrichPopularFlags(cached, cachedPopularIds))
+                    }
+                } else if (crate.id == SC_LIKES_CRATE_ID) {
+                    val sc = soundCloudApi
+                    val scUid = prefs.settings.value.soundCloudAccountInfo?.userId
+                        ?: crate.ownerUid?.takeIf(::isSoundCloudArtistId)?.let(::fromSoundCloudArtistId)
+                    val refreshed = if (sc != null && scUid != null) {
+                        runCatching {
+                            val list = sc.getLikedTracks(scUid, 200)
+                            val nonScLikes = _likedTrackIds.value.filterTo(HashSet()) { !isSoundCloudTrackId(it) }
+                            _likedTrackIds.value = nonScLikes + list.map { it.id }
+                            list
+                        }.getOrNull()
+                    } else null
+                    if (refreshed != null) {
+                        val decorated = decorate(enrichPopularFlags(refreshed, cachedPopularIds))
+                        dao.replaceCrateTracks(crate.id, decorated.map { it.toEntity() })
+                        crate.copy(trackCount = decorated.size) to decorated
+                    } else {
+                        crate to decorate(enrichPopularFlags(cached, cachedPopularIds))
+                    }
                 } else {
-                    null
-                }
-                if (refreshed != null) {
-                    val decorated = decorate(enrichPopularFlags(refreshed, cachedPopularIds))
-                    dao.replaceCrateTracks(crate.id, decorated.map { it.toEntity() })
-                    crate.copy(trackCount = decorated.size) to decorated
-                } else {
-                    crate to decorate(enrichPopularFlags(cached, cachedPopularIds))
+                    val uid = prefs.settings.value.accountInfo?.uid ?: crate.ownerUid
+                    val refreshed = if (hasYandexAuth() && uid != null) {
+                        runCatching {
+                            val items = api.getLikedTrackShortItems(uid)
+                            val ids = items.map { short ->
+                                if (!short.albumId.isNullOrBlank()) "${short.id}:${short.albumId}" else short.id
+                            }
+                            val counts = items.associate { it.id to it.playCount }
+                            val scLikesOnly = _likedTrackIds.value.filterTo(HashSet()) { isSoundCloudTrackId(it) }
+                            _likedTrackIds.value = scLikesOnly + items.map { it.id }
+                            fetchTracksByIdsPatched(ids).map { t ->
+                                t.copy(isLiked = true, playCount = counts[t.id] ?: t.playCount)
+                            }
+                        }.getOrNull()
+                    } else {
+                        null
+                    }
+                    if (refreshed != null) {
+                        val decorated = decorate(enrichPopularFlags(refreshed, cachedPopularIds))
+                        dao.replaceCrateTracks(crate.id, decorated.map { it.toEntity() })
+                        crate.copy(trackCount = decorated.size) to decorated
+                    } else {
+                        crate to decorate(enrichPopularFlags(cached, cachedPopularIds))
+                    }
                 }
             }
             CrateType.USER_PLAYLIST, CrateType.SMART_PLAYLIST -> {
+                if (crate.id == SC_FEED_CRATE_ID || crate.id == SC_REPOSTS_CRATE_ID) {
+                    val sc = soundCloudApi
+                    val scUid = prefs.settings.value.soundCloudAccountInfo?.userId
+                        ?: crate.ownerUid?.takeIf(::isSoundCloudArtistId)?.let(::fromSoundCloudArtistId)
+                    val refreshed = if (sc != null && hasSoundCloudAuth()) {
+                        runCatching {
+                            if (crate.id == SC_FEED_CRATE_ID) {
+                                sc.getStreamFeed(60)
+                            } else {
+                                val list = if (scUid != null) sc.getUserReposts(scUid, 100) else emptyList()
+                                _repostedTrackIds.value = list.mapTo(HashSet()) { it.id }
+                                list
+                            }
+                        }.getOrNull()
+                    } else null
+                    return@withContext if (refreshed != null) {
+                        val decorated = decorate(enrichPopularFlags(refreshed, cachedPopularIds))
+                        dao.replaceCrateTracks(crate.id, decorated.map { it.toEntity() })
+                        crate.copy(trackCount = decorated.size) to decorated
+                    } else {
+                        crate to decorate(enrichPopularFlags(cached, cachedPopularIds))
+                    }
+                }
+                if (crate.isSoundCloud) {
+                    val sc = soundCloudApi
+                    val plId = extractSoundCloudPlaylistId(crate)
+                    val refreshed = if (sc != null && plId != null) {
+                        runCatching { sc.getPlaylistTracks(plId) }.getOrNull()
+                    } else null
+                    return@withContext if (refreshed != null) {
+                        val (updatedCrate, tracks) = refreshed
+                        val mergedCrate = applyCustomPlaylistCover(updatedCrate.copy(id = crate.id, type = crate.type))
+                        val decorated = decorate(enrichPopularFlags(tracks, cachedPopularIds))
+                        upsertCratePreservingOrder(mergedCrate, defaultSortOrder = 20)
+                        dao.replaceCrateTracks(crate.id, decorated.map { it.toEntity() })
+                        mergedCrate to decorated
+                    } else {
+                        crate to decorate(enrichPopularFlags(cached, cachedPopularIds))
+                    }
+                }
                 val ownerUid = crate.ownerUid?.takeIf { it > 0L }
                     ?: prefs.settings.value.accountInfo?.uid?.takeIf { crate.type == CrateType.SMART_PLAYLIST }
                 val kind = crate.kind
@@ -1066,6 +1478,22 @@ class MusicRepository(
                 }
             }
             CrateType.ALBUM -> {
+                if (crate.isSoundCloud) {
+                    val sc = soundCloudApi
+                    val plId = extractSoundCloudPlaylistId(crate)
+                    val refreshed = if (sc != null && plId != null) {
+                        runCatching { sc.getPlaylistTracks(plId) }.getOrNull()
+                    } else null
+                    return@withContext if (refreshed != null) {
+                        val (updatedCrate, tracks) = refreshed
+                        val mergedCrate = updatedCrate.copy(id = crate.id, type = CrateType.ALBUM)
+                        val decorated = decorate(enrichPopularFlags(tracks, cachedPopularIds))
+                        dao.replaceCrateTracks(crate.id, decorated.map { it.toEntity() })
+                        mergedCrate to decorated
+                    } else {
+                        crate to decorate(enrichPopularFlags(cached, cachedPopularIds))
+                    }
+                }
                 val albumId = crate.ownerUid
                 val refreshed = if (albumId != null) {
                     runCatching { fetchAlbumWithTracksPatched(albumId) }.getOrNull()
@@ -1089,7 +1517,11 @@ class MusicRepository(
             CrateType.ARTIST -> {
                 val artistId = crate.ownerUid
                 val refreshed = if (artistId != null) {
-                    runCatching { api.getArtistTracks(artistId) }.getOrNull()
+                    if (isSoundCloudArtistId(artistId)) {
+                        runCatching { soundCloudApi?.getUserTracksPage(fromSoundCloudArtistId(artistId), 0, 50) }.getOrNull()
+                    } else {
+                        runCatching { api.getArtistTracks(artistId) }.getOrNull()
+                    }
                 } else {
                     null
                 }
@@ -1109,10 +1541,47 @@ class MusicRepository(
     suspend fun toggleLike(track: Track): Track = withContext(Dispatchers.IO) {
         if (track.id.startsWith("local_")) return@withContext track
         likeMutex.withLock {
-            val uid = prefs.settings.value.accountInfo?.uid ?: api.getAccountStatus().uid
             val currentlyLiked = _likedTrackIds.value.contains(track.id)
             val targetLiked = !currentlyLiked
 
+            if (track.isSoundCloud) {
+                val sc = soundCloudApi ?: error("SoundCloud API unavailable")
+                check(hasSoundCloudAuth()) { "Войдите в SoundCloud, чтобы ставить лайки" }
+                val numericId = fromSoundCloudTrackId(track.id) ?: error("Invalid SoundCloud track ID")
+                val scUid = prefs.settings.value.soundCloudAccountInfo?.userId?.takeIf { it > 0L }
+                    ?: sc.getMe().also { prefs.setSoundCloudAccountInfo(it) }.userId
+
+                _likedTrackIds.update { if (targetLiked) it + track.id else it - track.id }
+                if (!dao.trackExists(track.id)) {
+                    dao.upsertTracks(listOf(track.copy(isLiked = targetLiked).toEntity()))
+                } else {
+                    dao.updateLikeState(track.id, targetLiked)
+                }
+                return@withLock try {
+                    if (targetLiked) {
+                        sc.likeTrack(scUid, numericId)
+                    } else {
+                        sc.unlikeTrack(scUid, numericId)
+                    }
+                    for (cid in listOfNotNull(SC_LIKES_CRATE_ID, if (hasYandexAuth()) ALL_LIKES_CRATE_ID else null)) {
+                        val ids = dao.getTrackIdsForCrate(cid).toMutableList()
+                        if (targetLiked) {
+                            if (track.id !in ids) ids.add(0, track.id)
+                        } else {
+                            ids.removeAll { it == track.id }
+                        }
+                        dao.replaceCrateRefsOnly(cid, ids)
+                    }
+                    track.copy(isLiked = targetLiked)
+                } catch (t: Throwable) {
+                    _likedTrackIds.update { if (currentlyLiked) it + track.id else it - track.id }
+                    dao.updateLikeState(track.id, currentlyLiked)
+                    throw t
+                }
+            }
+
+            check(hasYandexAuth()) { "Yandex Music authentication required" }
+            val uid = prefs.settings.value.accountInfo?.uid ?: api.getAccountStatus().uid
             _likedTrackIds.update { if (targetLiked) it + track.id else it - track.id }
             if (!dao.trackExists(track.id)) {
                 dao.upsertTracks(
@@ -1140,20 +1609,53 @@ class MusicRepository(
                     api.unlikeTrack(uid, track.id)
                 }
                 // Keep Likes crate in sync locally.
-                val currentLikeIds = dao.getTrackIdsForCrate(LIKES_CRATE_ID).toMutableList()
-                if (targetLiked) {
-                    if (track.id !in currentLikeIds) {
-                        currentLikeIds.add(0, track.id)
+                for (cid in listOfNotNull(LIKES_CRATE_ID, if (hasSoundCloudAuth()) ALL_LIKES_CRATE_ID else null)) {
+                    val currentLikeIds = dao.getTrackIdsForCrate(cid).toMutableList()
+                    if (targetLiked) {
+                        if (track.id !in currentLikeIds) {
+                            currentLikeIds.add(0, track.id)
+                        }
+                    } else {
+                        currentLikeIds.removeAll { it == track.id }
                     }
-                } else {
-                    currentLikeIds.removeAll { it == track.id }
+                    dao.replaceCrateRefsOnly(cid, currentLikeIds)
                 }
-                dao.replaceCrateRefsOnly(LIKES_CRATE_ID, currentLikeIds)
                 track.copy(isLiked = targetLiked, isDisliked = if (targetLiked) false else track.isDisliked)
             } catch (t: Throwable) {
                 _likedTrackIds.update { if (currentlyLiked) it + track.id else it - track.id }
                 dao.updateLikeState(track.id, currentlyLiked)
                 dao.updateDislikeState(track.id, track.isDisliked)
+                throw t
+            }
+        }
+    }
+
+    suspend fun toggleRepost(track: Track): Boolean = withContext(Dispatchers.IO) {
+        if (!track.isSoundCloud) return@withContext false
+        val sc = soundCloudApi ?: error("SoundCloud API unavailable")
+        check(hasSoundCloudAuth()) { "Войдите в SoundCloud, чтобы делать репосты" }
+        val numericId = fromSoundCloudTrackId(track.id) ?: error("Invalid SoundCloud track ID")
+        likeMutex.withLock {
+            val wasReposted = _repostedTrackIds.value.contains(track.id)
+            val targetReposted = !wasReposted
+            _repostedTrackIds.update { if (targetReposted) it + track.id else it - track.id }
+            try {
+                if (targetReposted) {
+                    sc.repostTrack(numericId)
+                } else {
+                    sc.unrepostTrack(numericId)
+                }
+                dao.upsertTracksPreservingFlags(listOf(track.toEntity()))
+                val currentIds = dao.getTrackIdsForCrate(SC_REPOSTS_CRATE_ID).toMutableList()
+                if (targetReposted) {
+                    if (track.id !in currentIds) currentIds.add(0, track.id)
+                } else {
+                    currentIds.removeAll { it == track.id }
+                }
+                dao.replaceCrateRefsOnly(SC_REPOSTS_CRATE_ID, currentIds)
+                targetReposted
+            } catch (t: Throwable) {
+                _repostedTrackIds.update { if (wasReposted) it + track.id else it - track.id }
                 throw t
             }
         }
@@ -1187,12 +1689,30 @@ class MusicRepository(
     suspend fun toggleDislike(track: Track): Track = withContext(Dispatchers.IO) {
         if (track.id.startsWith("local_")) return@withContext track
         likeMutex.withLock {
-            val uid = prefs.settings.value.accountInfo?.uid ?: api.getAccountStatus().uid
             val currentDisliked = dao.getTrackById(track.id)?.isDisliked ?: track.isDisliked
             val targetDisliked = !currentDisliked
             val wasLiked = _likedTrackIds.value.contains(track.id)
             dao.insertTracksIgnore(listOf(track.toEntity()))
             dao.updateDislikeState(track.id, targetDisliked)
+            if (track.isSoundCloud) {
+                if (targetDisliked && wasLiked && hasSoundCloudAuth()) {
+                    val scUid = prefs.settings.value.soundCloudAccountInfo?.userId
+                    val numId = fromSoundCloudTrackId(track.id)
+                    if (scUid != null && numId != null) {
+                        runCatching { soundCloudApi?.unlikeTrack(scUid, numId) }
+                    }
+                    _likedTrackIds.update { it - track.id }
+                    dao.updateLikeState(track.id, false)
+                    for (cid in listOf(SC_LIKES_CRATE_ID, ALL_LIKES_CRATE_ID)) {
+                        val currentLikeIds = dao.getTrackIdsForCrate(cid).toMutableList()
+                        if (currentLikeIds.removeAll { it == track.id }) {
+                            dao.replaceCrateRefsOnly(cid, currentLikeIds)
+                        }
+                    }
+                }
+                return@withLock track.copy(isDisliked = targetDisliked, isLiked = if (targetDisliked) false else wasLiked)
+            }
+            val uid = prefs.settings.value.accountInfo?.uid ?: api.getAccountStatus().uid
             try {
                 if (targetDisliked) {
                     api.dislikeTrack(uid, track.compositeId)
@@ -1200,9 +1720,11 @@ class MusicRepository(
                         api.unlikeTrack(uid, track.id)
                         _likedTrackIds.update { it - track.id }
                         dao.updateLikeState(track.id, false)
-                        val currentLikeIds = dao.getTrackIdsForCrate(LIKES_CRATE_ID).toMutableList()
-                        if (currentLikeIds.removeAll { it == track.id }) {
-                            dao.replaceCrateRefsOnly(LIKES_CRATE_ID, currentLikeIds)
+                        for (cid in listOf(LIKES_CRATE_ID, ALL_LIKES_CRATE_ID)) {
+                            val currentLikeIds = dao.getTrackIdsForCrate(cid).toMutableList()
+                            if (currentLikeIds.removeAll { it == track.id }) {
+                                dao.replaceCrateRefsOnly(cid, currentLikeIds)
+                            }
                         }
                     }
                 } else {
@@ -1382,14 +1904,35 @@ class MusicRepository(
 
     private suspend fun fetchTracksByIdsPatched(ids: List<String>): List<Track> {
         if (ids.isEmpty()) return emptyList()
-        val fetched = runCatching { api.getTracksByIds(ids) }.getOrDefault(emptyList())
-        val fc = fckCensor ?: return fetched
-        val present = fetched.mapTo(HashSet()) { it.id.substringBefore(":") }
-        val restored = ids.mapNotNull { raw ->
-            val bare = raw.substringBefore(":")
-            if (bare !in present) fc.buildRestoredTrack(bare) else null
+        val scNumericIds = ids.mapNotNull { fromSoundCloudTrackId(it.substringBefore(":")) }.distinct()
+        val ymIds = ids.filter { !isSoundCloudTrackId(it.substringBefore(":")) && !it.startsWith("local_") }
+
+        val sc = soundCloudApi
+        val scFetched = if (scNumericIds.isNotEmpty() && sc != null) {
+            runCatching { sc.getTracksByIds(scNumericIds) }.getOrDefault(emptyList())
+        } else {
+            emptyList()
         }
-        return fc.patchTracks(fetched + restored)
+
+        val ymFetchedPatched = if (ymIds.isNotEmpty()) {
+            val fetched = runCatching { api.getTracksByIds(ymIds) }.getOrDefault(emptyList())
+            val fc = fckCensor
+            if (fc == null) {
+                fetched
+            } else {
+                val present = fetched.mapTo(HashSet()) { it.id.substringBefore(":") }
+                val restored = ymIds.mapNotNull { raw ->
+                    val bare = raw.substringBefore(":")
+                    if (bare !in present) fc.buildRestoredTrack(bare) else null
+                }
+                fc.patchTracks(fetched + restored)
+            }
+        } else {
+            emptyList()
+        }
+
+        val combinedById = (scFetched + ymFetchedPatched).associateBy { it.id.substringBefore(":") }
+        return ids.mapNotNull { raw -> combinedById[raw.substringBefore(":")] }.distinctBy { it.id }
     }
 
     private suspend fun fetchAlbumWithTracksPatched(albumId: Long): Pair<Crate, List<Track>> {
@@ -1449,14 +1992,43 @@ class MusicRepository(
         dao.upsertCrates(listOf(crate.toEntity(sortOrder = sortOrder)))
     }
 
-    suspend fun createPlaylist(title: String): Crate = withContext(Dispatchers.IO) {
-        val uid = prefs.settings.value.accountInfo?.uid ?: api.getAccountStatus().uid
-        val created = api.createPlaylist(uid, title)
+    private fun extractSoundCloudPlaylistId(crate: Crate): Long? {
+        crate.seeds.firstOrNull { it.startsWith("sc_pl:") }?.removePrefix("sc_pl:")?.toLongOrNull()?.let { return it }
+        if (crate.id.startsWith("sc_playlist_")) {
+            return crate.id.removePrefix("sc_playlist_").toLongOrNull()
+        }
+        return crate.kind?.toLong()
+    }
+
+    suspend fun createPlaylist(
+        title: String,
+        targetProvider: TrackProvider? = null,
+    ): Crate = withContext(Dispatchers.IO) {
+        val useSc = when (targetProvider) {
+            TrackProvider.SOUNDCLOUD -> true
+            TrackProvider.YANDEX -> false
+            else -> !hasYandexAuth() && hasSoundCloudAuth()
+        }
+        val created = if (useSc) {
+            val sc = soundCloudApi ?: error("SoundCloud API unavailable")
+            check(hasSoundCloudAuth()) { "Войдите в SoundCloud, чтобы создавать плейлисты" }
+            sc.createPlaylist(title)
+        } else {
+            val uid = prefs.settings.value.accountInfo?.uid ?: api.getAccountStatus().uid
+            api.createPlaylist(uid, title)
+        }
         dao.upsertCrates(listOf(created.toEntity(sortOrder = 20)))
         created
     }
 
     suspend fun renamePlaylist(crate: Crate, newTitle: String): Crate = withContext(Dispatchers.IO) {
+        if (crate.isSoundCloud) {
+            val sc = soundCloudApi ?: error("SoundCloud API unavailable")
+            val scPlId = extractSoundCloudPlaylistId(crate) ?: error("Invalid SoundCloud playlist")
+            val renamed = applyCustomPlaylistCover(sc.renamePlaylist(scPlId, newTitle).copy(id = crate.id, type = crate.type))
+            upsertCratePreservingOrder(renamed, defaultSortOrder = 20)
+            return@withContext renamed
+        }
         val uid = crate.ownerUid ?: prefs.settings.value.accountInfo?.uid ?: error("No UID")
         val kind = crate.kind ?: error("Not a playlist")
         val renamed = applyCustomPlaylistCover(
@@ -1467,6 +2039,15 @@ class MusicRepository(
     }
 
     suspend fun deletePlaylist(crate: Crate) = withContext(Dispatchers.IO) {
+        if (crate.isSoundCloud) {
+            val sc = soundCloudApi ?: error("SoundCloud API unavailable")
+            val scPlId = extractSoundCloudPlaylistId(crate) ?: error("Invalid SoundCloud playlist")
+            sc.deletePlaylist(scPlId)
+            deleteLocalCustomCoverFile(crate.id)
+            prefs.clearCustomPlaylistCover(crate.id)
+            dao.deleteCrateAndRefs(crate.id)
+            return@withContext
+        }
         val uid = crate.ownerUid ?: prefs.settings.value.accountInfo?.uid ?: error("No UID")
         val kind = crate.kind ?: error("Not a playlist")
         api.deletePlaylist(uid, kind)
@@ -1497,6 +2078,29 @@ class MusicRepository(
 
     suspend fun addTrackToPlaylist(crate: Crate, track: Track): Crate = withContext(Dispatchers.IO) {
         playlistMutationMutex.withLock {
+            if (crate.isSoundCloud != track.isSoundCloud) {
+                error(
+                    if (crate.isSoundCloud) "Нельзя добавить трек Яндекс Музыки в плейлист SoundCloud"
+                    else "Нельзя добавить трек SoundCloud в плейлист Яндекс Музыки",
+                )
+            }
+            if (crate.isSoundCloud) {
+                val sc = soundCloudApi ?: error("SoundCloud API unavailable")
+                val scPlId = extractSoundCloudPlaylistId(crate) ?: error("Invalid SoundCloud playlist")
+                val scTrackId = fromSoundCloudTrackId(track.id) ?: error("Invalid SoundCloud track ID")
+                val (_, currentTracks) = sc.getPlaylistTracks(scPlId)
+                val nextNumIds = listOf(scTrackId) + currentTracks.mapNotNull { fromSoundCloudTrackId(it.id) }.filter { it != scTrackId }
+                val updated = applyCustomPlaylistCover(sc.updatePlaylistTracks(scPlId, nextNumIds).copy(id = crate.id))
+                upsertCratePreservingOrder(updated, defaultSortOrder = 20)
+                val existing = dao.getTracksForCrate(crate.id)
+                if (existing.isNotEmpty()) {
+                    val nextTracks = if (existing.firstOrNull()?.id == track.id) existing else listOf(track.toEntity()) + existing
+                    dao.replaceCrateTracks(crate.id, nextTracks)
+                } else {
+                    dao.upsertTracksPreservingFlags(listOf(track.toEntity()))
+                }
+                return@withLock updated
+            }
             val uid = crate.ownerUid ?: prefs.settings.value.accountInfo?.uid ?: error("No UID")
             val kind = crate.kind ?: error("Not a playlist")
             val dedupKey = "${crate.id}:${track.id}"
@@ -1534,6 +2138,19 @@ class MusicRepository(
     }
 
     suspend fun removeTrackFromPlaylist(crate: Crate, index: Int): Crate = withContext(Dispatchers.IO) {
+        if (crate.isSoundCloud) {
+            val sc = soundCloudApi ?: error("SoundCloud API unavailable")
+            val scPlId = extractSoundCloudPlaylistId(crate) ?: error("Invalid SoundCloud playlist")
+            val (_, currentTracks) = sc.getPlaylistTracks(scPlId)
+            val nextTracks = currentTracks.toMutableList()
+            if (index in nextTracks.indices) nextTracks.removeAt(index)
+            val updated = applyCustomPlaylistCover(
+                sc.updatePlaylistTracks(scPlId, nextTracks.mapNotNull { fromSoundCloudTrackId(it.id) }).copy(id = crate.id),
+            )
+            upsertCratePreservingOrder(updated, defaultSortOrder = 20)
+            dao.replaceCrateTracks(crate.id, nextTracks.map { it.toEntity() })
+            return@withContext updated
+        }
         val uid = crate.ownerUid ?: prefs.settings.value.accountInfo?.uid ?: error("No UID")
         val kind = crate.kind ?: error("Not a playlist")
         val updated = applyCustomPlaylistCover(
@@ -1559,6 +2176,22 @@ class MusicRepository(
         fromIndex: Int,
         toIndex: Int,
     ): Crate = withContext(Dispatchers.IO) {
+        if (crate.isSoundCloud) {
+            val sc = soundCloudApi ?: error("SoundCloud API unavailable")
+            val scPlId = extractSoundCloudPlaylistId(crate) ?: error("Invalid SoundCloud playlist")
+            val (_, currentTracks) = sc.getPlaylistTracks(scPlId)
+            val nextTracks = currentTracks.toMutableList()
+            if (fromIndex in nextTracks.indices && toIndex in nextTracks.indices && fromIndex != toIndex) {
+                val moved = nextTracks.removeAt(fromIndex)
+                nextTracks.add(toIndex, moved)
+            }
+            val updated = applyCustomPlaylistCover(
+                sc.updatePlaylistTracks(scPlId, nextTracks.mapNotNull { fromSoundCloudTrackId(it.id) }).copy(id = crate.id),
+            )
+            upsertCratePreservingOrder(updated, defaultSortOrder = 20)
+            dao.replaceCrateTracks(crate.id, nextTracks.map { it.toEntity() })
+            return@withContext updated
+        }
         val uid = crate.ownerUid ?: prefs.settings.value.accountInfo?.uid ?: error("No UID")
         val kind = crate.kind ?: error("Not a playlist")
         val updated = applyCustomPlaylistCover(
@@ -1591,7 +2224,7 @@ class MusicRepository(
         outFile.writeBytes(imageBytes)
         deleteLocalCustomCoverFile(crate.id)
 
-        val remote = if (uid != null && kind != null) {
+        val remote = if (!crate.isSoundCloud && uid != null && kind != null) {
             runCatching { api.uploadPlaylistCover(uid, kind, imageBytes) }.getOrNull()
         } else {
             null
@@ -1613,8 +2246,7 @@ class MusicRepository(
 
     fun getKnownArtistAvatarUrl(artistId: Long, size: Int = 150): String? {
         val raw = lastArtistAvatars[artistId] ?: return null
-        val sized = raw.replace("%%", "${size}x${size}")
-        return if (sized.startsWith("http://") || sized.startsWith("https://")) sized else "https://$sized"
+        return com.platter.music.domain.model.formatYandexCoverUrl(raw, size)
     }
 
     suspend fun getLocalPlaybackSnapshot(): PlaybackResumeSnapshot? = withContext(Dispatchers.IO) {
@@ -1710,12 +2342,143 @@ class MusicRepository(
         )
     }
 
+    private suspend fun buildScSeedIds(seeds: List<String>, queue: List<String>): MutableList<Long> {
+        val sc = soundCloudApi
+        val out = ArrayList<Long>()
+        for (s in seeds) {
+            when {
+                s.startsWith("track:sc_") -> {
+                    fromSoundCloudTrackId(s.removePrefix("track:").substringBefore(":"))?.let(out::add)
+                }
+                s.startsWith("artist:") -> {
+                    val aid = s.removePrefix("artist:").toLongOrNull()
+                    if (aid != null && isSoundCloudArtistId(aid) && sc != null) {
+                        val tracks = runCatching { sc.getUserTracksPage(fromSoundCloudArtistId(aid), 0, 10) }.getOrDefault(emptyList())
+                        tracks.mapNotNull { fromSoundCloudTrackId(it.id) }.forEach(out::add)
+                    }
+                }
+            }
+        }
+        queue.mapNotNull { fromSoundCloudTrackId(it.substringBefore(":")) }.forEach(out::add)
+        if (out.isEmpty()) {
+            _likedTrackIds.value.asSequence().mapNotNull(::fromSoundCloudTrackId).take(8).forEach(out::add)
+        }
+        if (out.isEmpty() && hasSoundCloudAuth() && sc != null) {
+            val scUid = prefs.settings.value.soundCloudAccountInfo?.userId
+            if (scUid != null) {
+                runCatching { sc.getLikedTracks(scUid, 15) }.getOrDefault(emptyList())
+                    .mapNotNull { fromSoundCloudTrackId(it.id) }.forEach(out::add)
+            }
+        }
+        if (out.isEmpty() && sc != null) {
+            runCatching { sc.search("electronic", "track").tracks }.getOrDefault(emptyList())
+                .mapNotNull { fromSoundCloudTrackId(it.id) }.take(5).forEach(out::add)
+        }
+        return out.distinct().toMutableList()
+    }
+
+    private suspend fun nextScWaveBatch(state: ScWaveSessionState, sessionId: String): List<Track> {
+        val sc = soundCloudApi ?: return emptyList()
+        val picked = mutableListOf<Track>()
+        var attempts = 0
+        while (picked.size < 10 && attempts < 4 && state.seedTrackIds.isNotEmpty()) {
+            val seed = state.seedTrackIds[state.cursor % state.seedTrackIds.size]
+            state.cursor++
+            attempts++
+            val related = runCatching { sc.getRelatedTracks(seed, 25) }.getOrDefault(emptyList())
+            for (t in related) {
+                val numId = fromSoundCloudTrackId(t.id) ?: continue
+                if (state.seenTrackIds.add(numId)) {
+                    picked += t
+                    if (state.seedTrackIds.size < 40) state.seedTrackIds.add(numId)
+                }
+            }
+        }
+        val liked = _likedTrackIds.value
+        return enrichPopularFlags(picked.map { it.copy(isLiked = liked.contains(it.id)) })
+    }
+
     suspend fun startWave(seeds: List<String>, queue: List<String> = emptyList()): RotorBatch = withContext(Dispatchers.IO) {
+        val hasScSeed = seeds.any { s ->
+            s.startsWith("track:sc_") || s == "sc:wave" ||
+                (s.startsWith("artist:") && s.removePrefix("artist:").toLongOrNull()?.let(::isSoundCloudArtistId) == true)
+        }
+        val waveSource = prefs.settings.value.waveSourceMode
+        val canYm = hasYandexAuth()
+        val canSc = soundCloudApi != null
+
+        val useScOnly = when {
+            hasScSeed && canSc -> true
+            !canYm && canSc -> true
+            waveSource == WaveSourceMode.SOUNDCLOUD && canSc -> true
+            else -> false
+        }
+        val useMix = !hasScSeed && !useScOnly && canYm && canSc &&
+            (waveSource == WaveSourceMode.MIX)
+
+        if (useScOnly) {
+            val seedIds = buildScSeedIds(seeds, queue)
+            val sid = "sc_wave:${UUID.randomUUID().toString().take(8)}"
+            val st = ScWaveSessionState(
+                seedTrackIds = seedIds,
+                seenTrackIds = seedIds.take(5).toMutableSet(),
+            )
+            scWaveStates[sid] = st
+            val tracks = nextScWaveBatch(st, sid)
+            return@withContext RotorBatch(sessionId = sid, batchId = null, tracks = tracks)
+        }
+
+        if (useMix) {
+            coroutineScope {
+                val ymDeferred = async { api.startRotorSession(seeds, queue) }
+                val seedIds = buildScSeedIds(seeds, queue)
+                val scState = ScWaveSessionState(seedTrackIds = seedIds, seenTrackIds = mutableSetOf(), isMix = true)
+                val scDeferred = async { runCatching { nextScWaveBatch(scState, "mix") }.getOrDefault(emptyList()) }
+                val ymBatch = ymDeferred.await()
+                val scTracks = scDeferred.await()
+                val mixSid = "mix_wave:${ymBatch.sessionId}"
+                scWaveStates[mixSid] = scState.copy(mixYmSessionId = ymBatch.sessionId)
+                val merged = ArrayList<Track>(ymBatch.tracks.size + scTracks.size)
+                val maxLen = maxOf(ymBatch.tracks.size, scTracks.size)
+                for (i in 0 until maxLen) {
+                    ymBatch.tracks.getOrNull(i)?.let(merged::add)
+                    scTracks.getOrNull(i)?.let(merged::add)
+                }
+                return@coroutineScope RotorBatch(
+                    sessionId = mixSid,
+                    batchId = ymBatch.batchId,
+                    tracks = enrichPopularFlags(merged),
+                )
+            }
+        }
+
         val batch = api.startRotorSession(seeds, queue)
         batch.copy(tracks = enrichPopularFlags(batch.tracks))
     }
 
     suspend fun nextWaveTracks(sessionId: String, queue: List<String>): RotorBatch = withContext(Dispatchers.IO) {
+        if (sessionId.startsWith("sc_wave:")) {
+            val st = scWaveStates[sessionId] ?: return@withContext RotorBatch(sessionId, null, emptyList(), unknownSession = true)
+            val tracks = nextScWaveBatch(st, sessionId)
+            return@withContext RotorBatch(sessionId = sessionId, batchId = null, tracks = tracks, terminated = tracks.isEmpty())
+        }
+        if (sessionId.startsWith("mix_wave:")) {
+            val ymSid = sessionId.removePrefix("mix_wave:")
+            val st = scWaveStates[sessionId]
+            return@withContext coroutineScope {
+                val ymDef = async { api.getRotorSessionTracks(ymSid, queue) }
+                val scDef = async { if (st != null) runCatching { nextScWaveBatch(st, sessionId) }.getOrDefault(emptyList()) else emptyList() }
+                val ymBatch = ymDef.await()
+                val scTracks = scDef.await()
+                val merged = ArrayList<Track>(ymBatch.tracks.size + scTracks.size)
+                val maxLen = maxOf(ymBatch.tracks.size, scTracks.size)
+                for (i in 0 until maxLen) {
+                    ymBatch.tracks.getOrNull(i)?.let(merged::add)
+                    scTracks.getOrNull(i)?.let(merged::add)
+                }
+                ymBatch.copy(sessionId = sessionId, tracks = enrichPopularFlags(merged))
+            }
+        }
         val batch = api.getRotorSessionTracks(sessionId, queue)
         batch.copy(tracks = enrichPopularFlags(batch.tracks))
     }
@@ -1726,7 +2489,74 @@ class MusicRepository(
         trackCompositeId: String? = null,
         totalPlayedSeconds: Double? = null,
         batchId: String? = null,
-    ) = api.sendRotorFeedback(sessionId, type, trackCompositeId, totalPlayedSeconds, batchId)
+    ) {
+        if (sessionId.startsWith("sc_wave:")) return
+        if (sessionId.startsWith("mix_wave:")) {
+            if (trackCompositeId != null && isSoundCloudTrackId(trackCompositeId)) return
+            api.sendRotorFeedback(sessionId.removePrefix("mix_wave:"), type, trackCompositeId, totalPlayedSeconds, batchId)
+            return
+        }
+        api.sendRotorFeedback(sessionId, type, trackCompositeId, totalPlayedSeconds, batchId)
+    }
+
+    suspend fun resolveRemoteStreamForOffline(track: Track): StreamSource = withContext(Dispatchers.IO) {
+        if (track.isSoundCloud) {
+            return@withContext resolveSoundCloudStreamWithFallback(track)
+        }
+        if (!failedFckCensorAudioIds.contains(track.id.substringBefore(":"))) {
+            fckCensor?.resolveAudioStreamSource(track.id)?.let { return@withContext it }
+        }
+        api.resolveStreamSource(track.id, prefs.settings.value.audioQuality)
+    }
+
+    private suspend fun resolveSoundCloudStreamWithFallback(track: Track): StreamSource {
+        val sc = soundCloudApi ?: error("SoundCloud API unavailable")
+        val numericId = fromSoundCloudTrackId(track.id) ?: error("Invalid SoundCloud track ID")
+        val goFallbackEnabled = prefs.settings.value.soundCloudGoFallbackEnabled
+        val resolved = try {
+            sc.resolveStreamSource(numericId)
+        } catch (err: SoundCloudApiException) {
+            if (goFallbackEnabled && err.statusCode in setOf(403, 404, 451)) {
+                findSoundCloudFallbackStream(track, sc)?.let { return it }
+            }
+            throw err
+        }
+        if (!resolved.isSnip || !goFallbackEnabled) {
+            return resolved.streamSource
+        }
+        return findSoundCloudFallbackStream(track, sc) ?: resolved.streamSource.copy(isPreviewOnly = true)
+    }
+
+    private suspend fun findSoundCloudFallbackStream(track: Track, sc: SoundCloudApi): StreamSource? {
+        val query = "${track.title} ${track.artists}".trim()
+        if (query.isBlank()) return null
+        if (hasYandexAuth()) {
+            val ymMatch = runCatching {
+                api.search(query, "track").tracks
+                    .take(6)
+                    .firstOrNull { cand -> SoundCloudFallbackMatcher.isStrongMatch(track, cand) }
+            }.getOrNull()
+            if (ymMatch != null) {
+                val ymSrc = runCatching { api.resolveStreamSource(ymMatch.id, prefs.settings.value.audioQuality) }.getOrNull()
+                if (ymSrc != null) {
+                    return ymSrc.copy(fallbackSource = "yandex", isPreviewOnly = false)
+                }
+            }
+        }
+        val scAlts = runCatching {
+            sc.search(query, "track").tracks
+                .take(8)
+                .filter { cand -> SoundCloudFallbackMatcher.isStrongMatch(track, cand) }
+        }.getOrDefault(emptyList())
+        for (cand in scAlts.take(4)) {
+            val altNum = fromSoundCloudTrackId(cand.id) ?: continue
+            val altRes = runCatching { sc.resolveStreamSource(altNum) }.getOrNull() ?: continue
+            if (!altRes.isSnip) {
+                return altRes.streamSource.copy(fallbackSource = "sc_alt", isPreviewOnly = false)
+            }
+        }
+        return null
+    }
 
     suspend fun resolvePlayableSource(track: Track): StreamSource = withContext(Dispatchers.IO) {
         if (!track.localUri.isNullOrBlank()) {
@@ -1764,6 +2594,9 @@ class MusicRepository(
                 isOffline = true,
             )
         }
+        if (track.isSoundCloud) {
+            return@withContext resolveSoundCloudStreamWithFallback(track)
+        }
         if (!failedFckCensorAudioIds.contains(track.id.substringBefore(":"))) {
             fckCensor?.resolveAudioStreamSource(track.id)?.let { return@withContext it }
         }
@@ -1783,6 +2616,7 @@ class MusicRepository(
     }
 
     suspend fun fetchLyrics(trackId: String): LyricsResult = withContext(Dispatchers.IO) {
+        if (isSoundCloudTrackId(trackId)) return@withContext LyricsResult.Unavailable
         val cachedEntity = dao.getTrackLyrics(trackId)
         val cached = cachedEntity?.let(offlineManager::decodeCachedLyrics)
         val fcHasLyrics = fckCensor?.hasLyricsOverride(trackId) == true
@@ -1806,10 +2640,78 @@ class MusicRepository(
         }
     }
 
-    suspend fun search(query: String, type: String = "all"): GlobalSearchResults = withContext(Dispatchers.IO) {
-        val res = api.search(query, type)
-        val augmented = fckCensor?.augmentSearchResults(query, type, res) ?: res
-        augmented.copy(tracks = enrichPopularFlags(augmented.tracks))
+    suspend fun search(
+        query: String,
+        type: String = "all",
+        sourceFilter: SearchSourceFilter = SearchSourceFilter.ALL,
+    ): GlobalSearchResults = withContext(Dispatchers.IO) {
+        val wantYm = hasYandexAuth() && sourceFilter != SearchSourceFilter.SOUNDCLOUD
+        val wantSc = soundCloudApi != null && sourceFilter != SearchSourceFilter.YANDEX
+        val scOnly = !hasYandexAuth() && sourceFilter == SearchSourceFilter.ALL
+
+        coroutineScope {
+            val ymDeferred = if (wantYm) {
+                async<Result<GlobalSearchResults>> {
+                    try {
+                        val res = api.search(query, type)
+                        Result.success(fckCensor?.augmentSearchResults(query, type, res) ?: res)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (t: Throwable) {
+                        Result.failure(t)
+                    }
+                }
+            } else null
+            val scDeferred = if (wantSc || scOnly) {
+                async<Result<GlobalSearchResults>> {
+                    try {
+                        Result.success(soundCloudApi!!.search(query, type))
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (t: Throwable) {
+                        Result.failure(t)
+                    }
+                }
+            } else null
+
+            val ymResult = ymDeferred?.await()
+            val scResult = scDeferred?.await()
+            val ymRes = ymResult?.getOrNull()
+            val scRes = scResult?.getOrNull()
+            if (ymRes == null && scRes == null) {
+                (ymResult?.exceptionOrNull() ?: scResult?.exceptionOrNull())?.let { throw it }
+            }
+            val likedIds = _likedTrackIds.value
+
+            fun <T> interleave(a: List<T>, b: List<T>): List<T> {
+                if (b.isEmpty()) return a
+                if (a.isEmpty()) return b
+                val out = ArrayList<T>(a.size + b.size)
+                val maxLen = maxOf(a.size, b.size)
+                for (i in 0 until maxLen) {
+                    a.getOrNull(i)?.let(out::add)
+                    b.getOrNull(i)?.let(out::add)
+                }
+                return out
+            }
+
+            val merged = when {
+                ymRes != null && scRes != null -> GlobalSearchResults(
+                    tracks = interleave(ymRes.tracks, scRes.tracks),
+                    albums = interleave(ymRes.albums, scRes.albums),
+                    artists = interleave(ymRes.artists, scRes.artists),
+                    playlists = interleave(ymRes.playlists, scRes.playlists),
+                )
+                ymRes != null -> ymRes
+                scRes != null -> scRes
+                else -> GlobalSearchResults(emptyList(), emptyList(), emptyList(), emptyList())
+            }
+            merged.copy(
+                tracks = enrichPopularFlags(
+                    merged.tracks.map { t -> if (likedIds.contains(t.id)) t.copy(isLiked = true) else t },
+                ),
+            )
+        }
     }
 
     suspend fun getArtistAvatar(artistId: Long): String? = withContext(Dispatchers.IO) {
@@ -1817,8 +2719,12 @@ class MusicRepository(
         lastArtistAvatars[artistId]?.takeIf { it.isNotBlank() }?.let { return@withContext it }
         if (negativeArtistAvatarIds.contains(artistId)) return@withContext null
         val epoch = sessionEpoch.get()
-        val fetched = runCatching { api.getArtistAvatarOnly(artistId) }.getOrNull()
-        val avatar = fetched?.second?.takeIf { it.isNotBlank() }
+        val avatar = if (isSoundCloudArtistId(artistId)) {
+            runCatching { soundCloudApi?.getUserArtistPage(fromSoundCloudArtistId(artistId))?.coverUri }
+                .getOrNull()?.takeIf { it.isNotBlank() }
+        } else {
+            runCatching { api.getArtistAvatarOnly(artistId) }.getOrNull()?.second?.takeIf { it.isNotBlank() }
+        }
         if (avatar == null) {
             negativeArtistAvatarIds.add(artistId)
             return@withContext null
@@ -1835,13 +2741,19 @@ class MusicRepository(
 
     suspend fun getArtistBriefInfo(artistId: Long): ArtistPageData = withContext(Dispatchers.IO) {
         val epoch = sessionEpoch.get()
-        val info = api.getArtistBriefInfo(artistId)
-        val resolvedId = info.artistId.takeIf { it > 0L } ?: artistId
-        val patchedInfo = fckCensor?.applyArtistPagePatches(
-            artistId = resolvedId,
-            data = info,
-            hydrateTracks = ::fetchTracksByIdsPatched,
-        ) ?: info
+        val patchedInfo = if (isSoundCloudArtistId(artistId)) {
+            val sc = soundCloudApi ?: error("SoundCloud API unavailable")
+            sc.getUserArtistPage(fromSoundCloudArtistId(artistId))
+        } else {
+            val info = api.getArtistBriefInfo(artistId)
+            val resolvedId = info.artistId.takeIf { it > 0L } ?: artistId
+            fckCensor?.applyArtistPagePatches(
+                artistId = resolvedId,
+                data = info,
+                hydrateTracks = ::fetchTracksByIdsPatched,
+            ) ?: info
+        }
+        val resolvedId = patchedInfo.artistId.takeIf { it > 0L } ?: artistId
         val avatar = patchedInfo.coverUri?.takeIf { it.isNotBlank() }
         if (avatar != null && sessionEpoch.get() == epoch) {
             negativeArtistAvatarIds.remove(resolvedId)
@@ -1851,8 +2763,11 @@ class MusicRepository(
             }
             _listeningStats.update { cur -> applyKnownArtistAvatars(cur, lastArtistAvatars) }
         }
+        val liked = _likedTrackIds.value
         patchedInfo.copy(
-            popularTracks = enrichPopularFlags(patchedInfo.popularTracks),
+            popularTracks = enrichPopularFlags(patchedInfo.popularTracks).map {
+                if (liked.contains(it.id)) it.copy(isLiked = true) else it
+            },
             isLiked = _likedArtistIds.value.contains(resolvedId),
             isDisliked = _dislikedArtistIds.value.contains(resolvedId),
         )
@@ -1866,9 +2781,36 @@ class MusicRepository(
     ): Boolean = withContext(Dispatchers.IO) {
         if (artistId <= 0L) return@withContext false
         likeMutex.withLock {
-            val uid = prefs.settings.value.accountInfo?.uid ?: api.getAccountStatus().uid
             val prevLiked = _likedArtistIds.value
             val prevDisliked = _dislikedArtistIds.value
+            if (isSoundCloudArtistId(artistId)) {
+                val sc = soundCloudApi ?: return@withContext false
+                if (!hasSoundCloudAuth()) return@withContext false
+                val scUserId = fromSoundCloudArtistId(artistId)
+                _likedArtistIds.update { if (like) it + artistId else it - artistId }
+                return@withLock runCatching {
+                    if (like) {
+                        sc.followUser(scUserId)
+                        val crate = Crate(
+                            id = "sc_artist_$scUserId",
+                            type = CrateType.ARTIST,
+                            title = name.ifBlank { "Artist" },
+                            subtitle = "SoundCloud",
+                            coverUri = coverUri,
+                            ownerUid = artistId,
+                            seeds = listOf("sc_artist:$scUserId"),
+                            isLiked = true,
+                        )
+                        upsertCratePreservingOrder(crate, defaultSortOrder = 40)
+                    } else {
+                        sc.unfollowUser(scUserId)
+                        dao.deleteCrateById("sc_artist_$scUserId")
+                    }
+                }.onFailure {
+                    _likedArtistIds.value = prevLiked
+                }.isSuccess
+            }
+            val uid = prefs.settings.value.accountInfo?.uid ?: api.getAccountStatus().uid
             _likedArtistIds.update { if (like) it + artistId else it - artistId }
             if (like) _dislikedArtistIds.update { it - artistId }
             runCatching {
@@ -1903,7 +2845,7 @@ class MusicRepository(
         artistId: Long,
         dislike: Boolean,
     ): Boolean = withContext(Dispatchers.IO) {
-        if (artistId <= 0L) return@withContext false
+        if (artistId <= 0L || isSoundCloudArtistId(artistId)) return@withContext false
         likeMutex.withLock {
             val uid = prefs.settings.value.accountInfo?.uid ?: api.getAccountStatus().uid
             val prevLiked = _likedArtistIds.value
@@ -1995,14 +2937,31 @@ class MusicRepository(
     }
 
     suspend fun getArtistTracksPage(artistId: Long, page: Int, pageSize: Int = 50): List<Track> = withContext(Dispatchers.IO) {
-        val base = api.getArtistTracksPage(artistId, page, pageSize)
-        val patched = fckCensor?.applyArtistTracksPagePatches(
-            artistId = artistId,
-            page = page,
-            tracks = base,
-            hydrateTracks = ::fetchTracksByIdsPatched,
-        ) ?: base
-        enrichPopularFlags(patched)
+        val base = if (isSoundCloudArtistId(artistId)) {
+            soundCloudApi?.getUserTracksPage(fromSoundCloudArtistId(artistId), offset = page * pageSize, limit = pageSize).orEmpty()
+        } else {
+            val ymBase = api.getArtistTracksPage(artistId, page, pageSize)
+            fckCensor?.applyArtistTracksPagePatches(
+                artistId = artistId,
+                page = page,
+                tracks = ymBase,
+                hydrateTracks = ::fetchTracksByIdsPatched,
+            ) ?: ymBase
+        }
+        val liked = _likedTrackIds.value
+        enrichPopularFlags(base).map { if (liked.contains(it.id)) it.copy(isLiked = true) else it }
+    }
+
+    suspend fun resolveSoundCloudLink(url: String): SoundCloudResolvedEntity? = withContext(Dispatchers.IO) {
+        val entity = soundCloudApi?.resolveUrl(url) ?: return@withContext null
+        val liked = _likedTrackIds.value
+        when (entity) {
+            is SoundCloudResolvedEntity.ResolvedTrack ->
+                entity.copy(track = enrichPopularFlags(listOf(entity.track.copy(isLiked = liked.contains(entity.track.id)))).first())
+            is SoundCloudResolvedEntity.ResolvedPlaylist ->
+                entity.copy(tracks = enrichPopularFlags(entity.tracks.map { it.copy(isLiked = liked.contains(it.id)) }))
+            is SoundCloudResolvedEntity.ResolvedArtist -> entity
+        }
     }
 
     suspend fun resolveYandexDeepLink(link: YandexMusicDeepLink): YandexMusicDeepLink? = withContext(Dispatchers.IO) {
@@ -2070,7 +3029,7 @@ class MusicRepository(
         crate: Crate?,
         playId: String = java.util.UUID.randomUUID().toString(),
     ) {
-        if (track.id.startsWith("local_")) return
+        if (track.id.startsWith("local_") || track.isSoundCloud || !hasYandexAuth()) return
         val uid = prefs.settings.value.accountInfo?.uid ?: return
         val fromContext = when (crate?.type) {
             CrateType.MY_WAVE, CrateType.CUSTOM_WAVE -> "radio-mobile-user-onyourwave"
@@ -2096,16 +3055,23 @@ class MusicRepository(
         )
     }
 
-    suspend fun syncQueue(crate: Crate, tracks: List<Track>, index: Int): String? =
-        api.syncQueue(crate, tracks, index)
+    suspend fun syncQueue(crate: Crate, tracks: List<Track>, index: Int): String? {
+        if (!hasYandexAuth() || crate.isSoundCloud || tracks.getOrNull(index)?.isSoundCloud == true) return null
+        return api.syncQueue(crate, tracks, index)
+    }
 
     suspend fun updateQueuePosition(queueId: String, index: Int) {
+        if (!hasYandexAuth()) return
         api.updateQueuePosition(queueId, index)
     }
 
     companion object {
         const val MY_WAVE_CRATE_ID = "crate_my_wave"
+        const val ALL_LIKES_CRATE_ID = "crate_likes_all"
         const val LIKES_CRATE_ID = "crate_likes"
+        const val SC_LIKES_CRATE_ID = "sc_likes"
+        const val SC_FEED_CRATE_ID = "sc_feed"
+        const val SC_REPOSTS_CRATE_ID = "sc_reposts"
         const val HISTORY_CRATE_ID = "crate_history"
         const val OFFLINE_CRATE_ID = "crate_offline"
         const val LOCAL_DEVICE_CRATE_ID = "crate_local_device"

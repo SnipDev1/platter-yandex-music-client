@@ -15,6 +15,7 @@ sealed class YandexMusicDeepLink {
     ) : YandexMusicDeepLink()
     data object MyWaveLink : YandexMusicDeepLink()
     data class DeferredRedirect(val url: String) : YandexMusicDeepLink()
+    data class SoundCloudUrl(val url: String) : YandexMusicDeepLink()
 }
 
 object YandexMusicLinkParser {
@@ -31,8 +32,13 @@ object YandexMusicLinkParser {
         "music.onelink.me",
     )
 
-    private val URL_SCAN_REGEX = Regex("""(?i)\b(?:https?://[^\s"'<>]+|yandexmusic://[^\s"'<>]+)""")
+    private val URL_SCAN_REGEX = Regex("""(?i)\b(?:https?://[^\s"'<>]+|yandexmusic://[^\s"'<>]+|soundcloud://[^\s"'<>]+)""")
     private val HTML_YM_URL_REGEX = Regex("""(?i)(?:https?://(?:[\w.-]*\.)?music\.(?:yandex\.[a-z]{2,3}|ya\.ru)|yandexmusic://)[^\s"'<>\\]+""")
+    private val SOUNDCLOUD_HOSTS = setOf(
+        "soundcloud.com",
+        "on.soundcloud.com",
+    )
+    private val SOUNDCLOUD_IGNORED_SEGMENTS = setOf("signin", "signup", "login", "logout", "settings", "notifications")
     private val LOCALE_PREFIXES = setOf("ru", "en", "uk", "kk", "uz", "be", "tr")
 
     fun parse(rawInput: String, depth: Int = 0): YandexMusicDeepLink? {
@@ -42,7 +48,8 @@ object YandexMusicLinkParser {
         val candidateUrl = (if (
             trimmed.startsWith("http://", ignoreCase = true) ||
             trimmed.startsWith("https://", ignoreCase = true) ||
-            trimmed.startsWith("yandexmusic://", ignoreCase = true)
+            trimmed.startsWith("yandexmusic://", ignoreCase = true) ||
+            trimmed.startsWith("soundcloud://", ignoreCase = true)
         ) {
             trimmed
         } else {
@@ -55,6 +62,24 @@ object YandexMusicLinkParser {
         val queryParams = parseQueryParams(uri.rawQuery)
 
         if (scheme == "http" || scheme == "https") {
+            if (host in SOUNDCLOUD_HOSTS || host.endsWith(".soundcloud.com")) {
+                val firstSeg = uri.path?.split('/')?.firstOrNull { it.isNotBlank() }?.lowercase()
+                if (firstSeg != null && firstSeg !in SOUNDCLOUD_IGNORED_SEGMENTS) {
+                    val pathPart = uri.rawPath.orEmpty()
+                    val secretToken = queryParams["secret_token"]?.takeIf { it.isNotBlank() }
+                    val cleanScUrl = buildString {
+                        append("https://")
+                        append(host)
+                        append(pathPart)
+                        if (secretToken != null) {
+                            append("?secret_token=")
+                            append(secretToken)
+                        }
+                    }
+                    return YandexMusicDeepLink.SoundCloudUrl(cleanScUrl)
+                }
+                return null
+            }
             if (host in ONELINK_HOSTS) {
                 for (key in listOf("af_web_dp", "af_dp", "af_r", "deep_link_value")) {
                     val embedded = queryParams[key] ?: continue
@@ -68,6 +93,11 @@ object YandexMusicLinkParser {
             if (host !in YANDEX_MUSIC_HOSTS && !host.endsWith(".music.yandex.ru")) {
                 return null
             }
+        } else if (scheme == "soundcloud") {
+            val cleanedPath = listOfNotNull(host.takeIf { it.isNotBlank() }, uri.path?.trimStart('/')?.takeIf { it.isNotBlank() })
+                .joinToString("/")
+            if (cleanedPath.isBlank()) return null
+            return YandexMusicDeepLink.SoundCloudUrl("https://soundcloud.com/$cleanedPath")
         } else if (scheme != "yandexmusic") {
             return null
         }

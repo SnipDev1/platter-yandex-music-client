@@ -5,6 +5,7 @@ import com.platter.music.data.api.FriendsApi
 import com.platter.music.data.api.PlatterStatsApi
 import com.platter.music.data.api.RoomSyncClient
 import com.platter.music.data.api.RztClient
+import com.platter.music.data.api.SoundCloudApi
 import com.platter.music.data.api.YandexMusicApi
 import com.platter.music.data.api.YnisonSyncClient
 import com.platter.music.data.local.AppPreferences
@@ -62,6 +63,13 @@ class PlatterContainer(
         httpClient = api.httpClient,
         prefs = preferences,
     )
+    val soundCloudApi: SoundCloudApi = SoundCloudApi(
+        tokenProvider = { tokenStore.getSoundCloudToken() },
+        prefs = preferences,
+        statsApi = statsApi,
+        statsJwtProvider = { force -> repository.getOrRefreshStatsJwt(force) },
+        baseClient = api.httpClient,
+    )
     val offlineManager = OfflineDownloadManager(
         paths = paths,
         api = api,
@@ -70,7 +78,7 @@ class PlatterContainer(
         fckCensor = fckCensor,
     )
     private var trackListenedCallback: (String) -> Unit = {}
-    val repository = MusicRepository(
+    val repository: MusicRepository = MusicRepository(
         paths = paths,
         localAudioProvider = localAudioProvider,
         api = api,
@@ -80,9 +88,12 @@ class PlatterContainer(
         offlineManager = offlineManager,
         statsApi = statsApi,
         fckCensor = fckCensor,
+        soundCloudApi = soundCloudApi,
         onClearOAuthSession = uiActions::clearOAuthSession,
         onTrackListened = { trackId -> trackListenedCallback(trackId) },
-    )
+    ).also { repo ->
+        offlineManager.customStreamResolver = { track, _ -> repo.resolveRemoteStreamForOffline(track) }
+    }
     val roomClient = RoomSyncClient(
         httpClient = api.httpClient,
         jwtProvider = { force -> repository.getOrRefreshStatsJwt(force) },

@@ -1,5 +1,6 @@
 package com.platter.music.playback
 
+import com.platter.music.data.api.SoundCloudHlsParser
 import com.platter.music.platform.DesktopOs
 import com.platter.music.platform.PlaybackBackend
 import java.io.File
@@ -1571,6 +1572,19 @@ class DesktopPlaybackBackend(
     ): SeekableByteSource {
         if (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)) {
             scheduleAsyncCachePrune()
+            val lower = url.lowercase()
+            if (lower.contains(".m3u8") || lower.contains("/v1/sc/hls")) {
+                return HlsMediaPlaylistSource(
+                    playlistUrl = url,
+                    cacheKey = cacheKey,
+                    httpClient = httpClient,
+                    cacheDir = mediaCacheDir,
+                    callTag = gen,
+                    downloadExecutor = sharedPrefetchExecutor,
+                    activeKeys = activeCacheKeys,
+                    shouldStop = shouldStop,
+                )
+            }
             return HttpBlockCachedSource(
                 url = url,
                 cacheKey = cacheKey,
@@ -1973,6 +1987,189 @@ private class HttpBlockCachedSource(
                     tmp.delete()
                 }
             }
+        }
+    }
+
+    override fun close() {
+        closed = true
+        activeKeys.remove(key)
+        synchronized(lock) {
+            lock.notifyAll()
+            runCatching { raf.close() }
+        }
+    }
+
+    private fun sha256Hex(value: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+}
+
+/**
+ * Streams an HLS media playlist (.m3u8) into a cached local byte stream for FFmpeg custom AVIO.
+ */
+private class HlsMediaPlaylistSource(
+    private val playlistUrl: String,
+    cacheKey: String?,
+    private val httpClient: OkHttpClient,
+    cacheDir: File,
+    private val callTag: Long,
+    private val downloadExecutor: ExecutorService,
+    private val activeKeys: MutableSet<String>,
+    private val shouldStop: () -> Boolean,
+) : SeekableByteSource {
+    private val key = "hls_" + sha256Hex(cacheKey?.trim()?.takeIf { it.isNotEmpty() } ?: playlistUrl)
+    private val cacheFile = File(cacheDir, "$key.bin")
+    private val metaFile = File(cacheDir, "$key.meta")
+    private val lock = Object()
+    private val raf: RandomAccessFile
+
+    @Volatile
+    private var closed = false
+
+    @Volatile
+    private var totalBytes: Long = -1L
+
+    @Volatile
+    private var writtenBytes: Long = 0L
+
+    @Volatile
+    private var downloadDone = false
+
+    @Volatile
+    private var downloadError: Throwable? = null
+
+    init {
+        activeKeys.add(key)
+        raf = RandomAccessFile(cacheFile, "rw")
+        try {
+            loadOrStartDownload()
+        } catch (t: Throwable) {
+            close()
+            throw t
+        }
+    }
+
+    private fun fetchText(url: String): String {
+        val req = Request.Builder().url(url).tag(Long::class.javaObjectType, callTag).get().build()
+        httpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("HTTP ${resp.code} fetching HLS playlist")
+            return resp.body?.string().orEmpty()
+        }
+    }
+
+    private fun appendSegment(segmentUrl: String) {
+        val req = Request.Builder().url(segmentUrl).tag(Long::class.javaObjectType, callTag).get().build()
+        httpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("HTTP ${resp.code} fetching HLS segment")
+            val body = resp.body ?: error("Empty HLS segment")
+            val buf = ByteArray(32 * 1024)
+            body.byteStream().use { input ->
+                while (!closed && !shouldStop()) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    synchronized(lock) {
+                        if (closed) return
+                        raf.seek(writtenBytes)
+                        raf.write(buf, 0, n)
+                        writtenBytes += n
+                        lock.notifyAll()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun loadOrStartDownload() {
+        val existingLen = metaFile.takeIf { it.exists() }?.readText()?.trim()?.toLongOrNull() ?: -1L
+        if (existingLen > 0L && cacheFile.exists() && cacheFile.length() == existingLen) {
+            writtenBytes = existingLen
+            totalBytes = existingLen
+            downloadDone = true
+            cacheFile.setLastModified(System.currentTimeMillis())
+            return
+        }
+
+        synchronized(lock) {
+            raf.setLength(0L)
+            writtenBytes = 0L
+        }
+
+        var manifestUrl = playlistUrl
+        var parsed = SoundCloudHlsParser.parse(fetchText(manifestUrl), manifestUrl)
+        if (parsed.isMasterPlaylist && parsed.variantUrls.isNotEmpty()) {
+            manifestUrl = parsed.variantUrls.first()
+            parsed = SoundCloudHlsParser.parse(fetchText(manifestUrl), manifestUrl)
+        }
+        val allUrls = buildList {
+            parsed.initSegmentUrl?.let(::add)
+            addAll(parsed.segmentUrls)
+        }
+        if (allUrls.isEmpty()) error("Empty HLS segment list")
+
+        // Synchronously fetch init + first audio segment so FFmpeg header probe succeeds immediately.
+        val bootstrapCount = if (parsed.initSegmentUrl != null && allUrls.size > 1) 2 else 1
+        for (i in 0 until bootstrapCount) {
+            if (closed || shouldStop()) error("HLS aborted")
+            appendSegment(allUrls[i])
+        }
+        if (bootstrapCount >= allUrls.size) {
+            finishDownloadLocked()
+            return
+        }
+
+        downloadExecutor.execute {
+            try {
+                for (i in bootstrapCount until allUrls.size) {
+                    if (closed || shouldStop()) return@execute
+                    appendSegment(allUrls[i])
+                }
+                if (!closed && !shouldStop()) {
+                    finishDownloadLocked()
+                }
+            } catch (t: Throwable) {
+                synchronized(lock) {
+                    downloadError = t
+                    downloadDone = true
+                    lock.notifyAll()
+                }
+            }
+        }
+    }
+
+    private fun finishDownloadLocked() {
+        synchronized(lock) {
+            val len = writtenBytes
+            totalBytes = len
+            downloadDone = true
+            if (len > 0L) {
+                runCatching {
+                    val tmp = File(metaFile.parentFile, "${metaFile.name}.tmp")
+                    tmp.writeText(len.toString())
+                    if (!tmp.renameTo(metaFile)) {
+                        metaFile.writeText(len.toString())
+                        tmp.delete()
+                    }
+                }
+            }
+            lock.notifyAll()
+        }
+    }
+
+    override fun totalSize(): Long = totalBytes
+
+    override fun readAt(offset: Long, dest: ByteArray, length: Int): Int {
+        if (closed || offset < 0L || length <= 0) return 0
+        synchronized(lock) {
+            while (!closed && !shouldStop() && writtenBytes <= offset && !downloadDone) {
+                runCatching { lock.wait(50L) }
+            }
+            downloadError?.let { if (writtenBytes <= offset) throw it }
+            if (closed || offset >= writtenBytes) return 0
+            val avail = minOf(length.toLong(), writtenBytes - offset).toInt()
+            if (avail <= 0) return 0
+            raf.seek(offset)
+            return raf.read(dest, 0, avail).coerceAtLeast(0)
         }
     }
 

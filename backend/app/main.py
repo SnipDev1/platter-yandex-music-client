@@ -3,36 +3,46 @@ from __future__ import annotations
 import asyncio
 from collections import deque
 from contextlib import asynccontextmanager
+import logging
 import time
 from typing import Any
+from urllib.parse import urlparse
 
 import asyncpg
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Path, Query, Request, Response, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, PlainTextResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, StreamingResponse
 from starlette.websockets import WebSocketState
 
 from app.auth import (
+    SC_UID_BASE,
     client_ip,
     decode_jwt,
     extract_yandex_oauth_token,
     get_jwt_secret,
     issue_jwt,
     require_uid,
+    verify_relay_url,
+    verify_soundcloud_oauth,
     verify_yandex_oauth,
 )
 from app.db import (
     clear_account_stats,
     create_db_pool,
     delete_wave_preset,
+    get_user_providers,
     insert_platter_events,
+    link_provider_identity,
     list_wave_presets,
     load_playback_state,
     load_user_summary,
     remove_track_stats,
+    resolve_platter_uid,
     sync_user_snapshot,
     touch_user,
+    unlink_provider_identity,
     upsert_playback_state,
+    upsert_provider_identity,
     upsert_wave_preset,
 )
 from app.chats import (
@@ -112,13 +122,19 @@ from app.models import (
     FriendsOverviewResponse,
     IngestAckResponse,
     IngestEventsRequest,
+    LinkProviderRequest,
     PlaybackStateAckResponse,
     PlaybackStateResponse,
     PlaybackStateUpsertRequest,
+    ProviderIdentityOut,
+    ProvidersResponse,
     PushTokenRegisterRequest,
     RoomCreateRequest,
     RoomCreateResponse,
     RoomInfoResponse,
+    ScProxyRequest,
+    ScProxyResponse,
+    SoundCloudAuthRequest,
     StatsSummaryResponse,
     SyncAckResponse,
     SyncSnapshotRequest,
@@ -133,13 +149,23 @@ from app.rate_limit import (
     auth_ip_limiter,
     public_ip_limiter,
     read_uid_limiter,
+    sc_image_limiter,
+    sc_media_ip_limiter,
+    sc_proxy_uid_limiter,
     write_ip_limiter,
     write_uid_limiter,
     ws_connect_ip_limiter,
 )
 from app.playback_sync import UserPlaybackSyncHub
-from app.rooms import RoomManager, render_room_landing_html
+from app.rooms import RoomManager, public_base_url, render_room_landing_html
 from app.rzt_service import RztLookupResponse, lookup_rzt
+from app.soundcloud_relay import (
+    build_signed_relay_endpoint_url,
+    create_sc_http_client,
+    fetch_allowlisted_sc_response,
+    is_allowed_soundcloud_url,
+    rewrite_hls_playlist,
+)
 
 
 def _get_rooms(app_obj: FastAPI) -> RoomManager:
@@ -183,9 +209,11 @@ async def lifespan(app: FastAPI):
     get_jwt_secret()  # Fail fast if JWT secret is missing or weak
     pool = await create_db_pool()
     http_client = httpx.AsyncClient()
+    sc_http_client = create_sc_http_client()
     rooms = getattr(app.state, "rooms", None) or RoomManager()
     app.state.pool = pool
     app.state.http = http_client
+    app.state.sc_http = sc_http_client
     app.state.rooms = rooms
     _get_sync_hub(app)
     try:
@@ -195,6 +223,7 @@ async def lifespan(app: FastAPI):
         sync_hub: UserPlaybackSyncHub | None = getattr(app.state, "sync_hub", None)
         if sync_hub is not None:
             await sync_hub.close_all()
+        await sc_http_client.aclose()
         await http_client.aclose()
         await pool.close()
 
@@ -218,6 +247,23 @@ async def health(request: Request) -> dict[str, str]:
     return {"status": "ok"}
 
 
+def _get_sc_http(request: Request) -> httpx.AsyncClient:
+    return getattr(request.app.state, "sc_http", None) or request.app.state.http
+
+
+def _relay_public_base(request: Request) -> str:
+    xf_proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip()
+    xf_host = (request.headers.get("x-forwarded-host") or "").split(",")[0].strip()
+    if xf_proto and xf_host:
+        return f"{xf_proto}://{xf_host}".rstrip("/")
+    host = (request.headers.get("host") or "").strip()
+    if host and host not in ("testserver",):
+        return f"{request.url.scheme}://{host}".rstrip("/")
+    if host == "testserver":
+        return "http://testserver"
+    return public_base_url()
+
+
 @app.post("/v1/auth/yandex", response_model=AuthResponse)
 async def auth_yandex(
     request: Request,
@@ -225,10 +271,283 @@ async def auth_yandex(
 ) -> AuthResponse:
     auth_ip_limiter.check(client_ip(request))
     yandex_token = extract_yandex_oauth_token(authorization)
-    uid, login = await verify_yandex_oauth(yandex_token, request.app.state.http)
-    await touch_user(request.app.state.pool, uid, login)
-    access_token, expires_at_ms = issue_jwt(uid)
-    return AuthResponse(access_token=access_token, uid=uid, expires_at_ms=expires_at_ms)
+    ym_uid, login = await verify_yandex_oauth(yandex_token, request.app.state.http)
+    pool: asyncpg.Pool = request.app.state.pool
+    platter_uid = await resolve_platter_uid(pool, "yandex", str(ym_uid))
+    if platter_uid is None:
+        platter_uid = ym_uid
+    await touch_user(pool, platter_uid, login)
+    await upsert_provider_identity(pool, "yandex", str(ym_uid), platter_uid, login)
+    access_token, expires_at_ms = issue_jwt(platter_uid)
+    return AuthResponse(access_token=access_token, uid=platter_uid, expires_at_ms=expires_at_ms)
+
+
+@app.post("/v1/auth/soundcloud", response_model=AuthResponse)
+async def auth_soundcloud(
+    request: Request,
+    body: SoundCloudAuthRequest,
+) -> AuthResponse:
+    auth_ip_limiter.check(client_ip(request))
+    sc = await verify_soundcloud_oauth(body.token, _get_sc_http(request))
+    pool: asyncpg.Pool = request.app.state.pool
+    platter_uid = await resolve_platter_uid(pool, "soundcloud", str(sc.sc_user_id))
+    if platter_uid is None:
+        platter_uid = SC_UID_BASE + sc.sc_user_id
+    await touch_user(pool, platter_uid, sc.username)
+    await upsert_provider_identity(pool, "soundcloud", str(sc.sc_user_id), platter_uid, sc.username)
+    access_token, expires_at_ms = issue_jwt(platter_uid)
+    return AuthResponse(access_token=access_token, uid=platter_uid, expires_at_ms=expires_at_ms)
+
+
+@app.get("/v1/auth/providers", response_model=ProvidersResponse)
+async def auth_providers(
+    request: Request,
+    uid: int = Depends(require_uid),
+) -> ProvidersResponse:
+    read_uid_limiter.check(str(uid))
+    providers = await get_user_providers(request.app.state.pool, uid)
+    return ProvidersResponse(providers=providers)
+
+
+@app.post("/v1/auth/link/soundcloud", response_model=ProvidersResponse)
+async def link_soundcloud(
+    request: Request,
+    body: LinkProviderRequest,
+    uid: int = Depends(require_uid),
+) -> ProvidersResponse:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    sc = await verify_soundcloud_oauth(body.token, _get_sc_http(request))
+    pool: asyncpg.Pool = request.app.state.pool
+    await touch_user(pool, uid, "")
+    if uid < SC_UID_BASE:
+        await upsert_provider_identity(pool, "yandex", str(uid), uid, None)
+    try:
+        await link_provider_identity(pool, uid, "soundcloud", str(sc.sc_user_id), sc.username)
+    except PermissionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    providers = await get_user_providers(pool, uid)
+    return ProvidersResponse(providers=providers)
+
+
+@app.post("/v1/auth/link/yandex", response_model=ProvidersResponse)
+async def link_yandex(
+    request: Request,
+    body: LinkProviderRequest,
+    uid: int = Depends(require_uid),
+) -> ProvidersResponse:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    ym_uid, login = await verify_yandex_oauth(body.token, request.app.state.http)
+    pool: asyncpg.Pool = request.app.state.pool
+    await touch_user(pool, uid, "")
+    if uid >= SC_UID_BASE:
+        await upsert_provider_identity(pool, "soundcloud", str(uid - SC_UID_BASE), uid, None)
+    try:
+        await link_provider_identity(pool, uid, "yandex", str(ym_uid), login)
+    except PermissionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    providers = await get_user_providers(pool, uid)
+    return ProvidersResponse(providers=providers)
+
+
+@app.delete("/v1/auth/link/{provider}", response_model=ProvidersResponse)
+async def unlink_provider(
+    request: Request,
+    provider: str = Path(pattern=r"^(yandex|soundcloud)$"),
+    uid: int = Depends(require_uid),
+) -> ProvidersResponse:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    pool: asyncpg.Pool = request.app.state.pool
+    try:
+        await unlink_provider_identity(pool, uid, provider)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    providers = await get_user_providers(pool, uid)
+    return ProvidersResponse(providers=providers)
+
+
+@app.post("/v1/sc/proxy", response_model=ScProxyResponse)
+async def soundcloud_proxy(
+    request: Request,
+    body: ScProxyRequest,
+    uid: int = Depends(require_uid),
+) -> ScProxyResponse:
+    sc_proxy_uid_limiter.check(f"sc_proxy:{uid}")
+    if not is_allowed_soundcloud_url(body.url):
+        raise HTTPException(status_code=400, detail="Disallowed target SoundCloud host")
+    if body.sign_media_url:
+        exp_ms = int(time.time() * 1000) + 20 * 60 * 1000
+        lower = body.url.lower()
+        is_hls = ".m3u8" in lower or "/hls" in lower
+        endpoint = "/v1/sc/hls" if is_hls else "/v1/sc/stream"
+        signed = build_signed_relay_endpoint_url(
+            endpoint_path=endpoint,
+            target_url=body.url.strip(),
+            public_base_url=_relay_public_base(request),
+            exp_ms=exp_ms,
+        )
+        return ScProxyResponse(status_code=200, content_type="text/plain", body="", signed_url=signed)
+
+    upstream = await fetch_allowlisted_sc_response(
+        client=_get_sc_http(request),
+        method=body.method,
+        url=body.url,
+        sc_oauth_token=body.sc_token,
+        json_body=body.body,
+    )
+    try:
+        ctype = upstream.headers.get("content-type", "")
+        text = upstream.text
+        if upstream.status_code >= 400:
+            parsed = urlparse(body.url)
+            logging.getLogger("uvicorn.error").warning(
+                "sc_proxy upstream status=%s method=%s host=%s path=%s has_sc_token=%s",
+                upstream.status_code,
+                body.method,
+                parsed.hostname or "",
+                parsed.path or "",
+                bool(body.sc_token and body.sc_token.strip()),
+            )
+        return ScProxyResponse(status_code=upstream.status_code, content_type=ctype, body=text)
+    finally:
+        await upstream.aclose()
+
+
+def _authorize_relay_media_request(
+    request: Request,
+    url: str,
+    exp: int | None,
+    sig: str | None,
+    authorization: str | None,
+) -> None:
+    if not is_allowed_soundcloud_url(url):
+        raise HTTPException(status_code=400, detail="Disallowed target SoundCloud host")
+    if exp is not None and sig is not None and verify_relay_url(url, exp, sig):
+        return
+    if authorization and authorization.lower().startswith("bearer "):
+        decode_jwt(authorization[7:].strip())
+        return
+    raise HTTPException(status_code=401, detail="Invalid or expired relay signature")
+
+
+@app.get("/v1/sc/hls")
+async def soundcloud_relay_hls(
+    request: Request,
+    url: str = Query(min_length=8, max_length=2048),
+    exp: int | None = Query(default=None),
+    sig: str | None = Query(default=None),
+    authorization: str | None = Header(default=None),
+) -> Response:
+    sc_media_ip_limiter.check(client_ip(request))
+    _authorize_relay_media_request(request, url, exp, sig, authorization)
+    upstream = await fetch_allowlisted_sc_response(
+        client=_get_sc_http(request),
+        method="GET",
+        url=url,
+    )
+    try:
+        if upstream.status_code >= 400:
+            return Response(status_code=upstream.status_code, content=upstream.content)
+        exp_ms = int(time.time() * 1000) + 20 * 60 * 1000
+        rewritten = rewrite_hls_playlist(
+            playlist_text=upstream.text,
+            base_url=str(upstream.url),
+            public_base_url=_relay_public_base(request),
+            exp_ms=exp_ms,
+        )
+        return Response(
+            content=rewritten,
+            media_type="application/vnd.apple.mpegurl",
+            headers={"Cache-Control": "no-store"},
+        )
+    finally:
+        await upstream.aclose()
+
+
+@app.get("/v1/sc/stream")
+async def soundcloud_relay_stream(
+    request: Request,
+    url: str = Query(min_length=8, max_length=2048),
+    exp: int | None = Query(default=None),
+    sig: str | None = Query(default=None),
+    authorization: str | None = Header(default=None),
+) -> Response:
+    sc_media_ip_limiter.check(client_ip(request))
+    _authorize_relay_media_request(request, url, exp, sig, authorization)
+    extra_headers: dict[str, str] = {}
+    range_header = request.headers.get("range")
+    if range_header:
+        extra_headers["Range"] = range_header
+
+    sc_http = _get_sc_http(request)
+    upstream = await fetch_allowlisted_sc_response(
+        client=sc_http,
+        method="GET",
+        url=url,
+        extra_headers=extra_headers,
+        stream=True,
+    )
+    if upstream.status_code >= 400:
+        data = await upstream.aread()
+        await upstream.aclose()
+        return Response(status_code=upstream.status_code, content=data)
+    resp_headers: dict[str, str] = {}
+    for h in ("content-length", "content-range", "accept-ranges"):
+        if h in upstream.headers:
+            resp_headers[h.title()] = upstream.headers[h]
+    media_type = upstream.headers.get("content-type", "application/octet-stream")
+
+    async def _iter_chunks():
+        try:
+            async for chunk in upstream.aiter_bytes(65536):
+                yield chunk
+        finally:
+            await upstream.aclose()
+
+    return StreamingResponse(
+        _iter_chunks(),
+        status_code=upstream.status_code,
+        media_type=media_type,
+        headers=resp_headers,
+    )
+
+
+_MAX_SC_IMAGE_BYTES = 10 * 1024 * 1024
+
+
+@app.get("/v1/sc/image")
+async def soundcloud_relay_image(
+    request: Request,
+    url: str = Query(min_length=8, max_length=2048),
+    uid: int = Depends(require_uid),
+) -> Response:
+    sc_image_limiter.check(f"sc_img:{uid}")
+    clean_url = url.strip()
+    host = (urlparse(clean_url).hostname or "").rstrip(".").lower()
+    if not is_allowed_soundcloud_url(clean_url) or not host.endswith(".sndcdn.com"):
+        raise HTTPException(status_code=400, detail="Disallowed SoundCloud image host")
+    sc_http = _get_sc_http(request)
+    upstream = await fetch_allowlisted_sc_response(
+        client=sc_http,
+        method="GET",
+        url=clean_url,
+        extra_headers={"Accept": "image/avif,image/webp,image/*,*/*;q=0.8"},
+        stream=False,
+    )
+    if upstream.status_code >= 400:
+        raise HTTPException(status_code=upstream.status_code if upstream.status_code == 404 else 502, detail=f"Image upstream HTTP {upstream.status_code}")
+    raw_ct = upstream.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if not raw_ct.startswith("image/"):
+        raise HTTPException(status_code=502, detail="Upstream response is not an image")
+    if len(upstream.content) > _MAX_SC_IMAGE_BYTES:
+        raise HTTPException(status_code=502, detail="Image too large")
+    return Response(
+        content=upstream.content,
+        media_type=raw_ct,
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
 
 
 @app.post("/v1/stats/events", response_model=IngestAckResponse)

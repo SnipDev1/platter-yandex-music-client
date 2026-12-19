@@ -313,6 +313,24 @@ fun ArtistScreen(
                                 heroNameBottomInItemPx = coords.positionInParent().y + coords.size.height
                             },
                     )
+                    val metaSummary = remember(pageData?.followersCount, pageData?.description) {
+                        buildList {
+                            pageData?.followersCount?.takeIf { it > 0 }?.let { add("$it followers") }
+                            pageData?.description?.takeIf { it.isNotBlank() }?.replace('\n', ' ')?.let(::add)
+                        }.joinToString(" · ")
+                    }
+                    if (metaSummary.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = metaSummary,
+                            fontSize = 12.sp,
+                            color = colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                        )
+                    }
 
                     Spacer(modifier = Modifier.height(12.dp))
 

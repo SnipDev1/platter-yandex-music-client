@@ -155,6 +155,7 @@ class DesktopKeyValueStore(
 @Serializable
 private data class SecretPayload(
     val token: String? = null,
+    val scToken: String? = null,
     val statsUid: Long? = null,
     val statsJwt: String? = null,
     val statsExpiresAtMs: Long = 0L,
@@ -182,6 +183,21 @@ class DesktopSecureTokenStore(
 
     override fun clearToken() {
         updatePayload { it.copy(token = null, statsUid = null, statsJwt = null) }
+    }
+
+    override fun saveSoundCloudToken(token: String) {
+        val trimmed = token.trim()
+        require(trimmed.isNotEmpty()) { "SoundCloud token cannot be empty" }
+        updatePayload { it.copy(scToken = trimmed) }
+    }
+
+    override fun getSoundCloudToken(): String? = readPayload().scToken
+
+    override fun hasSoundCloudToken(): Boolean =
+        cached?.let { !it.scToken.isNullOrBlank() } ?: !getSoundCloudToken().isNullOrBlank()
+
+    override fun clearSoundCloudToken() {
+        updatePayload { it.copy(scToken = null) }
     }
 
     override fun saveStatsSession(uid: Long, jwt: String) {

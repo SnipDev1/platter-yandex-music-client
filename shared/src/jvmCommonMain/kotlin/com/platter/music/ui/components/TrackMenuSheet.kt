@@ -68,6 +68,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Share
+import com.platter.music.domain.model.isSoundCloudTrackId
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.AlertDialog
@@ -158,17 +159,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 fun buildTrackShareText(track: Track): String {
+    val artistPrefix = track.artists.takeIf { it.isNotBlank() }?.let { "$it — " }.orEmpty()
+    if (track.id.startsWith("local_") || isSoundCloudTrackId(track.id)) {
+        return "$artistPrefix${track.title}"
+    }
     val trackUrl = if (!track.albumId.isNullOrBlank()) {
         "https://music.yandex.ru/album/${track.albumId}/track/${track.id}"
     } else {
         "https://music.yandex.ru/track/${track.id}"
     }
-    val artistPrefix = track.artists.takeIf { it.isNotBlank() }?.let { "$it — " }.orEmpty()
-        return if (track.id.startsWith("local_")) {
-        "$artistPrefix${track.title}"
-    } else {
-        "$artistPrefix${track.title}\n$trackUrl"
-    }
+    return "$artistPrefix${track.title}\n$trackUrl"
 }
 
 private val SleepMoonIconVector: ImageVector by lazy {
@@ -222,6 +222,8 @@ fun TrackMenuSheet(
     onOpenArtist: (Long, String) -> Unit,
     onStartWave: () -> Unit,
     onToggleLike: () -> Unit,
+    isReposted: Boolean = false,
+    onToggleRepost: (() -> Unit)? = null,
     onDownload: () -> Unit,
     onAddToPlaylist: () -> Unit,
     onPlayNext: () -> Unit,
@@ -1032,6 +1034,15 @@ fun TrackMenuSheet(
                                         onDismiss()
                                         onShareTrackToFriend(track)
                                     },
+                                )
+                            }
+                            if (track.isSoundCloud && onToggleRepost != null) {
+                                HorizontalDivider(color = hairlineColor)
+                                MenuSheetRow(
+                                    icon = Icons.Rounded.Repeat,
+                                    title = if (isReposted) strings.repostedAction else strings.repostAction,
+                                    accent = isReposted,
+                                    onClick = onToggleRepost,
                                 )
                             }
                             HorizontalDivider(color = hairlineColor)
@@ -1960,6 +1971,9 @@ fun AddToPlaylistDialog(
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
+    val compatiblePlaylists = remember(track.id, playlists) {
+        playlists.filter { it.isSoundCloud == track.isSoundCloud }
+    }
     var isPicked by remember(track.id) { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1974,7 +1988,7 @@ fun AddToPlaylistDialog(
             )
         },
         text = {
-            if (playlists.isEmpty()) {
+            if (compatiblePlaylists.isEmpty()) {
                 Text(
                     text = strings.createPlaylistFirstHint,
                     color = colorScheme.onSurfaceVariant,
@@ -1985,7 +1999,7 @@ fun AddToPlaylistDialog(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(
-                        items = playlists,
+                        items = compatiblePlaylists,
                         key = { it.id },
                     ) { playlist ->
                         Surface(

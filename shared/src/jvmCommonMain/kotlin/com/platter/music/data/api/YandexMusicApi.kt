@@ -90,6 +90,9 @@ data class ArtistPageData(
     val similarArtists: List<Crate>,
     val isLiked: Boolean = false,
     val isDisliked: Boolean = false,
+    val description: String? = null,
+    val followersCount: Int? = null,
+    val tracksCount: Int? = null,
 )
 
 /**

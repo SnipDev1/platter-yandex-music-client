@@ -39,6 +39,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.platter.music.MainActivity
 import com.platter.music.PlatterApp
 import com.platter.music.R
+import com.platter.music.data.api.SoundCloudProxySupport
 import com.platter.music.ui.theme.PlatterStrings
 import com.platter.music.ui.theme.resolveStrings
 import okhttp3.OkHttpClient
@@ -125,6 +126,8 @@ class PlatterPlaybackService : MediaSessionService() {
 
         val client = app.container.api.httpClient.newBuilder()
             .retryOnConnectionFailure(true)
+            .proxySelector(SoundCloudProxySupport.buildSoundCloudProxySelector { app.preferences.settings.value })
+            .proxyAuthenticator(SoundCloudProxySupport.buildSoundCloudProxyAuthenticator { app.preferences.settings.value })
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .build()

@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
+import hashlib
+import hmac
 import os
 import re
 import time
@@ -11,8 +14,23 @@ from fastapi import Header, HTTPException, Request
 
 JWT_ISSUER = "platter-stats"
 DEFAULT_YANDEX_ACCOUNT_URL = "https://api.music.yandex.net/account/status"
+DEFAULT_SOUNDCLOUD_ME_URL = "https://api-v2.soundcloud.com/me"
+SC_UID_BASE = 9_000_000_000_000_000
 DEFAULT_JWT_TTL_SECONDS = 14 * 24 * 3600
 _TOKEN_RE = re.compile(r"^\S{16,512}$")
+
+
+@dataclass(frozen=True)
+class SoundCloudIdentity:
+    sc_user_id: int
+    username: str
+    full_name: str | None = None
+    avatar_url: str | None = None
+
+
+def get_sc_upstream_proxy() -> str | None:
+    raw = os.environ.get("SOUNDCLOUD_UPSTREAM_PROXY", "").strip()
+    return raw or None
 
 
 def get_jwt_secret() -> str:
@@ -127,3 +145,65 @@ def client_ip(request: Request) -> str:
     if request.client and request.client.host:
         return request.client.host
     return "unknown"
+
+
+async def verify_soundcloud_oauth(token: str, http_client: httpx.AsyncClient) -> SoundCloudIdentity:
+    cleaned = token.strip().strip("\"'")
+    if cleaned.lower().startswith("oauth "):
+        cleaned = cleaned[6:].strip()
+    elif cleaned.lower().startswith("bearer "):
+        cleaned = cleaned[7:].strip()
+    if len(cleaned) < 8 or len(cleaned) > 4096 or any(ch.isspace() for ch in cleaned):
+        raise HTTPException(status_code=401, detail="Malformed SoundCloud OAuth token")
+    me_url = os.environ.get("SOUNDCLOUD_ME_URL", DEFAULT_SOUNDCLOUD_ME_URL)
+    try:
+        resp = await http_client.get(
+            me_url,
+            headers={
+                "Authorization": f"OAuth {cleaned}",
+                "Accept": "application/json",
+            },
+            timeout=10.0,
+        )
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="Failed to reach SoundCloud auth") from exc
+
+    if resp.status_code in (401, 403):
+        raise HTTPException(status_code=401, detail="Invalid or expired SoundCloud OAuth token")
+    if resp.status_code >= 400:
+        raise HTTPException(status_code=502, detail=f"SoundCloud auth error ({resp.status_code})")
+
+    try:
+        payload: dict[str, Any] = resp.json()
+    except ValueError as exc:
+        raise HTTPException(status_code=502, detail="Invalid JSON from SoundCloud") from exc
+
+    sc_uid = payload.get("id")
+    if not isinstance(sc_uid, int) or sc_uid <= 0:
+        raise HTTPException(status_code=401, detail="SoundCloud user ID missing")
+
+    username = str(payload.get("username") or payload.get("permalink") or f"sc_{sc_uid}")[:120]
+    full_name = str(payload.get("full_name") or "").strip()[:120] or None
+    avatar_url = str(payload.get("avatar_url") or "").strip()[:512] or None
+    return SoundCloudIdentity(
+        sc_user_id=sc_uid,
+        username=username,
+        full_name=full_name,
+        avatar_url=avatar_url,
+    )
+
+
+def sign_relay_url(url: str, exp_ms: int, secret: str | None = None) -> str:
+    key = (secret if secret is not None else get_jwt_secret()).encode("utf-8")
+    msg = f"{exp_ms}\n{url}".encode("utf-8")
+    return hmac.new(key, msg, hashlib.sha256).hexdigest()
+
+
+def verify_relay_url(url: str, exp_ms: int, sig: str, secret: str | None = None, now_ms: int | None = None) -> bool:
+    if not url or not sig or exp_ms <= 0:
+        return False
+    cur_ms = int(time.time() * 1000) if now_ms is None else now_ms
+    if cur_ms > exp_ms:
+        return False
+    expected = sign_relay_url(url, exp_ms, secret=secret)
+    return hmac.compare_digest(expected, sig.strip().lower())

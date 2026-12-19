@@ -30,11 +30,14 @@ import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import com.platter.music.PlatterContainer
+import com.platter.music.data.api.SoundCloudProxySupport
 import com.platter.music.data.local.AppPreferences
 import com.platter.music.data.local.OfflineCoverCoilInterceptor
+import com.platter.music.data.local.SoundCloudCoverCoilInterceptor
 import com.platter.music.data.local.createDesktopPlatterDatabase
 import com.platter.music.playback.DesktopPlaybackBackend
 import com.platter.music.playback.DesktopTrackMetadata
@@ -132,7 +135,10 @@ fun main(args: Array<String>) {
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .build()
+    val prePrefs = AppPreferences(keyValueStore, blobDir = paths.filesDir)
     val streamHttpClient = baseHttpClient.newBuilder()
+        .proxySelector(SoundCloudProxySupport.buildSoundCloudProxySelector { prePrefs.settings.value })
+        .proxyAuthenticator(SoundCloudProxySupport.buildSoundCloudProxyAuthenticator { prePrefs.settings.value })
         .readTimeout(60, TimeUnit.SECONDS)
         .build()
     val backend = DesktopPlaybackBackend(
@@ -141,7 +147,6 @@ fun main(args: Array<String>) {
         scrubAudioBuffer = scrubAudioBuffer,
     )
     val coverAccentExtractor = DesktopCoverAccentExtractor()
-    val prePrefs = AppPreferences(keyValueStore, blobDir = paths.filesDir)
     val localAudioProvider = DesktopLocalAudioProvider(
         paths = paths,
         customFoldersProvider = { prePrefs.getLocalMusicFolders() },
@@ -188,6 +193,14 @@ fun main(args: Array<String>) {
                         },
                     ),
                 )
+                add(
+                    SoundCloudCoverCoilInterceptor(
+                        prefs = container.preferences,
+                        statsApi = container.statsApi,
+                        statsJwtProvider = { force -> container.repository.getOrRefreshStatsJwt(force) },
+                    ),
+                )
+                add(OkHttpNetworkFetcherFactory(callFactory = { container.soundCloudApi.directHttpClient }))
             }
             .memoryCache {
                 MemoryCache.Builder()

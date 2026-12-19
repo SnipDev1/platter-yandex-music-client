@@ -201,6 +201,61 @@ class AuthResponse(BaseModel):
     expires_at_ms: int
 
 
+def _normalize_provider_token(v: Any) -> str:
+    val = str(v or "").strip().strip("\"'")
+    if val.lower().startswith("oauth "):
+        val = val[6:].strip()
+    elif val.lower().startswith("bearer "):
+        val = val[7:].strip()
+    if not val:
+        raise ValueError("token cannot be empty")
+    return val
+
+
+class SoundCloudAuthRequest(BaseModel):
+    token: str = Field(min_length=8, max_length=4096)
+
+    @field_validator("token", mode="before")
+    @classmethod
+    def clean_sc_token(cls, v: Any) -> str:
+        return _normalize_provider_token(v)
+
+
+class LinkProviderRequest(BaseModel):
+    token: str = Field(min_length=8, max_length=4096)
+
+    @field_validator("token", mode="before")
+    @classmethod
+    def clean_link_token(cls, v: Any) -> str:
+        return _normalize_provider_token(v)
+
+
+class ProviderIdentityOut(BaseModel):
+    provider: str
+    provider_uid: str
+    login: str | None = None
+    linked_at_ms: int
+
+
+class ProvidersResponse(BaseModel):
+    providers: list[ProviderIdentityOut] = Field(default_factory=list)
+
+
+class ScProxyRequest(BaseModel):
+    url: str = Field(min_length=8, max_length=2048)
+    method: Literal["GET", "POST", "PUT", "DELETE"] = "GET"
+    sc_token: str | None = Field(default=None, max_length=4096)
+    body: Any = None
+    sign_media_url: bool = False
+
+
+class ScProxyResponse(BaseModel):
+    status_code: int
+    content_type: str = ""
+    body: str = ""
+    signed_url: str | None = None
+
+
 class IngestAckResponse(BaseModel):
     accepted: int
 

@@ -1,5 +1,7 @@
 package com.platter.music.data.local
 
+import com.platter.music.data.api.SoundCloudHlsParser
+import com.platter.music.data.api.SoundCloudProxySupport
 import com.platter.music.data.api.YandexMusicApi
 import com.platter.music.data.repository.FckCensorRepository
 import com.platter.music.domain.model.AudioQuality
@@ -57,6 +59,15 @@ class OfflineDownloadManager(
     private val prefs: AppPreferences,
     private val fckCensor: FckCensorRepository? = null,
 ) {
+    @Volatile
+    var customStreamResolver: (suspend (Track, AudioQuality) -> StreamSource)? = null
+
+    private val proxyAwareHttpClient by lazy {
+        api.httpClient.newBuilder()
+            .proxySelector(SoundCloudProxySupport.buildSoundCloudProxySelector { prefs.settings.value })
+            .proxyAuthenticator(SoundCloudProxySupport.buildSoundCloudProxyAuthenticator { prefs.settings.value })
+            .build()
+    }
     private val offlineDir by lazy { File(paths.filesDir, "offline_audio").apply { mkdirs() } }
     private val offlineBasePath by lazy { offlineDir.canonicalFile.toPath() }
     private val offlineCoversDir by lazy { File(paths.filesDir, "offline_covers").apply { mkdirs() } }
@@ -319,8 +330,57 @@ class OfflineDownloadManager(
 
             suspend fun downloadSourceToTmp(src: StreamSource) {
                 if (tmp.exists()) tmp.delete()
+                val http = if (track.isSoundCloud) proxyAwareHttpClient else api.httpClient
+                val isHls = src.isHls || src.url.contains(".m3u8", ignoreCase = true) || src.url.contains("/v1/sc/hls", ignoreCase = true)
+                if (isHls) {
+                    var manifestUrl = src.url
+                    fun fetchText(u: String): String {
+                        val req = Request.Builder().url(u).get().build()
+                        val call = http.newCall(req)
+                        activeCall = call
+                        return call.execute().use { resp ->
+                            if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                            resp.body?.string().orEmpty()
+                        }
+                    }
+                    var parsed = SoundCloudHlsParser.parse(fetchText(manifestUrl), manifestUrl)
+                    if (parsed.isMasterPlaylist && parsed.variantUrls.isNotEmpty()) {
+                        manifestUrl = parsed.variantUrls.first()
+                        parsed = SoundCloudHlsParser.parse(fetchText(manifestUrl), manifestUrl)
+                    }
+                    val segments = buildList {
+                        parsed.initSegmentUrl?.let(::add)
+                        addAll(parsed.segmentUrls)
+                    }
+                    if (segments.isEmpty()) error("Empty HLS segment list")
+                    if (offlineDir.usableSpace < 32L * 1024L * 1024L) error("Insufficient storage space")
+                    FileOutputStream(tmp).use { output ->
+                        val buffer = ByteArray(16 * 1024)
+                        segments.forEachIndexed { idx, segUrl ->
+                            currentCoroutineContext().ensureActive()
+                            val segCall = http.newCall(Request.Builder().url(segUrl).get().build())
+                            activeCall = segCall
+                            segCall.awaitResponse().use { resp ->
+                                if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                                val body = resp.body ?: error("Empty HLS segment")
+                                body.byteStream().use { input ->
+                                    while (true) {
+                                        currentCoroutineContext().ensureActive()
+                                        val r = input.read(buffer)
+                                        if (r <= 0) break
+                                        output.write(buffer, 0, r)
+                                    }
+                                }
+                            }
+                            val pct = ((idx + 1).toFloat() / segments.size.toFloat()).coerceIn(0.05f, 0.99f)
+                            _progress.update { it + (track.id to pct) }
+                        }
+                    }
+                    return
+                }
+
                 val request = Request.Builder().url(src.url).get().build()
-                val newCall = api.httpClient.newCall(request)
+                val newCall = http.newCall(request)
                 activeCall = newCall
                 newCall.awaitResponse().use { response ->
                     if (!response.isSuccessful) error("HTTP ${response.code}")
@@ -356,26 +416,33 @@ class OfflineDownloadManager(
                 }
             }
 
-            val fcSource = fckCensor?.resolveAudioStreamSource(track.id)
-            val usedSource = if (fcSource != null) {
-                try {
-                    downloadSourceToTmp(fcSource)
-                    fcSource
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (_: Throwable) {
+            val usedSource = if (track.isSoundCloud) {
+                val resolver = customStreamResolver ?: error("SoundCloud stream resolver unavailable")
+                val src = resolver(track, quality)
+                downloadSourceToTmp(src)
+                src
+            } else {
+                val fcSource = fckCensor?.resolveAudioStreamSource(track.id)
+                if (fcSource != null) {
+                    try {
+                        downloadSourceToTmp(fcSource)
+                        fcSource
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        val yandexSource = api.resolveStreamSource(track.id, quality)
+                        downloadSourceToTmp(yandexSource)
+                        yandexSource
+                    }
+                } else {
                     val yandexSource = api.resolveStreamSource(track.id, quality)
                     downloadSourceToTmp(yandexSource)
                     yandexSource
                 }
-            } else {
-                val yandexSource = api.resolveStreamSource(track.id, quality)
-                downloadSourceToTmp(yandexSource)
-                yandexSource
             }
 
             if (tmp.length() <= 0L) error("Zero-byte offline download")
-            val (finalCodec, ext) = if (usedSource.quality == FckCensorRepository.STREAM_QUALITY_FC) {
+            val (finalCodec, ext) = if (usedSource.quality == FckCensorRepository.STREAM_QUALITY_FC || usedSource.isHls) {
                 sniffCodecAndExtension(tmp, usedSource.codec)
             } else {
                 val e = when {
@@ -391,14 +458,16 @@ class OfflineDownloadManager(
             val finalSize = finalFile.length()
             if (finalSize <= 0L) error("Zero-byte offline file")
             val coverPath = runCatching { downloadCoverForTrack(track) }.getOrNull()
-            runCatching {
-                val cachedLyrics = dao.getTrackLyrics(track.id)
-                val fcLyrics = fckCensor?.fetchLyrics(track.id)
-                if (fcLyrics != null) {
-                    cacheTrackLyrics(track.id, fcLyrics, source = "fckcensor")
-                } else if (cachedLyrics == null) {
-                    val lyrics = api.getTrackLyrics(track.id)
-                    cacheTrackLyrics(track.id, lyrics, source = "yandex")
+            if (!track.isSoundCloud) {
+                runCatching {
+                    val cachedLyrics = dao.getTrackLyrics(track.id)
+                    val fcLyrics = fckCensor?.fetchLyrics(track.id)
+                    if (fcLyrics != null) {
+                        cacheTrackLyrics(track.id, fcLyrics, source = "fckcensor")
+                    } else if (cachedLyrics == null) {
+                        val lyrics = api.getTrackLyrics(track.id)
+                        cacheTrackLyrics(track.id, lyrics, source = "yandex")
+                    }
                 }
             }
             dao.upsertOfflineFile(
@@ -432,6 +501,7 @@ class OfflineDownloadManager(
             file.inputStream().use { it.read(header) }
         }.getOrDefault(0)
         return when {
+            n >= 1 && header[0] == 0x47.toByte() -> "aac" to "ts"
             n >= 4 && header[0] == 'f'.code.toByte() && header[1] == 'L'.code.toByte() && header[2] == 'a'.code.toByte() && header[3] == 'C'.code.toByte() ->
                 "flac" to "flac"
             n >= 8 && header[4] == 'f'.code.toByte() && header[5] == 't'.code.toByte() && header[6] == 'y'.code.toByte() && header[7] == 'p'.code.toByte() ->
@@ -448,6 +518,7 @@ class OfflineDownloadManager(
     internal companion object {
         val SAFE_TRACK_ID_REGEX = Regex("^[A-Za-z0-9:_-]{1,64}$")
         val SIZE_SUFFIX_REGEX = Regex("/(?:%%|orig|m?\\d+x\\d+)$", RegexOption.IGNORE_CASE)
+        val SC_SIZE_SUFFIX_REGEX = Regex("-(?:large|t500x500|t300x300|t50x50|t67x67|badge|small|tiny|mini|crop)(\\.[a-zA-Z0-9]+)$", RegexOption.IGNORE_CASE)
 
         fun canonicalCoverKey(rawUrlOrUri: String): String? {
             val stripped = rawUrlOrUri.trim()
@@ -456,7 +527,10 @@ class OfflineDownloadManager(
                 .substringBefore('?')
                 .substringBefore('#')
                 .trimEnd('/')
-            val normalized = stripped.replace(SIZE_SUFFIX_REGEX, "").trimEnd('/')
+            val normalized = stripped
+                .replace(SIZE_SUFFIX_REGEX, "")
+                .replace(SC_SIZE_SUFFIX_REGEX, "$1")
+                .trimEnd('/')
             if (normalized.isBlank()) return null
             val digest = MessageDigest.getInstance("SHA-256")
                 .digest(normalized.toByteArray(Charsets.UTF_8))
