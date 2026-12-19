@@ -5,21 +5,24 @@ import json
 import logging
 import os
 import time
+from typing import Any
 
 import asyncpg
+import httpx
 
 from app.lyrics_service import ASR_QUEUE_DIR, clean_whisper_segments, validate_job_id
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s [whisper-worker] %(message)s")
 log = logging.getLogger("whisper-worker")
 
-WHISPER_BIN = os.environ.get("WHISPER_BIN", "/usr/local/bin/whisper-cli")
-WHISPER_MODEL = os.environ.get("WHISPER_MODEL", "/opt/whisper/ggml-base-q5_1.bin")
-WHISPER_THREADS = max(1, min(4, int(os.environ.get("WHISPER_THREADS", "2"))))
+GROQ_API_URL = os.environ.get("GROQ_API_URL", "https://api.groq.com/openai/v1/audio/transcriptions").strip()
+GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "").strip()
+GROQ_WHISPER_MODEL = os.environ.get("GROQ_WHISPER_MODEL", "whisper-large-v3-turbo").strip() or "whisper-large-v3-turbo"
 TMP_DIR = os.environ.get("WHISPER_TMP_DIR", "/tmp")
 FFMPEG_TIMEOUT_SEC = 60.0
-WHISPER_TIMEOUT_SEC = 900.0
+GROQ_TIMEOUT_SEC = 120.0
 MAX_AUDIO_SECONDS = 720
+MAX_MP3_BYTES = 24 * 1024 * 1024
 POLL_INTERVAL_SEC = 2.0
 
 
@@ -31,6 +34,27 @@ def _unlink_quiet(path: str | None) -> None:
             os.unlink(path)
     except OSError:
         pass
+
+
+def parse_groq_transcription_response(data: dict[str, Any]) -> tuple[list[dict[str, object]], str | None]:
+    """Parse Groq verbose_json response into cleaned timestamped lyric lines and language."""
+    lang = str(data.get("language") or "").strip()[:32] or None
+    raw_segments: list[tuple[int, str]] = []
+    for seg in data.get("segments") or []:
+        if not isinstance(seg, dict):
+            continue
+        try:
+            start_ms = max(0, int(round(float(seg.get("start") or 0.0) * 1000.0)))
+        except (TypeError, ValueError):
+            start_ms = 0
+        text = str(seg.get("text") or "")
+        raw_segments.append((start_ms, text))
+    if not raw_segments:
+        top_text = str(data.get("text") or "").strip()
+        if top_text:
+            raw_segments.append((0, top_text))
+    cleaned = clean_whisper_segments(raw_segments)
+    return [line.model_dump() for line in cleaned], lang
 
 
 async def _startup_sweep(pool: asyncpg.Pool) -> None:
@@ -83,7 +107,7 @@ async def _claim_next_job(pool: asyncpg.Pool) -> asyncpg.Record | None:
             if row is None:
                 return None
             await conn.execute(
-                "UPDATE lyrics_asr_jobs SET status = 'processing', progress_pct = 5, updated_at_ms = $2 WHERE job_id = $1",
+                "UPDATE lyrics_asr_jobs SET status = 'processing', progress_pct = 10, updated_at_ms = $2 WHERE job_id = $1",
                 row["job_id"],
                 now_ms,
             )
@@ -129,6 +153,7 @@ async def _complete_job(
     owner_uid = int(job["owner_uid"])
     is_private = bool(job["is_private"])
     lines_json = json.dumps(lines_dicts, ensure_ascii=False)
+    model_tag = f"groq:{GROQ_WHISPER_MODEL}"[:64]
     async with pool.acquire() as conn:
         async with conn.transaction():
             await conn.execute(
@@ -152,7 +177,7 @@ async def _complete_job(
                         track_id, is_synced, lines_json, full_text,
                         source, model, language, contributor_uid, updated_at_ms
                     )
-                    VALUES ($1, TRUE, $2::jsonb, '', 'whisper', 'base-q5_1', $3, $4, $5)
+                    VALUES ($1, TRUE, $2::jsonb, '', 'whisper', $3, $4, $5, $6)
                     ON CONFLICT (track_id) DO UPDATE SET
                         is_synced = EXCLUDED.is_synced,
                         lines_json = EXCLUDED.lines_json,
@@ -166,6 +191,7 @@ async def _complete_job(
                     """,
                     track_id,
                     lines_json,
+                    model_tag,
                     language,
                     owner_uid,
                     now_ms,
@@ -187,13 +213,57 @@ async def _run_process(args: list[str], timeout_sec: float) -> tuple[int, str]:
         raise TimeoutError(f"Process timed out after {timeout_sec}s")
 
 
-async def _process_job(pool: asyncpg.Pool, job: asyncpg.Record) -> None:
+def _post_groq_sync(mp3_path: str) -> tuple[int, dict[str, Any] | None, str]:
+    headers = {
+        "Authorization": f"Bearer {GROQ_API_KEY}",
+        "User-Agent": "PlatterWorker/1.0",
+    }
+    data_fields = {
+        "model": GROQ_WHISPER_MODEL,
+        "response_format": "verbose_json",
+        "timestamp_granularities[]": "segment",
+        "temperature": "0",
+    }
+    with open(mp3_path, "rb") as audio_file:
+        audio_bytes = audio_file.read()
+    with httpx.Client(timeout=GROQ_TIMEOUT_SEC) as client:
+        resp = client.post(
+            GROQ_API_URL,
+            headers=headers,
+            data=data_fields,
+            files={"file": ("audio.mp3", audio_bytes, "audio/mpeg")},
+        )
+    if resp.status_code == 200:
+        return 200, resp.json(), ""
+    return resp.status_code, None, resp.headers.get("Retry-After", "").strip()
+
+
+async def _call_groq_transcribe(http_client: httpx.AsyncClient | None, mp3_path: str) -> dict[str, Any]:
+    if not GROQ_API_KEY:
+        raise RuntimeError("GROQ_API_KEY is not configured")
+    for attempt in range(3):
+        status_code, payload, raw_retry = await asyncio.to_thread(_post_groq_sync, mp3_path)
+        if status_code == 200 and payload is not None:
+            return payload
+        if status_code == 429 and attempt < 2:
+            try:
+                delay = max(3.0, min(60.0, float(raw_retry)))
+            except ValueError:
+                delay = 8.0 * (attempt + 1)
+            log.warning("Groq rate limited (429), retrying in %.1fs", delay)
+            await asyncio.sleep(delay)
+            continue
+        if status_code in (401, 403):
+            raise RuntimeError(f"Groq auth error ({status_code})")
+        raise RuntimeError(f"Groq transcription error (HTTP {status_code})")
+    raise RuntimeError("Groq transcription rate limited")
+
+
+async def _process_job(pool: asyncpg.Pool, http_client: httpx.AsyncClient, job: asyncpg.Record) -> None:
     job_id = validate_job_id(str(job["job_id"]))
     src_path = str(job["audio_path"] or "")
     dur_ms = max(1_000, min(int(job["duration_ms"] or 180_000), MAX_AUDIO_SECONDS * 1000))
-    wav_path = os.path.join(TMP_DIR, f"{job_id}.wav")
-    out_prefix = os.path.join(TMP_DIR, f"{job_id}_out")
-    out_json = f"{out_prefix}.json"
+    mp3_path = os.path.join(TMP_DIR, f"{job_id}.mp3")
     t0 = time.monotonic()
 
     try:
@@ -201,7 +271,7 @@ async def _process_job(pool: asyncpg.Pool, job: asyncpg.Record) -> None:
             await _fail_job(pool, job_id, "Uploaded audio file not found")
             return
 
-        log.info("Decoding job=%s track=%s dur=%dms", job_id, job["track_id"], dur_ms)
+        log.info("Transcoding job=%s track=%s dur=%dms", job_id, job["track_id"], dur_ms)
         rc, err = await _run_process(
             [
                 "ffmpeg",
@@ -218,106 +288,63 @@ async def _process_job(pool: asyncpg.Pool, job: asyncpg.Record) -> None:
                 "-ac",
                 "1",
                 "-c:a",
-                "pcm_s16le",
-                wav_path,
+                "libmp3lame",
+                "-b:a",
+                "64k",
+                mp3_path,
             ],
             timeout_sec=FFMPEG_TIMEOUT_SEC,
         )
-        # Immediately remove raw user upload once decoded
+        # Immediately remove raw user upload once transcoded
         _unlink_quiet(src_path)
-        if rc != 0 or not os.path.isfile(wav_path) or os.path.getsize(wav_path) < 128:
+        if rc != 0 or not os.path.isfile(mp3_path) or os.path.getsize(mp3_path) < 128:
             log.warning("ffmpeg failed job=%s rc=%s err=%s", job_id, rc, err)
             await _fail_job(pool, job_id, "Audio decoding failed")
             return
-
-        await _update_progress(pool, job_id, 20)
-        est_sec = max(15.0, (dur_ms / 1000.0) * 1.2)
-        stop_ticker = asyncio.Event()
-
-        async def _ticker() -> None:
-            started = time.monotonic()
-            while not stop_ticker.is_set():
-                try:
-                    await asyncio.wait_for(stop_ticker.wait(), timeout=5.0)
-                    return
-                except asyncio.TimeoutError:
-                    elapsed = time.monotonic() - started
-                    pct = 20 + int(min(74.0, (elapsed / est_sec) * 74.0))
-                    await _update_progress(pool, job_id, pct)
-
-        tick_task = asyncio.create_task(_ticker())
-        try:
-            rc, err = await _run_process(
-                [
-                    WHISPER_BIN,
-                    "-m",
-                    WHISPER_MODEL,
-                    "-f",
-                    wav_path,
-                    "-l",
-                    "auto",
-                    "-t",
-                    str(WHISPER_THREADS),
-                    "-oj",
-                    "-of",
-                    out_prefix,
-                ],
-                timeout_sec=WHISPER_TIMEOUT_SEC,
-            )
-        finally:
-            stop_ticker.set()
-            tick_task.cancel()
-            try:
-                await tick_task
-            except asyncio.CancelledError:
-                pass
-
-        if rc != 0 or not os.path.isfile(out_json):
-            log.warning("whisper-cli failed job=%s rc=%s err=%s", job_id, rc, err)
-            await _fail_job(pool, job_id, "Speech recognition failed")
+        if os.path.getsize(mp3_path) > MAX_MP3_BYTES:
+            await _fail_job(pool, job_id, "Transcoded audio exceeds provider size limit")
             return
 
-        with open(out_json, "r", encoding="utf-8", errors="replace") as f:
-            data = json.load(f)
-        lang = str((data.get("result") or {}).get("language") or "").strip()[:32] or None
-        raw_segments: list[tuple[int, str]] = []
-        for seg in data.get("transcription") or []:
-            offsets = seg.get("offsets") or {}
-            start_ms = int(offsets.get("from") or 0)
-            text = str(seg.get("text") or "")
-            raw_segments.append((start_ms, text))
-        cleaned = clean_whisper_segments(raw_segments)
-        lines_dicts = [line.model_dump() for line in cleaned]
+        await _update_progress(pool, job_id, 40)
+        payload = await _call_groq_transcribe(http_client, mp3_path)
+        await _update_progress(pool, job_id, 90)
+        lines_dicts, lang = parse_groq_transcription_response(payload)
         elapsed_ms = int((time.monotonic() - t0) * 1000)
         if not lines_dicts:
             await _fail_job(pool, job_id, "No speech detected")
             return
         await _complete_job(pool, job, lines_dicts, lang, elapsed_ms)
-        log.info("Completed job=%s lines=%d elapsed=%dms", job_id, len(lines_dicts), elapsed_ms)
+        log.info("Completed job=%s model=%s lines=%d elapsed=%dms", job_id, GROQ_WHISPER_MODEL, len(lines_dicts), elapsed_ms)
     except Exception as exc:
-        log.exception("Job failed job=%s: %s", job_id, exc)
-        await _fail_job(pool, job_id, str(exc) or "Recognition failed")
+        # Never expose raw request headers or tokens
+        msg = str(exc) or "Recognition failed"
+        if "gsk_" in msg:
+            msg = "Speech recognition failed"
+        log.warning("Job failed job=%s: %s", job_id, msg)
+        await _fail_job(pool, job_id, msg)
     finally:
         _unlink_quiet(src_path)
-        _unlink_quiet(wav_path)
-        _unlink_quiet(out_json)
+        _unlink_quiet(mp3_path)
 
 
 async def main() -> None:
     dsn = os.environ.get("DATABASE_URL", "").strip()
     if not dsn:
         raise RuntimeError("DATABASE_URL must be configured")
+    if not GROQ_API_KEY:
+        raise RuntimeError("GROQ_API_KEY must be configured")
     os.makedirs(ASR_QUEUE_DIR, exist_ok=True)
     pool = await asyncpg.create_pool(dsn=dsn, min_size=1, max_size=4, command_timeout=30)
     try:
         await _startup_sweep(pool)
-        log.info("Whisper worker ready (bin=%s model=%s threads=%d)", WHISPER_BIN, WHISPER_MODEL, WHISPER_THREADS)
-        while True:
-            job = await _claim_next_job(pool)
-            if job is None:
-                await asyncio.sleep(POLL_INTERVAL_SEC)
-                continue
-            await _process_job(pool, job)
+        log.info("Whisper worker ready (provider=groq model=%s)", GROQ_WHISPER_MODEL)
+        async with httpx.AsyncClient(timeout=GROQ_TIMEOUT_SEC) as http_client:
+            while True:
+                job = await _claim_next_job(pool)
+                if job is None:
+                    await asyncio.sleep(POLL_INTERVAL_SEC)
+                    continue
+                await _process_job(pool, http_client, job)
     finally:
         await pool.close()
 

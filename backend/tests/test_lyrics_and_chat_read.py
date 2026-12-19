@@ -423,3 +423,27 @@ def test_asr_chunk_magic_bytes_and_privacy(monkeypatch, tmp_path) -> None:
     # Cancel cleans up file
     assert client.delete(f"/v1/lyrics/asr/jobs/{jid}", headers=h1).status_code == 200
     assert not os.path.exists(tmp_path / f"{jid}.bin")
+
+
+def test_parse_groq_transcription_response() -> None:
+    from app.whisper_worker import parse_groq_transcription_response
+
+    lines, lang = parse_groq_transcription_response(
+        {
+            "language": "Russian",
+            "segments": [
+                {"start": 0.0, "text": " [музыка] "},
+                {"start": 1.25, "text": " Привет\u202e мир "},
+                {"start": 3.5, "text": "Вторая строка"},
+            ],
+        },
+    )
+    assert lang == "Russian"
+    assert lines == [
+        {"time_ms": 1250, "text": "Привет мир"},
+        {"time_ms": 3500, "text": "Вторая строка"},
+    ]
+
+    plain_lines, plain_lang = parse_groq_transcription_response({"language": "en", "text": "Hello world"})
+    assert plain_lang == "en"
+    assert plain_lines == [{"time_ms": 0, "text": "Hello world"}]

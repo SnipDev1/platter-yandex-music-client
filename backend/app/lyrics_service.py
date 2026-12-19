@@ -33,7 +33,7 @@ MAX_ASR_TOTAL_BYTES = 20 * 1024 * 1024
 MAX_ASR_CHUNKS = 20
 MAX_ACTIVE_ASR_PER_USER = 2
 MAX_GLOBAL_ASR_QUEUE = 30
-DEFAULT_RTF = 1.2
+DEFAULT_RTF = 0.06
 UPLOAD_STALE_MS = 15 * 60 * 1000
 
 
@@ -197,10 +197,10 @@ async def _estimate_rtf(conn: asyncpg.Connection) -> float:
         dur = float(r["duration_ms"] or 0)
         proc = float(r["processing_ms"] or 0)
         if dur > 0 and proc > 0:
-            ratios.append(max(0.25, min(4.0, proc / dur)))
+            ratios.append(max(0.02, min(4.0, proc / dur)))
     if not ratios:
         return DEFAULT_RTF
-    return max(0.25, min(4.0, float(statistics.median(ratios))))
+    return max(0.02, min(4.0, float(statistics.median(ratios))))
 
 
 async def _build_asr_status(
@@ -217,7 +217,7 @@ async def _build_asr_status(
     eta_sec = 0
     if status in ("queued", "processing"):
         rtf = await _estimate_rtf(conn)
-        own_est_sec = max(5, int((min(dur_ms, 720_000) / 1000.0) * rtf))
+        own_est_sec = max(4, int((min(dur_ms, 720_000) / 1000.0) * rtf))
         total_row = await conn.fetchrow(
             "SELECT COUNT(*) AS cnt FROM lyrics_asr_jobs WHERE status IN ('queued', 'processing')",
         )
