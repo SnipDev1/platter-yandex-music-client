@@ -120,6 +120,8 @@ class MusicRepository(
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val likeMutex = Mutex()
     private val playlistMutationMutex = Mutex()
+    private val playlistAutoSyncMutex = Mutex()
+    @Volatile private var playlistAutoSyncJob: Job? = null
     private var lastPlaylistAddKey: String? = null
     private var lastPlaylistAddMonoNs: Long = 0L
     private val statsAuthMutex = Mutex()
@@ -663,6 +665,8 @@ class MusicRepository(
 
     suspend fun logout() {
         sessionEpoch.incrementAndGet()
+        playlistAutoSyncJob?.cancel()
+        playlistAutoSyncJob = null
         repoScope.coroutineContext.cancelChildren()
         tokenStore.clearToken()
         tokenStore.clearStatsSession()
@@ -706,7 +710,178 @@ class MusicRepository(
         val scanned = localAudioProvider.scanDeviceAudio()
         localTrackIndex = LocalAudioScanner.buildIndex(scanned)
         _localDeviceTracks.value = scanned
+        if (scanned.isNotEmpty() && prefs.settings.value.accountInfo?.uid != null) {
+            val epoch = sessionEpoch.get()
+            repoScope.launch {
+                val hasLocalPlaylists = runCatching {
+                    dao.observeCrates().first().any { it.type == CrateType.LOCAL_PLAYLIST.name }
+                }.getOrDefault(false)
+                if (hasLocalPlaylists) {
+                    launchExistingPlaylistsAutoSync(epoch)
+                }
+            }
+        }
         scanned
+    }
+
+    private fun launchExistingPlaylistsAutoSync(epoch: Int) {
+        playlistAutoSyncJob?.cancel()
+        playlistAutoSyncJob = repoScope.launch {
+            playlistAutoSyncMutex.withLock {
+                if (sessionEpoch.get() != epoch) return@withLock
+                val uid = prefs.settings.value.accountInfo?.uid ?: return@withLock
+                val initialCrates = runCatching { dao.observeCrates().first().map { it.toDomain() } }.getOrDefault(emptyList())
+                val localPlaylists = initialCrates.filter { it.type == CrateType.LOCAL_PLAYLIST }
+                val ownUserPlaylists = initialCrates.filter {
+                    it.type == CrateType.USER_PLAYLIST && (it.ownerUid == null || it.ownerUid == uid) && it.kind != null
+                }
+
+                // Collect cached tracks for local playlists & check if any local_* track needs URI hydration
+                val localTracksByCrateId = HashMap<String, List<Track>>()
+                var needsDeviceScan = false
+                for (pl in localPlaylists) {
+                    val cached = runCatching { dao.getTracksForCrate(pl.id).map { it.toDomain() } }.getOrDefault(emptyList())
+                    localTracksByCrateId[pl.id] = cached
+                    if (cached.any { it.id.startsWith("local_") && it.localUri.isNullOrBlank() }) {
+                        needsDeviceScan = true
+                    }
+                }
+                val userPlaylistsWithLocalTracks = ArrayList<Pair<Crate, List<Track>>>()
+                for (pl in ownUserPlaylists) {
+                    val cached = runCatching { dao.getTracksForCrate(pl.id).map { it.toDomain() } }.getOrDefault(emptyList())
+                    if (cached.any { it.id.startsWith("local_") }) {
+                        userPlaylistsWithLocalTracks += pl to cached
+                        if (cached.any { it.id.startsWith("local_") && it.localUri.isNullOrBlank() }) {
+                            needsDeviceScan = true
+                        }
+                    }
+                }
+                if (needsDeviceScan && _localDeviceTracks.value.isEmpty()) {
+                    runCatching {
+                        val scanned = localAudioProvider.scanDeviceAudio()
+                        localTrackIndex = LocalAudioScanner.buildIndex(scanned)
+                        _localDeviceTracks.value = scanned
+                    }
+                }
+                val scannedById = _localDeviceTracks.value.associateBy { it.id }
+
+                fun hydrateLocalTrack(t: Track): Track {
+                    if (!t.id.startsWith("local_") || !t.localUri.isNullOrBlank()) return t
+                    val match = scannedById[t.id] ?: return t
+                    return t.copy(localUri = match.localUri, coverUri = t.coverUri ?: match.coverUri)
+                }
+
+                // Phase A1: Migrate pre-existing LOCAL_PLAYLIST crates to unified USER_PLAYLIST crates
+                for (localCrate in localPlaylists) {
+                    if (sessionEpoch.get() != epoch) return@withLock
+                    val rawTracks = localTracksByCrateId[localCrate.id].orEmpty().map(::hydrateLocalTrack)
+                    val migratedTracks = ArrayList<Track>(rawTracks.size)
+                    var uploadFailed = false
+                    for (t in rawTracks) {
+                        if (sessionEpoch.get() != epoch) return@withLock
+                        if (t.id.startsWith("local_")) {
+                            val uploaded = runCatching { uploadDeviceTrackToServer(t) }.getOrNull()
+                            if (uploaded == null) {
+                                uploadFailed = true
+                                break
+                            }
+                            migratedTracks += uploaded
+                        } else {
+                            migratedTracks += t
+                        }
+                    }
+                    if (uploadFailed) continue
+
+                    runCatching {
+                        var created = api.createPlaylist(uid, localCrate.title)
+                        val oldCustomCover = prefs.getCustomPlaylistCovers()[localCrate.id]
+                        if (!oldCustomCover.isNullOrBlank()) {
+                            prefs.setCustomPlaylistCover(created.id, oldCustomCover)
+                        }
+                        val ymEntries = migratedTracks.filterNot { it.id.startsWith("up_") }
+                        // Insert in reverse at index 0 to preserve original playlist ordering.
+                        var rev = created.revision
+                        for (t in ymEntries.asReversed()) {
+                            if (sessionEpoch.get() != epoch) return@runCatching
+                            created = api.insertTrackToPlaylist(
+                                uid = uid,
+                                kind = created.kind ?: break,
+                                revision = rev,
+                                trackId = t.id,
+                                albumId = t.albumId,
+                                at = 0,
+                            ).copy(id = created.id)
+                            rev = created.revision
+                        }
+                        val serverKey = playlistServerKey(created)
+                        val upEntries = migratedTracks.mapIndexedNotNull { idx, t ->
+                            if (t.id.startsWith("up_")) idx to t else null
+                        }
+                        if (upEntries.isNotEmpty() && serverKey != null) {
+                            for ((idx, t) in upEntries) {
+                                if (sessionEpoch.get() != epoch) return@runCatching
+                                withStatsJwt { jwt, _ ->
+                                    statsApi.attachPlaylistUploadedTrack(jwt, serverKey, t.id, position = idx)
+                                } ?: error("Sign in required to attach uploaded tracks")
+                            }
+                            val positions = upEntries.map { (idx, t) -> PlaylistTrackPositionDto(t.id, idx) }
+                            runCatching {
+                                withStatsJwt { jwt, _ ->
+                                    statsApi.reorderPlaylistUploadedTracks(jwt, serverKey, positions)
+                                }
+                            }
+                        }
+                        val finalCrate = applyCustomPlaylistCover(
+                            created.copy(
+                                trackCount = migratedTracks.size,
+                                coverUri = created.coverUri ?: localCrate.coverUri ?: migratedTracks.firstOrNull()?.coverUri,
+                            ),
+                        )
+                        dao.replaceCrateTracks(created.id, migratedTracks.map { it.toEntity() })
+                        upsertCratePreservingOrder(finalCrate, defaultSortOrder = 20)
+                        prefs.clearCustomPlaylistCover(localCrate.id)
+                        dao.deleteCrateAndRefs(localCrate.id)
+                    }
+                }
+
+                // Phase A2: Upload any lingering local_* tracks inside own USER_PLAYLIST crates
+                for ((pl, rawTracks) in userPlaylistsWithLocalTracks) {
+                    if (sessionEpoch.get() != epoch) return@withLock
+                    val serverKey = playlistServerKey(pl) ?: continue
+                    var changed = false
+                    val updatedTracks = rawTracks.mapIndexed { idx, raw ->
+                        val t = hydrateLocalTrack(raw)
+                        if (!t.id.startsWith("local_")) return@mapIndexed t
+                        val uploaded = runCatching { uploadDeviceTrackToServer(t) }.getOrNull() ?: return@mapIndexed t
+                        val attached = runCatching {
+                            withStatsJwt { jwt, _ ->
+                                statsApi.attachPlaylistUploadedTrack(jwt, serverKey, uploaded.id, position = idx)
+                            }
+                        }.getOrNull() != null
+                        if (attached) {
+                            changed = true
+                            uploaded
+                        } else {
+                            t
+                        }
+                    }
+                    if (changed) {
+                        dao.replaceCrateTracks(pl.id, updatedTracks.map { it.toEntity() })
+                    }
+                }
+
+                // Phase B: Auto-preload tracks for existing USER_PLAYLIST crates (including server up_* tracks)
+                val userPlaylists = runCatching {
+                    dao.observeCrates().first().map { it.toDomain() }
+                        .filter { it.type == CrateType.USER_PLAYLIST }
+                        .take(50)
+                }.getOrDefault(emptyList())
+                for (pl in userPlaylists) {
+                    if (sessionEpoch.get() != epoch) return@withLock
+                    runCatching { loadCrateTracks(pl) }
+                }
+            }
+        }
     }
 
     suspend fun syncLibrary(): AccountInfo = withContext(Dispatchers.IO) {
@@ -902,6 +1077,7 @@ class MusicRepository(
             dao.trimUncachedLyrics(200)
         }
 
+        launchExistingPlaylistsAutoSync(epoch)
         account
     } }
 

@@ -5,11 +5,14 @@ import com.platter.music.data.api.LrclibApi
 import com.platter.music.data.api.LrclibTrackDto
 import com.platter.music.data.local.toEntity
 import com.platter.music.data.repository.mergePlaylistTracksWithUploaded
+import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.LrcLine
 import com.platter.music.domain.model.LyricsResult
 import com.platter.music.domain.model.Track
 import com.platter.music.ui.artist.stepRouletteInertiaVelocity
+import com.platter.music.ui.components.buildMessengerAttachCrates
+import com.platter.music.ui.components.buildMessengerAttachQueueTracks
 import com.platter.music.ui.player.computeDiscFlipThicknessPx
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -105,5 +108,35 @@ class LyricsAndLocalPlaylistTest {
         assertEquals(10.2f, mid, 0.01f)
         assertEquals(7.5f, computeDiscFlipThicknessPx(platterRadiusPx = 50f, minPx = 7.5f, maxPx = 13.5f), 0.01f)
         assertEquals(13.5f, computeDiscFlipThicknessPx(platterRadiusPx = 400f, minPx = 7.5f, maxPx = 13.5f), 0.01f)
+    }
+
+    @Test
+    fun messengerAttachQueueDeduplicatesExcludesCurrentAndOrdersUpcoming() {
+        val queue = listOf(
+            Track(id = "a", title = "A", artists = "X"),
+            Track(id = "b", title = "B", artists = "X"),
+            Track(id = "c", title = "C", artists = "X"),
+            Track(id = "b", title = "B dup", artists = "X"),
+            Track(id = "d", title = "D", artists = "X"),
+            Track(id = "a", title = "A dup", artists = "X"),
+        )
+        val picked = buildMessengerAttachQueueTracks(queue, currentTrackId = "b", limit = 8)
+        assertEquals(listOf("c", "d", "a"), picked.map { it.id })
+        assertEquals(listOf("c", "d"), buildMessengerAttachQueueTracks(queue, currentTrackId = "b", limit = 2).map { it.id })
+    }
+
+    @Test
+    fun messengerAttachCratesFiltersShareableAndDeduplicates() {
+        val crates = listOf(
+            Crate(id = "wave", type = CrateType.MY_WAVE, title = "Wave"),
+            Crate(id = "pl_1", type = CrateType.USER_PLAYLIST, title = "P1", ownerUid = 10L, kind = 1),
+            Crate(id = "pl_1", type = CrateType.USER_PLAYLIST, title = "P1 dup", ownerUid = 10L, kind = 1),
+            Crate(id = "loc_1", type = CrateType.LOCAL_PLAYLIST, title = "Local"),
+            Crate(id = "alb_5", type = CrateType.ALBUM, title = "Album", ownerUid = 5L),
+            Crate(id = "likes", type = CrateType.LIKES, title = "Likes", ownerUid = 10L),
+        )
+        val picked = buildMessengerAttachCrates(crates, limit = 10)
+        assertEquals(listOf("pl_1", "alb_5", "likes"), picked.map { it.id })
+        assertEquals(listOf("pl_1", "alb_5"), buildMessengerAttachCrates(crates, limit = 2).map { it.id })
     }
 }

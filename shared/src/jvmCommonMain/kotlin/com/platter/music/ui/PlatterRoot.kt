@@ -2420,6 +2420,9 @@ fun PlatterRoot(
                                     launchCoverPicker(target)
                                 },
                                 onStartWaveFromCrate = ::startWaveFromCrate,
+                                onSharePlaylist = { target ->
+                                    target.toChatAttachment()?.let { shareChatAttachment = it }
+                                },
                                 onDeletePlaylist = ::handleDeletePlaylist,
                                 accountUid = settings.accountInfo?.uid,
                                 friendsState = friendsState,

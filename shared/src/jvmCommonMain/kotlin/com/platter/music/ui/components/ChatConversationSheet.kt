@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -522,9 +523,9 @@ fun ChatConversationSheet(
                                     0 -> {
                                         val candidates = buildList {
                                             currentTrack?.let { add(it) }
-                                            queueTracks.filter { it.id != currentTrack?.id }.take(15).forEach { add(it) }
-                                        }
-                                        items(candidates, key = { "tr_${it.id}" }) { tr ->
+                                            queueTracks.filter { it.id != currentTrack?.id }.forEach { add(it) }
+                                        }.distinctBy { it.id }.take(16)
+                                        itemsIndexed(candidates, key = { idx, tr -> "tr_${idx}_${tr.id}" }) { _, tr ->
                                             AttachCandidateRow(
                                                 title = tr.title,
                                                 subtitle = tr.artists,
@@ -540,8 +541,8 @@ fun ChatConversationSheet(
                                     1 -> {
                                         val pls = userCrates.filter {
                                             it.type == CrateType.USER_PLAYLIST || it.type == CrateType.LIKES
-                                        }
-                                        items(pls, key = { "pl_${it.id}" }) { pl ->
+                                        }.distinctBy { it.id }
+                                        itemsIndexed(pls, key = { idx, pl -> "pl_${idx}_${pl.id}" }) { _, pl ->
                                             AttachCandidateRow(
                                                 title = strings.crateTitle(pl),
                                                 subtitle = strings.formatTrackCount(pl.trackCount),
@@ -555,8 +556,8 @@ fun ChatConversationSheet(
                                         }
                                     }
                                     else -> {
-                                        val albs = userCrates.filter { it.type == CrateType.ALBUM }
-                                        items(albs, key = { "alb_${it.id}" }) { alb ->
+                                        val albs = userCrates.filter { it.type == CrateType.ALBUM }.distinctBy { it.id }
+                                        itemsIndexed(albs, key = { idx, alb -> "alb_${idx}_${alb.id}" }) { _, alb ->
                                             AttachCandidateRow(
                                                 title = alb.title,
                                                 subtitle = alb.subtitle,
@@ -1036,7 +1037,8 @@ fun ShareToChatDialog(
     val dmByFriendUid = remember(chats) {
         chats.filter { it.kind == "dm" && it.otherUid != null }.associateBy { it.otherUid!! }
     }
-    val groupChats = remember(chats) { chats.filter { it.kind == "group" } }
+    val groupChats = remember(chats) { chats.filter { it.kind == "group" }.distinctBy { it.id } }
+    val uniqueFriends = remember(friends) { friends.distinctBy { it.uid } }
     val rowBg = if (deckColors.isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.56f)
     val rowBorder = Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.58f)
 
@@ -1140,7 +1142,7 @@ fun ShareToChatDialog(
                                 }
                             }
                         }
-                        items(friends, key = { "fr_${it.uid}" }) { friend ->
+                        items(uniqueFriends, key = { "fr_${it.uid}" }) { friend ->
                             val existingDmId = dmByFriendUid[friend.uid]?.id
                             Surface(
                                 shape = RoundedCornerShape(14.dp),

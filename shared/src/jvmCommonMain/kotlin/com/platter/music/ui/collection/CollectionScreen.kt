@@ -78,6 +78,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -171,6 +172,7 @@ import com.platter.music.ui.components.likedPulseBorderAndTint
 import com.platter.music.ui.components.medalMetallicBrush
 import com.platter.music.ui.components.rememberLikedPulseAlphaState
 import com.platter.music.ui.components.rememberVerticalSheetSwipeState
+import com.platter.music.ui.components.toChatAttachment
 import com.platter.music.ui.components.trackTextInputFocus
 import com.platter.music.ui.theme.GlassCircleButton
 import com.platter.music.ui.theme.LocalLiquidGlassDecorator
@@ -278,6 +280,7 @@ fun CollectionScreen(
     onRenamePlaylist: (Crate, String) -> Unit = { _, _ -> },
     onChangePlaylistCover: (Crate) -> Unit = {},
     onStartWaveFromCrate: (Crate) -> Unit = {},
+    onSharePlaylist: (Crate) -> Unit = {},
     onDeletePlaylist: (Crate) -> Unit = {},
     accountUid: Long? = null,
     friendsState: FriendsUiState = FriendsUiState(),
@@ -1288,6 +1291,19 @@ fun CollectionScreen(
                                         .fillMaxWidth()
                                         .padding(horizontal = 8.dp, vertical = 4.dp),
                                 ) {
+                                    if (target.toChatAttachment() != null) {
+                                        PlaylistMenuActionRow(
+                                            icon = Icons.Rounded.Share,
+                                            label = strings.shareAction,
+                                            tint = colorScheme.onSurface,
+                                            iconTint = colorScheme.primary,
+                                            onClick = {
+                                                playlistActionTarget = null
+                                                onSharePlaylist(target)
+                                            },
+                                        )
+                                        HorizontalDivider(color = hairlineColor)
+                                    }
                                     PlaylistMenuActionRow(
                                         icon = Icons.Rounded.Image,
                                         label = strings.changeCoverAction,

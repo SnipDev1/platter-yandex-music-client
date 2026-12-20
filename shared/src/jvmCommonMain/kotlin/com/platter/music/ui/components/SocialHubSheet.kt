@@ -1892,6 +1892,7 @@ private fun InPlaceChatScreen(
     val density = LocalDensity.current
     val bottomThresholdPx = with(density) { 48.dp.roundToPx() }
     val msgs = page?.messages.orEmpty()
+    val uniqueMsgs = remember(msgs) { msgs.distinctBy { it.id } }
     val isAtBottom by remember(bottomThresholdPx) {
         derivedStateOf {
             listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset <= bottomThresholdPx
@@ -2092,9 +2093,9 @@ private fun InPlaceChatScreen(
                     contentPadding = PaddingValues(vertical = 8.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    itemsIndexed(msgs, key = { _, m -> m.id }) { idx, msg ->
-                        val older = msgs.getOrNull(idx + 1)
-                        val newer = msgs.getOrNull(idx - 1)
+                    itemsIndexed(uniqueMsgs, key = { _, m -> m.id }) { idx, msg ->
+                        val older = uniqueMsgs.getOrNull(idx + 1)
+                        val newer = uniqueMsgs.getOrNull(idx - 1)
                         val msgDay = chatDayKey(msg.createdAtMs)
                         val olderDay = older?.let { chatDayKey(it.createdAtMs) } ?: -1L
                         val showDateDivider = older == null || (msgDay >= 0L && msgDay != olderDay)
@@ -2166,7 +2167,7 @@ private fun InPlaceChatScreen(
                                     contextMenuMsg = msg
                                 },
                                 onTapReplyQuote = { repId ->
-                                    val targetIdx = msgs.indexOfFirst { it.id == repId }
+                                    val targetIdx = uniqueMsgs.indexOfFirst { it.id == repId }
                                     if (targetIdx >= 0) {
                                         highlightedMsgId = repId
                                         scope.launch { listState.animateScrollToItem(targetIdx) }
@@ -2232,6 +2233,12 @@ private fun InPlaceChatScreen(
 
         // Music Attach Shelf
         AnimatedVisibility(visible = showAttachBar) {
+            val attachQueueTracks = remember(queueTracks, currentTrack?.id) {
+                buildMessengerAttachQueueTracks(queueTracks, currentTrack?.id, limit = 8)
+            }
+            val attachCrates = remember(userCrates) {
+                buildMessengerAttachCrates(userCrates, limit = 10)
+            }
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = cardBg,
@@ -2266,7 +2273,7 @@ private fun InPlaceChatScreen(
                                 )
                             }
                         }
-                        items(queueTracks.take(6), key = { "q_${it.id}" }) { tr ->
+                        itemsIndexed(attachQueueTracks, key = { idx, tr -> "q_${idx}_${tr.id}" }) { _, tr ->
                             AttachChip(
                                 icon = Icons.Rounded.MusicNote,
                                 label = tr.title,
@@ -2285,10 +2292,10 @@ private fun InPlaceChatScreen(
                                 },
                             )
                         }
-                        items(
-                            userCrates.filter { it.toChatAttachment() != null }.take(8),
-                            key = { "cr_${it.id}" },
-                        ) { crate ->
+                        itemsIndexed(
+                            attachCrates,
+                            key = { idx, crate -> "cr_${idx}_${crate.id}" },
+                        ) { _, crate ->
                             AttachChip(
                                 icon = if (crate.type == CrateType.ALBUM) Icons.Rounded.Album else Icons.Rounded.LibraryMusic,
                                 label = crate.title,
@@ -2605,8 +2612,11 @@ private fun InPlaceChatScreen(
         val existingChatOtherUids = remember(friendsState.chats) {
             friendsState.chats.mapNotNull { it.otherUid }.toSet()
         }
+        val forwardChats = remember(friendsState.chats, chatId) {
+            friendsState.chats.filter { it.id != chatId }.distinctBy { it.id }
+        }
         val extraFriends = remember(friendsState.friends, existingChatOtherUids) {
-            friendsState.friends.filterNot { it.uid in existingChatOtherUids }
+            friendsState.friends.filterNot { it.uid in existingChatOtherUids }.distinctBy { it.uid }
         }
         AlertDialog(
             onDismissRequest = { forwardTargetMsg = null },
@@ -2616,7 +2626,7 @@ private fun InPlaceChatScreen(
                     modifier = Modifier.heightIn(max = 300.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    items(friendsState.chats.filter { it.id != chatId }, key = { "fc_${it.id}" }) { ch ->
+                    items(forwardChats, key = { "fc_${it.id}" }) { ch ->
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = cardBg,
@@ -4721,6 +4731,39 @@ private fun GlassSearchBar(
             }
         }
     }
+}
+
+internal fun buildMessengerAttachQueueTracks(
+    queueTracks: List<Track>,
+    currentTrackId: String?,
+    limit: Int = 8,
+): List<Track> {
+    if (queueTracks.isEmpty() || limit <= 0) return emptyList()
+    val curIdx = currentTrackId?.let { id -> queueTracks.indexOfFirst { it.id == id } } ?: -1
+    val ordered = if (curIdx >= 0 && curIdx < queueTracks.lastIndex) {
+        queueTracks.subList(curIdx + 1, queueTracks.size) + queueTracks.subList(0, curIdx)
+    } else {
+        queueTracks
+    }
+    return ordered
+        .asSequence()
+        .filter { currentTrackId == null || it.id != currentTrackId }
+        .distinctBy { it.id }
+        .take(limit)
+        .toList()
+}
+
+internal fun buildMessengerAttachCrates(
+    userCrates: List<Crate>,
+    limit: Int = 10,
+): List<Crate> {
+    if (userCrates.isEmpty() || limit <= 0) return emptyList()
+    return userCrates
+        .asSequence()
+        .filter { it.toChatAttachment() != null }
+        .distinctBy { it.id }
+        .take(limit)
+        .toList()
 }
 
 @Composable
