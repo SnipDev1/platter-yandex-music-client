@@ -370,6 +370,53 @@ CREATE TABLE IF NOT EXISTS lyrics_asr_jobs (
 CREATE INDEX IF NOT EXISTS idx_asr_jobs_status_created ON lyrics_asr_jobs (status, created_at_ms ASC);
 CREATE INDEX IF NOT EXISTS idx_asr_jobs_track_status ON lyrics_asr_jobs (track_id, status);
 CREATE INDEX IF NOT EXISTS idx_asr_jobs_owner_status ON lyrics_asr_jobs (owner_uid, status);
+
+CREATE TABLE IF NOT EXISTS uploaded_tracks (
+    track_id TEXT PRIMARY KEY,
+    owner_uid BIGINT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+    sha256 TEXT NOT NULL,
+    title TEXT NOT NULL,
+    artists TEXT NOT NULL,
+    album_title TEXT,
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    codec TEXT NOT NULL DEFAULT 'mp3',
+    mime_type TEXT NOT NULL DEFAULT 'audio/mpeg',
+    size_bytes BIGINT NOT NULL DEFAULT 0,
+    audio_path TEXT NOT NULL,
+    cover_path TEXT,
+    cover_mime TEXT,
+    created_at_ms BIGINT NOT NULL,
+    UNIQUE (owner_uid, sha256)
+);
+
+CREATE TABLE IF NOT EXISTS uploaded_track_uploads (
+    upload_id TEXT PRIMARY KEY,
+    owner_uid BIGINT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+    sha256 TEXT NOT NULL,
+    title TEXT NOT NULL,
+    artists TEXT NOT NULL,
+    album_title TEXT,
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    total_chunks INTEGER NOT NULL DEFAULT 0,
+    received_chunks INTEGER NOT NULL DEFAULT 0,
+    total_bytes BIGINT NOT NULL DEFAULT 0,
+    staging_path TEXT NOT NULL,
+    cover_staging_path TEXT,
+    cover_ext TEXT,
+    created_at_ms BIGINT NOT NULL,
+    updated_at_ms BIGINT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS playlist_uploaded_tracks (
+    playlist_key TEXT NOT NULL,
+    owner_uid BIGINT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+    track_id TEXT NOT NULL REFERENCES uploaded_tracks(track_id) ON DELETE CASCADE,
+    position INTEGER NOT NULL DEFAULT 0,
+    added_at_ms BIGINT NOT NULL,
+    PRIMARY KEY (playlist_key, track_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_playlist_uploaded_tracks_key_pos ON playlist_uploaded_tracks (playlist_key, position ASC);
 """
 
 

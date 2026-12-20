@@ -3,13 +3,15 @@ from __future__ import annotations
 import asyncio
 from collections import deque
 from contextlib import asynccontextmanager
+import os
+import re
 import time
 from typing import Any
 
 import asyncpg
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Path, Query, Request, Response, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, PlainTextResponse
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, StreamingResponse
 from starlette.websockets import WebSocketState
 
 from app.auth import (
@@ -102,6 +104,23 @@ from app.lyrics_service import (
     vote_custom_lyrics,
     write_asr_chunk,
 )
+from app.media_service import (
+    MAX_COVER_BYTES,
+    MAX_MEDIA_CHUNK_BYTES,
+    attach_uploaded_track_to_playlist,
+    commit_media_upload,
+    detach_uploaded_track_from_playlist,
+    get_uploaded_track_stream_info,
+    get_uploaded_tracks_batch,
+    init_media_upload,
+    list_playlist_uploaded_tracks,
+    reorder_playlist_uploaded_tracks,
+    resolve_audio_file_for_stream,
+    resolve_cover_file,
+    verify_media_stream,
+    write_media_chunk,
+    write_media_cover,
+)
 from app.models import (
     AsrJobInitRequest,
     AsrJobStatusResponse,
@@ -137,9 +156,15 @@ from app.models import (
     FriendsOverviewResponse,
     IngestAckResponse,
     IngestEventsRequest,
+    MediaStreamUrlResponse,
+    MediaUploadInitRequest,
+    MediaUploadInitResponse,
     PlaybackStateAckResponse,
     PlaybackStateResponse,
     PlaybackStateUpsertRequest,
+    PlaylistUploadedTrackAttachRequest,
+    PlaylistUploadedTracksReorderRequest,
+    PlaylistUploadedTracksResponse,
     PushTokenRegisterRequest,
     RoomCreateRequest,
     RoomCreateResponse,
@@ -152,6 +177,9 @@ from app.models import (
     TrackCommentCreateRequest,
     TrackCommentOut,
     TrackCommentsResponse,
+    UploadedTrackOut,
+    UploadedTracksBatchRequest,
+    UploadedTracksBatchResponse,
     UserLyricsUpsertRequest,
     UserPublicProfileResponse,
     WavePresetIn,
@@ -951,6 +979,228 @@ async def delete_asr_job(
     write_ip_limiter.check(client_ip(request))
     write_uid_limiter.check(str(uid))
     return await cancel_asr_job(request.app.state.pool, uid, job_id)
+
+
+_RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
+
+
+def _parse_byte_range(range_header: str, file_size: int) -> tuple[int, int] | None:
+    if file_size <= 0:
+        return None
+    m = _RANGE_RE.match(range_header.strip())
+    if not m:
+        return None
+    start_s, end_s = m.group(1), m.group(2)
+    if not start_s and not end_s:
+        return None
+    if not start_s:
+        suffix = int(end_s)
+        if suffix <= 0:
+            return None
+        start = max(0, file_size - suffix)
+        end = file_size - 1
+        return start, end
+    start = int(start_s)
+    end = int(end_s) if end_s else file_size - 1
+    if start >= file_size or start < 0 or end < start:
+        return None
+    return start, min(end, file_size - 1)
+
+
+def _iter_file_range(path: str, start: int, length: int, chunk_size: int = 65536):
+    remaining = length
+    with open(path, "rb") as fh:
+        fh.seek(start)
+        while remaining > 0:
+            chunk = fh.read(min(chunk_size, remaining))
+            if not chunk:
+                break
+            remaining -= len(chunk)
+            yield chunk
+
+
+@app.post("/v1/media/uploads/init", response_model=MediaUploadInitResponse)
+async def post_media_upload_init(
+    request: Request,
+    body: MediaUploadInitRequest,
+    uid: int = Depends(require_uid),
+) -> MediaUploadInitResponse:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    return await init_media_upload(request.app.state.pool, uid, body)
+
+
+@app.put("/v1/media/uploads/{upload_id}/chunks/{chunk_index}")
+async def put_media_upload_chunk(
+    request: Request,
+    upload_id: str = Path(min_length=32, max_length=64),
+    chunk_index: int = Path(ge=0, le=31),
+    uid: int = Depends(require_uid),
+) -> dict[str, Any]:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    buf = bytearray()
+    async for piece in request.stream():
+        if len(buf) + len(piece) > MAX_MEDIA_CHUNK_BYTES:
+            raise HTTPException(status_code=413, detail="Chunk exceeds 1.5 MB limit")
+        buf.extend(piece)
+    return await write_media_chunk(request.app.state.pool, uid, upload_id, chunk_index, bytes(buf))
+
+
+@app.put("/v1/media/uploads/{upload_id}/cover")
+async def put_media_upload_cover(
+    request: Request,
+    upload_id: str = Path(min_length=32, max_length=64),
+    uid: int = Depends(require_uid),
+) -> dict[str, str]:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    buf = bytearray()
+    async for piece in request.stream():
+        if len(buf) + len(piece) > MAX_COVER_BYTES:
+            raise HTTPException(status_code=413, detail="Cover exceeds 1.2 MB limit")
+        buf.extend(piece)
+    return await write_media_cover(request.app.state.pool, uid, upload_id, bytes(buf))
+
+
+@app.post("/v1/media/uploads/{upload_id}/commit", response_model=UploadedTrackOut)
+async def post_media_upload_commit(
+    request: Request,
+    upload_id: str = Path(min_length=32, max_length=64),
+    uid: int = Depends(require_uid),
+) -> UploadedTrackOut:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    return await commit_media_upload(request.app.state.pool, uid, upload_id)
+
+
+@app.post("/v1/media/tracks/batch", response_model=UploadedTracksBatchResponse)
+async def post_media_tracks_batch(
+    request: Request,
+    body: UploadedTracksBatchRequest,
+    uid: int = Depends(require_uid),
+) -> UploadedTracksBatchResponse:
+    read_uid_limiter.check(str(uid))
+    tracks = await get_uploaded_tracks_batch(request.app.state.pool, body.track_ids)
+    return UploadedTracksBatchResponse(tracks=tracks)
+
+
+@app.get("/v1/media/tracks/{track_id}/stream-url", response_model=MediaStreamUrlResponse)
+async def get_media_track_stream_url(
+    request: Request,
+    track_id: str = Path(min_length=4, max_length=64),
+    uid: int = Depends(require_uid),
+) -> MediaStreamUrlResponse:
+    read_uid_limiter.check(str(uid))
+    return await get_uploaded_track_stream_info(request.app.state.pool, track_id)
+
+
+@app.get("/v1/media/tracks/{track_id}/audio")
+async def get_media_track_audio(
+    request: Request,
+    track_id: str = Path(min_length=4, max_length=64),
+    exp: int = Query(ge=1),
+    sig: str = Query(min_length=64, max_length=64),
+):
+    public_ip_limiter.check(client_ip(request))
+    if not verify_media_stream(track_id, exp, sig):
+        raise HTTPException(status_code=403, detail="Invalid or expired stream signature")
+    file_path, mime_type = await resolve_audio_file_for_stream(request.app.state.pool, track_id)
+    file_size = os.path.getsize(file_path)
+    range_header = request.headers.get("range", "").strip()
+    if range_header:
+        parsed = _parse_byte_range(range_header, file_size)
+        if parsed is None:
+            return Response(status_code=416, headers={"Content-Range": f"bytes */{file_size}"})
+        start, end = parsed
+        length = end - start + 1
+        return StreamingResponse(
+            _iter_file_range(file_path, start, length),
+            status_code=206,
+            media_type=mime_type,
+            headers={
+                "Accept-Ranges": "bytes",
+                "Content-Range": f"bytes {start}-{end}/{file_size}",
+                "Content-Length": str(length),
+                "Cache-Control": "private, max-age=3600",
+            },
+        )
+    return StreamingResponse(
+        _iter_file_range(file_path, 0, file_size),
+        status_code=200,
+        media_type=mime_type,
+        headers={
+            "Accept-Ranges": "bytes",
+            "Content-Length": str(file_size),
+            "Cache-Control": "private, max-age=3600",
+        },
+    )
+
+
+@app.get("/v1/media/tracks/{track_id}/cover")
+async def get_media_track_cover(
+    request: Request,
+    track_id: str = Path(min_length=4, max_length=64),
+):
+    public_ip_limiter.check(client_ip(request))
+    file_path, mime_type = await resolve_cover_file(request.app.state.pool, track_id)
+    return FileResponse(
+        file_path,
+        media_type=mime_type,
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
+
+
+@app.get("/v1/media/playlists/{playlist_key}/tracks", response_model=PlaylistUploadedTracksResponse)
+async def get_playlist_media_tracks(
+    request: Request,
+    playlist_key: str = Path(min_length=4, max_length=96),
+    uid: int = Depends(require_uid),
+) -> PlaylistUploadedTracksResponse:
+    read_uid_limiter.check(str(uid))
+    return await list_playlist_uploaded_tracks(request.app.state.pool, playlist_key)
+
+
+@app.post("/v1/media/playlists/{playlist_key}/tracks", response_model=PlaylistUploadedTracksResponse)
+async def post_playlist_media_track(
+    request: Request,
+    body: PlaylistUploadedTrackAttachRequest,
+    playlist_key: str = Path(min_length=4, max_length=96),
+    uid: int = Depends(require_uid),
+) -> PlaylistUploadedTracksResponse:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    return await attach_uploaded_track_to_playlist(
+        request.app.state.pool,
+        uid,
+        playlist_key,
+        body.track_id,
+        body.position,
+    )
+
+
+@app.delete("/v1/media/playlists/{playlist_key}/tracks/{track_id}", response_model=PlaylistUploadedTracksResponse)
+async def delete_playlist_media_track(
+    request: Request,
+    playlist_key: str = Path(min_length=4, max_length=96),
+    track_id: str = Path(min_length=4, max_length=64),
+    uid: int = Depends(require_uid),
+) -> PlaylistUploadedTracksResponse:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    return await detach_uploaded_track_from_playlist(request.app.state.pool, uid, playlist_key, track_id)
+
+
+@app.put("/v1/media/playlists/{playlist_key}/tracks/order", response_model=PlaylistUploadedTracksResponse)
+async def put_playlist_media_tracks_order(
+    request: Request,
+    body: PlaylistUploadedTracksReorderRequest,
+    playlist_key: str = Path(min_length=4, max_length=96),
+    uid: int = Depends(require_uid),
+) -> PlaylistUploadedTracksResponse:
+    write_ip_limiter.check(client_ip(request))
+    write_uid_limiter.check(str(uid))
+    return await reorder_playlist_uploaded_tracks(request.app.state.pool, uid, playlist_key, body.items)
 
 
 @app.put("/v1/lyrics/me/{track_id}", response_model=SharedLyricsResponse)

@@ -1168,3 +1168,74 @@ class AsrJobStatusResponse(BaseModel):
     error_message: str | None = None
     lines: list[SharedLyricLineModel] = Field(default_factory=list)
     language: str | None = None
+
+
+class UploadedTrackOut(BaseModel):
+    track_id: str
+    owner_uid: int
+    title: str
+    artists: str
+    album_title: str | None = None
+    duration_ms: int = 0
+    codec: str = "mp3"
+    size_bytes: int = 0
+    cover_url: str | None = None
+    created_at_ms: int = 0
+
+
+class MediaUploadInitRequest(BaseModel):
+    sha256: str = Field(min_length=64, max_length=64)
+    title: str = Field(min_length=1, max_length=200)
+    artists: str = Field(default="Unknown Artist", max_length=200)
+    album_title: str | None = Field(default=None, max_length=200)
+    duration_ms: int = Field(default=0, ge=0, le=3_600_000)
+    total_chunks: int = Field(ge=1, le=32)
+    total_bytes: int = Field(ge=16, le=35 * 1024 * 1024)
+
+
+class MediaUploadInitResponse(BaseModel):
+    upload_id: str = ""
+    status: str = "uploading"
+    track: UploadedTrackOut | None = None
+
+
+class UploadedTracksBatchRequest(BaseModel):
+    track_ids: list[str] = Field(default_factory=list, max_length=200)
+
+
+class UploadedTracksBatchResponse(BaseModel):
+    tracks: list[UploadedTrackOut] = Field(default_factory=list)
+
+
+class MediaStreamUrlResponse(BaseModel):
+    track_id: str
+    url: str
+    codec: str
+    mime_type: str
+    size_bytes: int
+    expires_at: int
+
+
+class PlaylistUploadedTrackOut(BaseModel):
+    position: int
+    added_at_ms: int
+    track: UploadedTrackOut
+
+
+class PlaylistUploadedTracksResponse(BaseModel):
+    playlist_key: str
+    items: list[PlaylistUploadedTrackOut] = Field(default_factory=list)
+
+
+class PlaylistUploadedTrackAttachRequest(BaseModel):
+    track_id: str = Field(min_length=1, max_length=64)
+    position: int = Field(default=0, ge=0, le=5000)
+
+
+class PlaylistTrackPositionIn(BaseModel):
+    track_id: str = Field(min_length=1, max_length=64)
+    position: int = Field(ge=0, le=5000)
+
+
+class PlaylistUploadedTracksReorderRequest(BaseModel):
+    items: list[PlaylistTrackPositionIn] = Field(default_factory=list, max_length=500)

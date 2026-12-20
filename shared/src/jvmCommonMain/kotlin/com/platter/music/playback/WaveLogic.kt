@@ -32,8 +32,8 @@ internal fun resolveWaveContinuationSpec(
             keepExistingSession = true,
         )
     }
-    val nonLocalAnchor = currentTrack?.takeIf { !it.id.startsWith("local_") }
-        ?: queue.lastOrNull { !it.id.startsWith("local_") }
+    val nonLocalAnchor = currentTrack?.takeIf { !it.id.startsWith("local_") && !it.id.startsWith("up_") }
+        ?: queue.lastOrNull { !it.id.startsWith("local_") && !it.id.startsWith("up_") }
     val seeds: List<String> = when {
         crate?.type == CrateType.ALBUM && (crate.ownerUid ?: 0L) > 0L ->
             listOf("album:${crate.ownerUid}")
@@ -72,8 +72,8 @@ internal fun buildWavePlayedIds(
     queue: List<Track>,
     excludedCompositeIds: Set<String>,
     maxCount: Int = 30,
-): List<String> = (excludedCompositeIds.filterNot { it.startsWith("local_") } +
-    queue.filterNot { it.id.startsWith("local_") }.map { it.compositeId })
+): List<String> = (excludedCompositeIds.filterNot { it.startsWith("local_") || it.startsWith("up_") } +
+    queue.filterNot { it.id.startsWith("local_") || it.id.startsWith("up_") }.map { it.compositeId })
     .distinct()
     .takeLast(maxCount)
 

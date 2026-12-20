@@ -476,7 +476,6 @@ fun PlatterRoot(
                     if (openedCrate?.id == updated.id) {
                         openedCrate = updated
                     }
-                    snackbarHostState.showSnackbar(strings.playlistCoverUpdatedMsg)
                 }.onFailure { err ->
                     snackbarHostState.showSnackbar(err.localizedMessage ?: strings.playlistCoverFailedMsg)
                 }
@@ -638,10 +637,7 @@ fun PlatterRoot(
                 RoomNoticeType.GUEST_CONTROLS_LOCKED -> currentStrings.roomGuestControlsLockedMsg
                 RoomNoticeType.GUEST_QUEUE_DISABLED -> currentStrings.roomGuestQueueDisabledMsg
                 RoomNoticeType.PERMISSION_DENIED -> currentStrings.roomPermissionDeniedMsg
-                RoomNoticeType.GUEST_ENQUEUED -> currentStrings.roomGuestEnqueuedMsg(
-                    notice.actor ?: currentStrings.guestFallback,
-                    notice.detail.orEmpty(),
-                )
+                RoomNoticeType.GUEST_ENQUEUED -> null
                 RoomNoticeType.REMOTE_SOURCE_CHANGED -> currentStrings.roomRemoteSourceChangedMsg(
                     notice.actor ?: currentStrings.participantFallback,
                     notice.detail.orEmpty(),
@@ -658,7 +654,9 @@ fun PlatterRoot(
                 RoomNoticeType.ROOM_UNAVAILABLE -> currentStrings.syncFailedMsg
                 RoomNoticeType.ERROR -> notice.detail ?: currentStrings.syncFailedMsg
             }
-            snackbarHostState.showSnackbar(msg)
+            if (msg != null) {
+                snackbarHostState.showSnackbar(msg)
+            }
         }
     }
     val crates by app.repository.cratesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -1107,7 +1105,6 @@ fun PlatterRoot(
                     if (openedCrate?.id == updated.id) {
                         openedCrate = updated
                     }
-                    snackbarHostState.showSnackbar(strings.playlistRenamedMsg)
                 }
                 .onFailure { err ->
                     snackbarHostState.showSnackbar(err.localizedMessage ?: strings.playlistCreateFailedMsg())
@@ -1122,7 +1119,6 @@ fun PlatterRoot(
                     if (openedCrate?.id == crate.id) {
                         openedCrate = null
                     }
-                    snackbarHostState.showSnackbar(strings.playlistDeletedMsg)
                 }
                 .onFailure { err ->
                     snackbarHostState.showSnackbar(err.localizedMessage ?: strings.removeTrackFailedMsg)
@@ -1792,6 +1788,10 @@ fun PlatterRoot(
         if (!showingQueueSheet) queueOpenFractionState.floatValue = 0f
     }
 
+    LaunchedEffect(showWaveTuner) {
+        if (!showWaveTuner) waveOpenFractionState.floatValue = 0f
+    }
+
     LaunchedEffect(activeMenuTrack) {
         if (activeMenuTrack == null) {
             discMenuClosing = false
@@ -1920,14 +1920,6 @@ fun PlatterRoot(
                     draggedEnqueueTracks = emptyList()
                     if (droppedOnMiniPlayer && tracksToDrop.isNotEmpty()) {
                         app.playbackController.addAllToQueue(tracksToDrop)
-                        scope.launch {
-                            val msg = if (tracksToDrop.size == 1) {
-                                "${strings.addToQueueAction}: ${tracksToDrop.first().title}"
-                            } else {
-                                strings.addedTracksToQueueMsg(tracksToDrop.size)
-                            }
-                            snackbarHostState.showSnackbar(msg)
-                        }
                     }
                 }
                 val handleDragTracksToQueueCancel: () -> Unit = {
@@ -2185,6 +2177,7 @@ fun PlatterRoot(
                                     onOpenAlbum = ::openAlbumForTrack,
                                     onLongPressTrack = ::handleLongPressTrack,
                                     onOpenTrackMenu = ::openTrackMenuFromDisc,
+                                    onDismissTrackMenu = { dismissDiscMenu() },
                                     volume = desktopVolume,
                                     onVolumeChange = app.playbackController::setVolume,
                                     onToggleMute = app.playbackController::toggleMute,
@@ -2243,15 +2236,11 @@ fun PlatterRoot(
                                                 },
                                                 onDownload = {
                                                     app.offlineManager.enqueueTrack(liveDiscTrack)
-                                                    scope.launch { snackbarHostState.showSnackbar(strings.downloadingNamedMsg(liveDiscTrack.title)) }
                                                 },
                                                 onAddToPlaylist = { addToPlaylistTrack = liveDiscTrack },
                                                 onPlayNext = { app.playbackController.playNext(liveDiscTrack) },
                                                 onAddToQueue = {
                                                     app.playbackController.addToQueue(liveDiscTrack)
-                                                    if (!roomState.isActive || roomState.isHost) {
-                                                        scope.launch { snackbarHostState.showSnackbar(strings.addedToQueueMsg) }
-                                                    }
                                                 },
                                                 canEnqueueInRoom = !roomState.isActive || (
                                                     roomState.canEnqueueTracks && RoomSyncRules.isSupportedTrack(liveDiscTrack)
@@ -2273,15 +2262,12 @@ fun PlatterRoot(
                                                 sleepTimerState = sleepTimerState,
                                                 onSetSleepTimerMinutes = { minutes ->
                                                     app.playbackController.setSleepTimerMinutes(minutes)
-                                                    scope.launch { snackbarHostState.showSnackbar(strings.sleepTimerArmedMinutesMsg(minutes)) }
                                                 },
                                                 onSetSleepTimerEndOfTrack = {
                                                     app.playbackController.setSleepTimerEndOfTrack()
-                                                    scope.launch { snackbarHostState.showSnackbar(strings.sleepTimerArmedTrackEndMsg) }
                                                 },
                                                 onCancelSleepTimer = {
                                                     app.playbackController.cancelSleepTimer()
-                                                    scope.launch { snackbarHostState.showSnackbar(strings.sleepTimerCancelledMsg) }
                                                 },
                                                 onOpenShareSheet = if (!liveDiscTrack.id.startsWith("local_")) {
                                                     {
@@ -2381,6 +2367,12 @@ fun PlatterRoot(
                                 onOpenCrate = ::openCrate,
                                 onPlayCrate = ::playCrateFromStart,
                                 onPlayTrack = { tr, list -> playStatsTrackList(tr, list, strings.topTracksTitle) },
+                                hapticsEnabled = settings.hapticsEnabled,
+                                onLongPressTrack = ::handleLongPressTrack,
+                                onDragTracksToQueueStart = handleDragTracksToQueueStart,
+                                onDragTracksToQueueMove = handleDragTracksToQueueMove,
+                                onDragTracksToQueueEnd = handleDragTracksToQueueEnd,
+                                onDragTracksToQueueCancel = handleDragTracksToQueueCancel,
                                 onOpenAlbumById = ::openAlbumById,
                                 onOpenLocalDevice = ::openLocalDeviceCrate,
                                 onOpenSettings = { showSettings = true },
@@ -2410,7 +2402,6 @@ fun PlatterRoot(
                                 onCreatePlaylist = { title ->
                                     scope.launch {
                                         runUiCatching { app.repository.createPlaylist(title) }
-                                            .onSuccess { snackbarHostState.showSnackbar(strings.playlistCreatedNamedMsg(title)) }
                                             .onFailure { err ->
                                                 snackbarHostState.showSnackbar(err.localizedMessage ?: strings.playlistCreateFailedMsg())
                                             }
@@ -2419,7 +2410,6 @@ fun PlatterRoot(
                                 onCreateLocalPlaylist = { title ->
                                     scope.launch {
                                         runUiCatching { app.repository.createLocalPlaylist(title) }
-                                            .onSuccess { snackbarHostState.showSnackbar(strings.playlistCreatedNamedMsg(title)) }
                                             .onFailure { err ->
                                                 snackbarHostState.showSnackbar(err.localizedMessage ?: strings.playlistCreateFailedMsg())
                                             }
@@ -3416,7 +3406,6 @@ fun PlatterRoot(
                 },
                 onDownloadCrate = { tracks ->
                     app.offlineManager.enqueueCrate(tracks)
-                    scope.launch { snackbarHostState.showSnackbar(strings.downloadingNamedMsg(sheetCrate.title)) }
                 },
                 onToggleLikeTrack = { track -> app.playbackController.toggleLikeTrack(track) },
                 onToggleLikeAlbum = ::toggleLikeAlbum,
@@ -3424,14 +3413,6 @@ fun PlatterRoot(
                     { tracksToAdd ->
                         if (tracksToAdd.isNotEmpty()) {
                             app.playbackController.addAllToQueue(tracksToAdd)
-                            scope.launch {
-                                val msg = if (tracksToAdd.size == 1) {
-                                    "${strings.addToQueueAction}: ${tracksToAdd.first().title}"
-                                } else {
-                                    strings.addedTracksToQueueMsg(tracksToAdd.size)
-                                }
-                                snackbarHostState.showSnackbar(msg)
-                            }
                         }
                     }
                 } else {
@@ -3645,7 +3626,7 @@ fun PlatterRoot(
                 .onGloballyPositioned { coords ->
                     miniPlayerBoundsRef.value = if (showFloatingMiniPlayer || showDragDropDock) coords.boundsInRoot() else null
                 }
-                .zIndex(20f),
+                .zIndex(if (draggedEnqueueTracks.isNotEmpty()) 62f else 20f),
         ) {
             if (showDragDropDock) {
                 Surface(
@@ -3793,7 +3774,6 @@ fun PlatterRoot(
             onSavePreset = { name, tuning ->
                 scope.launch {
                     runUiCatching { app.repository.saveWavePreset(name, tuning) }
-                        .onSuccess { snackbarHostState.showSnackbar(strings.wavePresetSavedMsg) }
                 }
             },
             onDeletePreset = { presetId -> scope.launch { app.repository.deleteWavePreset(presetId) } },
@@ -3802,7 +3782,10 @@ fun PlatterRoot(
                 app.playbackController.playWave(listOf("user:onyourwave"), strings.myWaveTitle, tuning)
                 scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
             },
-            onDismissWaveTuner = { showWaveTuner = false },
+            onDismissWaveTuner = {
+                waveOpenFractionState.floatValue = 0f
+                showWaveTuner = false
+            },
         )
 
         if (showListeningRoom) {
@@ -3826,6 +3809,12 @@ fun PlatterRoot(
                 onOpenCrate = ::openCrate,
                 onOpenAlbumById = ::openAlbumById,
                 onOpenTrackComments = { tr -> commentsSheetTrack = tr },
+                hapticsEnabled = settings.hapticsEnabled,
+                onLongPressTrack = ::handleLongPressTrack,
+                onDragTracksToQueueStart = handleDragTracksToQueueStart,
+                onDragTracksToQueueMove = handleDragTracksToQueueMove,
+                onDragTracksToQueueEnd = handleDragTracksToQueueEnd,
+                onDragTracksToQueueCancel = handleDragTracksToQueueCancel,
                 onNavigateToPlayer = { scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) } },
                 onDismiss = {
                     showListeningRoom = false
@@ -3983,7 +3972,6 @@ fun PlatterRoot(
                 onToggleLike = { app.playbackController.toggleLikeTrack(liveMenuTrack) },
                 onDownload = {
                     app.offlineManager.enqueueTrack(liveMenuTrack)
-                    scope.launch { snackbarHostState.showSnackbar(strings.downloadingNamedMsg(liveMenuTrack.title)) }
                 },
                 onAddToPlaylist = { addToPlaylistTrack = liveMenuTrack },
                 onPlayNext = {
@@ -3991,9 +3979,6 @@ fun PlatterRoot(
                 },
                 onAddToQueue = {
                     app.playbackController.addToQueue(liveMenuTrack)
-                    if (!roomState.isActive || roomState.isHost) {
-                        scope.launch { snackbarHostState.showSnackbar(strings.addedToQueueMsg) }
-                    }
                 },
                 canEnqueueInRoom = !roomState.isActive || (
                     roomState.canEnqueueTracks && RoomSyncRules.isSupportedTrack(liveMenuTrack)
@@ -4027,15 +4012,12 @@ fun PlatterRoot(
                 sleepTimerState = sleepTimerState,
                 onSetSleepTimerMinutes = { minutes ->
                     app.playbackController.setSleepTimerMinutes(minutes)
-                    scope.launch { snackbarHostState.showSnackbar(strings.sleepTimerArmedMinutesMsg(minutes)) }
                 },
                 onSetSleepTimerEndOfTrack = {
                     app.playbackController.setSleepTimerEndOfTrack()
-                    scope.launch { snackbarHostState.showSnackbar(strings.sleepTimerArmedTrackEndMsg) }
                 },
                 onCancelSleepTimer = {
                     app.playbackController.cancelSleepTimer()
-                    scope.launch { snackbarHostState.showSnackbar(strings.sleepTimerCancelledMsg) }
                 },
                 onShareTrackToFriend = { target -> shareChatAttachment = target.toChatAttachment() },
                 onOpenShareSheet = if (!liveMenuTrack.id.startsWith("local_")) {
@@ -4114,11 +4096,8 @@ fun PlatterRoot(
                 .onSuccess { updatedCrate ->
                     if (openedCrate?.id == updatedCrate.id) {
                         openedCrate = updatedCrate
-                        if (openedCrateTracks.firstOrNull()?.id != targetTrack.id) {
-                            openedCrateTracks = listOf(targetTrack) + openedCrateTracks
-                        }
+                        openedCrateTracks = app.repository.getCachedCrateTracks(updatedCrate)
                     }
-                    snackbarHostState.showSnackbar(strings.addedToPlaylistMsg(playlist.title))
                 }
                 .onFailure { err ->
                     snackbarHostState.showSnackbar(err.localizedMessage ?: strings.addTrackFailedMsg)
@@ -4161,7 +4140,6 @@ fun PlatterRoot(
                     runUiCatching { app.repository.applyCustomLyrics(target, entry) }
                         .onSuccess { applied ->
                             app.playbackController.applyLyricsLocally(target.id, applied)
-                            snackbarHostState.showSnackbar(strings.lyricsSavedMsg())
                         }
                         .onFailure { err ->
                             snackbarHostState.showSnackbar(err.localizedMessage ?: "Failed to apply lyrics")
@@ -4230,7 +4208,6 @@ fun PlatterRoot(
                     runUiCatching { app.repository.savePersonalLyrics(target, isSynced, lines, fullText) }
                         .onSuccess { saved ->
                             app.playbackController.applyLyricsLocally(target.id, saved)
-                            snackbarHostState.showSnackbar(strings.lyricsSavedMsg())
                         }
                         .onFailure { err ->
                             snackbarHostState.showSnackbar(err.localizedMessage ?: "Failed to save lyrics")
@@ -4244,8 +4221,6 @@ fun PlatterRoot(
                             val saved = app.repository.savePersonalLyrics(target, isSynced, lines, fullText)
                             app.playbackController.applyLyricsLocally(target.id, saved)
                             app.repository.publishCustomLyrics(target, isSynced, lines, fullText, note)
-                        }.onSuccess {
-                            snackbarHostState.showSnackbar(strings.lyricsPublishedMsg())
                         }.onFailure { err ->
                             snackbarHostState.showSnackbar(err.localizedMessage ?: "Failed to publish lyrics")
                         }
@@ -4266,10 +4241,9 @@ fun PlatterRoot(
     }
 
     addToPlaylistTrack?.let { targetTrack ->
-        val isLocal = targetTrack.id.startsWith("local_")
-        val eligiblePlaylists = remember(crates, isLocal) {
+        val eligiblePlaylists = remember(crates) {
             crates.filter {
-                it.type == CrateType.LOCAL_PLAYLIST || (!isLocal && it.type == CrateType.USER_PLAYLIST)
+                it.type == CrateType.USER_PLAYLIST || it.type == CrateType.LOCAL_PLAYLIST
             }
         }
         AddToPlaylistDialog(
@@ -4292,10 +4266,9 @@ fun PlatterRoot(
                 addToPlaylistTrack = null
                 scope.launch {
                     runUiCatching {
-                        val created = app.repository.createLocalPlaylist(title)
+                        val created = runCatching { app.repository.createPlaylist(title) }
+                            .getOrElse { app.repository.createLocalPlaylist(title) }
                         app.repository.addTrackToPlaylist(created, targetTrack)
-                    }.onSuccess {
-                        snackbarHostState.showSnackbar(strings.playlistCreatedNamedMsg(title))
                     }.onFailure { err ->
                         snackbarHostState.showSnackbar(err.localizedMessage ?: strings.playlistCreateFailedMsg())
                     }
@@ -4332,12 +4305,16 @@ fun PlatterRoot(
         val shareText = when (att.type) {
             "track" -> {
                 val base = if (att.subtitle.isNotBlank()) "${att.subtitle} — ${att.title}" else att.title
-                val url = if (!att.albumId.isNullOrBlank()) {
-                    "https://music.yandex.ru/album/${att.albumId}/track/${att.id}"
+                if (att.id.startsWith("up_")) {
+                    base
                 } else {
-                    "https://music.yandex.ru/track/${att.id}"
+                    val url = if (!att.albumId.isNullOrBlank()) {
+                        "https://music.yandex.ru/album/${att.albumId}/track/${att.id}"
+                    } else {
+                        "https://music.yandex.ru/track/${att.id}"
+                    }
+                    "$base\n$url"
                 }
-                "$base\n$url"
             }
             "album" -> if (!att.id.isBlank()) "${att.title}\nhttps://music.yandex.ru/album/${att.id}" else att.title
             "playlist" -> if (att.ownerUid != null && att.kind != null) {
@@ -4355,7 +4332,6 @@ fun PlatterRoot(
                 shareChatAttachment = null
                 scope.launch {
                     app.friendsController.shareAttachmentToTarget(chatId, friendUid, note, att)
-                        .onSuccess { snackbarHostState.showSnackbar(strings.sentToChatMsg(targetName)) }
                         .onFailure { err -> snackbarHostState.showSnackbar(err.localizedMessage ?: strings.syncFailedMsg) }
                 }
             },
@@ -5117,6 +5093,12 @@ private fun PlatterSocialHubHost(
     onOpenCrate: (Crate) -> Unit,
     onOpenAlbumById: (String) -> Unit,
     onOpenTrackComments: (Track) -> Unit,
+    hapticsEnabled: Boolean = true,
+    onLongPressTrack: ((Track) -> Unit)? = null,
+    onDragTracksToQueueStart: ((List<Track>, Offset) -> Unit)? = null,
+    onDragTracksToQueueMove: ((Offset) -> Unit)? = null,
+    onDragTracksToQueueEnd: ((List<Track>, Offset) -> Unit)? = null,
+    onDragTracksToQueueCancel: (() -> Unit)? = null,
     onNavigateToPlayer: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -5139,6 +5121,12 @@ private fun PlatterSocialHubHost(
         onRefreshFriends = { scope.launch { app.friendsController.refreshAll(silent = false) } },
         onMarkInboxRead = { scope.launch { app.friendsController.markInboxRead() } },
         onOpenTrackComments = onOpenTrackComments,
+        hapticsEnabled = hapticsEnabled,
+        onLongPressTrack = onLongPressTrack,
+        onDragTracksToQueueStart = onDragTracksToQueueStart,
+        onDragTracksToQueueMove = onDragTracksToQueueMove,
+        onDragTracksToQueueEnd = onDragTracksToQueueEnd,
+        onDragTracksToQueueCancel = onDragTracksToQueueCancel,
         onSearchFriends = { q -> scope.launch { app.friendsController.searchUsers(q) } },
         onSendFriendRequest = { uid, q -> app.friendsController.sendRequest(uid, q) },
         onAcceptFriendRequest = { uid -> app.friendsController.acceptRequest(uid) },
@@ -5175,7 +5163,6 @@ private fun PlatterSocialHubHost(
         onPlayTrack = { track, list -> onPlayFriendTracks(track, list, track.title) },
         onEnqueueTrack = { track ->
             app.playbackController.addToQueue(track)
-            scope.launch { snackbarHostState.showSnackbar(strings.addedToQueueMsg) }
         },
         onPlayFriendWave = { seeds, title ->
             onDismiss()
@@ -5243,16 +5230,12 @@ private fun PlatterTrackCommentsOverlays(
             strings = strings,
             isLoading = isLoadingTrackComments,
             onPostComment = { body ->
-                app.friendsController.postTrackComment(target, body).onSuccess {
-                    scope.launch { snackbarHostState.showSnackbar(strings.trackCommentPostedMsg) }
-                }.onFailure { err ->
+                app.friendsController.postTrackComment(target, body).onFailure { err ->
                     scope.launch { snackbarHostState.showSnackbar(err.localizedMessage ?: strings.syncFailedMsg) }
                 }
             },
             onDeleteComment = { commentId ->
-                app.friendsController.deleteTrackComment(target.id, commentId).onSuccess {
-                    scope.launch { snackbarHostState.showSnackbar(strings.trackCommentDeletedMsg) }
-                }.onFailure { err ->
+                app.friendsController.deleteTrackComment(target.id, commentId).onFailure { err ->
                     scope.launch { snackbarHostState.showSnackbar(err.localizedMessage ?: strings.syncFailedMsg) }
                 }
             },
@@ -5268,9 +5251,7 @@ private fun PlatterTrackCommentsOverlays(
             commentsCount = commentsCount,
             strings = strings,
             onPostComment = { body ->
-                app.friendsController.postTrackComment(target, body).onSuccess {
-                    scope.launch { snackbarHostState.showSnackbar(strings.trackCommentPostedMsg) }
-                }.onFailure { err ->
+                app.friendsController.postTrackComment(target, body).onFailure { err ->
                     scope.launch { snackbarHostState.showSnackbar(err.localizedMessage ?: strings.syncFailedMsg) }
                 }
             },

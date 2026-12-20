@@ -453,12 +453,16 @@ class YnisonSyncClient(
             deviceType: String = "ANDROID",
         ): String {
             val nowMs = versionTimestampMs
-            val (nonLocalTracks, windowedIdx) = com.platter.music.playback.RoomSyncRules.windowRoomQueue(
+            val (rawNonLocalTracks, windowedIdx) = com.platter.music.playback.RoomSyncRules.windowRoomQueue(
                 queue,
                 currentIndex,
                 maxSize = 100,
             )
-            val resolvedIndex = if (nonLocalTracks.isEmpty()) -1 else windowedIdx
+            val nonLocalTracks = rawNonLocalTracks.filterNot { it.id.startsWith("up_") }
+            val resolvedIndex = if (nonLocalTracks.isEmpty()) -1 else {
+                val targetId = rawNonLocalTracks.getOrNull(windowedIdx)?.id
+                nonLocalTracks.indexOfFirst { it.id == targetId }.takeIf { it >= 0 } ?: 0
+            }
             val (entityType, entityId) = when (crate?.type) {
                 CrateType.ALBUM -> "ALBUM" to (crate.ownerUid?.toString() ?: "")
                 CrateType.ARTIST -> "ARTIST" to (crate.ownerUid?.toString() ?: "")

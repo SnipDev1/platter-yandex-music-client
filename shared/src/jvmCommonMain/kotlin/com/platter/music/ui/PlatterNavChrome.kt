@@ -811,7 +811,7 @@ internal fun DraggedTracksGhostChip(
     val firstTrack = dragged.first()
     Surface(
         modifier = Modifier
-            .zIndex(50f)
+            .zIndex(65f)
             .graphicsLayer {
                 val pos = rootPosProvider()
                 translationX = pos.x - 105.dp.toPx()

@@ -1085,7 +1085,7 @@ fun TrackMenuSheet(
                             )
                             val rztAvailable = rztState is RztLookupState.Found
                             val rztNeedsVerify = rztState is RztLookupState.CaptchaRequired || rztState is RztLookupState.Unavailable
-                            val rztEnabled = !isLocalTrack && rztState !is RztLookupState.NotFound
+                            val rztEnabled = !isLocalTrack && !track.id.startsWith("up_") && rztState !is RztLookupState.NotFound
                             val rztTitle = if (rztNeedsVerify) {
                                 "${strings.rztMenuAction} · ${strings.rztMenuVerifySub}"
                             } else {
@@ -2063,14 +2063,6 @@ fun AddToPlaylistDialog(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
-                                        if (playlist.type == CrateType.LOCAL_PLAYLIST) {
-                                            Text(
-                                                text = strings.playlistScopeLocal(),
-                                                color = colorScheme.primary,
-                                                fontSize = 10.5.sp,
-                                                maxLines = 1,
-                                            )
-                                        }
                                     }
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(

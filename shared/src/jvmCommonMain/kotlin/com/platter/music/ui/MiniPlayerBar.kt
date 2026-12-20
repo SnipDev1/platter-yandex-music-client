@@ -27,6 +27,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -1058,6 +1059,7 @@ private fun MiniPlayerSeekPreviewPill(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun MiniQueueTrackRow(
     origIndex: Int,
@@ -1078,10 +1080,23 @@ internal fun MiniQueueTrackRow(
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     val popularTrackIds = LocalPopularTrackIds.current
+    val haptics = LocalHapticFeedback.current
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (!isDragging) Modifier.clickable(onClick = onSelect) else Modifier),
+            .then(
+                if (!isDragging) {
+                    Modifier.combinedClickable(
+                        onClick = onSelect,
+                        onLongClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onOpenTrackMenu()
+                        },
+                    )
+                } else {
+                    Modifier
+                },
+            ),
         shape = RoundedCornerShape(if (isDragging) 14.dp else 0.dp),
         color = when {
             isDragging -> colorScheme.primary
@@ -1118,11 +1133,6 @@ internal fun MiniQueueTrackRow(
                 showCornerRibbon = false,
                 audioEnergyProvider = audioEnergyProvider,
                 animateEffects = animateFire,
-                modifier = if (!isDragging) {
-                    Modifier.clickable(onClick = onOpenTrackMenu)
-                } else {
-                    Modifier
-                },
             )
             Column(
                 modifier = Modifier.weight(1f),

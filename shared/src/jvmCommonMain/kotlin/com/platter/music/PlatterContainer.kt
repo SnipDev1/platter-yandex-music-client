@@ -86,7 +86,11 @@ class PlatterContainer(
         copyLocalAudioToTempFile = uiActions::copyLocalAudioToTempFile,
         onClearOAuthSession = uiActions::clearOAuthSession,
         onTrackListened = { trackId -> trackListenedCallback(trackId) },
-    )
+    ).also { repo ->
+        offlineManager.uploadedTrackStreamResolver = { trackId ->
+            repo.resolveUploadedTrackStreamSource(trackId)
+        }
+    }
     val roomClient = RoomSyncClient(
         httpClient = api.httpClient,
         jwtProvider = { force -> repository.getOrRefreshStatsJwt(force) },
@@ -138,6 +142,7 @@ class PlatterContainer(
         isAppInForeground = { playbackController.isAppInForeground },
         stringsProvider = { resolveStrings(preferences.settings.value.appLanguage) },
         crateTrackIdsProvider = { crate -> repository.getSyncedTrackIdsForCrate(crate) },
+        hydrateTracksByIds = { ids -> repository.hydrateTrackIds(ids) },
     ).also { controller ->
         trackListenedCallback = { trackId -> controller.markTrackListenedLocally(trackId) }
     }

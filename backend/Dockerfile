@@ -4,8 +4,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
 RUN useradd -u 10001 -m -s /sbin/nologin appuser \
-    && mkdir -p /var/lib/platter-whisper \
-    && chown -R 10001:10001 /var/lib/platter-whisper
+    && mkdir -p /var/lib/platter-whisper /var/lib/platter-media \
+    && chown -R 10001:10001 /var/lib/platter-whisper /var/lib/platter-media
 
 WORKDIR /app
 

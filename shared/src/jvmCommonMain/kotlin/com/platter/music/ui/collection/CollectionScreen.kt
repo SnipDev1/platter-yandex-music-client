@@ -255,6 +255,12 @@ fun CollectionScreen(
     onOpenCrate: (Crate) -> Unit,
     onPlayCrate: (Crate) -> Unit = {},
     onPlayTrack: (Track, List<Track>) -> Unit = { _, _ -> },
+    hapticsEnabled: Boolean = true,
+    onLongPressTrack: ((Track) -> Unit)? = null,
+    onDragTracksToQueueStart: ((List<Track>, Offset) -> Unit)? = null,
+    onDragTracksToQueueMove: ((Offset) -> Unit)? = null,
+    onDragTracksToQueueEnd: ((List<Track>, Offset) -> Unit)? = null,
+    onDragTracksToQueueCancel: (() -> Unit)? = null,
     onOpenAlbumById: (String) -> Unit = {},
     onOpenLocalDevice: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -468,7 +474,12 @@ fun CollectionScreen(
                             onWaveCapsuleBoundsChanged?.invoke(coords.boundsInRoot())
                         }
                         .graphicsLayer {
-                            alpha = if (hideWaveCapsule || waveOpenFractionProvider() > 0.02f) 0f else 1f
+                            val wFrac = waveOpenFractionProvider()
+                            alpha = if (hideWaveCapsule && wFrac > 0.001f) {
+                                (1f - wFrac * 8f).coerceIn(0f, 1f)
+                            } else {
+                                1f
+                            }
                         },
                 ) {
                     Surface(
@@ -484,7 +495,7 @@ fun CollectionScreen(
                                 dispersion = 4.4f,
                                 shapeOverride = CircleShape,
                             )
-                            .clickable { onOpenWaveTuner() },
+                            .clickable(enabled = !hideWaveCapsule) { onOpenWaveTuner() },
                         shape = CircleShape,
                         color = Color.Transparent,
                         shadowElevation = 0.dp,
@@ -851,7 +862,13 @@ fun CollectionScreen(
                     period = playStatsPeriod,
                     tracksById = statsTracksById,
                     personalTopTrackIds = personalTopTrackIds,
+                    hapticsEnabled = hapticsEnabled,
                     onPlayTrack = onPlayTrack,
+                    onLongPressTrack = onLongPressTrack,
+                    onDragTracksToQueueStart = onDragTracksToQueueStart,
+                    onDragTracksToQueueMove = onDragTracksToQueueMove,
+                    onDragTracksToQueueEnd = onDragTracksToQueueEnd,
+                    onDragTracksToQueueCancel = onDragTracksToQueueCancel,
                     onShowAll = { showAllTopTracksSheet = true },
                 )
             }
@@ -911,7 +928,13 @@ fun CollectionScreen(
             period = playStatsPeriod,
             tracksById = statsTracksById,
             personalTopTrackIds = personalTopTrackIds,
+            hapticsEnabled = hapticsEnabled,
             onPlayTrack = onPlayTrack,
+            onLongPressTrack = onLongPressTrack,
+            onDragTracksToQueueStart = onDragTracksToQueueStart,
+            onDragTracksToQueueMove = onDragTracksToQueueMove,
+            onDragTracksToQueueEnd = onDragTracksToQueueEnd,
+            onDragTracksToQueueCancel = onDragTracksToQueueCancel,
             onDismiss = { showAllTopTracksSheet = false },
         )
     }
@@ -928,57 +951,42 @@ fun CollectionScreen(
     }
 
     if (showCreateDialog) {
-        var createLocal by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { showCreateDialog = false },
             containerColor = colorScheme.surface,
             title = { Text(strings.newPlaylistTitle, color = colorScheme.onSurface) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = !createLocal,
-                            onClick = { createLocal = false },
-                            label = { Text(strings.playlistScopeYandex()) },
-                        )
-                        FilterChip(
-                            selected = createLocal,
-                            onClick = { createLocal = true },
-                            label = { Text(strings.playlistScopeLocal()) },
-                        )
-                    }
-                    OutlinedTextField(
-                        value = newPlaylistTitle,
-                        onValueChange = { newPlaylistTitle = it },
-                        label = { Text(strings.playlistNameLabel) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(
-                            onDone = {
-                                val title = newPlaylistTitle.trim()
-                                if (title.isNotEmpty()) {
-                                    if (createLocal) onCreateLocalPlaylist(title) else onCreatePlaylist(title)
-                                    newPlaylistTitle = ""
-                                    showCreateDialog = false
-                                }
-                            },
-                        ),
-                        modifier = Modifier.trackTextInputFocus(),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = colorScheme.primary,
-                            unfocusedBorderColor = colorScheme.outline,
-                            focusedTextColor = colorScheme.onSurface,
-                            unfocusedTextColor = colorScheme.onSurface,
-                        ),
-                    )
-                }
+                OutlinedTextField(
+                    value = newPlaylistTitle,
+                    onValueChange = { newPlaylistTitle = it },
+                    label = { Text(strings.playlistNameLabel) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            val title = newPlaylistTitle.trim()
+                            if (title.isNotEmpty()) {
+                                onCreatePlaylist(title)
+                                newPlaylistTitle = ""
+                                showCreateDialog = false
+                            }
+                        },
+                    ),
+                    modifier = Modifier.trackTextInputFocus(),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = colorScheme.primary,
+                        unfocusedBorderColor = colorScheme.outline,
+                        focusedTextColor = colorScheme.onSurface,
+                        unfocusedTextColor = colorScheme.onSurface,
+                    ),
+                )
             },
             confirmButton = {
                 TextButton(
                     onClick = {
                         val title = newPlaylistTitle.trim()
                         if (title.isNotEmpty()) {
-                            if (createLocal) onCreateLocalPlaylist(title) else onCreatePlaylist(title)
+                            onCreatePlaylist(title)
                             newPlaylistTitle = ""
                             showCreateDialog = false
                         }

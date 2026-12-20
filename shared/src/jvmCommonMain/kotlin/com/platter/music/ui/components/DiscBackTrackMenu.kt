@@ -57,6 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -65,7 +66,11 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,9 +81,13 @@ import com.platter.music.domain.model.RepeatMode
 import com.platter.music.domain.model.Track
 import com.platter.music.playback.SleepTimerState
 import com.platter.music.platform.PlatformBackHandler
+import com.platter.music.platform.LocalPlatformUiActions
+import com.platter.music.ui.player.computeDiscFlipThicknessPx
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.liquidGlass
+import kotlin.math.PI
+import kotlin.math.sin
 
 /**
  * Strictly circular flip-side menu rendered directly inside the vinyl disc bounds
@@ -129,10 +138,39 @@ fun DiscBackTrackMenu(
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
+    val uiActions = LocalPlatformUiActions.current
     val isLocalTrack = track.id.startsWith("local_")
+    val isUploadedTrack = track.id.startsWith("up_")
     var showSleepOptions by remember { mutableStateOf(false) }
     var showArtistPicker by remember(track.id) { mutableStateOf(false) }
     val scrollState = rememberScrollState()
+    val menuNestedScroll = remember(scrollState, onScrubFlipDelta, onScrubFlipEnd) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && scrollState.value == 0 && available.y > 0f && onScrubFlipDelta != null) {
+                    onScrubFlipDelta(available.y)
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && scrollState.value == 0 && available.y > 0f && onScrubFlipDelta != null) {
+                    onScrubFlipDelta(available.y)
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (scrollState.value == 0 && available.y > 0f && onScrubFlipEnd != null) {
+                    onScrubFlipEnd()
+                    return available
+                }
+                return Velocity.Zero
+            }
+        }
+    }
 
     PlatformBackHandler(
         onBack = {
@@ -164,6 +202,10 @@ fun DiscBackTrackMenu(
                     cameraDistance = 16f * density
                     rotationX = -90f * (1f - menuFrac)
                     val s = 0.92f + 0.08f * menuFrac
+                    val discR = minOf(size.width, size.height) * 0.475f * s
+                    val halfT = computeDiscFlipThicknessPx(discR, 7.5.dp.toPx(), 13.5.dp.toPx()) * 0.5f
+                    val sinB = sin((1f - menuFrac) * (PI.toFloat() * 0.5f))
+                    translationY = halfT * sinB
                     scaleX = s
                     scaleY = s
                     alpha = ((p - 0.5f) / 0.06f).coerceIn(0f, 1f)
@@ -174,20 +216,21 @@ fun DiscBackTrackMenu(
                 cornerRadius = 999.dp,
                 isDark = deckColors.isDark,
                 tint = tintColor,
-                strong = true,
-                useContentBackdrop = false,
-                blurRadius = 0.dp,
-                refractionThickness = 14.dp,
-                dispersion = 3.2f,
+                strong = false,
+                useContentBackdrop = true,
+                blurRadius = 14.dp,
+                refractionThickness = 16.dp,
+                dispersion = 3.8f,
                 shapeOverride = CircleShape,
+                backdropMinIntervalMs = 40L,
             )
             .drawBehind {
                 val r = size.minDimension * 0.5f
                 drawCircle(
                     brush = Brush.radialGradient(
-                        0.0f to discBase.copy(alpha = if (deckColors.isDark) 0.86f else 0.88f),
-                        0.72f to discBase.copy(alpha = if (deckColors.isDark) 0.78f else 0.82f),
-                        1.0f to discBase.copy(alpha = if (deckColors.isDark) 0.66f else 0.72f),
+                        0.0f to discBase.copy(alpha = if (deckColors.isDark) 0.44f else 0.54f),
+                        0.72f to discBase.copy(alpha = if (deckColors.isDark) 0.34f else 0.44f),
+                        1.0f to discBase.copy(alpha = if (deckColors.isDark) 0.24f else 0.32f),
                         center = center,
                         radius = r.coerceAtLeast(1f),
                     ),
@@ -224,6 +267,7 @@ fun DiscBackTrackMenu(
                         blendMode = BlendMode.DstIn,
                     )
                 }
+                .nestedScroll(menuNestedScroll)
                 .verticalScroll(scrollState)
                 .padding(horizontal = hPad, vertical = vPad),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -254,35 +298,8 @@ fun DiscBackTrackMenu(
                 )
             }
 
-            // Compact header with live track title + close button
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-            ) {
-                Spacer(modifier = Modifier.size(26.dp))
-                Column(
-                    modifier = Modifier.weight(1f),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(
-                        text = track.title,
-                        fontSize = if (compact) 12.5.sp else 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                    )
-                    Text(
-                        text = track.artists,
-                        fontSize = if (compact) 10.5.sp else 11.sp,
-                        color = colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                    )
-                }
+            // Desktop-only close button (mobile uses swipe-down or back)
+            if (uiActions.isDesktop) {
                 Box(
                     modifier = Modifier
                         .size(26.dp)
@@ -479,7 +496,7 @@ fun DiscBackTrackMenu(
                     )
                 }
 
-                if (!isLocalTrack && !playbackLocked) {
+                if (!isLocalTrack && !isUploadedTrack && !playbackLocked) {
                     DiscMenuPillRow(
                         icon = Icons.Rounded.GraphicEq,
                         label = strings.myWaveTitle,
@@ -522,18 +539,7 @@ fun DiscBackTrackMenu(
                     )
                 }
 
-                if (!isLocalTrack) {
-                    DiscMenuPillRow(
-                        icon = Icons.Rounded.Info,
-                        label = strings.trackDetailsAction,
-                        fill = pillFill,
-                        border = pillBorder,
-                        compact = compact,
-                        onClick = {
-                            onDismiss()
-                            onOpenDetails()
-                        },
-                    )
+                if (!isLocalTrack && !isUploadedTrack) {
                     DiscMenuPillRow(
                         icon = Icons.Rounded.Star,
                         label = when (rztState) {
@@ -673,7 +679,7 @@ private fun DiscMenuPillRow(
                 .fillMaxSize()
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
         ) {
             Icon(
                 imageVector = icon,
@@ -688,7 +694,8 @@ private fun DiscMenuPillRow(
                 color = contentColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f, fill = false),
             )
         }
     }

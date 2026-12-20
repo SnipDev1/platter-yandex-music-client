@@ -137,6 +137,7 @@ class FriendsController(
     private val isAppInForeground: () -> Boolean = { true },
     private val stringsProvider: () -> PlatterStrings = { RussianStrings },
     private val crateTrackIdsProvider: (suspend (Crate) -> List<String>)? = null,
+    private val hydrateTracksByIds: (suspend (List<String>) -> List<Track>)? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -578,9 +579,13 @@ class FriendsController(
             .map { it.trackId }
         val idsToHydrate = (topMissingIds + commonIds).distinct()
         val hydratedById = if (idsToHydrate.isNotEmpty()) {
-            runCatching { yandexApi.getTracksByIds(idsToHydrate) }
-                .getOrDefault(emptyList())
-                .associateBy { it.id }
+            val hydrator = hydrateTracksByIds
+            val list = if (hydrator != null) {
+                runCatching { hydrator(idsToHydrate) }.getOrDefault(emptyList())
+            } else {
+                runCatching { yandexApi.getTracksByIds(idsToHydrate) }.getOrDefault(emptyList())
+            }
+            list.associateBy { it.id }
         } else {
             emptyMap()
         }

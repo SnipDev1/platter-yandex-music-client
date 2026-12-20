@@ -38,8 +38,10 @@ services:
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-platter}:${POSTGRES_PASSWORD}@db:5432/platter_stats
       ASR_QUEUE_DIR: /var/lib/platter-whisper
+      MEDIA_STORAGE_DIR: /var/lib/platter-media
     volumes:
       - platter_whisper_queue:/var/lib/platter-whisper
+      - platter_media:/var/lib/platter-media
     networks:
       - internal
     read_only: true
@@ -104,3 +106,4 @@ networks:
 volumes:
   platter_pgdata:
   platter_whisper_queue:
+  platter_media:

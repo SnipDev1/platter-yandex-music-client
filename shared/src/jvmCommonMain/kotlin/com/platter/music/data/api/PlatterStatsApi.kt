@@ -518,6 +518,105 @@ fun Track.toCloudPlaybackDto(): CloudPlaybackTrackDto = CloudPlaybackTrackDto(
     playCount = playCount.coerceAtLeast(0),
 )
 
+@Serializable
+data class UploadedTrackDto(
+    @SerialName("track_id") val trackId: String,
+    @SerialName("owner_uid") val ownerUid: Long = 0L,
+    val title: String,
+    val artists: String = "Unknown Artist",
+    @SerialName("album_title") val albumTitle: String? = null,
+    @SerialName("duration_ms") val durationMs: Long = 0L,
+    val codec: String = "mp3",
+    @SerialName("size_bytes") val sizeBytes: Long = 0L,
+    @SerialName("cover_url") val coverUrl: String? = null,
+    @SerialName("created_at_ms") val createdAtMs: Long = 0L,
+) {
+    fun toDomain(baseUrl: String): Track {
+        val cleanBase = baseUrl.trimEnd('/')
+        val resolvedCover = coverUrl?.takeIf { it.isNotBlank() }?.let { raw ->
+            if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "$cleanBase$raw"
+        }
+        return Track(
+            id = trackId,
+            albumId = null,
+            title = title,
+            artists = artists,
+            albumTitle = albumTitle,
+            durationMs = durationMs.coerceAtLeast(0L),
+            coverUri = resolvedCover,
+            available = true,
+        )
+    }
+}
+
+@Serializable
+data class MediaUploadInitRequestDto(
+    val sha256: String,
+    val title: String,
+    val artists: String,
+    @SerialName("album_title") val albumTitle: String? = null,
+    @SerialName("duration_ms") val durationMs: Long = 0L,
+    @SerialName("total_chunks") val totalChunks: Int,
+    @SerialName("total_bytes") val totalBytes: Long,
+)
+
+@Serializable
+data class MediaUploadInitResponseDto(
+    @SerialName("upload_id") val uploadId: String = "",
+    val status: String = "uploading",
+    val track: UploadedTrackDto? = null,
+)
+
+@Serializable
+data class UploadedTracksBatchRequestDto(
+    @SerialName("track_ids") val trackIds: List<String>,
+)
+
+@Serializable
+data class UploadedTracksBatchResponseDto(
+    val tracks: List<UploadedTrackDto> = emptyList(),
+)
+
+@Serializable
+data class MediaStreamUrlResponseDto(
+    @SerialName("track_id") val trackId: String,
+    val url: String,
+    val codec: String = "mp3",
+    @SerialName("mime_type") val mimeType: String = "audio/mpeg",
+    @SerialName("size_bytes") val sizeBytes: Long = 0L,
+    @SerialName("expires_at") val expiresAt: Long = 0L,
+)
+
+@Serializable
+data class PlaylistUploadedTrackOutDto(
+    val position: Int = 0,
+    @SerialName("added_at_ms") val addedAtMs: Long = 0L,
+    val track: UploadedTrackDto,
+)
+
+@Serializable
+data class PlaylistUploadedTracksResponseDto(
+    @SerialName("playlist_key") val playlistKey: String,
+    val items: List<PlaylistUploadedTrackOutDto> = emptyList(),
+)
+
+@Serializable
+data class PlaylistUploadedTrackAttachRequestDto(
+    @SerialName("track_id") val trackId: String,
+    val position: Int = 0,
+)
+
+@Serializable
+data class PlaylistTrackPositionDto(
+    @SerialName("track_id") val trackId: String,
+    val position: Int,
+)
+
+@Serializable
+data class PlaylistUploadedTracksReorderRequestDto(
+    val items: List<PlaylistTrackPositionDto>,
+)
+
 class PlatterStatsApi(
     httpClient: OkHttpClient,
     baseUrl: String = AppConfig.STATS_SERVER_URL,
@@ -929,6 +1028,202 @@ class PlatterStatsApi(
             .delete()
             .build()
         runCatching { statsClient.newCall(req).await().close() }
+    }
+
+    fun resolveMediaUrl(rawUrl: String): String =
+        if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) rawUrl else "$normalizedBaseUrl$rawUrl"
+
+    fun baseServerUrl(): String = normalizedBaseUrl
+
+    suspend fun initMediaUpload(
+        jwt: String,
+        payload: MediaUploadInitRequestDto,
+    ): MediaUploadInitResponseDto = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url("$normalizedBaseUrl/v1/media/uploads/init")
+            .header("Authorization", "Bearer $jwt")
+            .post(json.encodeToString(payload).toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        executeAndDecode(req)
+    }
+
+    suspend fun uploadMediaChunk(
+        jwt: String,
+        uploadId: String,
+        chunkIndex: Int,
+        bytes: ByteArray,
+    ): Unit = withContext(Dispatchers.IO) {
+        val url = normalizedBaseUrl.toHttpUrl().newBuilder()
+            .addPathSegment("v1")
+            .addPathSegment("media")
+            .addPathSegment("uploads")
+            .addPathSegment(uploadId)
+            .addPathSegment("chunks")
+            .addPathSegment(chunkIndex.toString())
+            .build()
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $jwt")
+            .put(bytes.toRequestBody("application/octet-stream".toMediaType()))
+            .build()
+        statsClient.newCall(req).await().use { resp ->
+            if (!resp.isSuccessful) throw StatsApiException(resp.code, "Media chunk upload HTTP ${resp.code}")
+        }
+    }
+
+    suspend fun uploadMediaCover(
+        jwt: String,
+        uploadId: String,
+        bytes: ByteArray,
+    ): Unit = withContext(Dispatchers.IO) {
+        val url = normalizedBaseUrl.toHttpUrl().newBuilder()
+            .addPathSegment("v1")
+            .addPathSegment("media")
+            .addPathSegment("uploads")
+            .addPathSegment(uploadId)
+            .addPathSegment("cover")
+            .build()
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $jwt")
+            .put(bytes.toRequestBody("application/octet-stream".toMediaType()))
+            .build()
+        statsClient.newCall(req).await().use { resp ->
+            if (!resp.isSuccessful) throw StatsApiException(resp.code, "Media cover upload HTTP ${resp.code}")
+        }
+    }
+
+    suspend fun commitMediaUpload(
+        jwt: String,
+        uploadId: String,
+    ): UploadedTrackDto = withContext(Dispatchers.IO) {
+        val url = normalizedBaseUrl.toHttpUrl().newBuilder()
+            .addPathSegment("v1")
+            .addPathSegment("media")
+            .addPathSegment("uploads")
+            .addPathSegment(uploadId)
+            .addPathSegment("commit")
+            .build()
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $jwt")
+            .post("{}".toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        executeAndDecode(req)
+    }
+
+    suspend fun getUploadedTracksBatch(
+        jwt: String,
+        trackIds: List<String>,
+    ): UploadedTracksBatchResponseDto = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url("$normalizedBaseUrl/v1/media/tracks/batch")
+            .header("Authorization", "Bearer $jwt")
+            .post(json.encodeToString(UploadedTracksBatchRequestDto(trackIds)).toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        executeAndDecode(req)
+    }
+
+    suspend fun getUploadedTrackStreamUrl(
+        jwt: String,
+        trackId: String,
+    ): MediaStreamUrlResponseDto = withContext(Dispatchers.IO) {
+        val url = normalizedBaseUrl.toHttpUrl().newBuilder()
+            .addPathSegment("v1")
+            .addPathSegment("media")
+            .addPathSegment("tracks")
+            .addPathSegment(trackId)
+            .addPathSegment("stream-url")
+            .build()
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $jwt")
+            .get()
+            .build()
+        executeAndDecode(req)
+    }
+
+    suspend fun getPlaylistUploadedTracks(
+        jwt: String,
+        playlistKey: String,
+    ): PlaylistUploadedTracksResponseDto = withContext(Dispatchers.IO) {
+        val url = normalizedBaseUrl.toHttpUrl().newBuilder()
+            .addPathSegment("v1")
+            .addPathSegment("media")
+            .addPathSegment("playlists")
+            .addPathSegment(playlistKey)
+            .addPathSegment("tracks")
+            .build()
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $jwt")
+            .get()
+            .build()
+        executeAndDecode(req)
+    }
+
+    suspend fun attachPlaylistUploadedTrack(
+        jwt: String,
+        playlistKey: String,
+        trackId: String,
+        position: Int,
+    ): PlaylistUploadedTracksResponseDto = withContext(Dispatchers.IO) {
+        val url = normalizedBaseUrl.toHttpUrl().newBuilder()
+            .addPathSegment("v1")
+            .addPathSegment("media")
+            .addPathSegment("playlists")
+            .addPathSegment(playlistKey)
+            .addPathSegment("tracks")
+            .build()
+        val payload = PlaylistUploadedTrackAttachRequestDto(trackId = trackId, position = position)
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $jwt")
+            .post(json.encodeToString(payload).toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        executeAndDecode(req)
+    }
+
+    suspend fun detachPlaylistUploadedTrack(
+        jwt: String,
+        playlistKey: String,
+        trackId: String,
+    ): PlaylistUploadedTracksResponseDto = withContext(Dispatchers.IO) {
+        val url = normalizedBaseUrl.toHttpUrl().newBuilder()
+            .addPathSegment("v1")
+            .addPathSegment("media")
+            .addPathSegment("playlists")
+            .addPathSegment(playlistKey)
+            .addPathSegment("tracks")
+            .addPathSegment(trackId)
+            .build()
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $jwt")
+            .delete()
+            .build()
+        executeAndDecode(req)
+    }
+
+    suspend fun reorderPlaylistUploadedTracks(
+        jwt: String,
+        playlistKey: String,
+        items: List<PlaylistTrackPositionDto>,
+    ): PlaylistUploadedTracksResponseDto = withContext(Dispatchers.IO) {
+        val url = normalizedBaseUrl.toHttpUrl().newBuilder()
+            .addPathSegment("v1")
+            .addPathSegment("media")
+            .addPathSegment("playlists")
+            .addPathSegment(playlistKey)
+            .addPathSegment("tracks")
+            .addPathSegment("order")
+            .build()
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $jwt")
+            .put(json.encodeToString(PlaylistUploadedTracksReorderRequestDto(items)).toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        executeAndDecode(req)
     }
 
     private suspend inline fun <reified T> executeAndDecode(request: Request): T {

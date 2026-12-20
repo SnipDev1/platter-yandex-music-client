@@ -317,6 +317,7 @@ fun PlayerScreen(
     onOpenAlbum: (Track) -> Unit,
     onLongPressTrack: (Track) -> Unit,
     onOpenTrackMenu: (Track) -> Unit = onLongPressTrack,
+    onDismissTrackMenu: (() -> Unit)? = null,
     volume: Float = 1f,
     onVolumeChange: (Float) -> Unit = {},
     onToggleMute: () -> Unit = {},
@@ -411,18 +412,20 @@ fun PlayerScreen(
     val latestExpandQueueOrWave by rememberUpdatedState(expandQueueOrWave)
     val latestTrack by rememberUpdatedState(track)
     val latestOnOpenTrackMenu by rememberUpdatedState(onOpenTrackMenu)
+    val latestOnDismissTrackMenu by rememberUpdatedState(onDismissTrackMenu)
+    val latestIsMenuFlipping by rememberUpdatedState(isMenuFlipping)
     val latestHapticsEnabled by rememberUpdatedState(hapticsEnabled)
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .pointerInput(showLyrics, isMenuFlipping) {
-                if (showLyrics || isMenuFlipping) return@pointerInput
+            .pointerInput(showLyrics) {
+                if (showLyrics) return@pointerInput
                 val triggerPx = 52.dp.toPx()
                 val slop = viewConfiguration.touchSlop
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = true)
-                    var lockedDir = 0 // 1 = downward queue, -1 = upward track menu
+                    var lockedDir = 0 // 1 = downward queue/dismiss menu, -1 = upward track menu
                     val velocityTracker = VelocityTracker().apply {
                         addPosition(down.uptimeMillis, down.position)
                     }
@@ -444,9 +447,14 @@ fun PlayerScreen(
                                     if (latestHapticsEnabled) {
                                         uiActions.triggerHaptic(PlatterHaptic.TICK)
                                     }
-                                    latestExpandQueueOrWave()
+                                    if (latestIsMenuFlipping) {
+                                        latestOnDismissTrackMenu?.invoke()
+                                    } else {
+                                        latestExpandQueueOrWave()
+                                    }
                                 }
                                 -1 -> if (
+                                    !latestIsMenuFlipping &&
                                     shouldCommitLockedUpwardSwipe(
                                         dy = dy,
                                         vyPxPerSec = vy,
@@ -479,7 +487,7 @@ fun PlayerScreen(
                                     change.consume()
                                 }
                                 PlayerVerticalSwipeAction.TRACK_UP -> {
-                                    if (latestTrack != null) {
+                                    if (!latestIsMenuFlipping && latestTrack != null) {
                                         lockedDir = -1
                                         change.consume()
                                     } else {
@@ -491,17 +499,23 @@ fun PlayerScreen(
                                     if (latestHapticsEnabled) {
                                         uiActions.triggerHaptic(PlatterHaptic.TICK)
                                     }
-                                    latestExpandQueueOrWave()
+                                    if (latestIsMenuFlipping) {
+                                        latestOnDismissTrackMenu?.invoke()
+                                    } else {
+                                        latestExpandQueueOrWave()
+                                    }
                                     break
                                 }
                                 PlayerVerticalSwipeAction.TRIGGER_UP -> {
-                                    val menuTrack = latestTrack
-                                    if (menuTrack != null) {
-                                        change.consume()
-                                        if (latestHapticsEnabled) {
-                                            uiActions.triggerHaptic(PlatterHaptic.HEAVY_THUD)
+                                    if (!latestIsMenuFlipping) {
+                                        val menuTrack = latestTrack
+                                        if (menuTrack != null) {
+                                            change.consume()
+                                            if (latestHapticsEnabled) {
+                                                uiActions.triggerHaptic(PlatterHaptic.HEAVY_THUD)
+                                            }
+                                            latestOnOpenTrackMenu(menuTrack)
                                         }
-                                        latestOnOpenTrackMenu(menuTrack)
                                     }
                                     break
                                 }
@@ -512,7 +526,11 @@ fun PlayerScreen(
                                     if (latestHapticsEnabled) {
                                         uiActions.triggerHaptic(PlatterHaptic.TICK)
                                     }
-                                    latestExpandQueueOrWave()
+                                    if (latestIsMenuFlipping) {
+                                        latestOnDismissTrackMenu?.invoke()
+                                    } else {
+                                        latestExpandQueueOrWave()
+                                    }
                                     break
                                 }
                             }
@@ -1182,7 +1200,7 @@ private fun PlayerDeckStage(
                             val sinT = sin(theta)
                             val s = 1f - 0.06f * sinT
                             val discR = minOf(size.width, size.height) * (1f / 1.48f) * 0.475f * s
-                            val halfT = computeDiscFlipThicknessPx(discR, 2.2.dp.toPx(), 4.0.dp.toPx()) * 0.5f
+                            val halfT = computeDiscFlipThicknessPx(discR, 7.5.dp.toPx(), 13.5.dp.toPx()) * 0.5f
                             translationY = -halfT * sinT
                             rotationX = discFrac * 90f
                             scaleX = s
@@ -1191,29 +1209,31 @@ private fun PlayerDeckStage(
                         }
                     },
             )
-            // Realistic thin frosted-acrylic 3D platter rim rendered behind the vertically tilting disc
+            // Realistic thick frosted-acrylic 3D platter rim rendered smoothly across the full flip
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val p = menuFlipProgressProvider().coerceIn(0f, 1f)
-                if (p <= 0.001f || p > 0.52f) return@Canvas
-                val discFrac = (p / 0.5f).coerceIn(0f, 1f)
-                val theta = discFrac * (PI.toFloat() * 0.5f)
+                if (p <= 0.001f || p >= 0.999f) return@Canvas
+                val theta = p * PI.toFloat()
                 val sinT = sin(theta)
-                val cosT = cos(theta)
-                val edgeAlpha = if (p <= 0.48f) 1f else ((0.52f - p) / 0.04f).coerceIn(0f, 1f)
-                val rimAlpha = (edgeAlpha * sinT).coerceIn(0f, 1f)
+                val cosT = kotlin.math.abs(cos(theta))
+                val edgeFade = when {
+                    p < 0.05f -> p / 0.05f
+                    p > 0.95f -> (1f - p) / 0.05f
+                    else -> 1f
+                }
+                val rimAlpha = (edgeFade * sinT).coerceIn(0f, 1f)
                 if (rimAlpha <= 0.01f) return@Canvas
                 val s = 1f - 0.06f * sinT
                 val cx = size.width * 0.5f
                 val cy = size.height * 0.5f
                 val r = minOf(size.width, size.height) * 0.475f * s
-                val thicknessPx = computeDiscFlipThicknessPx(r, 2.2.dp.toPx(), 4.0.dp.toPx())
+                val thicknessPx = computeDiscFlipThicknessPx(r, 7.5.dp.toPx(), 13.5.dp.toPx())
                 val halfT = thicknessPx * 0.5f
                 val edgeShift = halfT * sinT
                 val ry = (r * cosT).coerceAtLeast(0.5f)
                 val backCy = cy - edgeShift
                 val frontCy = cy + edgeShift
 
-                // Extruded cylindrical frosted glass/vinyl wall connecting back and front lower arcs
                 val rimPath = Path().apply {
                     moveTo(cx + r, backCy)
                     arcTo(
@@ -1233,21 +1253,21 @@ private fun PlayerDeckStage(
                 }
                 val rimBrush = if (deckColors.isDark) {
                     Brush.horizontalGradient(
-                        0.00f to Color(0xFF8CA4BE).copy(alpha = 0.22f * rimAlpha),
-                        0.18f to lerp(primaryColor, Color.White, 0.50f).copy(alpha = 0.30f * rimAlpha),
-                        0.50f to Color.White.copy(alpha = 0.44f * rimAlpha),
-                        0.82f to lerp(secondaryColor, Color.White, 0.50f).copy(alpha = 0.28f * rimAlpha),
-                        1.00f to Color(0xFF8CA4BE).copy(alpha = 0.20f * rimAlpha),
+                        0.00f to Color(0xFF6B819B).copy(alpha = 0.30f * rimAlpha),
+                        0.18f to lerp(primaryColor, Color.White, 0.42f).copy(alpha = 0.42f * rimAlpha),
+                        0.50f to Color.White.copy(alpha = 0.58f * rimAlpha),
+                        0.82f to lerp(secondaryColor, Color.White, 0.42f).copy(alpha = 0.40f * rimAlpha),
+                        1.00f to Color(0xFF6B819B).copy(alpha = 0.28f * rimAlpha),
                         startX = cx - r,
                         endX = cx + r,
                     )
                 } else {
                     Brush.horizontalGradient(
-                        0.00f to Color(0xFF334155).copy(alpha = 0.22f * rimAlpha),
-                        0.18f to lerp(primaryColor, Color(0xFF64748B), 0.45f).copy(alpha = 0.28f * rimAlpha),
-                        0.50f to Color.White.copy(alpha = 0.50f * rimAlpha),
-                        0.82f to lerp(secondaryColor, Color(0xFF64748B), 0.45f).copy(alpha = 0.26f * rimAlpha),
-                        1.00f to Color(0xFF334155).copy(alpha = 0.20f * rimAlpha),
+                        0.00f to Color(0xFF334155).copy(alpha = 0.28f * rimAlpha),
+                        0.18f to lerp(primaryColor, Color(0xFF64748B), 0.40f).copy(alpha = 0.36f * rimAlpha),
+                        0.50f to Color.White.copy(alpha = 0.62f * rimAlpha),
+                        0.82f to lerp(secondaryColor, Color(0xFF64748B), 0.40f).copy(alpha = 0.34f * rimAlpha),
+                        1.00f to Color(0xFF334155).copy(alpha = 0.26f * rimAlpha),
                         startX = cx - r,
                         endX = cx + r,
                     )
@@ -1256,19 +1276,27 @@ private fun PlayerDeckStage(
                 drawPath(
                     path = rimPath,
                     color = if (deckColors.isDark) {
-                        Color.White.copy(alpha = 0.22f * rimAlpha)
+                        Color.White.copy(alpha = 0.30f * rimAlpha)
                     } else {
-                        Color.Black.copy(alpha = 0.10f * rimAlpha)
+                        Color.Black.copy(alpha = 0.14f * rimAlpha)
                     },
-                    style = Stroke(width = 0.6.dp.toPx()),
+                    style = Stroke(width = 0.75.dp.toPx()),
                 )
 
-                // Soft specular bevel hairline along the translucent LP rim
-                if (sinT > 0.25f) {
+                // Top and bottom specular bevel hairlines along the thick extruded LP wall
+                if (sinT > 0.22f) {
+                    val bevelY = edgeShift * 0.42f
                     drawLine(
-                        color = Color.White.copy(alpha = 0.36f * sinT * edgeAlpha),
-                        start = Offset(cx - r * 0.94f, cy),
-                        end = Offset(cx + r * 0.94f, cy),
+                        color = Color.White.copy(alpha = 0.42f * sinT * edgeFade),
+                        start = Offset(cx - r * 0.94f, cy - bevelY),
+                        end = Offset(cx + r * 0.94f, cy - bevelY),
+                        strokeWidth = 0.85.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                    drawLine(
+                        color = Color.Black.copy(alpha = (if (deckColors.isDark) 0.26f else 0.16f) * sinT * edgeFade),
+                        start = Offset(cx - r * 0.94f, cy + bevelY),
+                        end = Offset(cx + r * 0.94f, cy + bevelY),
                         strokeWidth = 0.85.dp.toPx(),
                         cap = StrokeCap.Round,
                     )
@@ -1290,7 +1318,7 @@ private fun PlayerDeckStage(
                             val sinT = sin(theta)
                             val s = 1f - 0.06f * sinT
                             val r = minOf(size.width, size.height) * 0.475f * s
-                            val halfT = computeDiscFlipThicknessPx(r, 2.2.dp.toPx(), 4.0.dp.toPx()) * 0.5f
+                            val halfT = computeDiscFlipThicknessPx(r, 7.5.dp.toPx(), 13.5.dp.toPx()) * 0.5f
                             translationY = -halfT * sinT
                             rotationX = discFrac * 90f
                             scaleX = s
@@ -3159,7 +3187,7 @@ private class PlaySheenBrushCache {
 }
 
 internal fun computeDiscFlipThicknessPx(platterRadiusPx: Float, minPx: Float, maxPx: Float): Float =
-    (platterRadiusPx * 0.020f).coerceIn(minPx, maxPx)
+    (platterRadiusPx * 0.068f).coerceIn(minPx, maxPx)
 
 internal fun computeDiscFlipHaloAlpha(menuFlipProgress: Float): Float {
     val p = menuFlipProgress.coerceIn(0f, 1f)

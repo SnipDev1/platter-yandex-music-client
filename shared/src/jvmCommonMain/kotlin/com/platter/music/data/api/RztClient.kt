@@ -137,7 +137,7 @@ class RztClient(
     }
 
     fun peekCached(track: Track): RztLookupState? {
-        if (track.id.startsWith("local_") || (track.title.isBlank() && track.albumTitle.isNullOrBlank())) {
+        if (track.id.startsWith("local_") || track.id.startsWith("up_") || (track.title.isBlank() && track.albumTitle.isNullOrBlank())) {
             return RztLookupState.NotFound(buildPreferredWebUrl(track))
         }
         val key = "${normalizeQuery(track.artists)}|${normalizeQuery(track.title)}|${normalizeQuery(track.albumTitle)}"
@@ -150,7 +150,7 @@ class RztClient(
         forceRefresh: Boolean = false,
     ): RztLookupState = withContext(Dispatchers.IO) {
         val searchUrl = buildPreferredWebUrl(track)
-        if (track.id.startsWith("local_") || (track.title.isBlank() && track.albumTitle.isNullOrBlank())) {
+        if (track.id.startsWith("local_") || track.id.startsWith("up_") || (track.title.isBlank() && track.albumTitle.isNullOrBlank())) {
             return@withContext RztLookupState.NotFound(searchUrl)
         }
         val key = "${normalizeQuery(track.artists)}|${normalizeQuery(track.title)}|${normalizeQuery(track.albumTitle)}"

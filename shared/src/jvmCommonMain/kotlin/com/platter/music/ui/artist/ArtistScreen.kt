@@ -122,8 +122,10 @@ import com.platter.music.ui.theme.liquidGlassBackdropSource
 import com.platter.music.ui.theme.liquidGlassSurface
 import com.platter.music.ui.theme.rememberLiquidGlassBackdrop
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.sin
 import kotlinx.coroutines.delay
@@ -765,6 +767,8 @@ private fun ArtistSimilarRouletteOverlay(
     }
     val expandAnim = remember { Animatable(0f) }
     val wheelRotationAnim = remember { Animatable(0f) }
+    var wheelVelocityDegPerSec by remember { mutableFloatStateOf(7.5f) }
+    var lastSpinSign by remember { mutableFloatStateOf(1f) }
     var isUserDragging by remember { mutableStateOf(false) }
     var isExiting by remember { mutableStateOf(false) }
     val animationsActive = LocalPlatterAnimationsActive.current
@@ -793,9 +797,15 @@ private fun ArtistSimilarRouletteOverlay(
             withFrameNanos { frameNs ->
                 if (lastNs != 0L && !isUserDragging && expandAnim.value > 0.05f) {
                     val dtSec = ((frameNs - lastNs).coerceIn(0L, 64_000_000L)) / 1_000_000_000f
+                    val vel = wheelVelocityDegPerSec
+                    wheelVelocityDegPerSec = stepRouletteInertiaVelocity(
+                        currentVelDegPerSec = vel,
+                        targetAmbientDegPerSec = 7.5f * lastSpinSign,
+                        dtSec = dtSec,
+                    )
                     scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                         if (!isUserDragging && !isExiting) {
-                            wheelRotationAnim.snapTo((wheelRotationAnim.value + 7.5f * dtSec) % 360f)
+                            wheelRotationAnim.snapTo((wheelRotationAnim.value + vel * dtSec) % 360f)
                         }
                     }
                 }
@@ -901,13 +911,21 @@ private fun ArtistSimilarRouletteOverlay(
                             (downPos.y - centerOffset.y).toDouble(),
                             (downPos.x - centerOffset.x).toDouble(),
                         ) * 180.0 / PI).toFloat()
+                        var lastMoveUptimeMs = down.uptimeMillis
+                        var dragVelDegPerSec = 0f
 
                         try {
                             while (true) {
                                 val event = awaitPointerEvent(PointerEventPass.Main)
                                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                 if (!change.pressed) {
-                                    if (!dragged && !isExiting) {
+                                    if (dragged) {
+                                        val idleMs = change.uptimeMillis - lastMoveUptimeMs
+                                        if (idleMs <= 90L && abs(dragVelDegPerSec) > 15f) {
+                                            wheelVelocityDegPerSec = dragVelDegPerSec.coerceIn(-720f, 720f)
+                                            lastSpinSign = if (dragVelDegPerSec >= 0f) 1f else -1f
+                                        }
+                                    } else if (!isExiting) {
                                         val tapOffsetFromCenter = downPos - centerOffset
                                         if (hypot(tapOffsetFromCenter.x, tapOffsetFromCenter.y) <= heroCenterRadiusPx) {
                                             triggerDismiss()
@@ -936,6 +954,7 @@ private fun ArtistSimilarRouletteOverlay(
                                 if (!dragged && movedDist > touchSlopPx) {
                                     dragged = true
                                     isUserDragging = true
+                                    lastMoveUptimeMs = change.uptimeMillis
                                 }
                                 if (dragged) {
                                     val deltaPos = change.positionChange()
@@ -947,6 +966,10 @@ private fun ArtistSimilarRouletteOverlay(
                                         var delta = curDeg - lastAngleDeg
                                         if (delta > 180f) delta -= 360f
                                         if (delta < -180f) delta += 360f
+                                        val dtSec = ((change.uptimeMillis - lastMoveUptimeMs).coerceAtLeast(1L)) / 1000f
+                                        val instVel = (delta / dtSec).coerceIn(-720f, 720f)
+                                        dragVelDegPerSec = if (dragVelDegPerSec == 0f) instVel else dragVelDegPerSec * 0.55f + instVel * 0.45f
+                                        lastMoveUptimeMs = change.uptimeMillis
                                         lastAngleDeg = curDeg
                                         change.consume()
                                         scope.launch {
@@ -1110,4 +1133,14 @@ private fun ArtistSimilarRouletteOverlay(
             }
         }
     }
+}
+
+internal fun stepRouletteInertiaVelocity(
+    currentVelDegPerSec: Float,
+    targetAmbientDegPerSec: Float,
+    dtSec: Float,
+    dampingPerSec: Float = 2.2f,
+): Float {
+    val factor = exp(-dampingPerSec.coerceAtLeast(0f) * dtSec.coerceAtLeast(0f))
+    return targetAmbientDegPerSec + (currentVelDegPerSec - targetAmbientDegPerSec) * factor
 }

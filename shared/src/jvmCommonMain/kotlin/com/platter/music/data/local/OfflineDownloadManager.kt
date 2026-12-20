@@ -58,6 +58,9 @@ class OfflineDownloadManager(
     private val prefs: AppPreferences,
     private val fckCensor: FckCensorRepository? = null,
 ) {
+    @Volatile
+    var uploadedTrackStreamResolver: (suspend (String) -> StreamSource?)? = null
+
     private val offlineDir by lazy { File(paths.filesDir, "offline_audio").apply { mkdirs() } }
     private val offlineBasePath by lazy { offlineDir.canonicalFile.toPath() }
     private val offlineCoversDir by lazy { File(paths.filesDir, "offline_covers").apply { mkdirs() } }
@@ -379,26 +382,34 @@ class OfflineDownloadManager(
                 }
             }
 
-            val fcSource = fckCensor?.resolveAudioStreamSource(track.id)
-            val usedSource = if (fcSource != null) {
-                try {
-                    downloadSourceToTmp(fcSource)
-                    fcSource
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (_: Throwable) {
+            val isUploaded = track.id.startsWith("up_")
+            val usedSource = if (isUploaded) {
+                val upSrc = uploadedTrackStreamResolver?.invoke(track.id)
+                    ?: error("Uploaded track stream unavailable")
+                downloadSourceToTmp(upSrc)
+                upSrc
+            } else {
+                val fcSource = fckCensor?.resolveAudioStreamSource(track.id)
+                if (fcSource != null) {
+                    try {
+                        downloadSourceToTmp(fcSource)
+                        fcSource
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        val yandexSource = api.resolveStreamSource(track.id, quality)
+                        downloadSourceToTmp(yandexSource)
+                        yandexSource
+                    }
+                } else {
                     val yandexSource = api.resolveStreamSource(track.id, quality)
                     downloadSourceToTmp(yandexSource)
                     yandexSource
                 }
-            } else {
-                val yandexSource = api.resolveStreamSource(track.id, quality)
-                downloadSourceToTmp(yandexSource)
-                yandexSource
             }
 
             if (tmp.length() <= 0L) error("Zero-byte offline download")
-            val (finalCodec, ext) = if (usedSource.quality == FckCensorRepository.STREAM_QUALITY_FC) {
+            val (finalCodec, ext) = if (isUploaded || usedSource.quality == FckCensorRepository.STREAM_QUALITY_FC) {
                 sniffCodecAndExtension(tmp, usedSource.codec)
             } else {
                 val e = when {
@@ -416,10 +427,10 @@ class OfflineDownloadManager(
             val coverPath = runCatching { downloadCoverForTrack(track) }.getOrNull()
             runCatching {
                 val cachedLyrics = dao.getTrackLyrics(track.id)
-                val fcLyrics = fckCensor?.fetchLyrics(track.id)
+                val fcLyrics = if (!isUploaded) fckCensor?.fetchLyrics(track.id) else null
                 if (fcLyrics != null) {
                     cacheTrackLyrics(track.id, fcLyrics, source = "fckcensor")
-                } else if (cachedLyrics == null) {
+                } else if (cachedLyrics == null && !isUploaded) {
                     val lyrics = api.getTrackLyrics(track.id)
                     cacheTrackLyrics(track.id, lyrics, source = "yandex")
                 }

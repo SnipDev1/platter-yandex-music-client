@@ -378,19 +378,12 @@ fun SearchScreen(
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                 )
-                                                val firstArtist = track.artistRefs.firstOrNull()
                                                 Text(
                                                     text = "${track.artists} · ${formatDurationMs(track.durationMs)}",
                                                     fontSize = 12.sp,
-                                                    color = if (firstArtist != null) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                                    color = colorScheme.onSurfaceVariant,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.clickable(enabled = firstArtist != null) {
-                                                        firstArtist?.let {
-                                                            hideKeyboard()
-                                                            onOpenArtist(it.id, it.name)
-                                                        }
-                                                    },
                                                 )
                                             }
                                             Spacer(modifier = Modifier.width(4.dp))

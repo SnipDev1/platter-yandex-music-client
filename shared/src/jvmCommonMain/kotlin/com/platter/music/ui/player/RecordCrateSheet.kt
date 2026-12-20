@@ -1626,7 +1626,16 @@ internal fun QueueTrackRowCard(
             color = if (isCurrent) colorScheme.primary else colorScheme.onSurfaceVariant,
             modifier = Modifier
                 .height(48.dp)
-                .clickable(enabled = !dragInteractionActive) { onSelect(idx, track) },
+                .combinedClickable(
+                    enabled = !dragInteractionActive,
+                    onClick = { onSelect(idx, track) },
+                    onLongClick = {
+                        if (hapticsEnabled) {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        }
+                        onLongPress(idx, track)
+                    },
+                ),
         )
 
         Spacer(modifier = Modifier.width(6.dp))

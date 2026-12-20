@@ -519,7 +519,7 @@ interface PlatterStrings {
             CrateType.LIKES -> "МНЕ НРАВИТСЯ"
             CrateType.HISTORY -> "ИСТОРИЯ"
             CrateType.LOCAL_DEVICE -> "НА УСТРОЙСТВЕ"
-            CrateType.LOCAL_PLAYLIST -> "ЛОКАЛЬНЫЙ ПЛЕЙЛИСТ"
+            CrateType.LOCAL_PLAYLIST -> "ПЛЕЙЛИСТ"
             CrateType.SMART_PLAYLIST -> "ПОДБОРКА ЯНДЕКСА"
             CrateType.USER_PLAYLIST -> "ПЛЕЙЛИСТ"
             CrateType.ALBUM -> "АЛЬБОМ"
@@ -533,7 +533,7 @@ interface PlatterStrings {
             CrateType.LIKES -> "МЕНІ ПОДОБАЄТЬСЯ"
             CrateType.HISTORY -> "ІСТОРІЯ"
             CrateType.LOCAL_DEVICE -> "НА ПРИСТРОЇ"
-            CrateType.LOCAL_PLAYLIST -> "ЛОКАЛЬНИЙ ПЛЕЙЛІСТ"
+            CrateType.LOCAL_PLAYLIST -> "ПЛЕЙЛІСТ"
             CrateType.SMART_PLAYLIST -> "ПІДБІРКА ЯНДЕКСА"
             CrateType.USER_PLAYLIST -> "ПЛЕЙЛІСТ"
             CrateType.ALBUM -> "АЛЬБОМ"
@@ -547,7 +547,7 @@ interface PlatterStrings {
             CrateType.LIKES -> "LIKES"
             CrateType.HISTORY -> "HISTORY"
             CrateType.LOCAL_DEVICE -> "ON DEVICE"
-            CrateType.LOCAL_PLAYLIST -> "LOCAL PLAYLIST"
+            CrateType.LOCAL_PLAYLIST -> "PLAYLIST"
             CrateType.SMART_PLAYLIST -> "YANDEX MIX"
             CrateType.USER_PLAYLIST -> "PLAYLIST"
             CrateType.ALBUM -> "ALBUM"
@@ -570,9 +570,9 @@ interface PlatterStrings {
     }
 
     fun newLocalPlaylistCta(): String = when (effectiveLanguage) {
-        AppLanguage.RUSSIAN -> "Новый локальный плейлист"
-        AppLanguage.UKRAINIAN -> "Новий локальний плейліст"
-        else -> "New local playlist"
+        AppLanguage.RUSSIAN -> "Новый плейлист"
+        AppLanguage.UKRAINIAN -> "Новий плейліст"
+        else -> "New playlist"
     }
 
     fun recognizeLyricsBtn(): String = when (effectiveLanguage) {

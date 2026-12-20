@@ -17,6 +17,8 @@ import com.platter.music.data.api.CustomLyricsPublishRequestDto
 import com.platter.music.data.api.CustomLyricsVoteResponseDto
 import com.platter.music.data.api.GlobalSearchResults
 import com.platter.music.data.api.LrclibApi
+import com.platter.music.data.api.MediaUploadInitRequestDto
+import com.platter.music.data.api.PlaylistTrackPositionDto
 import com.platter.music.data.api.PlatterStatsApi
 import com.platter.music.data.api.RotorBatch
 import com.platter.music.data.api.SharedLyricLineDto
@@ -62,6 +64,7 @@ import com.platter.music.domain.model.Track
 import com.platter.music.domain.model.WavePreset
 import com.platter.music.domain.model.WaveTuning
 import java.io.File
+import java.security.MessageDigest
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
@@ -1090,11 +1093,39 @@ class MusicRepository(
                     val safeTracks = if (isExternalFriendPlaylist) {
                         decorated.map { it.copy(playCount = 0) }
                     } else {
-                        upsertCratePreservingOrder(mergedCrate, defaultSortOrder = 20)
-                        dao.replaceCrateTracks(crate.id, decorated.map { it.toEntity() })
                         decorated
                     }
-                    mergedCrate to safeTracks
+                    val serverKey = playlistServerKey(mergedCrate)
+                    val uploadedEntries = if (crate.type == CrateType.USER_PLAYLIST && serverKey != null) {
+                        runCatching {
+                            withStatsJwt { jwt, _ ->
+                                statsApi.getPlaylistUploadedTracks(jwt, serverKey).items.map { item ->
+                                    item.position to item.track.toDomain(statsApi.baseServerUrl())
+                                }
+                            }
+                        }.getOrNull().orEmpty()
+                    } else {
+                        emptyList()
+                    }
+                    val mergedTracks = if (uploadedEntries.isNotEmpty()) {
+                        val hydratedUp = uploadedEntries.map { (pos, t) ->
+                            val cachedLocal = dao.getTrackById(t.id)?.localUri
+                            pos to t.copy(
+                                isLiked = likedIds.contains(t.id),
+                                isDisliked = dislikedIds.contains(t.id),
+                                localUri = cachedLocal,
+                            )
+                        }
+                        decorate(mergePlaylistTracksWithUploaded(safeTracks, hydratedUp))
+                    } else {
+                        safeTracks
+                    }
+                    val finalCrate = mergedCrate.copy(trackCount = mergedTracks.size)
+                    if (!isExternalFriendPlaylist) {
+                        upsertCratePreservingOrder(finalCrate, defaultSortOrder = 20)
+                        dao.replaceCrateTracks(crate.id, mergedTracks.map { it.toEntity() })
+                    }
+                    finalCrate to mergedTracks
                 } else if (crate.syncedTrackIds.isNotEmpty()) {
                     val hydrated = fetchTracksByIdsPatched(crate.syncedTrackIds.take(200))
                     val decorated = decorate(enrichPopularFlags(hydrated, cachedPopularIds))
@@ -1147,6 +1178,22 @@ class MusicRepository(
 
     suspend fun toggleLike(track: Track): Track = withContext(Dispatchers.IO) {
         if (track.id.startsWith("local_")) return@withContext track
+        if (track.id.startsWith("up_")) {
+            return@withContext likeMutex.withLock {
+                val currentlyLiked = _likedTrackIds.value.contains(track.id)
+                val targetLiked = !currentlyLiked
+                _likedTrackIds.update { if (targetLiked) it + track.id else it - track.id }
+                if (!dao.trackExists(track.id)) {
+                    dao.upsertTracks(
+                        listOf(track.copy(isLiked = targetLiked, isDisliked = if (targetLiked) false else track.isDisliked).toEntity()),
+                    )
+                } else {
+                    dao.updateLikeState(track.id, targetLiked)
+                    if (targetLiked) dao.updateDislikeState(track.id, false)
+                }
+                track.copy(isLiked = targetLiked, isDisliked = if (targetLiked) false else track.isDisliked)
+            }
+        }
         likeMutex.withLock {
             val uid = prefs.settings.value.accountInfo?.uid ?: api.getAccountStatus().uid
             val currentlyLiked = _likedTrackIds.value.contains(track.id)
@@ -1225,6 +1272,20 @@ class MusicRepository(
 
     suspend fun toggleDislike(track: Track): Track = withContext(Dispatchers.IO) {
         if (track.id.startsWith("local_")) return@withContext track
+        if (track.id.startsWith("up_")) {
+            return@withContext likeMutex.withLock {
+                val currentDisliked = dao.getTrackById(track.id)?.isDisliked ?: track.isDisliked
+                val targetDisliked = !currentDisliked
+                val wasLiked = _likedTrackIds.value.contains(track.id)
+                dao.insertTracksIgnore(listOf(track.toEntity()))
+                dao.updateDislikeState(track.id, targetDisliked)
+                if (targetDisliked && wasLiked) {
+                    _likedTrackIds.update { it - track.id }
+                    dao.updateLikeState(track.id, false)
+                }
+                track.copy(isDisliked = targetDisliked, isLiked = if (targetDisliked) false else wasLiked)
+            }
+        }
         likeMutex.withLock {
             val uid = prefs.settings.value.accountInfo?.uid ?: api.getAccountStatus().uid
             val currentDisliked = dao.getTrackById(track.id)?.isDisliked ?: track.isDisliked
@@ -1421,14 +1482,41 @@ class MusicRepository(
 
     private suspend fun fetchTracksByIdsPatched(ids: List<String>): List<Track> {
         if (ids.isEmpty()) return emptyList()
-        val fetched = runCatching { api.getTracksByIds(ids) }.getOrDefault(emptyList())
-        val fc = fckCensor ?: return fetched
-        val present = fetched.mapTo(HashSet()) { it.id.substringBefore(":") }
-        val restored = ids.mapNotNull { raw ->
-            val bare = raw.substringBefore(":")
-            if (bare !in present) fc.buildRestoredTrack(bare) else null
+        val upIds = ids.map { it.substringBefore(":") }.filter { it.startsWith("up_") }.distinct()
+        val ymIds = ids.filterNot { it.substringBefore(":").startsWith("up_") || it.startsWith("local_") }
+        val ymFetched = if (ymIds.isNotEmpty()) {
+            val fetched = runCatching { api.getTracksByIds(ymIds) }.getOrDefault(emptyList())
+            val fc = fckCensor
+            if (fc == null) {
+                fetched
+            } else {
+                val present = fetched.mapTo(HashSet()) { it.id.substringBefore(":") }
+                val restored = ymIds.mapNotNull { raw ->
+                    val bare = raw.substringBefore(":")
+                    if (bare !in present) fc.buildRestoredTrack(bare) else null
+                }
+                fc.patchTracks(fetched + restored)
+            }
+        } else {
+            emptyList()
         }
-        return fc.patchTracks(fetched + restored)
+        val upFetched = if (upIds.isNotEmpty()) {
+            runCatching {
+                withStatsJwt { jwt, _ ->
+                    statsApi.getUploadedTracksBatch(jwt, upIds).tracks.map { dto ->
+                        val domain = dto.toDomain(statsApi.baseServerUrl())
+                        val cachedLocal = dao.getTrackById(domain.id)?.localUri
+                        domain.copy(localUri = cachedLocal)
+                    }
+                }
+            }.getOrNull().orEmpty()
+        } else {
+            emptyList()
+        }
+        if (upFetched.isEmpty()) return ymFetched
+        if (ymFetched.isEmpty()) return upFetched
+        val byId = (ymFetched + upFetched).associateBy { it.id }
+        return ids.mapNotNull { byId[it.substringBefore(":")] }
     }
 
     private suspend fun fetchAlbumWithTracksPatched(albumId: Long): Pair<Crate, List<Track>> {
@@ -1562,59 +1650,231 @@ class MusicRepository(
         fetched.any { it.id == trackId }
     }
 
+    private fun playlistServerKey(crate: Crate): String? = when {
+        crate.ownerUid != null && crate.kind != null -> "ym:${crate.ownerUid}:${crate.kind}"
+        crate.type == CrateType.LOCAL_PLAYLIST -> "pl:${crate.id}"
+        else -> null
+    }
+
+    private fun computeFileSha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                digest.update(buf, 0, n)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun readOptionalCoverBytes(coverUri: String?): ByteArray? {
+        val uri = coverUri?.takeIf { it.isNotBlank() } ?: return null
+        val maxCoverBytes = 1_200_000L
+        if (uri.startsWith("file://")) {
+            val f = File(uri.removePrefix("file://"))
+            return if (f.isFile && f.length() in 1..maxCoverBytes) runCatching { f.readBytes() }.getOrNull() else null
+        }
+        if (uri.startsWith("content://")) {
+            val tmp = File(paths.cacheDir, "media_cov_${System.nanoTime()}.bin")
+            return try {
+                if (copyLocalAudioToTempFile(uri, tmp, maxCoverBytes) && tmp.length() in 1..maxCoverBytes) {
+                    tmp.readBytes()
+                } else {
+                    null
+                }
+            } finally {
+                runCatching { tmp.delete() }
+            }
+        }
+        return null
+    }
+
+    suspend fun uploadDeviceTrackToServer(track: Track): Track = withContext(Dispatchers.IO) {
+        if (!track.id.startsWith("local_")) return@withContext track
+        val uri = track.localUri?.takeIf { it.isNotBlank() }
+            ?: error("Local audio file URI is unavailable")
+        val maxBytes = 35L * 1024L * 1024L
+        var tempFile: File? = null
+        try {
+            val audioFile: File = if (uri.startsWith("content://")) {
+                val tmp = File(paths.cacheDir, "media_up_${System.nanoTime()}.bin")
+                tempFile = tmp
+                if (!copyLocalAudioToTempFile(uri, tmp, maxBytes)) {
+                    error("Unable to read local audio (or exceeds 35 MB)")
+                }
+                tmp
+            } else {
+                val f = File(uri.removePrefix("file://"))
+                if (!f.isFile || f.length() > maxBytes) error("Local audio missing or exceeds 35 MB")
+                f
+            }
+            val totalBytes = audioFile.length()
+            if (totalBytes < 16L || totalBytes > maxBytes) {
+                error("Invalid audio size for upload")
+            }
+            val sha = computeFileSha256(audioFile)
+            val chunkSize = 1_250_000
+            val totalChunks = ((totalBytes + chunkSize - 1) / chunkSize).toInt().coerceIn(1, 32)
+            val initResp = withStatsJwt { jwt, _ ->
+                statsApi.initMediaUpload(
+                    jwt,
+                    MediaUploadInitRequestDto(
+                        sha256 = sha,
+                        title = track.title.ifBlank { "Track" }.take(200),
+                        artists = track.artists.ifBlank { "Unknown Artist" }.take(200),
+                        albumTitle = track.albumTitle?.take(200),
+                        durationMs = track.durationMs.coerceIn(0L, 3_600_000L),
+                        totalChunks = totalChunks,
+                        totalBytes = totalBytes,
+                    ),
+                )
+            } ?: error("Sign in to upload tracks to playlists")
+
+            val uploadedDto = if (initResp.status == "already_exists" && initResp.track != null) {
+                initResp.track
+            } else {
+                val uploadId = initResp.uploadId.ifBlank { error("Upload initialization failed") }
+                audioFile.inputStream().use { input ->
+                    val buf = ByteArray(chunkSize)
+                    for (idx in 0 until totalChunks) {
+                        var filled = 0
+                        while (filled < chunkSize) {
+                            val n = input.read(buf, filled, chunkSize - filled)
+                            if (n < 0) break
+                            filled += n
+                        }
+                        if (filled <= 0) break
+                        val chunk = if (filled == buf.size) buf else buf.copyOf(filled)
+                        withStatsJwt { jwt, _ -> statsApi.uploadMediaChunk(jwt, uploadId, idx, chunk) }
+                            ?: error("Session expired during upload")
+                    }
+                }
+                val coverBytes = readOptionalCoverBytes(track.coverUri)
+                if (coverBytes != null) {
+                    runCatching {
+                        withStatsJwt { jwt, _ -> statsApi.uploadMediaCover(jwt, uploadId, coverBytes) }
+                    }
+                }
+                withStatsJwt { jwt, _ -> statsApi.commitMediaUpload(jwt, uploadId) }
+                    ?: error("Session expired while finalizing upload")
+            }
+            val canonical = uploadedDto.toDomain(statsApi.baseServerUrl()).copy(
+                localUri = track.localUri,
+                isLiked = _likedTrackIds.value.contains(uploadedDto.trackId),
+            )
+            dao.upsertTracksPreservingFlags(listOf(canonical.toEntity()))
+            canonical
+        } finally {
+            tempFile?.let { runCatching { it.delete() } }
+        }
+    }
+
+    suspend fun resolveUploadedTrackStreamSource(trackId: String): StreamSource? = withContext(Dispatchers.IO) {
+        if (!trackId.startsWith("up_")) return@withContext null
+        val dto = withStatsJwt { jwt, _ -> statsApi.getUploadedTrackStreamUrl(jwt, trackId) } ?: return@withContext null
+        StreamSource(
+            url = statsApi.resolveMediaUrl(dto.url),
+            codec = dto.codec.ifBlank { "mp3" },
+            bitrate = 0,
+            quality = "uploaded",
+            isOffline = false,
+        )
+    }
+
     suspend fun addTrackToPlaylist(crate: Crate, track: Track): Crate = withContext(Dispatchers.IO) {
+        val effectiveTrack = if (track.id.startsWith("local_")) {
+            uploadDeviceTrackToServer(track)
+        } else {
+            track
+        }
         playlistMutationMutex.withLock {
             if (crate.type == CrateType.LOCAL_PLAYLIST) {
                 val existing = dao.getTracksForCrate(crate.id)
-                val nextTracks = if (existing.any { it.id == track.id }) {
+                val nextTracks = if (existing.any { it.id == effectiveTrack.id }) {
                     existing
                 } else {
-                    listOf(track.toEntity()) + existing
+                    listOf(effectiveTrack.toEntity()) + existing
                 }
                 dao.replaceCrateTracks(crate.id, nextTracks)
                 val updated = crate.copy(
                     trackCount = nextTracks.size,
-                    coverUri = crate.coverUri ?: track.coverUri,
+                    coverUri = crate.coverUri ?: effectiveTrack.coverUri,
                     revision = crate.revision + 1,
                 )
                 upsertCratePreservingOrder(updated, defaultSortOrder = 15)
                 return@withLock updated
             }
-            if (track.id.startsWith("local_")) {
-                throw IllegalArgumentException("Device tracks can only be added to local playlists")
-            }
             val uid = crate.ownerUid ?: prefs.settings.value.accountInfo?.uid ?: error("No UID")
             val kind = crate.kind ?: error("Not a playlist")
-            val dedupKey = "${crate.id}:${track.id}"
+            val dedupKey = "${crate.id}:${effectiveTrack.id}"
             val nowNs = System.nanoTime()
             if (dedupKey == lastPlaylistAddKey && (nowNs - lastPlaylistAddMonoNs) < 4_000_000_000L) {
                 return@withLock crate
+            }
+            val serverKey = playlistServerKey(crate)
+            if (effectiveTrack.id.startsWith("up_")) {
+                if (serverKey == null) error("Playlist key unavailable")
+                withStatsJwt { jwt, _ ->
+                    statsApi.attachPlaylistUploadedTrack(jwt, serverKey, effectiveTrack.id, position = 0)
+                } ?: error("Sign in to add uploaded tracks to playlists")
+                val existing = dao.getTracksForCrate(crate.id)
+                val nextTracks = listOf(effectiveTrack.toEntity()) + existing.filterNot { it.id == effectiveTrack.id }
+                dao.replaceCrateTracks(crate.id, nextTracks)
+                val updated = applyCustomPlaylistCover(
+                    crate.copy(
+                        trackCount = nextTracks.size,
+                        coverUri = crate.coverUri ?: effectiveTrack.coverUri,
+                        revision = crate.revision + 1,
+                    ),
+                )
+                lastPlaylistAddKey = dedupKey
+                lastPlaylistAddMonoNs = System.nanoTime()
+                upsertCratePreservingOrder(updated, defaultSortOrder = 20)
+                return@withLock updated
             }
             val rev = if (crate.revision > 0) {
                 crate.revision
             } else {
                 runCatching { api.getPlaylistTracks(uid, kind).first.revision }.getOrDefault(crate.revision)
             }
-            val updated = applyCustomPlaylistCover(
+            val updatedYm = applyCustomPlaylistCover(
                 api.insertTrackToPlaylist(
                     uid = uid,
                     kind = kind,
                     revision = rev,
-                    trackId = track.id,
-                    albumId = track.albumId,
+                    trackId = effectiveTrack.id,
+                    albumId = effectiveTrack.albumId,
                     at = 0,
                 ).copy(id = crate.id),
             )
             lastPlaylistAddKey = dedupKey
             lastPlaylistAddMonoNs = System.nanoTime()
-            upsertCratePreservingOrder(updated, defaultSortOrder = 20)
             val existing = dao.getTracksForCrate(crate.id)
-            if (existing.isNotEmpty()) {
-                val nextTracks = if (existing.firstOrNull()?.id == track.id) existing else listOf(track.toEntity()) + existing
-                dao.replaceCrateTracks(crate.id, nextTracks)
+            val nextTracks = if (existing.isNotEmpty()) {
+                if (existing.firstOrNull()?.id == effectiveTrack.id) existing else listOf(effectiveTrack.toEntity()) + existing
             } else {
-                dao.upsertTracksPreservingFlags(listOf(track.toEntity()))
+                dao.upsertTracksPreservingFlags(listOf(effectiveTrack.toEntity()))
+                emptyList()
             }
+            if (nextTracks.isNotEmpty()) {
+                dao.replaceCrateTracks(crate.id, nextTracks)
+                val upPositions = nextTracks.mapIndexedNotNull { idx, ent ->
+                    if (ent.id.startsWith("up_")) PlaylistTrackPositionDto(ent.id, idx) else null
+                }
+                if (upPositions.isNotEmpty() && serverKey != null) {
+                    runCatching {
+                        withStatsJwt { jwt, _ ->
+                            statsApi.reorderPlaylistUploadedTracks(jwt, serverKey, upPositions)
+                        }
+                    }
+                }
+            }
+            val updated = updatedYm.copy(
+                trackCount = if (nextTracks.isNotEmpty()) nextTracks.size else updatedYm.trackCount,
+            )
+            upsertCratePreservingOrder(updated, defaultSortOrder = 20)
             updated
         }
     }
@@ -1632,20 +1892,54 @@ class MusicRepository(
         }
         val uid = crate.ownerUid ?: prefs.settings.value.accountInfo?.uid ?: error("No UID")
         val kind = crate.kind ?: error("Not a playlist")
-        val updated = applyCustomPlaylistCover(
+        val serverKey = playlistServerKey(crate)
+        val existing = dao.getTracksForCrate(crate.id).toMutableList()
+        val target = existing.getOrNull(index)
+        if (target != null && target.id.startsWith("up_") && serverKey != null) {
+            withStatsJwt { jwt, _ ->
+                statsApi.detachPlaylistUploadedTrack(jwt, serverKey, target.id)
+            } ?: error("Sign in to edit uploaded tracks")
+            existing.removeAt(index)
+            dao.replaceCrateTracks(crate.id, existing)
+            val upPositions = existing.mapIndexedNotNull { idx, ent ->
+                if (ent.id.startsWith("up_")) PlaylistTrackPositionDto(ent.id, idx) else null
+            }
+            if (upPositions.isNotEmpty()) {
+                runCatching {
+                    withStatsJwt { jwt, _ -> statsApi.reorderPlaylistUploadedTracks(jwt, serverKey, upPositions) }
+                }
+            }
+            val updated = crate.copy(trackCount = existing.size, revision = crate.revision + 1)
+            upsertCratePreservingOrder(updated, defaultSortOrder = 20)
+            return@withContext updated
+        }
+        val ymIndex = if (existing.isNotEmpty()) {
+            existing.take(index).count { !it.id.startsWith("up_") }
+        } else {
+            index
+        }
+        val updatedYm = applyCustomPlaylistCover(
             api.removeTrackFromPlaylist(
                 uid = uid,
                 kind = kind,
                 revision = crate.revision,
-                index = index,
+                index = ymIndex,
             ).copy(id = crate.id),
         )
-        upsertCratePreservingOrder(updated, defaultSortOrder = 20)
-        val existing = dao.getTracksForCrate(crate.id).toMutableList()
         if (index in existing.indices) {
             existing.removeAt(index)
             dao.replaceCrateTracks(crate.id, existing)
+            val upPositions = existing.mapIndexedNotNull { idx, ent ->
+                if (ent.id.startsWith("up_")) PlaylistTrackPositionDto(ent.id, idx) else null
+            }
+            if (upPositions.isNotEmpty() && serverKey != null) {
+                runCatching {
+                    withStatsJwt { jwt, _ -> statsApi.reorderPlaylistUploadedTracks(jwt, serverKey, upPositions) }
+                }
+            }
         }
+        val updated = updatedYm.copy(trackCount = if (existing.isNotEmpty()) existing.size else updatedYm.trackCount)
+        upsertCratePreservingOrder(updated, defaultSortOrder = 20)
         updated
     }
 
@@ -1668,25 +1962,43 @@ class MusicRepository(
         }
         val uid = crate.ownerUid ?: prefs.settings.value.accountInfo?.uid ?: error("No UID")
         val kind = crate.kind ?: error("Not a playlist")
-        val updated = applyCustomPlaylistCover(
-            api.moveTrackInPlaylist(
-                uid = uid,
-                kind = kind,
-                revision = crate.revision,
-                trackId = track.id,
-                albumId = track.albumId,
-                fromIndex = fromIndex,
-                toIndex = toIndex,
-            ).copy(id = crate.id),
-        )
-        upsertCratePreservingOrder(updated, defaultSortOrder = 20)
+        val serverKey = playlistServerKey(crate)
         val existing = dao.getTracksForCrate(crate.id).toMutableList()
         if (fromIndex in existing.indices && toIndex in existing.indices && fromIndex != toIndex) {
+            val ymFrom = existing.take(fromIndex).count { !it.id.startsWith("up_") }
             val moved = existing.removeAt(fromIndex)
             existing.add(toIndex, moved)
+            val ymTo = existing.take(toIndex).count { !it.id.startsWith("up_") }
+            var updated = crate
+            if (!track.id.startsWith("up_") && ymFrom != ymTo) {
+                updated = applyCustomPlaylistCover(
+                    api.moveTrackInPlaylist(
+                        uid = uid,
+                        kind = kind,
+                        revision = crate.revision,
+                        trackId = track.id,
+                        albumId = track.albumId,
+                        fromIndex = ymFrom,
+                        toIndex = ymTo,
+                    ).copy(id = crate.id),
+                )
+            } else {
+                updated = crate.copy(revision = crate.revision + 1)
+            }
             dao.replaceCrateTracks(crate.id, existing)
+            val upPositions = existing.mapIndexedNotNull { idx, ent ->
+                if (ent.id.startsWith("up_")) PlaylistTrackPositionDto(ent.id, idx) else null
+            }
+            if (upPositions.isNotEmpty() && serverKey != null) {
+                runCatching {
+                    withStatsJwt { jwt, _ -> statsApi.reorderPlaylistUploadedTracks(jwt, serverKey, upPositions) }
+                }
+            }
+            updated = updated.copy(trackCount = existing.size)
+            upsertCratePreservingOrder(updated, defaultSortOrder = 20)
+            return@withContext updated
         }
-        updated
+        crate
     }
 
     suspend fun updatePlaylistCover(crate: Crate, imageBytes: ByteArray): Crate = withContext(Dispatchers.IO) {
@@ -1765,10 +2077,10 @@ class MusicRepository(
 
         if (!pushRemote || crate.type == CrateType.LOCAL_DEVICE || crate.type == CrateType.LOCAL_PLAYLIST) return@withContext
         val curTrack = queue[currentIndex]
-        if (curTrack.id.startsWith("local_") || !curTrack.localUri.isNullOrBlank()) return@withContext
+        if (curTrack.id.startsWith("local_") || curTrack.id.startsWith("up_") || !curTrack.localUri.isNullOrBlank()) return@withContext
 
         val indexedWindow = windowQueue.withIndex()
-            .filterNot { it.value.id.startsWith("local_") || !it.value.localUri.isNullOrBlank() }
+            .filterNot { it.value.id.startsWith("local_") || it.value.id.startsWith("up_") || !it.value.localUri.isNullOrBlank() }
         if (indexedWindow.isEmpty()) return@withContext
         val cloudTracks = indexedWindow.map { it.value }
         val cloudIdx = indexedWindow.indexOfFirst { it.index == windowIdx }
@@ -1837,13 +2149,17 @@ class MusicRepository(
 
     suspend fun resolvePlayableSource(track: Track): StreamSource = withContext(Dispatchers.IO) {
         if (!track.localUri.isNullOrBlank()) {
-            return@withContext StreamSource(
-                url = track.localUri,
-                codec = "local",
-                bitrate = 0,
-                quality = "local",
-                isOffline = true,
-            )
+            val uri = track.localUri
+            val localReadable = uri.startsWith("content://") || File(uri.removePrefix("file://")).isFile
+            if (localReadable) {
+                return@withContext StreamSource(
+                    url = uri,
+                    codec = "local",
+                    bitrate = 0,
+                    quality = "local",
+                    isOffline = true,
+                )
+            }
         }
         val offline = offlineManager.getLocalFileIfReady(track.id)
         if (offline != null) {
@@ -1870,6 +2186,10 @@ class MusicRepository(
                 quality = "local",
                 isOffline = true,
             )
+        }
+        if (track.id.startsWith("up_")) {
+            return@withContext resolveUploadedTrackStreamSource(track.id)
+                ?: error("Uploaded track stream unavailable")
         }
         if (!failedFckCensorAudioIds.contains(track.id.substringBefore(":"))) {
             fckCensor?.resolveAudioStreamSource(track.id)?.let { return@withContext it }
@@ -2005,7 +2325,11 @@ class MusicRepository(
         if (cached != null && (cachedSource == "yandex" || cachedSource == "fckcensor" || cachedSource == "lrclib") && (!fcHasLyrics || cachedSource == "fckcensor")) {
             return@withContext cached
         }
-        val yandexRemote = runCatching { api.getTrackLyrics(trackId) }.getOrNull()
+        val yandexRemote = if (trackId.startsWith("up_")) {
+            null
+        } else {
+            runCatching { api.getTrackLyrics(trackId) }.getOrNull()
+        }
         if (yandexRemote is LyricsResult.Synced || yandexRemote is LyricsResult.Plain) {
             offlineManager.cacheTrackLyrics(trackId, yandexRemote, source = "yandex")
             return@withContext yandexRemote
@@ -2184,8 +2508,12 @@ class MusicRepository(
                     if (offlineFile != null && offlineFile.isFile && offlineFile.length() <= maxBytes) {
                         offlineFile
                     } else {
-                        val stream = runCatching { api.resolveStreamSource(track.id, AudioQuality.NORMAL) }
-                            .getOrElse { resolvePlayableSource(track) }
+                        val stream = if (track.id.startsWith("up_")) {
+                            resolveUploadedTrackStreamSource(track.id) ?: error("Uploaded track stream unavailable")
+                        } else {
+                            runCatching { api.resolveStreamSource(track.id, AudioQuality.NORMAL) }
+                                .getOrElse { resolvePlayableSource(track) }
+                        }
                         if (!stream.url.startsWith("http://") && !stream.url.startsWith("https://")) {
                             val f = File(stream.url.removePrefix("file://"))
                             if (f.isFile && f.length() <= maxBytes) f else error("Audio source missing or >20 MB")
@@ -2565,7 +2893,7 @@ class MusicRepository(
         crate: Crate?,
         playId: String = java.util.UUID.randomUUID().toString(),
     ) {
-        if (track.id.startsWith("local_")) return
+        if (track.id.startsWith("local_") || track.id.startsWith("up_")) return
         val uid = prefs.settings.value.accountInfo?.uid ?: return
         val fromContext = when (crate?.type) {
             CrateType.MY_WAVE, CrateType.CUSTOM_WAVE -> "radio-mobile-user-onyourwave"
@@ -2622,4 +2950,22 @@ internal fun sanitizeTopArtistAvatars(
             if (artist.coverUri != verified) artist.copy(coverUri = verified) else artist
         },
     )
+}
+
+/**
+ * Merges Yandex Music playlist tracks with server-hosted uploaded tracks placed at their stored positions.
+ */
+internal fun mergePlaylistTracksWithUploaded(
+    ymTracks: List<Track>,
+    uploadedEntries: List<Pair<Int, Track>>,
+): List<Track> {
+    if (uploadedEntries.isEmpty()) return ymTracks
+    val result = ymTracks.toMutableList()
+    val sorted = uploadedEntries.sortedWith(compareBy<Pair<Int, Track>> { it.first }.thenBy { it.second.id })
+    for ((rawPos, upTrack) in sorted) {
+        if (result.any { it.id == upTrack.id }) continue
+        val insertAt = rawPos.coerceIn(0, result.size)
+        result.add(insertAt, upTrack)
+    }
+    return result
 }

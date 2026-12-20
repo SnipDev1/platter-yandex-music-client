@@ -130,7 +130,7 @@ class PlayerSwipeGestureTest {
     }
 
     @Test
-    fun `disc menu flip halo alpha fades smoothly through full tilt and rim stays thin`() {
+    fun `disc menu flip halo alpha fades smoothly through full tilt and rim scales thicker`() {
         assertEquals(1f, computeDiscFlipHaloAlpha(0f), 1e-4f)
         val midAlpha = computeDiscFlipHaloAlpha(0.25f)
         val lateAlpha = computeDiscFlipHaloAlpha(0.35f)
@@ -138,11 +138,11 @@ class PlayerSwipeGestureTest {
         assertEquals(0f, computeDiscFlipHaloAlpha(0.50f), 1e-4f)
         assertEquals(0f, computeDiscFlipHaloAlpha(0.85f), 1e-4f)
 
-        val smallRim = computeDiscFlipThicknessPx(platterRadiusPx = 90f, minPx = 2.2f, maxPx = 4.0f)
-        val typicalRim = computeDiscFlipThicknessPx(platterRadiusPx = 160f, minPx = 2.2f, maxPx = 4.0f)
-        val hugeRim = computeDiscFlipThicknessPx(platterRadiusPx = 400f, minPx = 2.2f, maxPx = 4.0f)
-        assertEquals(2.2f, smallRim, 1e-4f)
-        assertEquals(3.2f, typicalRim, 1e-4f)
-        assertEquals(4.0f, hugeRim, 1e-4f)
+        val smallRim = computeDiscFlipThicknessPx(platterRadiusPx = 90f, minPx = 7.5f, maxPx = 13.5f)
+        val typicalRim = computeDiscFlipThicknessPx(platterRadiusPx = 160f, minPx = 7.5f, maxPx = 13.5f)
+        val hugeRim = computeDiscFlipThicknessPx(platterRadiusPx = 400f, minPx = 7.5f, maxPx = 13.5f)
+        assertEquals(7.5f, smallRim, 1e-4f)
+        assertEquals(10.88f, typicalRim, 1e-2f)
+        assertEquals(13.5f, hugeRim, 1e-4f)
     }
 }

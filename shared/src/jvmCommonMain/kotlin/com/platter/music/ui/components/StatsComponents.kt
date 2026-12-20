@@ -3,8 +3,10 @@ package com.platter.music.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -63,8 +65,10 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -1256,7 +1260,13 @@ fun TopTracksSection(
     period: PlayStatsPeriod,
     tracksById: Map<String, Track>,
     personalTopTrackIds: Set<String> = emptySet(),
+    hapticsEnabled: Boolean = true,
     onPlayTrack: (Track, List<Track>) -> Unit,
+    onLongPressTrack: ((Track) -> Unit)? = null,
+    onDragTracksToQueueStart: ((List<Track>, Offset) -> Unit)? = null,
+    onDragTracksToQueueMove: ((Offset) -> Unit)? = null,
+    onDragTracksToQueueEnd: ((List<Track>, Offset) -> Unit)? = null,
+    onDragTracksToQueueCancel: (() -> Unit)? = null,
     onShowAll: () -> Unit,
 ) {
     val entries = remember(snapshot, period, tracksById) { buildTopTrackEntries(snapshot, period, tracksById, limit = 50) }
@@ -1305,29 +1315,57 @@ fun TopTracksSection(
                     entry = entry,
                     period = period,
                     isPersonalTop = personalTopTrackIds.contains(entry.trackId),
+                    hapticsEnabled = hapticsEnabled,
                     onClick = {
                         entry.track?.let { onPlayTrack(it, playableList.ifEmpty { listOf(it) }) }
                     },
+                    onLongPress = onLongPressTrack?.let { cb -> { entry.track?.let(cb) } },
+                    onDragToQueueStart = onDragTracksToQueueStart,
+                    onDragToQueueMove = onDragTracksToQueueMove,
+                    onDragToQueueEnd = onDragTracksToQueueEnd,
+                    onDragToQueueCancel = onDragTracksToQueueCancel,
                 )
             }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TopTrackStatRow(
     rank: Int,
     entry: ResolvedTopTrack,
     period: PlayStatsPeriod,
     isPersonalTop: Boolean,
+    hapticsEnabled: Boolean = true,
     onClick: () -> Unit,
+    onLongPress: (() -> Unit)? = null,
+    onDragToQueueStart: ((List<Track>, Offset) -> Unit)? = null,
+    onDragToQueueMove: ((Offset) -> Unit)? = null,
+    onDragToQueueEnd: ((List<Track>, Offset) -> Unit)? = null,
+    onDragToQueueCancel: (() -> Unit)? = null,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val haptics = LocalHapticFeedback.current
+    val track = entry.track
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .clickable(enabled = entry.track != null, onClick = onClick)
+            .combinedClickable(
+                enabled = track != null,
+                onClick = onClick,
+                onLongClick = if (onLongPress != null && track != null) {
+                    {
+                        if (hapticsEnabled) {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        }
+                        onLongPress()
+                    }
+                } else {
+                    null
+                },
+            )
             .padding(vertical = 6.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1341,11 +1379,24 @@ private fun TopTrackStatRow(
         VinylTrackCover(
             coverUrl = entry.coverUrl,
             size = 40.dp,
-            isPopular = entry.track?.isPopular == true,
+            isPopular = track?.isPopular == true,
             isPersonalTop = isPersonalTop,
             playCount = entry.plays,
             playStatsPeriod = period,
             showCornerRibbon = false,
+            modifier = if (track != null) {
+                Modifier.trackCoverDragToQueue(
+                    track = track,
+                    hapticsEnabled = hapticsEnabled,
+                    onTap = onClick,
+                    onDragStart = onDragToQueueStart?.let { cb -> { pos -> cb(listOf(track), pos) } },
+                    onDragMove = onDragToQueueMove,
+                    onDragEnd = onDragToQueueEnd?.let { cb -> { pos -> cb(listOf(track), pos) } },
+                    onDragCancel = onDragToQueueCancel,
+                )
+            } else {
+                Modifier
+            },
         )
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -1364,7 +1415,13 @@ fun AllTopTracksSheet(
     period: PlayStatsPeriod,
     tracksById: Map<String, Track>,
     personalTopTrackIds: Set<String> = emptySet(),
+    hapticsEnabled: Boolean = true,
     onPlayTrack: (Track, List<Track>) -> Unit,
+    onLongPressTrack: ((Track) -> Unit)? = null,
+    onDragTracksToQueueStart: ((List<Track>, Offset) -> Unit)? = null,
+    onDragTracksToQueueMove: ((Offset) -> Unit)? = null,
+    onDragTracksToQueueEnd: ((List<Track>, Offset) -> Unit)? = null,
+    onDragTracksToQueueCancel: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val entries = remember(snapshot, period, tracksById) { buildTopTrackEntries(snapshot, period, tracksById, limit = 50) }
@@ -1399,12 +1456,25 @@ fun AllTopTracksSheet(
                         entry = entry,
                         period = period,
                         isPersonalTop = personalTopTrackIds.contains(entry.trackId),
+                        hapticsEnabled = hapticsEnabled,
                         onClick = {
                             entry.track?.let {
                                 onDismiss()
                                 onPlayTrack(it, playableList.ifEmpty { listOf(it) })
                             }
                         },
+                        onLongPress = onLongPressTrack?.let { cb ->
+                            {
+                                entry.track?.let { tr ->
+                                    onDismiss()
+                                    cb(tr)
+                                }
+                            }
+                        },
+                        onDragToQueueStart = onDragTracksToQueueStart,
+                        onDragToQueueMove = onDragTracksToQueueMove,
+                        onDragToQueueEnd = onDragTracksToQueueEnd,
+                        onDragToQueueCancel = onDragTracksToQueueCancel,
                     )
                 }
             }

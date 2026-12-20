@@ -207,9 +207,15 @@ fun SocialHubSheet(
     userCrates: List<Crate> = emptyList(),
     accountUid: Long? = null,
     glassTint: Color = Color.Transparent,
+    hapticsEnabled: Boolean = true,
     onRefreshFriends: () -> Unit,
     onMarkInboxRead: () -> Unit = {},
     onOpenTrackComments: ((Track) -> Unit)? = null,
+    onLongPressTrack: ((Track) -> Unit)? = null,
+    onDragTracksToQueueStart: ((List<Track>, Offset) -> Unit)? = null,
+    onDragTracksToQueueMove: ((Offset) -> Unit)? = null,
+    onDragTracksToQueueEnd: ((List<Track>, Offset) -> Unit)? = null,
+    onDragTracksToQueueCancel: (() -> Unit)? = null,
     onSearchFriends: (String) -> Unit,
     onSendFriendRequest: suspend (targetUid: Long?, query: String?) -> Result<Any>,
     onAcceptFriendRequest: suspend (uid: Long) -> Result<Any>,
@@ -921,6 +927,12 @@ fun SocialHubSheet(
                                 closeDrawer()
                             },
                             onEnqueueTrack = onEnqueueTrack,
+                            hapticsEnabled = hapticsEnabled,
+                            onLongPressTrack = onLongPressTrack,
+                            onDragTracksToQueueStart = onDragTracksToQueueStart,
+                            onDragTracksToQueueMove = onDragTracksToQueueMove,
+                            onDragTracksToQueueEnd = onDragTracksToQueueEnd,
+                            onDragTracksToQueueCancel = onDragTracksToQueueCancel,
                             onPlayFriendWave = { seeds, title ->
                                 closeDrawer()
                                 onPlayFriendWave(seeds, title)
@@ -3891,6 +3903,7 @@ private fun FriendSearchCompactRow(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun InPlaceFriendProfileScreen(
     friendUid: Long,
@@ -3911,6 +3924,12 @@ private fun InPlaceFriendProfileScreen(
     onRemoveFriend: () -> Unit,
     onPlayTrack: (Track, List<Track>) -> Unit,
     onEnqueueTrack: (Track) -> Unit,
+    hapticsEnabled: Boolean = true,
+    onLongPressTrack: ((Track) -> Unit)? = null,
+    onDragTracksToQueueStart: ((List<Track>, Offset) -> Unit)? = null,
+    onDragTracksToQueueMove: ((Offset) -> Unit)? = null,
+    onDragTracksToQueueEnd: ((List<Track>, Offset) -> Unit)? = null,
+    onDragTracksToQueueCancel: (() -> Unit)? = null,
     onPlayFriendWave: (seeds: List<String>, title: String) -> Unit,
     onOpenArtist: (Long, String) -> Unit,
     onOpenCrate: (Crate) -> Unit,
@@ -4041,6 +4060,8 @@ private fun InPlaceFriendProfileScreen(
             } else if (profile != null) {
                 profile.nowPlaying?.let { np ->
                     item(key = "now_playing") {
+                        val npTrack = remember(np) { np.toPlayableTrack() }
+                        val npHaptics = LocalHapticFeedback.current
                         Surface(
                             shape = RoundedCornerShape(18.dp),
                             color = cardBg,
@@ -4051,16 +4072,35 @@ private fun InPlaceFriendProfileScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(10.dp))
-                                        .clickable {
-                                            val tr = np.toPlayableTrack()
-                                            onPlayTrack(tr, listOf(tr))
-                                        },
+                                        .combinedClickable(
+                                            onClick = { onPlayTrack(npTrack, listOf(npTrack)) },
+                                            onLongClick = onLongPressTrack?.let { cb ->
+                                                {
+                                                    if (hapticsEnabled) {
+                                                        npHaptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    }
+                                                    cb(npTrack)
+                                                }
+                                            },
+                                        ),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
                                     val npCov = formatYandexCoverUrl(np.coverUri, 120)
                                     Box(
-                                        modifier = Modifier.size(42.dp).clip(RoundedCornerShape(8.dp)).background(colorScheme.surfaceVariant),
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(colorScheme.surfaceVariant)
+                                            .trackCoverDragToQueue(
+                                                track = npTrack,
+                                                hapticsEnabled = hapticsEnabled,
+                                                onTap = { onPlayTrack(npTrack, listOf(npTrack)) },
+                                                onDragStart = onDragTracksToQueueStart?.let { cb -> { pos -> cb(listOf(npTrack), pos) } },
+                                                onDragMove = onDragTracksToQueueMove,
+                                                onDragEnd = onDragTracksToQueueEnd?.let { cb -> { pos -> cb(listOf(npTrack), pos) } },
+                                                onDragCancel = onDragTracksToQueueCancel,
+                                            ),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         if (npCov != null) {
@@ -4149,7 +4189,13 @@ private fun InPlaceFriendProfileScreen(
                             isMutualLike = meta.reason == "liked",
                             cardBg = cardBg,
                             cardBorder = cardBorder,
+                            hapticsEnabled = hapticsEnabled,
                             onPlay = { onPlayTrack(tr, commonPlayList) },
+                            onLongPress = onLongPressTrack?.let { cb -> { cb(tr) } },
+                            onDragToQueueStart = onDragTracksToQueueStart,
+                            onDragToQueueMove = onDragTracksToQueueMove,
+                            onDragToQueueEnd = onDragTracksToQueueEnd,
+                            onDragToQueueCancel = onDragTracksToQueueCancel,
                             onEnqueue = { onEnqueueTrack(tr) },
                         )
                     }
@@ -4196,7 +4242,13 @@ private fun InPlaceFriendProfileScreen(
                                 isMutualLike = false,
                                 cardBg = cardBg,
                                 cardBorder = cardBorder,
+                                hapticsEnabled = hapticsEnabled,
                                 onPlay = { onPlayTrack(tr, topTracks) },
+                                onLongPress = onLongPressTrack?.let { cb -> { cb(tr) } },
+                                onDragToQueueStart = onDragTracksToQueueStart,
+                                onDragToQueueMove = onDragTracksToQueueMove,
+                                onDragToQueueEnd = onDragTracksToQueueEnd,
+                                onDragToQueueCancel = onDragTracksToQueueCancel,
                                 onEnqueue = { onEnqueueTrack(tr) },
                             )
                         }
@@ -4709,6 +4761,7 @@ private fun AttachChip(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FriendProfileTrackRow(
     track: Track,
@@ -4716,11 +4769,18 @@ private fun FriendProfileTrackRow(
     isMutualLike: Boolean,
     cardBg: Color,
     cardBorder: Color,
+    hapticsEnabled: Boolean = true,
     onPlay: () -> Unit,
+    onLongPress: (() -> Unit)? = null,
+    onDragToQueueStart: ((List<Track>, Offset) -> Unit)? = null,
+    onDragToQueueMove: ((Offset) -> Unit)? = null,
+    onDragToQueueEnd: ((List<Track>, Offset) -> Unit)? = null,
+    onDragToQueueCancel: (() -> Unit)? = null,
     onEnqueue: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val strings = LocalPlatterStrings.current
+    val haptics = LocalHapticFeedback.current
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = cardBg,
@@ -4728,7 +4788,17 @@ private fun FriendProfileTrackRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onPlay),
+            .combinedClickable(
+                onClick = onPlay,
+                onLongClick = onLongPress?.let { cb ->
+                    {
+                        if (hapticsEnabled) {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        }
+                        cb()
+                    }
+                },
+            ),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -4742,6 +4812,15 @@ private fun FriendProfileTrackRow(
                 isPopular = track.isPopular,
                 isPersonalTop = false,
                 playCount = 0,
+                modifier = Modifier.trackCoverDragToQueue(
+                    track = track,
+                    hapticsEnabled = hapticsEnabled,
+                    onTap = onPlay,
+                    onDragStart = onDragToQueueStart?.let { cb -> { pos -> cb(listOf(track), pos) } },
+                    onDragMove = onDragToQueueMove,
+                    onDragEnd = onDragToQueueEnd?.let { cb -> { pos -> cb(listOf(track), pos) } },
+                    onDragCancel = onDragToQueueCancel,
+                ),
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
