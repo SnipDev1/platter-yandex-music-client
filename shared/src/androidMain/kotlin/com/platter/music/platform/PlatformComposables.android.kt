@@ -2116,6 +2116,19 @@ actual fun Modifier.platformHolidayButtonFrost(
     val geomCache = remember { FloatArray(9) { Float.NaN } } // w, h, density, refW, refH, tr, br, tl, bl
     val liveAccentProvider = LocalPlatterLiveAccentProvider.current
     val fallbackScheme = MaterialTheme.colorScheme
+    val graphicsContext = LocalGraphicsContext.current
+    val frostLayerRef = remember { arrayOfNulls<GraphicsLayer>(1) }
+    val frostCacheKey = remember { IntArray(6) { -1 } } // bw, bh, darkQ, priQ, secQ, strongFlag
+    val lastFrostBakeNs = remember { longArrayOf(0L) }
+    DisposableEffect(graphicsContext) {
+        onDispose {
+            frostLayerRef[0]?.let {
+                graphicsContext.releaseGraphicsLayer(it)
+                frostLayerRef[0] = null
+            }
+            nativePaint.shader = null
+        }
+    }
     return this.drawWithContent {
         drawContent()
         val w = size.width
@@ -2174,28 +2187,69 @@ actual fun Modifier.platformHolidayButtonFrost(
         clipPath(clipOutlinePath) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null) {
                 val bandPx = (if (isStrong) 8.0f else 6.6f).dp.toPx().coerceAtMost(minOf(shaderW, shaderH) * 0.36f)
-                shader.setFloatUniform("u_resolution", shaderW, shaderH)
-                shader.setFloatUniform("u_cornerRadii", tr, br, tl, bl)
-                shader.setFloatUniform("u_isDark", darkMix)
-                shader.setFloatUniform("u_density", density)
-                shader.setFloatUniform("u_iceBandPx", bandPx)
-                shader.setFloatUniform("u_frostStrength", 0.92f)
-                shader.setFloatUniform("u_warmGlow", 0.36f)
-                shader.setFloatUniform("u_glacierMix", 0.62f)
-                shader.setFloatUniform("u_seed", stableSeed)
-                shader.setFloatUniform("u_envPrimary", envPri.red, envPri.green, envPri.blue)
-                shader.setFloatUniform("u_envSecondary", envSec.red, envSec.green, envSec.blue)
-                nativePaint.shader = null
-                nativePaint.shader = shader
-                drawIntoCanvas { canvas ->
-                    if (needScale) {
-                        val nc = canvas.nativeCanvas
-                        nc.save()
-                        nc.scale(sx, sy)
-                        nc.drawRect(0f, 0f, shaderW, shaderH, nativePaint)
-                        nc.restore()
-                    } else {
-                        canvas.nativeCanvas.drawRect(0f, 0f, w, h, nativePaint)
+                // Bake frost shader at 0.5x into a cached GraphicsLayer on panels (>=96dp) to avoid per-frame snoise() during scroll.
+                if (minOf(shaderW, shaderH) >= 96f * density) {
+                    val bakeScale = 0.5f
+                    val bw = (shaderW * bakeScale).roundToInt().coerceAtLeast(2)
+                    val bh = (shaderH * bakeScale).roundToInt().coerceAtLeast(2)
+                    val darkQ = (darkMix * 15f).roundToInt()
+                    val priQ = quantizeColorRgb4(envPri)
+                    val secQ = quantizeColorRgb4(envSec)
+                    val strongQ = if (isStrong) 1 else 0
+                    val layer = frostLayerRef[0] ?: graphicsContext.createGraphicsLayer().also { frostLayerRef[0] = it }
+                    val layoutChanged = frostCacheKey[0] != bw || frostCacheKey[1] != bh || frostCacheKey[2] != darkQ || frostCacheKey[5] != strongQ
+                    val colorChanged = frostCacheKey[3] != priQ || frostCacheKey[4] != secQ
+                    val nowNs = if (!layoutChanged && colorChanged) System.nanoTime() else 0L
+                    if (layoutChanged || (colorChanged && (lastFrostBakeNs[0] == 0L || (nowNs - lastFrostBakeNs[0]) >= 220_000_000L))) {
+                        shader.setFloatUniform("u_resolution", bw.toFloat(), bh.toFloat())
+                        shader.setFloatUniform("u_cornerRadii", tr * bakeScale, br * bakeScale, tl * bakeScale, bl * bakeScale)
+                        shader.setFloatUniform("u_isDark", darkMix)
+                        shader.setFloatUniform("u_density", density * bakeScale)
+                        shader.setFloatUniform("u_iceBandPx", bandPx * bakeScale)
+                        shader.setFloatUniform("u_frostStrength", 0.92f)
+                        shader.setFloatUniform("u_warmGlow", 0.36f)
+                        shader.setFloatUniform("u_glacierMix", 0.62f)
+                        shader.setFloatUniform("u_seed", stableSeed)
+                        shader.setFloatUniform("u_envPrimary", envPri.red, envPri.green, envPri.blue)
+                        shader.setFloatUniform("u_envSecondary", envSec.red, envSec.green, envSec.blue)
+                        nativePaint.shader = null
+                        nativePaint.shader = shader
+                        layer.record(size = IntSize(bw, bh)) {
+                            drawIntoCanvas { canvas ->
+                                canvas.nativeCanvas.drawRect(0f, 0f, bw.toFloat(), bh.toFloat(), nativePaint)
+                            }
+                        }
+                        frostCacheKey[0] = bw; frostCacheKey[1] = bh; frostCacheKey[2] = darkQ
+                        frostCacheKey[3] = priQ; frostCacheKey[4] = secQ; frostCacheKey[5] = strongQ
+                        lastFrostBakeNs[0] = if (nowNs != 0L) nowNs else System.nanoTime()
+                    }
+                    scale(scaleX = w / bw.toFloat(), scaleY = h / bh.toFloat(), pivot = Offset.Zero) {
+                        drawLayer(layer)
+                    }
+                } else {
+                    shader.setFloatUniform("u_resolution", shaderW, shaderH)
+                    shader.setFloatUniform("u_cornerRadii", tr, br, tl, bl)
+                    shader.setFloatUniform("u_isDark", darkMix)
+                    shader.setFloatUniform("u_density", density)
+                    shader.setFloatUniform("u_iceBandPx", bandPx)
+                    shader.setFloatUniform("u_frostStrength", 0.92f)
+                    shader.setFloatUniform("u_warmGlow", 0.36f)
+                    shader.setFloatUniform("u_glacierMix", 0.62f)
+                    shader.setFloatUniform("u_seed", stableSeed)
+                    shader.setFloatUniform("u_envPrimary", envPri.red, envPri.green, envPri.blue)
+                    shader.setFloatUniform("u_envSecondary", envSec.red, envSec.green, envSec.blue)
+                    nativePaint.shader = null
+                    nativePaint.shader = shader
+                    drawIntoCanvas { canvas ->
+                        if (needScale) {
+                            val nc = canvas.nativeCanvas
+                            nc.save()
+                            nc.scale(sx, sy)
+                            nc.drawRect(0f, 0f, shaderW, shaderH, nativePaint)
+                            nc.restore()
+                        } else {
+                            canvas.nativeCanvas.drawRect(0f, 0f, w, h, nativePaint)
+                        }
                     }
                 }
             } else {

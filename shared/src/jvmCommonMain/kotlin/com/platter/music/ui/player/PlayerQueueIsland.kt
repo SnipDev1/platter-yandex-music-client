@@ -51,6 +51,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -409,7 +410,10 @@ fun PlayerQueueIslandOverlay(
                         dispersion = 4.4f,
                         shapeOverride = islandShape,
                         translationOffsetProvider = { Offset(curLeftPxProvider() - targetLeft, 0f) },
-                        backdropMinIntervalMs = 50L,
+                        backdropMinIntervalMs = run {
+                            val settled by remember { derivedStateOf { visibleFracProvider() >= 0.999f } }
+                            if (settled) 220L else 50L
+                        },
                         frostReferenceSizeProvider = {
                             Size(maxIslandW, (expandedHeaderHeightPx + fullDrawerHeightPx).coerceAtLeast(expandedHeaderHeightPx))
                         },
@@ -680,7 +684,9 @@ fun PlayerQueueIslandOverlay(
                             .layout { measurable, constraints ->
                                 val placeable = measurable.measure(constraints)
                                 val naturalH = placeable.height.coerceAtLeast(1)
-                                fullDrawerHeightPx = naturalH.toFloat()
+                                if (kotlin.math.abs(fullDrawerHeightPx - naturalH) > 0.5f) {
+                                    fullDrawerHeightPx = naturalH.toFloat()
+                                }
                                 val clippedH = (naturalH * visibleFracProvider()).roundToInt().coerceIn(0, naturalH)
                                 layout(placeable.width, clippedH) {
                                     placeable.place(0, 0)

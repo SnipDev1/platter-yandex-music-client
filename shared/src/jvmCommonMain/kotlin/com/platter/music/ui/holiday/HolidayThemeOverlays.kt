@@ -1255,6 +1255,7 @@ fun HolidayLikeBlizzardOverlay(
         val frostRing = if (isDark) Color(0xFFF0F9FF) else Color(0xFFB5DCF8)
         val mistR = (maxR * (0.24f + 0.72f * (1f - (1f - p).pow(2.2f)))).coerceAtLeast(1f)
 
+        val dpToPx = density
         val drawMist: DrawScope.() -> Unit = {
             drawCircle(
                 brush = Brush.radialGradient(
@@ -1279,10 +1280,10 @@ fun HolidayLikeBlizzardOverlay(
                 val radialScale = 0.56f + holidayHash01(i * 31 + 3) * 0.52f
                 val spiralTwist = st * (1.15f + holidayHash01(i * 23) * 0.6f)
                 val rPos = maxR * (0.16f + 0.84f * ease) * radialScale
-                val windDriftX = st * st * 42.dp.toPx() * (0.5f + holidayHash01(i * 41) * 0.7f)
+                val windDriftX = st * st * 42f * dpToPx * (0.5f + holidayHash01(i * 41) * 0.7f)
                 val px = origin.x + cos(baseAng + spiralTwist) * rPos + windDriftX
-                val py = origin.y + sin(baseAng + spiralTwist) * rPos + st * 18.dp.toPx()
-                val puffRad = (24f + holidayHash01(i * 47) * 32f).dp.toPx() * (0.5f + 0.6f * st)
+                val py = origin.y + sin(baseAng + spiralTwist) * rPos + st * 18f * dpToPx
+                val puffRad = (24f + holidayHash01(i * 47) * 32f) * dpToPx * (0.5f + 0.6f * st)
                 val a = ((0.14f + holidayHash01(i * 53) * 0.14f) * (1f - st).pow(1.1f) *
                     kotlin.math.sin((st * PI).coerceIn(0.0, PI)).toFloat()).coerceIn(0f, 0.28f)
                 drawSpriteCentered(
@@ -1611,11 +1612,12 @@ internal class HolidayGarlandCache {
             lastIsLandscape != isLandscape
         val colorChanged = glowSprites == null || bulbSprites == null || lastIsDark != isDark || lastPriQ != priQ || lastSecQ != secQ
         val nowNs = if (!layoutChanged && colorChanged) System.nanoTime() else 0L
-        // Throttle color-only rebakes during crossfades so we never allocate/redraw bitmaps every frame.
-        if (!layoutChanged && (!colorChanged || (lastColorBakeNs != 0L && (nowNs - lastColorBakeNs) < 220_000_000L))) {
+        // Throttle color-only bulb sprite rebakes during crossfades so swipes never spike frame time.
+        if (!layoutChanged && (!colorChanged || (lastColorBakeNs != 0L && (nowNs - lastColorBakeNs) < 300_000_000L))) {
             return
         }
 
+        if (layoutChanged) {
         val width = wInt.toFloat()
         val segments = if (isLandscape) 5 else 3
         val segW = width / segments
@@ -1645,12 +1647,7 @@ internal class HolidayGarlandCache {
             bulbY[i] = anchor.y + baseBulbR * 1.15f
         }
 
-        val existingBmp = staticBitmap
-        val bmp = if (!layoutChanged && existingBmp != null && existingBmp.width == wInt && existingBmp.height == hInt) {
-            existingBmp
-        } else {
-            ImageBitmap(wInt, hInt, ImageBitmapConfig.Argb8888, hasAlpha = true)
-        }
+        val bmp = ImageBitmap(wInt, hInt, ImageBitmapConfig.Argb8888, hasAlpha = true)
         val canvas = ComposeGraphicsCanvas(bmp)
         CanvasDrawScope().draw(
             density = Density(density),
@@ -1658,9 +1655,6 @@ internal class HolidayGarlandCache {
             canvas = canvas,
             size = Size(wInt.toFloat(), hInt.toFloat()),
         ) {
-            if (bmp === existingBmp) {
-                drawRect(Color.Transparent, blendMode = BlendMode.Clear)
-            }
             val secAmbient = lerp(secondaryColor, Color(0xFF0E2B1E), 0.78f)
             val frostHighlight = lerp(
                 if (isDark) Color(0xFFE2F2FF) else Color(0xFF6B94BA),
@@ -1733,6 +1727,7 @@ internal class HolidayGarlandCache {
         }
         bmp.prepareToDraw()
         staticBitmap = bmp
+        }
 
         if (colorChanged) {
             val envBulbs = arrayOf(

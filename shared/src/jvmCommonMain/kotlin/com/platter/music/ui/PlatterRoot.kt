@@ -2706,20 +2706,18 @@ fun PlatterRoot(
                     enabled = needsContentBackdrop,
                     minRecordIntervalMs = 48L,
                     minRecordIntervalMsProvider = {
-                        if (playerState.isPlaying ||
-                            pagerState.isScrollInProgress ||
-                            showQueueSheet ||
-                            showWaveTuner ||
-                            showListeningRoom ||
-                            shareChatAttachment != null ||
-                            showSearch ||
-                            openedCrate != null ||
-                            kotlin.math.abs(discSwipeFractionState.floatValue) > 0.001f ||
-                            schemeBlendProgress.value < 0.999f
-                        ) {
-                            64L
-                        } else {
-                            250L
+                        when {
+                            showListeningRoom -> if (playerState.isPlaying) 250L else 600L
+                            showQueueSheet -> if (playerState.isPlaying) 180L else 450L
+                            playerState.isPlaying ||
+                                pagerState.isScrollInProgress ||
+                                showWaveTuner ||
+                                shareChatAttachment != null ||
+                                showSearch ||
+                                openedCrate != null ||
+                                kotlin.math.abs(discSwipeFractionState.floatValue) > 0.001f ||
+                                schemeBlendProgress.value < 0.999f -> 64L
+                            else -> 250L
                         }
                     },
                 ),

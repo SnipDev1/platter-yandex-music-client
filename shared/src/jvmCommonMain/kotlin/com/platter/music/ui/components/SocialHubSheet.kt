@@ -460,7 +460,10 @@ fun SocialHubSheet(
                     shapeOverride = drawerShape,
                     translationOffsetProvider = { Offset(translationXProvider(), 0f) },
                     restingRootPositionProvider = { Offset.Zero },
-                    backdropMinIntervalMs = if (isDragging) 24L else 120L,
+                    backdropMinIntervalMs = run {
+                        val settled by remember { derivedStateOf { !isDragging && openAnim.value >= 0.999f } }
+                        if (settled) 500L else 32L
+                    },
                 )
                 .drawBehind {
                     val dragFraction = (-dragOffsetX / panelWidthPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
@@ -2841,12 +2844,14 @@ private fun InPlaceChatMessageBubble(
         isMine -> colorScheme.primary.copy(alpha = 0.40f)
         else -> cardBorder
     }
-    val bubbleShape = RoundedCornerShape(
-        topStart = if (!isMine && !isFirstInGroup) 6.dp else 16.dp,
-        topEnd = if (isMine && !isFirstInGroup) 6.dp else 16.dp,
-        bottomStart = if (!isMine && isLastInGroup) 4.dp else if (!isMine) 6.dp else 16.dp,
-        bottomEnd = if (isMine && isLastInGroup) 4.dp else if (isMine) 6.dp else 16.dp,
-    )
+    val bubbleShape = remember(isMine, isFirstInGroup, isLastInGroup) {
+        RoundedCornerShape(
+            topStart = if (!isMine && !isFirstInGroup) 6.dp else 16.dp,
+            topEnd = if (isMine && !isFirstInGroup) 6.dp else 16.dp,
+            bottomStart = if (!isMine && isLastInGroup) 4.dp else if (!isMine) 6.dp else 16.dp,
+            bottomEnd = if (isMine && isLastInGroup) 4.dp else if (isMine) 6.dp else 16.dp,
+        )
+    }
 
     val swipeModifier = Modifier.pointerInput(msg.id) {
         var triggeredHaptic = false
@@ -2880,8 +2885,11 @@ private fun InPlaceChatMessageBubble(
             .padding(bottom = if (isLastInGroup) 6.dp else 0.dp)
             .then(swipeModifier),
     ) {
-        val swipeFraction = (abs(swipeOffsetX.value) / replyThresholdPx).coerceIn(0f, 1f)
-        if (swipeFraction > 0.05f) {
+        val showReplyIcon by remember(replyThresholdPx) {
+            derivedStateOf { abs(swipeOffsetX.value) > replyThresholdPx * 0.05f }
+        }
+        if (showReplyIcon) {
+            val swipeFraction = (abs(swipeOffsetX.value) / replyThresholdPx).coerceIn(0f, 1f)
             Surface(
                 shape = CircleShape,
                 color = colorScheme.primary.copy(alpha = 0.20f * swipeFraction),

@@ -370,6 +370,10 @@ fun FireworkBurstOverlay(
         val center = originPxProvider?.invoke() ?: Offset(size.width * 0.5f, size.height * 0.46f)
         val maxR = maxOf(size.width, size.height) * 0.62f
 
+        val dpToPx = density
+        val drawW = size.width
+        val drawH = size.height
+        val ringStroke = (22f * (1f - t * 0.4f) * dpToPx).coerceAtLeast(1f)
         val drawBurst: DrawScope.() -> Unit = {
             val flashAlpha = (1f - (t / 0.62f).coerceIn(0f, 1f)).pow(1.35f)
             if (flashAlpha > 0.01f) {
@@ -394,7 +398,6 @@ fun FireworkBurstOverlay(
             val waveAlpha = (1f - t).pow(1.2f) * 0.78f
             if (waveAlpha > 0.02f) {
                 val ringR = maxR * (0.08f + 0.78f * waveT)
-                val ringStroke = (22.dp * (1f - t * 0.4f)).toPx().coerceAtLeast(1f)
                 drawCircle(
                     color = lerp(burstColor, Color.White, 0.36f).copy(alpha = waveAlpha * 0.65f),
                     center = center,
@@ -411,12 +414,12 @@ fun FireworkBurstOverlay(
                 val prevEase = 1f - (1f - prevSt).pow(2.7f)
                 val dist = maxR * spark.speedFrac * ease
                 val prevDist = maxR * spark.speedFrac * prevEase
-                val gravY = size.height * spark.gravityFrac * st * st
-                val prevGravY = size.height * spark.gravityFrac * prevSt * prevSt
+                val gravY = drawH * spark.gravityFrac * st * st
+                val prevGravY = drawH * spark.gravityFrac * prevSt * prevSt
                 val head = Offset(center.x + spark.cosA * dist, center.y + spark.sinA * dist + gravY)
                 val tail = Offset(center.x + spark.cosA * prevDist, center.y + spark.sinA * prevDist + prevGravY)
                 val alpha = (1f - st).pow(1.25f)
-                val sizePx = spark.sizeDp.dp.toPx()
+                val sizePx = spark.sizeDp * dpToPx
                 // Solid trail + double head disc inside the 0.35x Gaussian blur avoids 96 Brush allocs/frame.
                 drawLine(
                     color = spark.color.copy(alpha = alpha * 0.62f),
@@ -757,7 +760,7 @@ internal fun FallbackLivingLightAuroraCanvas(
     }
 }
 
-private const val ORBITAL_SAMPLES = 72
+private const val ORBITAL_SAMPLES = 48
 private const val TWO_PI_F = (2.0 * PI).toFloat()
 
 /**
@@ -885,7 +888,8 @@ fun OrbitalSpectrumHalo(
                 break
             }
             withFrameNanos { now ->
-                if (lastNanos != 0L && (now - lastNanos) < 16_000_000L) return@withFrameNanos
+                // ~41 Hz keeps blurred orbital ribbons silky while halving BlurEffect GPU cost.
+                if (lastNanos != 0L && (now - lastNanos) < 24_000_000L) return@withFrameNanos
                 val dt = if (lastNanos == 0L) 0.016f else ((now - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
                 lastNanos = now
 
