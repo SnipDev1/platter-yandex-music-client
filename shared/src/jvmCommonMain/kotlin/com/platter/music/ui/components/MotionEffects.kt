@@ -1229,8 +1229,8 @@ private fun OrbitalSpectrumHaloCanvas(
         }
 
         if (blurLayer != null) {
-            // Downscaled Gaussian blur (~8x fewer GPU pixels) matches 12dp low-frequency halo visually.
-            val blurScale = 0.35f
+            // Downscaled Gaussian blur (~16x fewer GPU pixels) matches 12dp low-frequency halo visually.
+            val blurScale = 0.25f
             val bw = (size.width * blurScale).roundToInt().coerceAtLeast(2)
             val bh = (size.height * blurScale).roundToInt().coerceAtLeast(2)
             val sx = bw.toFloat() / size.width

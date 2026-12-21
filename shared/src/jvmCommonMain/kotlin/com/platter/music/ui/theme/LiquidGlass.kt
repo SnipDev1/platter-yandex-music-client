@@ -177,6 +177,7 @@ fun Modifier.liquidGlassBackdropSource(
     enabled: Boolean = true,
     minRecordIntervalMs: Long = 0L,
     minRecordIntervalMsProvider: (() -> Long)? = null,
+    serveCachedWhenThrottledProvider: (() -> Boolean)? = null,
 ): Modifier = this
     .onGloballyPositioned { coords ->
         if (!enabled) return@onGloballyPositioned
@@ -201,6 +202,8 @@ fun Modifier.liquidGlassBackdropSource(
                 backdrop.lastRecordWidth = size.width
                 backdrop.lastRecordHeight = size.height
                 backdrop.markFrameRecorded()
+                drawLayer(backdrop.layer)
+            } else if (serveCachedWhenThrottledProvider?.invoke() == true && backdrop.isReady) {
                 drawLayer(backdrop.layer)
             } else {
                 drawContent()

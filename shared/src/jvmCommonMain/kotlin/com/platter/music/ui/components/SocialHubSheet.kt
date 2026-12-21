@@ -263,6 +263,7 @@ fun SocialHubSheet(
     onUpdateGuestPermissions: (permissions: RoomPermissions) -> Unit,
     onUpdateParticipantPermissions: (targetDeviceId: String, overrides: ParticipantPermissionOverrides) -> Unit,
     onUpdateNickname: (nickname: String) -> Unit,
+    onSettledChanged: (Boolean) -> Unit = {},
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -344,6 +345,15 @@ fun SocialHubSheet(
     var isDragging by remember { mutableStateOf(false) }
     var panelWidthPx by remember { mutableFloatStateOf(with(density) { 360.dp.toPx() }) }
     var isClosing by remember { mutableStateOf(false) }
+    val drawerSettled by remember {
+        derivedStateOf { !isDragging && !isClosing && openAnim.value >= 0.999f }
+    }
+    LaunchedEffect(drawerSettled) {
+        onSettledChanged(drawerSettled)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onSettledChanged(false) }
+    }
 
     LaunchedEffect(currentRoute) {
         if (currentRoute != SocialDrawerRoute.Home) {
@@ -460,10 +470,7 @@ fun SocialHubSheet(
                     shapeOverride = drawerShape,
                     translationOffsetProvider = { Offset(translationXProvider(), 0f) },
                     restingRootPositionProvider = { Offset.Zero },
-                    backdropMinIntervalMs = run {
-                        val settled by remember { derivedStateOf { !isDragging && openAnim.value >= 0.999f } }
-                        if (settled) 500L else 32L
-                    },
+                    backdropMinIntervalMs = if (drawerSettled) 500L else 32L,
                 )
                 .drawBehind {
                     val dragFraction = (-dragOffsetX / panelWidthPx.coerceAtLeast(1f)).coerceIn(0f, 1f)

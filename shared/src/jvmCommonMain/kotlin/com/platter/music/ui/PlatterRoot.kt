@@ -405,6 +405,8 @@ fun PlatterRoot(
     var blizzardTapOrigin by remember { mutableStateOf(Offset(0.5f, 0.5f)) }
     var blizzardPassedSwap by remember { mutableStateOf(false) }
     var showListeningRoom by rememberSaveable { mutableStateOf(false) }
+    var socialDrawerSettled by remember { mutableStateOf(false) }
+    val isSocialSettled = showListeningRoom && socialDrawerSettled
     var socialHubInitialTab by rememberSaveable { mutableIntStateOf(0) }
     var socialInitialRoute by remember { mutableStateOf<SocialDrawerRoute>(SocialDrawerRoute.Home) }
     var socialRouteEpoch by remember { mutableIntStateOf(0) }
@@ -1873,7 +1875,7 @@ fun PlatterRoot(
         enabled = holidayUiActive && !holidaySnowOverlaysBlocked,
         isDark = deckColors.isDark,
         isLandscape = snowIsLandscape,
-        animationsActive = LocalPlatterAnimationsActive.current,
+        animationsActive = LocalPlatterAnimationsActive.current && !isSocialSettled,
         isPlaying = playerState.isPlaying,
         rhythmProvider = rhythmProvider,
         rootWidthPxProvider = { rootBoundsWidthRef.value },
@@ -2376,7 +2378,8 @@ fun PlatterRoot(
                                     animationsActive = LocalPlatterAnimationsActive.current &&
                                         !showSearch &&
                                         openedArtistId == null &&
-                                        activeRztTrack == null,
+                                        activeRztTrack == null &&
+                                        !isSocialSettled,
                                     isPlaying = playerState.isPlaying,
                                     rhythmProvider = rhythmProvider,
                                     modifier = Modifier.align(Alignment.TopCenter).zIndex(10f),
@@ -2497,7 +2500,8 @@ fun PlatterRoot(
                                             animationsActive = LocalPlatterAnimationsActive.current &&
                                                 !showSearch &&
                                                 openedArtistId == null &&
-                                                activeRztTrack == null,
+                                                activeRztTrack == null &&
+                                                !isSocialSettled,
                                             isPlaying = playerState.isPlaying,
                                             rhythmProvider = rhythmProvider,
                                             scrollOffsetPxProvider = scrollOffsetPxProvider,
@@ -2707,6 +2711,7 @@ fun PlatterRoot(
                     minRecordIntervalMs = 48L,
                     minRecordIntervalMsProvider = {
                         when {
+                            isSocialSettled -> if (playerState.isPlaying) 2_000L else 60_000L
                             showListeningRoom -> if (playerState.isPlaying) 320L else 4_000L
                             showQueueSheet -> if (playerState.isPlaying) 220L else 4_000L
                             playerState.isPlaying ||
@@ -2720,6 +2725,7 @@ fun PlatterRoot(
                             else -> 4_000L
                         }
                     },
+                    serveCachedWhenThrottledProvider = { isSocialSettled },
                 ),
         ) {
             val mainAreaOccluded = showSearch || openedArtistId != null || showSettings || showRecap || showHolidayRecap || activeRztTrack != null
@@ -3109,7 +3115,7 @@ fun PlatterRoot(
                     state = incomingReactionState,
                     modifier = Modifier.fillMaxSize(),
                 )
-                if (hasTrackBackdrop && !mainAreaOccluded && openedCrate == null && isPlayerVisibleInPager && !showRecap && !showHolidayRecap && activeRztTrack == null) {
+                if (hasTrackBackdrop && !mainAreaOccluded && !isSocialSettled && openedCrate == null && isPlayerVisibleInPager && !showRecap && !showHolidayRecap && activeRztTrack == null) {
                     val auroraFallbackPrimary = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary
                     val auroraFallbackSecondary = playerState.coverSecondaryArgb?.let(::Color) ?: colorScheme.secondary
                     LivingLightAuroraBackground(
@@ -3158,7 +3164,7 @@ fun PlatterRoot(
                 enabled = holidayUiActive && !showRecap && !showHolidayRecap && !showSettings,
                 isDark = deckColors.isDark,
                 isLandscape = isLandscape,
-                animationsActive = LocalPlatterAnimationsActive.current && !mainAreaOccluded,
+                animationsActive = LocalPlatterAnimationsActive.current && !mainAreaOccluded && !isSocialSettled,
                 isPlaying = playerState.isPlaying,
                 rhythmProvider = rhythmProvider,
                 likeBlizzardEpoch = likeBlizzardEpoch,
@@ -3918,7 +3924,14 @@ fun PlatterRoot(
                 onDragTracksToQueueEnd = handleDragTracksToQueueEnd,
                 onDragTracksToQueueCancel = handleDragTracksToQueueCancel,
                 onNavigateToPlayer = { scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) } },
+                onSettledChanged = { settled ->
+                    if (settled && !socialDrawerSettled) {
+                        contentBackdrop.lastRecordNanos = 0L
+                    }
+                    socialDrawerSettled = settled
+                },
                 onDismiss = {
+                    socialDrawerSettled = false
                     showListeningRoom = false
                     socialInitialRoute = SocialDrawerRoute.Home
                     app.friendsController.closeChat()
@@ -5210,6 +5223,7 @@ private fun PlatterSocialHubHost(
     onDragTracksToQueueEnd: ((List<Track>, Offset) -> Unit)? = null,
     onDragTracksToQueueCancel: (() -> Unit)? = null,
     onNavigateToPlayer: () -> Unit,
+    onSettledChanged: (Boolean) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val strings = LocalPlatterStrings.current
@@ -5311,6 +5325,7 @@ private fun PlatterSocialHubHost(
             app.playbackController.setRoomParticipantPermissions(targetDevId, overrides)
         },
         onUpdateNickname = { nick -> app.playbackController.updateRoomNickname(nick) },
+        onSettledChanged = onSettledChanged,
         onDismiss = onDismiss,
         modifier = Modifier.zIndex(30f),
     )
