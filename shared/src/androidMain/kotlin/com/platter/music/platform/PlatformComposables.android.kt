@@ -223,6 +223,7 @@ private class CachedAndroidGlassEffect(
     var lastDy: Float = Float.NaN,
     var lastRecordedW: Int = -1,
     var lastRecordedH: Int = -1,
+    var lastPanelScale: Float = 1f,
     val cornerRadii: FloatArray = FloatArray(4) { -1f },
     val liveCornerRadii: FloatArray = FloatArray(4),
     var densityValue: Float = -1f,
@@ -629,11 +630,20 @@ actual fun rememberPlatformLiquidGlassModifier(
                     false
                 }
 
+                val panelScale = if (usedSharedBlur && effectiveBlurPx > 0.5f && minOf(w, h) >= 120f * densityValue) 0.5f else 1f
+                val pw = (w * panelScale).roundToInt().coerceAtLeast(2)
+                val ph = (h * panelScale).roundToInt().coerceAtLeast(2)
+                val scaleChanged = cachedEffect.lastPanelScale != panelScale
+                if (panelLayer.compositingStrategy != CompositingStrategy.Offscreen) {
+                    panelLayer.compositingStrategy = CompositingStrategy.Offscreen
+                }
+
                 @Suppress("UNUSED_VARIABLE")
                 val sourceVersion = if (usedSharedBlur) activeBackdrop.blurredVersion else activeBackdrop.frameVersion
                 val nowNs = if (!usedSharedBlur && backdropMinIntervalMs > 0L) System.nanoTime() else 0L
                 val geometryOrSourceChanged = cachedEffect.lastBackdropRef !== activeBackdrop ||
                     cachedEffect.lastUsedSharedBlur != usedSharedBlur ||
+                    scaleChanged ||
                     cachedEffect.lastRecordedW != w ||
                     cachedEffect.lastRecordedH != h ||
                     abs(dx - cachedEffect.lastDx) > 0.25f ||
@@ -648,15 +658,19 @@ actual fun rememberPlatformLiquidGlassModifier(
                     if (usedSharedBlur && activeBackdrop.blurredSourceWidth > 0 && activeBackdrop.blurredSourceHeight > 0) {
                         val sx = activeBackdrop.blurredWidth.toFloat() / activeBackdrop.blurredSourceWidth.toFloat()
                         val sy = activeBackdrop.blurredHeight.toFloat() / activeBackdrop.blurredSourceHeight.toFloat()
-                        panelLayer.record(size = IntSize(w, h)) {
-                            translate(left = -dx, top = -dy) {
-                                scale(scaleX = 1f / sx, scaleY = 1f / sy, pivot = Offset.Zero) {
-                                    drawLayer(activeBackdrop.blurredLayer)
+                        val psx = pw.toFloat() / w.toFloat()
+                        val psy = ph.toFloat() / h.toFloat()
+                        panelLayer.record(size = IntSize(pw, ph)) {
+                            scale(scaleX = psx, scaleY = psy, pivot = Offset.Zero) {
+                                translate(left = -dx, top = -dy) {
+                                    scale(scaleX = 1f / sx, scaleY = 1f / sy, pivot = Offset.Zero) {
+                                        drawLayer(activeBackdrop.blurredLayer)
+                                    }
                                 }
                             }
                         }
                     } else {
-                        panelLayer.record(size = IntSize(w, h)) {
+                        panelLayer.record(size = IntSize(pw, ph)) {
                             translate(left = -dx, top = -dy) {
                                 drawLayer(activeBackdrop.layer)
                             }
@@ -686,6 +700,7 @@ actual fun rememberPlatformLiquidGlassModifier(
                     cachedEffect.cornerRadii[3] != cachedEffect.liveCornerRadii[3]
 
                 val paramsChanged = cachedEffect.effect == null ||
+                    scaleChanged ||
                     cachedEffect.w != w ||
                     cachedEffect.h != h ||
                     radiiChanged ||
@@ -702,9 +717,12 @@ actual fun rememberPlatformLiquidGlassModifier(
                     cachedEffect.darkEdgeFactor != darkEdgeFactor
                 if (paramsChanged) {
                     val radii = cachedEffect.liveCornerRadii
-                    runtimeShader.setFloatUniform("u_resolution", size.width, size.height)
-                    runtimeShader.setFloatUniform("u_cornerRadii", radii[0], radii[1], radii[2], radii[3])
-                    runtimeShader.setFloatUniform("u_density", densityValue)
+                    val psx = pw.toFloat() / w.toFloat()
+                    val psy = ph.toFloat() / h.toFloat()
+                    val effScale = (psx + psy) * 0.5f
+                    runtimeShader.setFloatUniform("u_resolution", pw.toFloat(), ph.toFloat())
+                    runtimeShader.setFloatUniform("u_cornerRadii", radii[0] * effScale, radii[1] * effScale, radii[2] * effScale, radii[3] * effScale)
+                    runtimeShader.setFloatUniform("u_density", densityValue * effScale)
                     runtimeShader.setFloatUniform(
                         "u_tint",
                         drawTint.red,
@@ -712,7 +730,7 @@ actual fun rememberPlatformLiquidGlassModifier(
                         drawTint.blue,
                         drawTint.alpha,
                     )
-                    runtimeShader.setFloatUniform("u_refThickness", thicknessPx)
+                    runtimeShader.setFloatUniform("u_refThickness", thicknessPx * effScale)
                     runtimeShader.setFloatUniform("u_refFactor", refractionFactor)
                     runtimeShader.setFloatUniform("u_refDispersion", dispersion)
                     runtimeShader.setFloatUniform("u_fresnelFactor", fresnelFactor)
@@ -723,6 +741,7 @@ actual fun rememberPlatformLiquidGlassModifier(
 
                     val nextComposeEffect = RenderEffect.createRuntimeShaderEffect(runtimeShader, "u_bg")
                         .asComposeRenderEffect()
+                    cachedEffect.lastPanelScale = panelScale
                     cachedEffect.w = w
                     cachedEffect.h = h
                     cachedEffect.cornerRadii[0] = radii[0]
@@ -746,7 +765,13 @@ actual fun rememberPlatformLiquidGlassModifier(
                 if (panelLayer.renderEffect !== cachedEffect.effect) {
                     panelLayer.renderEffect = cachedEffect.effect
                 }
-                drawLayer(panelLayer)
+                if (panelScale < 1f) {
+                    scale(scaleX = size.width / pw.toFloat(), scaleY = size.height / ph.toFloat(), pivot = Offset.Zero) {
+                        drawLayer(panelLayer)
+                    }
+                } else {
+                    drawLayer(panelLayer)
+                }
             } else {
                 drawRect(color = drawTint)
             }

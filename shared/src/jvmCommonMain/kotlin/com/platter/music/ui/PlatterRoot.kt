@@ -2707,8 +2707,8 @@ fun PlatterRoot(
                     minRecordIntervalMs = 48L,
                     minRecordIntervalMsProvider = {
                         when {
-                            showListeningRoom -> if (playerState.isPlaying) 250L else 600L
-                            showQueueSheet -> if (playerState.isPlaying) 180L else 450L
+                            showListeningRoom -> if (playerState.isPlaying) 320L else 4_000L
+                            showQueueSheet -> if (playerState.isPlaying) 220L else 4_000L
                             playerState.isPlaying ||
                                 pagerState.isScrollInProgress ||
                                 showWaveTuner ||
@@ -2717,7 +2717,7 @@ fun PlatterRoot(
                                 openedCrate != null ||
                                 kotlin.math.abs(discSwipeFractionState.floatValue) > 0.001f ||
                                 schemeBlendProgress.value < 0.999f -> 64L
-                            else -> 250L
+                            else -> 4_000L
                         }
                     },
                 ),
@@ -2845,6 +2845,11 @@ fun PlatterRoot(
                         )
                     }
             }
+            LaunchedEffect(playerState.currentTrack?.id, curAmbientUrl, deckColors.isDark) {
+                bgBackdrop.lastRecordNanos = 0L
+                discBackdrop.lastRecordNanos = 0L
+                contentBackdrop.lastRecordNanos = 0L
+            }
             // Live full-bleed ambient artwork & cover palette gradient recorded into bgBackdrop
             Box(
                 modifier = Modifier
@@ -2861,7 +2866,7 @@ fun PlatterRoot(
                             ) {
                                 48L
                             } else {
-                                500L
+                                4_000L
                             }
                         },
                     )
@@ -3073,14 +3078,12 @@ fun PlatterRoot(
                         enabled = needsDiscBackdrop,
                         minRecordIntervalMs = 32L,
                         minRecordIntervalMsProvider = {
-                            if (playerState.isPlaying ||
+                            when {
                                 kotlin.math.abs(discSwipeFractionState.floatValue) > 0.001f ||
-                                schemeBlendProgress.value < 0.999f ||
-                                (System.nanoTime() - lastDiscEffectNanos[0]) < 250_000_000L
-                            ) {
-                                32L
-                            } else {
-                                300L
+                                    schemeBlendProgress.value < 0.999f ||
+                                    (System.nanoTime() - lastDiscEffectNanos[0]) < 250_000_000L -> 32L
+                                playerState.isPlaying -> 64L
+                                else -> 4_000L
                             }
                         },
                     )
