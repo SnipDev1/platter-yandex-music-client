@@ -1832,6 +1832,11 @@ private object AndroidHolidayShaderHelper {
     }.getOrNull()
 }
 
+private fun quantizeColorRgb4(color: Color): Int {
+    val argb = color.toArgb()
+    return (((argb ushr 20) and 0xF) shl 8) or (((argb ushr 12) and 0xF) shl 4) or ((argb ushr 4) and 0xF)
+}
+
 @Composable
 actual fun PlatformHolidayFrostVignette(
     isDark: Boolean,
@@ -1846,6 +1851,13 @@ actual fun PlatformHolidayFrostVignette(
         }
     }
     val nativePaint = remember { Paint().apply { isAntiAlias = true } }
+    val vignetteLayer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null) {
+        rememberGraphicsLayer()
+    } else {
+        null
+    }
+    // Cache key: bw, bh, darkQ, priQ, secQ, timeQ
+    val cacheKey = remember { IntArray(6) { -1 } }
     val liveAccentProvider = LocalPlatterLiveAccentProvider.current
     val fallbackScheme = MaterialTheme.colorScheme
     Canvas(modifier = modifier) {
@@ -1863,20 +1875,47 @@ actual fun PlatformHolidayFrostVignette(
             darkMix,
         )
         val frostColor = lerp(baseFrost, envFrost, 0.62f)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null) {
-            val baseWarm = Color(0xFFE6F4FF)
-            val envWarm = lerp(envSec, lerp(envSec, Color.White, 0.24f), darkMix)
-            val warmTint = lerp(baseWarm, envWarm, 0.68f)
-            shader.setFloatUniform("u_resolution", w, h)
-            shader.setFloatUniform("u_time", timeSecProvider())
-            shader.setFloatUniform("u_frostColor", frostColor.red, frostColor.green, frostColor.blue)
-            shader.setFloatUniform("u_warmTint", warmTint.red, warmTint.green, warmTint.blue)
-            shader.setFloatUniform("u_strength", 0.78f + (0.88f - 0.78f) * darkMix)
-            shader.setFloatUniform("u_warmMix", 0.44f)
-            nativePaint.shader = null
-            nativePaint.shader = shader
-            drawIntoCanvas { canvas ->
-                canvas.nativeCanvas.drawRect(0f, 0f, w, h, nativePaint)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null && vignetteLayer != null) {
+            val scaleFactor = 0.4f
+            val bw = (w * scaleFactor).roundToInt().coerceAtLeast(2)
+            val bh = (h * scaleFactor).roundToInt().coerceAtLeast(2)
+            val tVal = timeSecProvider()
+            val darkQ = (darkMix * 15f).roundToInt()
+            val priQ = quantizeColorRgb4(envPri)
+            val secQ = quantizeColorRgb4(envSec)
+            val timeQ = (tVal * 10f).roundToInt()
+            if (cacheKey[0] != bw ||
+                cacheKey[1] != bh ||
+                cacheKey[2] != darkQ ||
+                cacheKey[3] != priQ ||
+                cacheKey[4] != secQ ||
+                cacheKey[5] != timeQ
+            ) {
+                val baseWarm = Color(0xFFE6F4FF)
+                val envWarm = lerp(envSec, lerp(envSec, Color.White, 0.24f), darkMix)
+                val warmTint = lerp(baseWarm, envWarm, 0.68f)
+                shader.setFloatUniform("u_resolution", bw.toFloat(), bh.toFloat())
+                shader.setFloatUniform("u_time", tVal)
+                shader.setFloatUniform("u_frostColor", frostColor.red, frostColor.green, frostColor.blue)
+                shader.setFloatUniform("u_warmTint", warmTint.red, warmTint.green, warmTint.blue)
+                shader.setFloatUniform("u_strength", 0.78f + (0.88f - 0.78f) * darkMix)
+                shader.setFloatUniform("u_warmMix", 0.44f)
+                nativePaint.shader = null
+                nativePaint.shader = shader
+                vignetteLayer.record(size = IntSize(bw, bh)) {
+                    drawIntoCanvas { canvas ->
+                        canvas.nativeCanvas.drawRect(0f, 0f, bw.toFloat(), bh.toFloat(), nativePaint)
+                    }
+                }
+                cacheKey[0] = bw
+                cacheKey[1] = bh
+                cacheKey[2] = darkQ
+                cacheKey[3] = priQ
+                cacheKey[4] = secQ
+                cacheKey[5] = timeQ
+            }
+            scale(scaleX = w / bw.toFloat(), scaleY = h / bh.toFloat(), pivot = Offset.Zero) {
+                drawLayer(vignetteLayer)
             }
         } else {
             drawRect(
@@ -2167,6 +2206,13 @@ actual fun PlatformHolidayDiscFrostOverlay(
         }
     }
     val nativePaint = remember { Paint().apply { isAntiAlias = true } }
+    val frostLayer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null) {
+        rememberGraphicsLayer()
+    } else {
+        null
+    }
+    // Cache key: sidePx, darkQ, priQ, secQ
+    val cacheKey = remember { IntArray(4) { -1 } }
     val liveAccentProvider = LocalPlatterLiveAccentProvider.current
     val fallbackScheme = MaterialTheme.colorScheme
     Canvas(modifier = modifier) {
@@ -2177,26 +2223,41 @@ actual fun PlatformHolidayDiscFrostOverlay(
         val darkMix = live?.darkMix ?: if (isDark) 1f else 0f
         val envPri = live?.primary ?: fallbackScheme.primary
         val envSec = live?.secondary ?: fallbackScheme.secondary
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null) {
-            val angleRad = Math.toRadians(platterAngleProvider().toDouble()).toFloat()
-            val tilt = lightTiltProvider()
-            shader.setFloatUniform("u_center", platterCenter.x, platterCenter.y)
-            shader.setFloatUniform("u_radius", platterRadius)
-            shader.setFloatUniform("u_angleRad", angleRad)
-            shader.setFloatUniform("u_isDark", darkMix)
-            shader.setFloatUniform("u_lightTilt", tilt.x, tilt.y)
-            shader.setFloatUniform("u_envPrimary", envPri.red, envPri.green, envPri.blue)
-            shader.setFloatUniform("u_envSecondary", envSec.red, envSec.green, envSec.blue)
-            nativePaint.shader = null
-            nativePaint.shader = shader
-            drawIntoCanvas { canvas ->
-                canvas.nativeCanvas.drawRect(
-                    (platterCenter.x - platterRadius).coerceAtLeast(0f),
-                    (platterCenter.y - platterRadius).coerceAtLeast(0f),
-                    (platterCenter.x + platterRadius).coerceAtMost(w),
-                    (platterCenter.y + platterRadius).coerceAtMost(h),
-                    nativePaint,
-                )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null && frostLayer != null) {
+            // Bake noise shader at 0.5x disc diameter once per size/palette bucket and rotate the layer on GPU.
+            val side = platterRadius.roundToInt().coerceAtLeast(4)
+            val darkQ = (darkMix * 15f).roundToInt()
+            val priQ = quantizeColorRgb4(envPri)
+            val secQ = quantizeColorRgb4(envSec)
+            if (cacheKey[0] != side || cacheKey[1] != darkQ || cacheKey[2] != priQ || cacheKey[3] != secQ) {
+                val half = side * 0.5f
+                shader.setFloatUniform("u_center", half, half)
+                shader.setFloatUniform("u_radius", half)
+                shader.setFloatUniform("u_angleRad", 0f)
+                shader.setFloatUniform("u_isDark", darkMix)
+                shader.setFloatUniform("u_lightTilt", 0f, 0f)
+                shader.setFloatUniform("u_envPrimary", envPri.red, envPri.green, envPri.blue)
+                shader.setFloatUniform("u_envSecondary", envSec.red, envSec.green, envSec.blue)
+                nativePaint.shader = null
+                nativePaint.shader = shader
+                frostLayer.record(size = IntSize(side, side)) {
+                    drawIntoCanvas { canvas ->
+                        canvas.nativeCanvas.drawRect(0f, 0f, side.toFloat(), side.toFloat(), nativePaint)
+                    }
+                }
+                cacheKey[0] = side
+                cacheKey[1] = darkQ
+                cacheKey[2] = priQ
+                cacheKey[3] = secQ
+            }
+            val angleDeg = platterAngleProvider()
+            val drawScale = (platterRadius * 2f) / side.toFloat()
+            rotate(degrees = angleDeg, pivot = platterCenter) {
+                translate(left = platterCenter.x - platterRadius, top = platterCenter.y - platterRadius) {
+                    scale(scaleX = drawScale, scaleY = drawScale, pivot = Offset.Zero) {
+                        drawLayer(frostLayer)
+                    }
+                }
             }
         } else {
             val frostR = platterRadius * 0.78f

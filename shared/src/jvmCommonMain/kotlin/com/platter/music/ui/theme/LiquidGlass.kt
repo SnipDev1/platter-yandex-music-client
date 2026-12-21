@@ -89,6 +89,9 @@ class LiquidGlassBackdrop(
 
     // Plain counter avoids reading snapshot state inside drawWithContent, which would self-invalidate at 60/120fps.
     private var recordedVersion = 0
+    internal var lastRecordNanos: Long = 0L
+    internal var lastRecordWidth: Float = -1f
+    internal var lastRecordHeight: Float = -1f
 
     internal fun markFrameRecorded() {
         val next = ++recordedVersion
@@ -101,6 +104,9 @@ class LiquidGlassBackdrop(
     }
 
     internal fun markDisabled() {
+        lastRecordNanos = 0L
+        lastRecordWidth = -1f
+        lastRecordHeight = -1f
         Snapshot.withoutReadObservation {
             if (isReady) {
                 isReady = false
@@ -149,9 +155,22 @@ fun rememberLiquidGlassBackdrop(): LiquidGlassBackdrop {
  * Records this composable subtree into [backdrop] so downstream Liquid Glass surfaces
  * can sample, blur, refract, and apply RGB dispersion over the live rendered pixels.
  */
+internal fun shouldRecordBackdrop(
+    isReady: Boolean,
+    sizeChanged: Boolean,
+    minRecordIntervalMs: Long,
+    lastRecordNanos: Long,
+    nowNs: Long,
+): Boolean = !isReady ||
+    sizeChanged ||
+    minRecordIntervalMs <= 0L ||
+    lastRecordNanos == 0L ||
+    (nowNs - lastRecordNanos) >= minRecordIntervalMs * 1_000_000L
+
 fun Modifier.liquidGlassBackdropSource(
     backdrop: LiquidGlassBackdrop,
     enabled: Boolean = true,
+    minRecordIntervalMs: Long = 0L,
 ): Modifier = this
     .onGloballyPositioned { coords ->
         if (!enabled) return@onGloballyPositioned
@@ -165,11 +184,20 @@ fun Modifier.liquidGlassBackdropSource(
             backdrop.markDisabled()
             drawContent()
         } else if (size.width >= 1f && size.height >= 1f) {
-            backdrop.layer.record {
-                this@drawWithContent.drawContent()
+            val nowNs = if (minRecordIntervalMs > 0L) System.nanoTime() else 0L
+            val sizeChanged = backdrop.lastRecordWidth != size.width || backdrop.lastRecordHeight != size.height
+            if (shouldRecordBackdrop(backdrop.isReady, sizeChanged, minRecordIntervalMs, backdrop.lastRecordNanos, nowNs)) {
+                backdrop.layer.record {
+                    this@drawWithContent.drawContent()
+                }
+                backdrop.lastRecordNanos = nowNs
+                backdrop.lastRecordWidth = size.width
+                backdrop.lastRecordHeight = size.height
+                backdrop.markFrameRecorded()
+                drawLayer(backdrop.layer)
+            } else {
+                drawContent()
             }
-            backdrop.markFrameRecorded()
-            drawLayer(backdrop.layer)
         } else {
             drawContent()
         }

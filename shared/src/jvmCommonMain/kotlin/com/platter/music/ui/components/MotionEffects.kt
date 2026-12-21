@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -28,14 +29,20 @@ import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -48,6 +55,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.platter.music.playback.AudioRhythmSnapshot
 import com.platter.music.platform.LocalPlatformUiActions
@@ -61,6 +69,7 @@ import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -838,6 +847,13 @@ fun OrbitalSpectrumHalo(
         }
     }
     val brushCache = remember { OrbitalBrushCache() }
+    val blurLayer = if (canBlur) rememberGraphicsLayer() else null
+    var lastBlurRadiusPx by remember { mutableFloatStateOf(-1f) }
+    if (blurLayer != null) {
+        DisposableEffect(blurLayer) {
+            onDispose { blurLayer.renderEffect = null }
+        }
+    }
 
     LaunchedEffect(animationsActive, latestIsPlaying, latestVisible) {
         if (!animationsActive) {
@@ -897,13 +913,7 @@ fun OrbitalSpectrumHalo(
 
     if (!hasActiveHalo) return
 
-    val canvasMod = if (canBlur) {
-        modifier.blur(radius = 12.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
-    } else {
-        modifier
-    }
-
-    Canvas(modifier = canvasMod) {
+    Canvas(modifier = modifier) {
         @Suppress("UNUSED_VARIABLE")
         val tick = frameTick
         val flipP = menuFlipProgressProvider().coerceIn(0f, 1f)
@@ -1007,115 +1017,140 @@ fun OrbitalSpectrumHalo(
             (1f - effDarkMix).coerceIn(0f, 1f),
             ((effWhiteness - 0.50f) / 0.15f).coerceIn(0f, 1f),
         )
-
-        // Subtle radial aura hugging the outside of the crystal disc
         val coronaAlpha = (alpha * (0.14f + 0.22f * energy + 0.16f * bassP) * lightBoost).coerceIn(0f, 0.44f)
-        if (coronaAlpha > 0.004f) {
-            brushCache.coronaBrush?.let { coronaBrush ->
-                drawCircle(
-                    brush = coronaBrush,
-                    alpha = coronaAlpha,
-                    center = centerOffset,
-                    radius = coronaRadius,
-                )
+
+        val drawHaloContent: DrawScope.() -> Unit = {
+            if (coronaAlpha > 0.004f) {
+                brushCache.coronaBrush?.let { coronaBrush ->
+                    drawCircle(
+                        brush = coronaBrush,
+                        alpha = coronaAlpha,
+                        center = centerOffset,
+                        radius = coronaRadius,
+                    )
+                }
             }
+
+            fun buildAndDrawRibbon(
+                ribbonIdx: Int,
+                bandStart: Int,
+                bandEnd: Int,
+                phaseRad: Float,
+                pulseBoost: Float,
+                maxDispFrac: Float,
+                baseOffsetFrac: Float,
+                glowAlpha: Float,
+                coreAlpha: Float,
+            ) {
+                val path = paths[ribbonIdx]
+                for (i in 0 until ORBITAL_SAMPLES) {
+                    val disp = sampleOrbitalRibbonDisplacement(
+                        spectrum = smoothedBands,
+                        angleRad = angles[i],
+                        phaseRad = phaseRad,
+                        bandStart = bandStart,
+                        bandEnd = bandEnd,
+                        pulseBoost = pulseBoost,
+                    )
+                    val r = baseR + discR * (baseOffsetFrac + maxDispFrac * disp)
+                    xs[i] = cx + cosTable[i] * r
+                    ys[i] = cy + sinTable[i] * r
+                }
+                path.rewind()
+                val lastIdx = ORBITAL_SAMPLES - 1
+                path.moveTo((xs[lastIdx] + xs[0]) * 0.5f, (ys[lastIdx] + ys[0]) * 0.5f)
+                for (i in 0 until ORBITAL_SAMPLES) {
+                    val nextIdx = if (i == lastIdx) 0 else i + 1
+                    path.quadraticTo(xs[i], ys[i], (xs[i] + xs[nextIdx]) * 0.5f, (ys[i] + ys[nextIdx]) * 0.5f)
+                }
+                path.close()
+
+                val gAlpha = (glowAlpha * alpha * lightBoost).coerceIn(0f, 0.72f)
+                val cAlpha = (coreAlpha * alpha * lightBoost).coerceIn(0f, 0.85f)
+                val gBrush = brushCache.glowBrushes[ribbonIdx]
+                val cBrush = brushCache.coreBrushes[ribbonIdx]
+                if (canBlur) {
+                    if (gBrush != null) {
+                        drawPath(path = path, brush = gBrush, alpha = gAlpha, style = ribbonStrokes[ribbonIdx * 2])
+                    }
+                    if (cBrush != null) {
+                        drawPath(path = path, brush = cBrush, alpha = cAlpha, style = ribbonStrokes[ribbonIdx * 2 + 1])
+                    }
+                } else {
+                    val base = ribbonIdx * 3
+                    if (gBrush != null) {
+                        drawPath(path = path, brush = gBrush, alpha = (gAlpha * 0.36f).coerceIn(0f, 0.40f), style = ribbonStrokes[base])
+                        drawPath(path = path, brush = gBrush, alpha = (gAlpha * 0.62f).coerceIn(0f, 0.55f), style = ribbonStrokes[base + 1])
+                    }
+                    if (cBrush != null) {
+                        drawPath(path = path, brush = cBrush, alpha = (cAlpha * 0.72f).coerceIn(0f, 0.70f), style = ribbonStrokes[base + 2])
+                    }
+                }
+            }
+
+            buildAndDrawRibbon(
+                ribbonIdx = 0,
+                bandStart = 0,
+                bandEnd = 8,
+                phaseRad = t * 0.42f,
+                pulseBoost = bassP,
+                maxDispFrac = 0.086f,
+                baseOffsetFrac = 0.006f,
+                glowAlpha = 0.36f + 0.16f * bassP,
+                coreAlpha = 0.44f + 0.20f * bassP,
+            )
+            buildAndDrawRibbon(
+                ribbonIdx = 1,
+                bandStart = 6,
+                bandEnd = 16,
+                phaseRad = -t * 0.55f + 1.8f,
+                pulseBoost = midP,
+                maxDispFrac = 0.064f,
+                baseOffsetFrac = 0.004f,
+                glowAlpha = 0.32f + 0.16f * midP,
+                coreAlpha = 0.40f + 0.20f * midP,
+            )
+            buildAndDrawRibbon(
+                ribbonIdx = 2,
+                bandStart = 13,
+                bandEnd = 23,
+                phaseRad = t * 0.78f + 3.4f,
+                pulseBoost = highP,
+                maxDispFrac = 0.042f,
+                baseOffsetFrac = 0.002f,
+                glowAlpha = 0.26f + 0.14f * highP,
+                coreAlpha = 0.34f + 0.22f * highP,
+            )
         }
 
-        fun buildAndDrawRibbon(
-            ribbonIdx: Int,
-            bandStart: Int,
-            bandEnd: Int,
-            phaseRad: Float,
-            pulseBoost: Float,
-            maxDispFrac: Float,
-            baseOffsetFrac: Float,
-            glowAlpha: Float,
-            coreAlpha: Float,
-        ) {
-            val path = paths[ribbonIdx]
-            for (i in 0 until ORBITAL_SAMPLES) {
-                val disp = sampleOrbitalRibbonDisplacement(
-                    spectrum = smoothedBands,
-                    angleRad = angles[i],
-                    phaseRad = phaseRad,
-                    bandStart = bandStart,
-                    bandEnd = bandEnd,
-                    pulseBoost = pulseBoost,
+        if (blurLayer != null) {
+            // Downscaled Gaussian blur (~8x fewer GPU pixels) matches 12dp low-frequency halo visually.
+            val blurScale = 0.35f
+            val bw = (size.width * blurScale).roundToInt().coerceAtLeast(2)
+            val bh = (size.height * blurScale).roundToInt().coerceAtLeast(2)
+            val sx = bw.toFloat() / size.width
+            val sy = bh.toFloat() / size.height
+            val scaledBlurPx = (12.dp.toPx() * blurScale).coerceAtLeast(1f)
+            if (blurLayer.renderEffect == null || abs(lastBlurRadiusPx - scaledBlurPx) > 0.25f) {
+                blurLayer.renderEffect = BlurEffect(
+                    renderEffect = null,
+                    radiusX = scaledBlurPx,
+                    radiusY = scaledBlurPx,
+                    edgeTreatment = TileMode.Clamp,
                 )
-                val r = baseR + discR * (baseOffsetFrac + maxDispFrac * disp)
-                xs[i] = cx + cosTable[i] * r
-                ys[i] = cy + sinTable[i] * r
+                lastBlurRadiusPx = scaledBlurPx
             }
-            path.rewind()
-            val lastIdx = ORBITAL_SAMPLES - 1
-            path.moveTo((xs[lastIdx] + xs[0]) * 0.5f, (ys[lastIdx] + ys[0]) * 0.5f)
-            for (i in 0 until ORBITAL_SAMPLES) {
-                val nextIdx = if (i == lastIdx) 0 else i + 1
-                path.quadraticTo(xs[i], ys[i], (xs[i] + xs[nextIdx]) * 0.5f, (ys[i] + ys[nextIdx]) * 0.5f)
-            }
-            path.close()
-
-            val gAlpha = (glowAlpha * alpha * lightBoost).coerceIn(0f, 0.72f)
-            val cAlpha = (coreAlpha * alpha * lightBoost).coerceIn(0f, 0.85f)
-            val gBrush = brushCache.glowBrushes[ribbonIdx]
-            val cBrush = brushCache.coreBrushes[ribbonIdx]
-            if (canBlur) {
-                if (gBrush != null) {
-                    drawPath(path = path, brush = gBrush, alpha = gAlpha, style = ribbonStrokes[ribbonIdx * 2])
-                }
-                if (cBrush != null) {
-                    drawPath(path = path, brush = cBrush, alpha = cAlpha, style = ribbonStrokes[ribbonIdx * 2 + 1])
-                }
-            } else {
-                val base = ribbonIdx * 3
-                if (gBrush != null) {
-                    drawPath(path = path, brush = gBrush, alpha = (gAlpha * 0.36f).coerceIn(0f, 0.40f), style = ribbonStrokes[base])
-                    drawPath(path = path, brush = gBrush, alpha = (gAlpha * 0.62f).coerceIn(0f, 0.55f), style = ribbonStrokes[base + 1])
-                }
-                if (cBrush != null) {
-                    drawPath(path = path, brush = cBrush, alpha = (cAlpha * 0.72f).coerceIn(0f, 0.70f), style = ribbonStrokes[base + 2])
+            blurLayer.record(size = IntSize(bw, bh)) {
+                scale(scaleX = sx, scaleY = sy, pivot = Offset.Zero) {
+                    drawHaloContent()
                 }
             }
+            scale(scaleX = 1f / sx, scaleY = 1f / sy, pivot = Offset.Zero) {
+                drawLayer(blurLayer)
+            }
+        } else {
+            drawHaloContent()
         }
-
-        // 1. Outer bass silk ribbon (slow clockwise drift)
-        buildAndDrawRibbon(
-            ribbonIdx = 0,
-            bandStart = 0,
-            bandEnd = 8,
-            phaseRad = t * 0.42f,
-            pulseBoost = bassP,
-            maxDispFrac = 0.086f,
-            baseOffsetFrac = 0.006f,
-            glowAlpha = 0.36f + 0.16f * bassP,
-            coreAlpha = 0.44f + 0.20f * bassP,
-        )
-
-        // 2. Mid vocal / melody silk ribbon (counter-clockwise drift)
-        buildAndDrawRibbon(
-            ribbonIdx = 1,
-            bandStart = 6,
-            bandEnd = 16,
-            phaseRad = -t * 0.55f + 1.8f,
-            pulseBoost = midP,
-            maxDispFrac = 0.064f,
-            baseOffsetFrac = 0.004f,
-            glowAlpha = 0.32f + 0.16f * midP,
-            coreAlpha = 0.40f + 0.20f * midP,
-        )
-
-        // 3. Inner treble filament hugging the crystal rim
-        buildAndDrawRibbon(
-            ribbonIdx = 2,
-            bandStart = 13,
-            bandEnd = 23,
-            phaseRad = t * 0.78f + 3.4f,
-            pulseBoost = highP,
-            maxDispFrac = 0.042f,
-            baseOffsetFrac = 0.002f,
-            glowAlpha = 0.26f + 0.14f * highP,
-            coreAlpha = 0.34f + 0.22f * highP,
-        )
     }
 }
 

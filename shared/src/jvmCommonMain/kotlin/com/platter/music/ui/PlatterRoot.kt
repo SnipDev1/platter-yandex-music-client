@@ -715,10 +715,27 @@ fun PlatterRoot(
         }
     }
 
+    var lastRecapCacheKey by remember { mutableStateOf<Any?>(null) }
     val needRecapLoad = showRecap || showHolidayRecap || preloadHolidayRecap
-    LaunchedEffect(needRecapLoad, recapPeriod, listeningStats, personalTopTrackIds, recapReloadTick) {
+    val recapStatsSignature = remember(listeningStats, recapPeriod) {
+        var totalAll = 0
+        var totalPeriod = 0
+        var maxLastPlayed = 0L
+        for (st in listeningStats.trackStats.values) {
+            totalAll += st.allTimeCount
+            totalPeriod += st.countFor(recapPeriod)
+            if (st.lastPlayedAtMs > maxLastPlayed) maxLastPlayed = st.lastPlayedAtMs
+        }
+        Triple(listeningStats.trackStats.size, totalAll to totalPeriod, maxLastPlayed)
+    }
+    LaunchedEffect(needRecapLoad, recapPeriod, recapStatsSignature, personalTopTrackIds, recapReloadTick) {
         if (!needRecapLoad) {
-            currentRecap = null
+            isRecapLoading = false
+            recapErrorMessage = null
+            return@LaunchedEffect
+        }
+        val key = listOf<Any>(recapPeriod, recapStatsSignature, personalTopTrackIds, recapReloadTick)
+        if (currentRecap != null && lastRecapCacheKey == key) {
             isRecapLoading = false
             recapErrorMessage = null
             return@LaunchedEffect
@@ -747,6 +764,7 @@ fun PlatterRoot(
         }
         res.onSuccess { computed ->
             currentRecap = computed
+            lastRecapCacheKey = key
         }.onFailure { err ->
             recapErrorMessage = err.localizedMessage ?: strings.syncFailedMsg
         }
@@ -2666,7 +2684,11 @@ fun PlatterRoot(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .liquidGlassBackdropSource(contentBackdrop, enabled = needsContentBackdrop),
+                .liquidGlassBackdropSource(
+                    contentBackdrop,
+                    enabled = needsContentBackdrop,
+                    minRecordIntervalMs = if (showListeningRoom) 16L else 48L,
+                ),
         ) {
             val mainAreaOccluded = showSearch || openedArtistId != null || showSettings || showRecap || showHolidayRecap || activeRztTrack != null
             val visibleAmbientUrls = remember(curAmbientUrl, prevAmbientUrl, nextAmbientUrl) {
@@ -4488,10 +4510,12 @@ private fun PlatterHolidayAmbientLayers(
     HolidayProductionBackdropLayer(
         isDark = isDark,
         animationsActive = animationsActive,
+        showCornerOrbs = false,
         modifier = Modifier.fillMaxSize(),
     )
     HolidaySnowPlaneFullCanvas(
         plane = 0,
+        includeBackdropOrbs = true,
         modifier = Modifier.fillMaxSize(),
     )
     HolidayLikeBlizzardOverlay(

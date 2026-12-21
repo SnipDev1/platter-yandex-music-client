@@ -1,5 +1,6 @@
 package com.platter.music.ui.holiday
 
+import androidx.compose.ui.graphics.Color
 import com.platter.music.domain.ListeningRecap
 import com.platter.music.domain.MonthlyBucket
 import com.platter.music.domain.PlayStatsPeriod
@@ -13,6 +14,7 @@ import com.platter.music.playback.AudioRhythmSnapshot
 import com.platter.music.ui.theme.EnglishStrings
 import com.platter.music.ui.theme.RussianStrings
 import com.platter.music.ui.theme.UkrainianStrings
+import com.platter.music.ui.theme.shouldRecordBackdrop
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -349,5 +351,26 @@ class HolidayRecapSoundtrackTest {
             assertTrue("Non-finite position y[$i]=${sim.y[i]}", sim.y[i].isFinite())
             assertTrue("Non-finite rotDeg[$i]=${sim.rotDeg[i]}", sim.rotDeg[i].isFinite())
         }
+    }
+
+    @Test
+    fun `quantizeRgb4 buckets near colors and keeps channels distinct`() {
+        assertEquals(0x000, quantizeRgb4(Color(0xFF000000)))
+        assertEquals(0xFFF, quantizeRgb4(Color(0xFFFFFFFF)))
+        assertEquals(0xF00, quantizeRgb4(Color(0xFFFF0000)))
+        assertEquals(0x0F0, quantizeRgb4(Color(0xFF00FF00)))
+        assertEquals(0x00F, quantizeRgb4(Color(0xFF0000FF)))
+        assertEquals(quantizeRgb4(Color(0xFF123456)), quantizeRgb4(Color(0xFF1E3A5F)))
+        assertNotEquals(quantizeRgb4(Color(0xFF103050)), quantizeRgb4(Color(0xFF203050)))
+    }
+
+    @Test
+    fun `shouldRecordBackdrop throttles steady frames and forces first or resized frame`() {
+        assertTrue(shouldRecordBackdrop(isReady = false, sizeChanged = false, minRecordIntervalMs = 48L, lastRecordNanos = 100L, nowNs = 101L))
+        assertTrue(shouldRecordBackdrop(isReady = true, sizeChanged = true, minRecordIntervalMs = 48L, lastRecordNanos = 100L, nowNs = 101L))
+        assertTrue(shouldRecordBackdrop(isReady = true, sizeChanged = false, minRecordIntervalMs = 0L, lastRecordNanos = 100L, nowNs = 101L))
+        assertTrue(shouldRecordBackdrop(isReady = true, sizeChanged = false, minRecordIntervalMs = 48L, lastRecordNanos = 0L, nowNs = 10_000_000L))
+        assertFalse(shouldRecordBackdrop(isReady = true, sizeChanged = false, minRecordIntervalMs = 48L, lastRecordNanos = 100_000_000L, nowNs = 147_999_999L))
+        assertTrue(shouldRecordBackdrop(isReady = true, sizeChanged = false, minRecordIntervalMs = 48L, lastRecordNanos = 100_000_000L, nowNs = 148_000_000L))
     }
 }

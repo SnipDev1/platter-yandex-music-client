@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -151,51 +152,61 @@ fun rememberProductionHolidayGlassDecorator(
 fun HolidayProductionBackdropLayer(
     isDark: Boolean,
     animationsActive: Boolean,
+    showCornerOrbs: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
-    val timeSec = rememberHolidayClockSec(animationsActive, minStepNs = 40_000_000L)
-    val orbSprites = remember(isDark) {
-        val alpha = if (isDark) 0.07f else 0.045f
-        Array(CORNER_ORB_ANCHORS.size) { idx ->
-            val col = PINE_BOUGH_BULBS[idx % PINE_BOUGH_BULBS.size]
-            bakeSnowSprite(64) {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        0f to col.copy(alpha = alpha),
-                        1f to Color.Transparent,
-                        center = Offset(32f, 32f),
-                        radius = 31f,
-                    ),
-                    radius = 31f,
-                    center = Offset(32f, 32f),
-                )
-            }
-        }
-    }
     PlatformHolidayFrostVignette(
         isDark = isDark,
         timeSecProvider = { 1.2f },
         modifier = modifier,
     )
+    if (!showCornerOrbs) return
+    val timeSec = rememberHolidayClockSec(animationsActive, minStepNs = 40_000_000L)
+    val orbSprites = remember(isDark) { buildHolidayCornerOrbSprites(isDark) }
     Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        if (w <= 2f || h <= 2f) return@Canvas
-        val t = timeSec.value
-        val minDim = minOf(w, h)
-        for (idx in CORNER_ORB_ANCHORS.indices) {
-            val anchor = CORNER_ORB_ANCHORS[idx]
-            val cx = w * (anchor[0] + 0.015f * sin(t * 0.45f + idx))
-            val cy = h * (anchor[1] + 0.012f * cos(t * 0.35f + idx))
-            val rad = minDim * anchor[2]
-            drawSpriteCentered(
-                sprite = orbSprites[idx],
-                cx = cx,
-                cy = cy,
-                radiusPx = rad * (32f / 31f),
-                alpha = 1f,
+        drawHolidayCornerOrbs(orbSprites = orbSprites, timeSec = timeSec.value)
+    }
+}
+
+internal fun buildHolidayCornerOrbSprites(isDark: Boolean): Array<ImageBitmap> {
+    val alpha = if (isDark) 0.07f else 0.045f
+    return Array(CORNER_ORB_ANCHORS.size) { idx ->
+        val col = PINE_BOUGH_BULBS[idx % PINE_BOUGH_BULBS.size]
+        bakeSnowSprite(64) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0f to col.copy(alpha = alpha),
+                    1f to Color.Transparent,
+                    center = Offset(32f, 32f),
+                    radius = 31f,
+                ),
+                radius = 31f,
+                center = Offset(32f, 32f),
             )
         }
+    }
+}
+
+private fun DrawScope.drawHolidayCornerOrbs(
+    orbSprites: Array<ImageBitmap>,
+    timeSec: Float,
+) {
+    val w = size.width
+    val h = size.height
+    if (w <= 2f || h <= 2f) return
+    val minDim = minOf(w, h)
+    for (idx in CORNER_ORB_ANCHORS.indices) {
+        val anchor = CORNER_ORB_ANCHORS[idx]
+        val cx = w * (anchor[0] + 0.015f * sin(timeSec * 0.45f + idx))
+        val cy = h * (anchor[1] + 0.012f * cos(timeSec * 0.35f + idx))
+        val rad = minDim * anchor[2]
+        drawSpriteCentered(
+            sprite = orbSprites[idx],
+            cx = cx,
+            cy = cy,
+            radiusPx = rad * (32f / 31f),
+            alpha = 1f,
+        )
     }
 }
 
@@ -682,15 +693,24 @@ fun rememberHolidaySnowfallState(
 @Composable
 fun HolidaySnowPlaneFullCanvas(
     plane: Int,
+    includeBackdropOrbs: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val snowState = LocalHolidaySnowfallState.current ?: return
     if (!snowState.enabled) return
+    val orbSprites = if (includeBackdropOrbs && plane == 0) {
+        remember(snowState.isDark) { buildHolidayCornerOrbSprites(snowState.isDark) }
+    } else {
+        null
+    }
     Canvas(modifier = modifier) {
         @Suppress("UNUSED_EXPRESSION")
         snowState.frameTickProvider()
         val pageOffset = snowState.pageOffsetProvider()
         if (size.width <= 2f || size.height <= 2f) return@Canvas
+        if (orbSprites != null) {
+            drawHolidayCornerOrbs(orbSprites = orbSprites, timeSec = snowState.simulation.gustClock)
+        }
         drawHolidaySnowfallPlane(
             sim = snowState.simulation,
             targetPlane = plane,
@@ -1072,6 +1092,7 @@ fun HolidayTopGarlandOverlay(
         }
     }
 
+    val garlandCache = remember { HolidayGarlandCache() }
     Canvas(
         modifier = modifier
             .fillMaxWidth()
@@ -1104,6 +1125,7 @@ fun HolidayTopGarlandOverlay(
             secondaryColor = sec,
             audioEnergy = smoothEnergy,
             beatPulse = smoothBeat,
+            cache = garlandCache,
         )
     }
 }
@@ -1117,6 +1139,7 @@ fun HolidayProductionForegroundLayer(
     modifier: Modifier = Modifier,
 ) {
     val timeSec = rememberHolidayClockSec(animationsActive)
+    val garlandCache = remember { HolidayGarlandCache() }
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
@@ -1130,6 +1153,7 @@ fun HolidayProductionForegroundLayer(
             width = w,
             baseY = baseY,
             isLandscape = isLandscape,
+            cache = garlandCache,
         )
     }
 }
@@ -1491,6 +1515,229 @@ private val PINE_BOUGH_BULBS = listOf(
     Color(0xFFFFEAB5),
 )
 
+internal fun quantizeRgb4(color: Color): Int {
+    val argb = color.toArgb()
+    val r = (argb ushr 20) and 0xF
+    val g = (argb ushr 12) and 0xF
+    val b = (argb ushr 4) and 0xF
+    return (r shl 8) or (g shl 4) or b
+}
+
+internal class HolidayGarlandCache {
+    var staticBitmap: ImageBitmap? = null
+    var glowSprites: Array<ImageBitmap>? = null
+    var bulbSprites: Array<ImageBitmap>? = null
+    var bulbX: FloatArray = FloatArray(0)
+    var bulbY: FloatArray = FloatArray(0)
+    var bulbCount: Int = 0
+    private var lastW: Int = -1
+    private var lastH: Int = -1
+    private var lastBaseY: Int = -1
+    private var lastDensity: Float = -1f
+    private var lastIsDark: Boolean? = null
+    private var lastIsLandscape: Boolean? = null
+    private var lastPriQ: Int = -1
+    private var lastSecQ: Int = -1
+    private var lastColorBakeNs: Long = 0L
+
+    fun ensureStaticAndSprites(
+        wInt: Int,
+        hInt: Int,
+        baseYPx: Float,
+        density: Float,
+        layoutDirection: LayoutDirection,
+        isDark: Boolean,
+        isLandscape: Boolean,
+        primaryColor: Color,
+        secondaryColor: Color,
+    ) {
+        val baseYInt = baseYPx.roundToInt()
+        val priQ = quantizeRgb4(primaryColor)
+        val secQ = quantizeRgb4(secondaryColor)
+        val layoutChanged = staticBitmap == null ||
+            lastW != wInt ||
+            lastH != hInt ||
+            lastBaseY != baseYInt ||
+            lastDensity != density ||
+            lastIsDark != isDark ||
+            lastIsLandscape != isLandscape
+        val colorChanged = glowSprites == null || bulbSprites == null || lastPriQ != priQ || lastSecQ != secQ
+        val nowNs = if (!layoutChanged && colorChanged) System.nanoTime() else 0L
+        // Throttle color-only rebakes during crossfades so we never allocate bitmaps every frame.
+        if (!layoutChanged && (!colorChanged || (lastColorBakeNs != 0L && (nowNs - lastColorBakeNs) < 120_000_000L))) {
+            return
+        }
+
+        val width = wInt.toFloat()
+        val segments = if (isLandscape) 5 else 3
+        val segW = width / segments
+        val sag = (if (isLandscape) 15f else 13f) * density
+        fun curvePos(t: Float): Offset {
+            val x = width * t
+            val segT = (t * segments) % 1f
+            val y = baseYPx + 2.4f * (1f - segT) * segT * sag
+            return Offset(x, y)
+        }
+        fun curveTangentDeg(t: Float): Float {
+            val p0 = curvePos((t - 0.005f).coerceIn(0f, 1f))
+            val p1 = curvePos((t + 0.005f).coerceIn(0f, 1f))
+            return Math.toDegrees(atan2((p1.y - p0.y).toDouble(), (p1.x - p0.x).toDouble())).toFloat()
+        }
+
+        val count = (width / (29f * density)).toInt().coerceIn(10, 28)
+        if (bulbX.size != count) {
+            bulbX = FloatArray(count)
+            bulbY = FloatArray(count)
+        }
+        bulbCount = count
+        val baseBulbR = 3.5f * density
+        for (i in 1 until count) {
+            val anchor = curvePos(i.toFloat() / count.toFloat())
+            bulbX[i] = anchor.x
+            bulbY[i] = anchor.y + baseBulbR * 1.15f
+        }
+
+        val bmp = ImageBitmap(wInt, hInt, ImageBitmapConfig.Argb8888, hasAlpha = true)
+        val canvas = ComposeGraphicsCanvas(bmp)
+        CanvasDrawScope().draw(
+            density = Density(density),
+            layoutDirection = layoutDirection,
+            canvas = canvas,
+            size = Size(wInt.toFloat(), hInt.toFloat()),
+        ) {
+            val secAmbient = lerp(secondaryColor, Color(0xFF0E2B1E), 0.78f)
+            val frostHighlight = lerp(
+                if (isDark) Color(0xFFE2F2FF) else Color(0xFF6B94BA),
+                lerp(primaryColor, Color.White, if (isDark) 0.55f else 0.35f),
+                0.32f,
+            )
+            val needleCount = (width / 6.dp.toPx()).toInt().coerceIn(48, 150)
+            for (i in 0..needleCount) {
+                val t = i.toFloat() / needleCount.toFloat()
+                val pt = curvePos(t)
+                val h = holidayHash01(i * 43 + 17)
+                val angDeg = curveTangentDeg(t) + (if (i % 2 == 0) 1f else -1f) * (35f + h * 48f)
+                val len = 7.dp.toPx() + h * 6.dp.toPx()
+                val angRad = Math.toRadians(angDeg.toDouble())
+                val end = Offset(pt.x + len * cos(angRad).toFloat(), pt.y + len * sin(angRad).toFloat())
+                val pineRaw = when {
+                    i % 4 == 0 -> if (isDark) Color(0xFF2E7A56) else Color(0xFF1F5E40)
+                    i % 3 == 0 -> Color(0xFF17452F)
+                    else -> Color(0xFF1E573B)
+                }
+                val pineBase = lerp(pineRaw, secAmbient, 0.18f)
+                drawLine(
+                    color = pineBase.copy(alpha = 0.90f),
+                    start = pt,
+                    end = end,
+                    strokeWidth = 1.4.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+                if (i % 2 == 0) {
+                    val frostTipStart = Offset(pt.x + (end.x - pt.x) * 0.58f, pt.y + (end.y - pt.y) * 0.58f)
+                    drawLine(
+                        color = frostHighlight.copy(alpha = if (isDark) 0.72f else 0.65f),
+                        start = frostTipStart,
+                        end = end,
+                        strokeWidth = 1.1.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                }
+            }
+            val mainWire = Path().apply {
+                moveTo(0f, baseYPx)
+                for (s in 0 until segments) {
+                    val x0 = s * segW
+                    val x2 = (s + 1) * segW
+                    quadraticTo((x0 + x2) * 0.5f, baseYPx + sag * 1.2f, x2, baseYPx)
+                }
+            }
+            val wireDark = if (isDark) Color(0xFF28342A) else Color(0xFF2F3B30)
+            val wireHighlight = if (isDark) Color(0xFF7D6B4F) else Color(0xFF69583E)
+            drawPath(path = mainWire, color = wireDark.copy(alpha = 0.92f), style = Stroke(width = 2.1.dp.toPx(), cap = StrokeCap.Round))
+            drawPath(path = mainWire, color = wireHighlight.copy(alpha = 0.48f), style = Stroke(width = 0.8.dp.toPx(), cap = StrokeCap.Round))
+
+            val socketColor = if (isDark) Color(0xFF2B2A28) else Color(0xFF3A352E)
+            for (i in 1 until count) {
+                val t = i.toFloat() / count.toFloat()
+                val anchor = curvePos(t)
+                val rotDeg = curveTangentDeg(t)
+                rotate(degrees = rotDeg * 0.4f, pivot = anchor) {
+                    drawRoundRect(
+                        color = socketColor,
+                        topLeft = Offset(anchor.x - baseBulbR * 0.48f, anchor.y - 0.5.dp.toPx()),
+                        size = Size(baseBulbR * 0.96f, baseBulbR * 0.65f),
+                        cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx()),
+                    )
+                }
+                if (!isDark) {
+                    drawCircle(color = Color(0x4A3A2B18), radius = baseBulbR * 1.18f, center = Offset(bulbX[i], bulbY[i]))
+                }
+            }
+        }
+        bmp.prepareToDraw()
+        staticBitmap = bmp
+
+        if (colorChanged) {
+            val envBulbs = arrayOf(
+                lerp(Color(0xFFFFD478), primaryColor, 0.28f),
+                lerp(primaryColor, Color.White, if (isDark) 0.24f else 0.14f),
+                lerp(Color(0xFFE6F6FF), secondaryColor, 0.34f),
+                lerp(Color(0xFFF25C54), secondaryColor, 0.42f),
+            )
+            glowSprites = Array(envBulbs.size) { idx ->
+                val col = envBulbs[idx]
+                bakeSnowSprite(48) {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            0f to col,
+                            0.55f to col.copy(alpha = 0.36f),
+                            1f to Color.Transparent,
+                            center = Offset(24f, 24f),
+                            radius = 23f,
+                        ),
+                        radius = 23f,
+                        center = Offset(24f, 24f),
+                    )
+                }
+            }
+            bulbSprites = Array(envBulbs.size) { idx ->
+                val col = envBulbs[idx]
+                bakeSnowSprite(24) {
+                    val c = Offset(12f, 12f)
+                    val br = 11f
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            0f to Color.White,
+                            0.42f to lerp(col, Color.White, 0.48f),
+                            1f to col,
+                            center = c,
+                            radius = br,
+                        ),
+                        radius = br,
+                        center = c,
+                    )
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.90f),
+                        radius = br * 0.30f,
+                        center = Offset(c.x - br * 0.32f, c.y - br * 0.32f),
+                    )
+                }
+            }
+            lastColorBakeNs = if (nowNs != 0L) nowNs else System.nanoTime()
+        }
+
+        lastW = wInt
+        lastH = hInt
+        lastBaseY = baseYInt
+        lastDensity = density
+        lastIsDark = isDark
+        lastIsLandscape = isLandscape
+        lastPriQ = priQ
+        lastSecQ = secQ
+    }
+}
+
 internal fun DrawScope.drawPineBoughGarland(
     isDark: Boolean,
     timeSec: Float,
@@ -1501,7 +1748,47 @@ internal fun DrawScope.drawPineBoughGarland(
     secondaryColor: Color = Color(0xFFE6F6FF),
     audioEnergy: Float = 0f,
     beatPulse: Float = 0f,
+    cache: HolidayGarlandCache? = null,
 ) {
+    val clampedEnergy = audioEnergy.coerceIn(0f, 1f)
+    val clampedBeat = beatPulse.coerceIn(0f, 1f)
+    if (cache != null) {
+        val wInt = width.roundToInt().coerceAtLeast(2)
+        val hInt = size.height.roundToInt().coerceAtLeast(2)
+        cache.ensureStaticAndSprites(
+            wInt = wInt,
+            hInt = hInt,
+            baseYPx = baseY,
+            density = density,
+            layoutDirection = layoutDirection,
+            isDark = isDark,
+            isLandscape = isLandscape,
+            primaryColor = primaryColor,
+            secondaryColor = secondaryColor,
+        )
+        val staticBmp = cache.staticBitmap
+        val glows = cache.glowSprites
+        val bulbs = cache.bulbSprites
+        if (staticBmp != null && glows != null && bulbs != null) {
+            drawImage(image = staticBmp, topLeft = Offset.Zero)
+            val baseBulbR = 3.5.dp.toPx()
+            val count = cache.bulbCount
+            for (i in 1 until count) {
+                val beatReact = if (i % 2 == 0) clampedBeat else (clampedBeat * 0.45f + clampedEnergy * 0.55f)
+                val twinkle = (0.74f + 0.20f * sin(timeSec * 2.2f + i * 1.35f) + 0.26f * beatReact).coerceIn(0.55f, 1.35f)
+                val r = baseBulbR * (1f + 0.12f * beatReact)
+                val bx = cache.bulbX[i]
+                val by = cache.bulbY[i]
+                val glowR = r * (3.6f + 1.45f * beatReact)
+                val glowAlpha = ((if (isDark) 0.50f else 0.32f) * twinkle + 0.20f * beatReact).coerceIn(0f, 0.92f)
+                val idx = i % glows.size
+                drawSpriteCentered(glows[idx], bx, by, glowR * (24f / 23f), glowAlpha)
+                drawSpriteCentered(bulbs[idx], bx, by, r * (12f / 11f), 1f)
+            }
+            return
+        }
+    }
+
     val segments = if (isLandscape) 5 else 3
     val segW = width / segments
     val sag = if (isLandscape) 15.dp.toPx() else 13.dp.toPx()
@@ -1523,7 +1810,7 @@ internal fun DrawScope.drawPineBoughGarland(
     val frostHighlight = lerp(
         if (isDark) Color(0xFFE2F2FF) else Color(0xFF6B94BA),
         lerp(primaryColor, Color.White, if (isDark) 0.55f else 0.35f),
-        0.28f + 0.14f * audioEnergy.coerceIn(0f, 1f),
+        0.28f + 0.14f * clampedEnergy,
     )
 
     val needleCount = (width / 6.dp.toPx()).toInt().coerceIn(48, 150)
@@ -1579,8 +1866,6 @@ internal fun DrawScope.drawPineBoughGarland(
         lerp(Color(0xFFE6F6FF), secondaryColor, 0.34f),
         lerp(Color(0xFFF25C54), secondaryColor, 0.42f),
     )
-    val clampedEnergy = audioEnergy.coerceIn(0f, 1f)
-    val clampedBeat = beatPulse.coerceIn(0f, 1f)
 
     val bulbCount = (width / 29.dp.toPx()).toInt().coerceIn(10, 28)
     for (i in 1 until bulbCount) {

@@ -511,11 +511,14 @@ object ListeningRecapCalculator {
         }
         val peakMonth = monthlyActivity.filter { it.count > 0.0 }.maxByOrNull { it.count }
 
-        val sortedPeriodTracks = periodTrackList.sortedWith(
-            compareByDescending<Pair<TrackListeningStats, Int>> { it.second }
-                .thenByDescending { it.first.allTimeCount }
-                .thenBy { tracksById[it.first.trackId]?.title ?: it.first.trackId },
-        )
+        val sortedPeriodTracks = periodTrackList
+            .map { pair -> Triple(pair.first, pair.second, tracksById[pair.first.trackId]?.title ?: pair.first.trackId) }
+            .sortedWith(
+                compareByDescending<Triple<TrackListeningStats, Int, String>> { it.second }
+                    .thenByDescending { it.first.allTimeCount }
+                    .thenBy { it.third },
+            )
+            .map { (st, plays, _) -> st to plays }
 
         val topTracks = sortedPeriodTracks
             .take(50)
@@ -663,12 +666,13 @@ object ListeningRecapCalculator {
         // Forgotten favorites: >= 5 all-time plays, 0 plays in last 30 days
         val forgottenFavorites = snapshot.trackStats.values
             .filter { it.allTimeCount >= 5 && it.monthCount == 0 }
+            .map { st -> st to (tracksById[st.trackId]?.title ?: st.trackId) }
             .sortedWith(
-                compareByDescending<TrackListeningStats> { it.allTimeCount }
-                    .thenBy { tracksById[it.trackId]?.title ?: it.trackId },
+                compareByDescending<Pair<TrackListeningStats, String>> { it.first.allTimeCount }
+                    .thenBy { it.second },
             )
             .take(5)
-            .mapIndexed { idx, st ->
+            .mapIndexed { idx, (st, _) ->
                 val tr = tracksById[st.trackId]
                 RecapTrackEntry(
                     rank = idx + 1,
