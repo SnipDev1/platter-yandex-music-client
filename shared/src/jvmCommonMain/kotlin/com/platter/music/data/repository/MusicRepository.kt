@@ -80,6 +80,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -95,9 +97,12 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -122,6 +127,9 @@ class MusicRepository(
     private val playlistMutationMutex = Mutex()
     private val playlistAutoSyncMutex = Mutex()
     @Volatile private var playlistAutoSyncJob: Job? = null
+    @Volatile private var playlistAutoSyncEpoch: Int = -1
+    @Volatile private var lastPlaylistPreloadMs: Long = 0L
+    private val unavailableLyricsUntilMs = ConcurrentHashMap<String, Long>()
     private var lastPlaylistAddKey: String? = null
     private var lastPlaylistAddMonoNs: Long = 0L
     private val statsAuthMutex = Mutex()
@@ -725,7 +733,14 @@ class MusicRepository(
     }
 
     private fun launchExistingPlaylistsAutoSync(epoch: Int) {
-        playlistAutoSyncJob?.cancel()
+        if (playlistAutoSyncEpoch == epoch && playlistAutoSyncJob?.isActive == true) {
+            return
+        }
+        if (playlistAutoSyncEpoch != epoch) {
+            playlistAutoSyncJob?.cancel()
+            lastPlaylistPreloadMs = 0L
+        }
+        playlistAutoSyncEpoch = epoch
         playlistAutoSyncJob = repoScope.launch {
             playlistAutoSyncMutex.withLock {
                 if (sessionEpoch.get() != epoch) return@withLock
@@ -870,15 +885,21 @@ class MusicRepository(
                     }
                 }
 
-                // Phase B: Auto-preload tracks for existing USER_PLAYLIST crates (including server up_* tracks)
-                val userPlaylists = runCatching {
-                    dao.observeCrates().first().map { it.toDomain() }
-                        .filter { it.type == CrateType.USER_PLAYLIST }
-                        .take(50)
-                }.getOrDefault(emptyList())
-                for (pl in userPlaylists) {
-                    if (sessionEpoch.get() != epoch) return@withLock
-                    runCatching { loadCrateTracks(pl) }
+                // Phase B: Auto-preload tracks for existing USER_PLAYLIST crates whose cache is empty or count changed
+                val nowMs = System.currentTimeMillis()
+                if (nowMs - lastPlaylistPreloadMs >= 5 * 60_000L) {
+                    lastPlaylistPreloadMs = nowMs
+                    val userPlaylists = runCatching {
+                        dao.observeCrates().first().map { it.toDomain() }
+                            .filter { it.type == CrateType.USER_PLAYLIST }
+                            .take(50)
+                    }.getOrDefault(emptyList())
+                    for (pl in userPlaylists) {
+                        if (sessionEpoch.get() != epoch) return@withLock
+                        val cachedCount = runCatching { dao.getTracksForCrate(pl.id).size }.getOrDefault(0)
+                        if (pl.trackCount > 0 && cachedCount == pl.trackCount) continue
+                        runCatching { loadCrateTracks(pl) }
+                    }
                 }
             }
         }
@@ -2498,8 +2519,12 @@ class MusicRepository(
         if (offlineManager.getLocalFileIfReady(trackId) != null && cached != null && (!fcHasLyrics || cachedSource == "fckcensor")) {
             return@withContext cached
         }
-        if (cached != null && (cachedSource == "yandex" || cachedSource == "fckcensor" || cachedSource == "lrclib") && (!fcHasLyrics || cachedSource == "fckcensor")) {
+        if (cached != null && (cachedSource == "yandex" || cachedSource == "fckcensor" || cachedSource == "lrclib" || cachedSource == "whisper") && (!fcHasLyrics || cachedSource == "fckcensor")) {
             return@withContext cached
+        }
+        val negUntil = unavailableLyricsUntilMs[trackId] ?: 0L
+        if (cached == null && negUntil > System.currentTimeMillis()) {
+            return@withContext LyricsResult.Unavailable
         }
         val yandexRemote = if (trackId.startsWith("up_")) {
             null
@@ -2507,11 +2532,13 @@ class MusicRepository(
             runCatching { api.getTrackLyrics(trackId) }.getOrNull()
         }
         if (yandexRemote is LyricsResult.Synced || yandexRemote is LyricsResult.Plain) {
+            unavailableLyricsUntilMs.remove(trackId)
             offlineManager.cacheTrackLyrics(trackId, yandexRemote, source = "yandex")
             return@withContext yandexRemote
         }
 
         if (vpsDecoded != null) {
+            unavailableLyricsUntilMs.remove(trackId)
             offlineManager.cacheTrackLyrics(trackId, vpsDecoded.first, source = vpsDecoded.second)
             return@withContext vpsDecoded.first
         }
@@ -2519,18 +2546,25 @@ class MusicRepository(
         val lrclib = runCatching { lrclibApi.getLyrics(track) }.getOrNull()
         when (lrclib) {
             is LyricsResult.Synced -> {
+                unavailableLyricsUntilMs.remove(trackId)
                 val res = lrclib.copy(sourceKind = LyricsSourceKind.LRCLIB, sourceLabel = "LRCLIB")
                 offlineManager.cacheTrackLyrics(trackId, res, source = "lrclib")
                 uploadSharedLrclibAsync(trackId, res)
                 res
             }
             is LyricsResult.Plain -> {
+                unavailableLyricsUntilMs.remove(trackId)
                 val res = lrclib.copy(sourceKind = LyricsSourceKind.LRCLIB, sourceLabel = "LRCLIB")
                 offlineManager.cacheTrackLyrics(trackId, res, source = "lrclib")
                 uploadSharedLrclibAsync(trackId, res)
                 res
             }
-            else -> cached ?: LyricsResult.Unavailable
+            else -> {
+                if (cached == null) {
+                    unavailableLyricsUntilMs[trackId] = System.currentTimeMillis() + 10 * 60_000L
+                }
+                cached ?: LyricsResult.Unavailable
+            }
         }
     }
 
@@ -2569,6 +2603,7 @@ class MusicRepository(
         } else {
             LyricsResult.Plain(fullText, sourceKind = LyricsSourceKind.PERSONAL)
         }
+        unavailableLyricsUntilMs.remove(track.id)
         offlineManager.cacheTrackLyrics(track.id, result, source = "personal")
         val dto = UserLyricsUpsertRequestDto(
             isSynced = isSynced,
@@ -2599,6 +2634,7 @@ class MusicRepository(
                 customEntryId = entry.id,
             )
         }
+        unavailableLyricsUntilMs.remove(track.id)
         offlineManager.cacheTrackLyrics(track.id, result, source = "custom:${entry.id}:${author.orEmpty()}")
         withStatsJwt { jwt, _ ->
             statsApi.putUserLyrics(jwt, track.id, UserLyricsUpsertRequestDto(customEntryId = entry.id))
@@ -2607,6 +2643,7 @@ class MusicRepository(
     }
 
     suspend fun resetCustomOrPersonalLyrics(track: Track): LyricsResult = withContext(Dispatchers.IO) {
+        unavailableLyricsUntilMs.remove(track.id)
         dao.deleteTrackLyrics(track.id)
         runCatching {
             withStatsJwt { jwt, _ -> statsApi.deleteUserLyrics(jwt, track.id) }
@@ -2697,14 +2734,32 @@ class MusicRepository(
                             val dl = File(paths.cacheDir, "asr_src_${System.nanoTime()}.bin")
                             tempFile = dl
                             val req = okhttp3.Request.Builder().url(stream.url).get().build()
-                            api.httpClient.newCall(req).execute().use { resp ->
-                                if (!resp.isSuccessful) error("Audio download failed (HTTP ${resp.code})")
-                                val body = resp.body ?: error("Empty audio response")
+                            val call = api.httpClient.newCall(req)
+                            val resp = suspendCancellableCoroutine<okhttp3.Response> { cont ->
+                                cont.invokeOnCancellation { call.cancel() }
+                                call.enqueue(object : okhttp3.Callback {
+                                    override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
+                                        if (cont.isActive) cont.resumeWithException(e)
+                                    }
+
+                                    override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                                        if (cont.isActive) {
+                                            cont.resume(response) { _, _, _ -> response.close() }
+                                        } else {
+                                            response.close()
+                                        }
+                                    }
+                                })
+                            }
+                            resp.use { r ->
+                                if (!r.isSuccessful) error("Audio download failed (HTTP ${r.code})")
+                                val body = r.body ?: error("Empty audio response")
                                 dl.outputStream().use { out ->
                                     val buf = ByteArray(64 * 1024)
                                     var total = 0L
                                     val src = body.byteStream()
                                     while (true) {
+                                        currentCoroutineContext().ensureActive()
                                         val n = src.read(buf)
                                         if (n < 0) break
                                         total += n
@@ -2752,6 +2807,7 @@ class MusicRepository(
                 audioFile.inputStream().use { input ->
                     val buf = ByteArray(chunkSize)
                     for (idx in 0 until totalChunks) {
+                        currentCoroutineContext().ensureActive()
                         var readTotal = 0
                         while (readTotal < chunkSize) {
                             val n = input.read(buf, readTotal, chunkSize - readTotal)
@@ -2775,15 +2831,27 @@ class MusicRepository(
                 onProcessing(jobId, initResp.progressPct, initResp.etaSeconds)
             }
 
-            while (true) {
+            val pollDeadlineMs = System.currentTimeMillis() + 10 * 60_000L
+            var transientErrors = 0
+            while (System.currentTimeMillis() < pollDeadlineMs) {
                 kotlinx.coroutines.delay(2500L)
-                val st = withStatsJwt { jwt, _ -> statsApi.getAsrJobStatus(jwt, jobId) }
-                    ?: error("Lost connection to server queue")
+                val st = try {
+                    withStatsJwt { jwt, _ -> statsApi.getAsrJobStatus(jwt, jobId) }
+                        ?: error("Lost connection to server queue")
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    transientErrors++
+                    if (transientErrors >= 3) throw t
+                    continue
+                }
+                transientErrors = 0
                 when (st.status) {
                     "queued" -> onQueued(jobId, st.queuePosition, st.queueTotal, st.etaSeconds)
                     "processing" -> onProcessing(jobId, st.progressPct, st.etaSeconds)
                     "completed" -> {
                         if (st.lines.isEmpty()) return@withContext LyricsResult.Unavailable
+                        unavailableLyricsUntilMs.remove(track.id)
                         val lines = st.lines.map { LrcLine(it.timeMs, it.text) }
                         val res = if (track.id.startsWith("local_")) {
                             savePersonalLyrics(track, isSynced = true, lines = lines, fullText = "")
@@ -2798,8 +2866,7 @@ class MusicRepository(
                     "failed" -> error(st.errorMessage ?: "Server recognition failed")
                 }
             }
-            @Suppress("UNREACHABLE_CODE")
-            LyricsResult.Unavailable
+            error("Server recognition timed out")
         } finally {
             tempFile?.let { runCatching { it.delete() } }
         }

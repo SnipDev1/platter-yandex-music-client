@@ -308,7 +308,7 @@ actual fun updatePlatformStaticAmbientBackdrop(
 ) {
     if (sourceWidthPx <= 1f || sourceHeightPx <= 1f) return
     val bw = 160
-    val bh = (bw * sourceHeightPx / sourceWidthPx).roundToInt().coerceIn(160, 400)
+    val bh = (bw * sourceHeightPx / sourceWidthPx).roundToInt().coerceIn(64, 400)
     val surface = SkiaSurface.makeRasterN32Premul(bw, bh)
     try {
         val canvas = surface.canvas
@@ -810,23 +810,37 @@ actual fun PlatformVinylDiscSurface(
     val bgBackdrop = LocalGlassBgBackdrop.current
     val refractEffect = DesktopShaderCache.vinylDiscRefractEffect
     val density = LocalDensity.current
+    val discBlurScale = 0.5f
     val blurPx = with(density) { 14.dp.toPx() }
-    val cachedBlurFilter = remember(blurPx) {
-        if (blurPx > 0.5f) ImageFilter.makeBlur(blurPx, blurPx, FilterTileMode.CLAMP, null, null) else null
+    val cachedBlurEffect = remember(blurPx) {
+        if (blurPx > 0.5f) {
+            ImageFilter.makeBlur(blurPx * discBlurScale, blurPx * discBlurScale, FilterTileMode.CLAMP, null, null)
+                .asComposeRenderEffect()
+        } else {
+            null
+        }
     }
+    val blurredDiscLayer = rememberGraphicsLayer()
     val discBackdropLayer = rememberGraphicsLayer()
+    LaunchedEffect(blurredDiscLayer, cachedBlurEffect) {
+        blurredDiscLayer.renderEffect = cachedBlurEffect
+    }
     val cacheInt = remember { intArrayOf(-1, -1, -1) }
     val cachePos = remember { floatArrayOf(Float.NaN, Float.NaN) }
     val lastRecordNanos = remember { longArrayOf(0L) }
+    val lastShaderState = remember { floatArrayOf(Float.NaN, Float.NaN, Float.NaN, Float.NaN, Float.NaN, Float.NaN, Float.NaN) }
+    val lastShaderColors = remember { intArrayOf(0, 0) }
+    val cachedComposeRefractEffect = remember { arrayOf<androidx.compose.ui.graphics.RenderEffect?>(null) }
     var discBasePos by remember { mutableStateOf(Offset.Zero) }
     val latestTranslationX by rememberUpdatedState(translationXProvider)
     val builder = remember(effect) { RuntimeShaderBuilder(effect) }
     val rfBuilder = remember(refractEffect) { refractEffect?.let(::RuntimeShaderBuilder) }
     val skiaPaint = remember { SkiaPaint().apply { isAntiAlias = true } }
-    DisposableEffect(skiaPaint, builder, rfBuilder, discBackdropLayer, cachedBlurFilter) {
+    DisposableEffect(skiaPaint, builder, rfBuilder, discBackdropLayer, blurredDiscLayer, cachedBlurEffect) {
         onDispose {
             discBackdropLayer.renderEffect = null
-            runCatching { cachedBlurFilter?.close() }
+            blurredDiscLayer.renderEffect = null
+            cachedComposeRefractEffect[0] = null
             runCatching { skiaPaint.close() }
             runCatching { builder.close() }
             runCatching { rfBuilder?.close() }
@@ -878,11 +892,23 @@ actual fun PlatformVinylDiscSurface(
                 kotlin.math.abs(dx - cachePos[0]) > 2.5f ||
                 kotlin.math.abs(dy - cachePos[1]) > 2.5f
             val nowNs = System.nanoTime()
+            val frozen = freezeBackdropProvider?.invoke() == true
             val intervalElapsed = lastRecordNanos[0] == 0L || (nowNs - lastRecordNanos[0]) >= 32_000_000L
-            if (geomChanged || (cacheInt[0] != version && intervalElapsed)) {
+            if (!frozen && (geomChanged || (cacheInt[0] != version && intervalElapsed))) {
+                val bw = (w * discBlurScale).roundToInt().coerceAtLeast(2)
+                val bh = (h * discBlurScale).roundToInt().coerceAtLeast(2)
+                val sx = bw.toFloat() / w.toFloat()
+                val sy = bh.toFloat() / h.toFloat()
+                blurredDiscLayer.record(size = IntSize(bw, bh)) {
+                    scale(scaleX = sx, scaleY = sy, pivot = Offset.Zero) {
+                        translate(left = -dx, top = -dy) {
+                            drawLayer(backdrop.layer)
+                        }
+                    }
+                }
                 discBackdropLayer.record(size = IntSize(w, h)) {
-                    translate(left = -dx, top = -dy) {
-                        drawLayer(backdrop.layer)
+                    scale(scaleX = 1f / sx, scaleY = 1f / sy, pivot = Offset.Zero) {
+                        drawLayer(blurredDiscLayer)
                     }
                 }
                 cacheInt[0] = version
@@ -892,7 +918,22 @@ actual fun PlatformVinylDiscSurface(
                 cachePos[1] = dy
                 lastRecordNanos[0] = nowNs
             }
-            val composeEffect = run {
+            val envPrimaryArgb = envColor.toArgb()
+            val envSecondaryArgb = envSecondaryColor.toArgb()
+            val darkFlag = if (isDark) 1f else 0f
+            val whiteVal = coverWhiteness.coerceIn(0f, 1f)
+            val shaderDirty = cachedComposeRefractEffect[0] == null ||
+                geomChanged ||
+                kotlin.math.abs(lastShaderState[0] - angleRad) > 0.0005f ||
+                kotlin.math.abs(lastShaderState[1] - tilt.x) > 0.002f ||
+                kotlin.math.abs(lastShaderState[2] - tilt.y) > 0.002f ||
+                lastShaderState[3] != ringMode ||
+                lastShaderState[4] != darkFlag ||
+                kotlin.math.abs(lastShaderState[5] - whiteVal) > 0.005f ||
+                lastShaderState[6] != platterRadius ||
+                lastShaderColors[0] != envPrimaryArgb ||
+                lastShaderColors[1] != envSecondaryArgb
+            if (shaderDirty) {
                 rfBuilder.child("uVinylAlbedo", vAlb)
                 rfBuilder.child("uVinylNormal", vNorm)
                 rfBuilder.child("uRingAlbedo", rAlb)
@@ -904,17 +945,27 @@ actual fun PlatformVinylDiscSurface(
                 rfBuilder.uniform("uAngleRad", angleRad)
                 rfBuilder.uniform("uLightTilt", tilt.x, tilt.y)
                 rfBuilder.uniform("uRingMode", ringMode)
-                rfBuilder.uniform("uIsDark", if (isDark) 1f else 0f)
+                rfBuilder.uniform("uIsDark", darkFlag)
                 rfBuilder.uniform("uEnvPrimary", envColor.red, envColor.green, envColor.blue)
                 rfBuilder.uniform("uEnvSecondary", envSecondaryColor.red, envSecondaryColor.green, envSecondaryColor.blue)
-                rfBuilder.uniform("uWhiteRainbow", coverWhiteness.coerceIn(0f, 1f))
-                ImageFilter.makeRuntimeShader(
+                rfBuilder.uniform("uWhiteRainbow", whiteVal)
+                val nextEffect = ImageFilter.makeRuntimeShader(
                     runtimeShaderBuilder = rfBuilder,
                     shaderName = "u_bg",
-                    input = cachedBlurFilter,
+                    input = null,
                 ).asComposeRenderEffect()
+                lastShaderState[0] = angleRad
+                lastShaderState[1] = tilt.x
+                lastShaderState[2] = tilt.y
+                lastShaderState[3] = ringMode
+                lastShaderState[4] = darkFlag
+                lastShaderState[5] = whiteVal
+                lastShaderState[6] = platterRadius
+                lastShaderColors[0] = envPrimaryArgb
+                lastShaderColors[1] = envSecondaryArgb
+                cachedComposeRefractEffect[0] = nextEffect
+                discBackdropLayer.renderEffect = nextEffect
             }
-            discBackdropLayer.renderEffect = composeEffect
             drawLayer(discBackdropLayer)
         } else {
             builder.child("uVinylAlbedo", vAlb)

@@ -341,11 +341,17 @@ class FriendsController(
     }
 
     fun resetSession() {
+        refreshDebounceJob?.cancel()
+        refreshDebounceJob = null
         lastSyncedHash = 0
         lastLoadedAtMs = 0L
         avatarResetByUser = false
         prefs?.clearCachedFriendProfile()
         _state.value = FriendsUiState()
+    }
+
+    fun clearActiveChat() {
+        _state.update { it.copy(activeChatId = null, activeChatPage = null) }
     }
 
     fun syncMyProfileAndPlaylists(
@@ -862,12 +868,17 @@ class FriendsController(
         friendUid: Long?,
         text: String,
         attachment: ChatAttachmentDto,
-    ): Result<Unit> = runCatching {
+    ): Result<Unit> = try {
         val targetChatId = chatId ?: friendsApi.openDmChat(
             requireNotNull(friendUid) { "friendUid or chatId required" },
         ).id
         sendChatMessage(targetChatId, text, attachment).getOrThrow()
         refreshAll(silent = true, includeInbox = false)
+        Result.success(Unit)
+    } catch (ce: kotlinx.coroutines.CancellationException) {
+        throw ce
+    } catch (t: Throwable) {
+        Result.failure(t)
     }
 
     suspend fun leaveChat(chatId: Long): Result<Unit> = runCatching {

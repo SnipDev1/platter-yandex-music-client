@@ -261,7 +261,10 @@ private fun MiniPlayerProgressTrack(
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val livePosState = positionMsFlow.collectAsStateWithLifecycle()
+    val quantizedPosFlow = remember(positionMsFlow) {
+        positionMsFlow.map { (it / 250L) * 250L }.distinctUntilChanged()
+    }
+    val livePosState = quantizedPosFlow.collectAsStateWithLifecycle(initialValue = positionMsFlow.value)
     val durationMs = playerState.durationMs.takeIf { it > 0L } ?: playerState.currentTrack?.durationMs ?: 0L
 
     var isDragging by remember { mutableStateOf(false) }
@@ -533,17 +536,22 @@ internal fun CollectionMiniPlayerBar(
                         )
                     }
                 }
-                if ((hasExpandedQueue || drawerExpandAnim.value > 0.002f) && playerState.queue.isNotEmpty()) {
+                val showQueueDrawer by remember {
+                    derivedStateOf { hasExpandedQueue || drawerExpandAnim.value > 0.002f }
+                }
+                if (showQueueDrawer && playerState.queue.isNotEmpty()) {
                     val animationsActive = LocalPlatterAnimationsActive.current
                     val indexedQueue = remember(playerState.queue) {
                         playerState.queue.mapIndexed { idx, qTrack -> idx to qTrack }
                     }
-                    val dragShrinkFrac = if (hasExpandedQueue && fullQueueHeightPx > 1f) {
-                        (queueSwipeState.dragOffsetY.value.coerceAtLeast(0f) / fullQueueHeightPx).coerceIn(0f, 1f)
-                    } else {
-                        0f
+                    fun computeVisibleFrac(): Float {
+                        val dragShrinkFrac = if (hasExpandedQueue && fullQueueHeightPx > 1f) {
+                            (queueSwipeState.dragOffsetY.value.coerceAtLeast(0f) / fullQueueHeightPx).coerceIn(0f, 1f)
+                        } else {
+                            0f
+                        }
+                        return (drawerExpandAnim.value * (1f - dragShrinkFrac)).coerceIn(0f, 1f)
                     }
-                    val visibleFrac = (drawerExpandAnim.value * (1f - dragShrinkFrac)).coerceIn(0f, 1f)
 
                     Column(
                         modifier = Modifier
@@ -552,15 +560,16 @@ internal fun CollectionMiniPlayerBar(
                             .layout { measurable, constraints ->
                                 val placeable = measurable.measure(constraints)
                                 val naturalH = placeable.height.coerceAtLeast(1)
-                                fullQueueHeightPx = naturalH.toFloat()
-                                queueSwipeState.sheetHeightPx = naturalH.toFloat()
-                                val clippedH = (naturalH * visibleFrac).roundToInt().coerceIn(0, naturalH)
+                                val naturalHf = naturalH.toFloat()
+                                if (fullQueueHeightPx != naturalHf) fullQueueHeightPx = naturalHf
+                                if (queueSwipeState.sheetHeightPx != naturalHf) queueSwipeState.sheetHeightPx = naturalHf
+                                val clippedH = (naturalH * computeVisibleFrac()).roundToInt().coerceIn(0, naturalH)
                                 layout(placeable.width, clippedH) {
                                     placeable.place(0, 0)
                                 }
                             }
                             .graphicsLayer {
-                                alpha = (visibleFrac * 1.4f).coerceIn(0f, 1f)
+                                alpha = (computeVisibleFrac() * 1.4f).coerceIn(0f, 1f)
                             },
                     ) {
                         Box(

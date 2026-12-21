@@ -116,10 +116,10 @@ internal fun selectDominantCoverColors(swatches: List<CoverSwatchSample>): Pair<
 
     val minChromaticPop = (totalPop * 0.06).toLong().coerceAtLeast(1L)
     val dominantOverall = analyzed.maxByOrNull { it.first.population }
-    val useChromaticPrimary = primaryCluster != null && primaryCluster.pop >= minChromaticPop
+    val chromaticPrimary = primaryCluster?.takeIf { it.pop >= minChromaticPop }
 
-    val rawPrimary = if (useChromaticPrimary) {
-        weightedAverageRgb(primaryCluster!!.items)
+    val rawPrimary = if (chromaticPrimary != null) {
+        weightedAverageRgb(chromaticPrimary.items)
     } else {
         dominantOverall?.first?.rgb
     }?.takeIf { it != 0 }
@@ -127,10 +127,10 @@ internal fun selectDominantCoverColors(swatches: List<CoverSwatchSample>): Pair<
     val primaryHsl = rawPrimary?.let(::rgbToHsl)
 
     var secondaryCluster: HueCluster? = null
-    if (useChromaticPrimary && primaryCluster != null) {
+    if (chromaticPrimary != null) {
         for (b in 0 until hueBinCount) {
-            if (b in primaryCluster.bins) continue
-            val candidate = buildCluster(b, primaryCluster.bins) ?: continue
+            if (b in chromaticPrimary.bins) continue
+            val candidate = buildCluster(b, chromaticPrimary.bins) ?: continue
             val hueDiff = primaryHsl?.let { circularHueDistanceDeg(it.first, candidate.centerHueDeg) } ?: 180f
             if (hueDiff < 36f) continue
             if (candidate.pop * 100L < totalPop * 12L) continue
@@ -142,8 +142,8 @@ internal fun selectDominantCoverColors(swatches: List<CoverSwatchSample>): Pair<
 
     val rawSecondary = when {
         secondaryCluster != null -> weightedAverageRgb(secondaryCluster.items)
-        useChromaticPrimary && primaryCluster != null -> {
-            val darkerInCluster = primaryCluster.items
+        chromaticPrimary != null -> {
+            val darkerInCluster = chromaticPrimary.items
                 .filter { (_, hsl) -> hsl.third < (primaryHsl?.third ?: 0.5f) + 0.05f }
                 .minByOrNull { (_, hsl) -> abs(hsl.third - 0.30f) }
             darkerInCluster?.first?.rgb ?: rawPrimary

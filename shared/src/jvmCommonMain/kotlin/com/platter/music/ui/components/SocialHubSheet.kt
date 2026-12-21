@@ -228,6 +228,7 @@ fun SocialHubSheet(
     onToggleHiddenPlaylist: suspend (Int) -> Unit,
     onLoadFriendProfile: suspend (Long) -> Result<FriendLoadedProfile>,
     onOpenChat: (Long) -> Unit,
+    onCloseChat: () -> Unit = {},
     onStartDmChat: suspend (Long) -> Result<ChatSummaryDto>,
     onCreateGroupChat: suspend (title: String, memberUids: List<Long>) -> Result<ChatSummaryDto>,
     onUploadChatAvatar: suspend (chatId: Long, jpegBytes: ByteArray) -> Result<ChatSummaryDto>,
@@ -296,7 +297,7 @@ fun SocialHubSheet(
         if (routeStack.size > 1) {
             val popped = routeStack.removeAt(routeStack.lastIndex)
             if (popped is SocialDrawerRoute.Chat && routeStack.lastOrNull() !is SocialDrawerRoute.Chat) {
-                // Keep activeChatId cleaned when exiting chat thread
+                onCloseChat()
             }
         } else {
             closeFn()
@@ -379,14 +380,16 @@ fun SocialHubSheet(
     val cardBorder = Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.62f)
     val extraFrostColor = if (deckColors.isDark) Color(0xFF0A0D16) else Color(0xFFF6F8FC)
     val drawerShape = remember { RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp) }
-
-    val dragFraction = (-dragOffsetX / panelWidthPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
-    val scrimFraction = (openAnim.value * (1f - dragFraction)).coerceIn(0f, 1f)
+    val baseScrimColor = remember(deckColors.isDark) { glassSheetScrimColor(deckColors.isDark) }
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(glassSheetScrimColor(deckColors.isDark).copy(alpha = 0.50f * scrimFraction))
+            .drawBehind {
+                val dragFraction = (-dragOffsetX / panelWidthPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                val scrimFraction = (openAnim.value * (1f - dragFraction)).coerceIn(0f, 1f)
+                drawRect(baseScrimColor.copy(alpha = 0.50f * scrimFraction))
+            }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -458,6 +461,7 @@ fun SocialHubSheet(
                     backdropMinIntervalMs = if (isDragging) 16L else 48L,
                 )
                 .drawBehind {
+                    val dragFraction = (-dragOffsetX / panelWidthPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
                     val extraAlpha = openAnim.value.coerceIn(0f, 1f) * (1f - dragFraction) * 0.18f
                     if (extraAlpha > 0.002f) {
                         drawRect(extraFrostColor.copy(alpha = extraAlpha))
@@ -1400,6 +1404,7 @@ private fun UnifiedFriendsChatsTab(
     onDeclineRequest: (Long) -> Unit,
     onSendFriendRequest: (Long) -> Unit,
     onOpenChat: (Long) -> Unit,
+    onCloseChat: () -> Unit = {},
     onOpenOrCreateDm: (FriendSummaryDto) -> Unit,
     onOpenFriendProfile: (FriendSummaryDto) -> Unit,
     onOpenGroupSettings: (Long) -> Unit,
@@ -4356,7 +4361,7 @@ private fun InPlaceFriendProfileScreen(
                                     seeds = listOfNotNull(pl.playlistUuid?.takeIf { it.isNotBlank() }?.let { "uuid:$it" }),
                                     syncedTrackIds = pl.trackIds,
                                 )
-                            }
+                            }.distinctBy { it.id }
                         }
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             items(cratesList, key = { it.id }) { pl ->

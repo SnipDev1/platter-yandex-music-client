@@ -275,7 +275,7 @@ actual fun updatePlatformStaticAmbientBackdrop(
 ) {
     if (sourceWidthPx <= 1f || sourceHeightPx <= 1f) return
     val bw = 104
-    val bh = (bw * sourceHeightPx / sourceWidthPx).roundToInt().coerceIn(104, 260)
+    val bh = (bw * sourceHeightPx / sourceWidthPx).roundToInt().coerceIn(48, 260)
     val pool = backdrop.staticBitmapPool
     val nextSlot = (backdrop.staticBitmapPoolIndex + 1) % pool.size
     val existing = pool[nextSlot] as? Bitmap
@@ -358,19 +358,20 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.ensureAndroidShared
     if (srcW <= 1 || srcH <= 1 || blurPx <= 0.5f) return false
 
     val blurScale = 0.36f
+    val bucketBlurPx = if (blurPx in 6.dp.toPx()..18.dp.toPx()) 12.dp.toPx() else blurPx
     val bw = (srcW * blurScale).roundToInt().coerceAtLeast(2)
     val bh = (srcH * blurScale).roundToInt().coerceAtLeast(2)
     val sx = bw.toFloat() / srcW.toFloat()
     val sy = bh.toFloat() / srcH.toFloat()
-    val scaledBlurPx = (blurPx * blurScale).coerceAtLeast(1f)
+    val scaledBlurPx = (bucketBlurPx * blurScale).coerceAtLeast(1f)
 
     if (backdrop.cachedBlurComposeEffect == null ||
-        abs(backdrop.cachedBlurRadiusPx - blurPx) > maxOf(backdrop.cachedBlurRadiusPx, blurPx) * 0.45f
+        abs(backdrop.cachedBlurRadiusPx - bucketBlurPx) > maxOf(backdrop.cachedBlurRadiusPx, bucketBlurPx) * 0.45f
     ) {
         backdrop.cachedBlurComposeEffect =
             RenderEffect.createBlurEffect(scaledBlurPx, scaledBlurPx, Shader.TileMode.CLAMP)
                 .asComposeRenderEffect()
-        backdrop.cachedBlurRadiusPx = blurPx
+        backdrop.cachedBlurRadiusPx = bucketBlurPx
     }
     if (backdrop.blurredLayer.renderEffect !== backdrop.cachedBlurComposeEffect) {
         backdrop.blurredLayer.renderEffect = backdrop.cachedBlurComposeEffect
@@ -383,7 +384,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.ensureAndroidShared
         backdrop.blurredHeight != bh ||
         backdrop.blurredSourceWidth != srcW ||
         backdrop.blurredSourceHeight != srcH
-    val radiusChanged = abs(backdrop.blurredRadiusPx - blurPx) > maxOf(backdrop.blurredRadiusPx, blurPx) * 0.45f
+    val radiusChanged = abs(backdrop.blurredRadiusPx - bucketBlurPx) > maxOf(backdrop.blurredRadiusPx, bucketBlurPx) * 0.45f
     val versionChanged = backdrop.blurredVersion != version
     val intervalElapsed = neverRecorded ||
         minIntervalMs <= 0L ||
@@ -402,7 +403,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.ensureAndroidShared
         backdrop.blurredSourceWidth = srcW
         backdrop.blurredSourceHeight = srcH
         backdrop.blurredScale = sx
-        backdrop.blurredRadiusPx = blurPx
+        backdrop.blurredRadiusPx = bucketBlurPx
         backdrop.lastBlurRecordNanos = nowNs
     }
     return backdrop.blurredWidth > 1 && backdrop.blurredHeight > 1
@@ -543,7 +544,7 @@ actual fun rememberPlatformLiquidGlassModifier(
                         cachedEffect.densityValue != densityValue ||
                         cachedEffect.tintArgb != drawTintArgb ||
                         cachedEffect.thicknessPx != thicknessPx ||
-                        abs(cachedEffect.darkMix - drawDarkMix) > 0.002f ||
+                        abs(cachedEffect.darkMix - drawDarkMix) > 0.02f ||
                         cachedEffect.refractionFactor != refractionFactor ||
                         cachedEffect.dispersion != dispersion ||
                         cachedEffect.glareFactor != glareFactor ||
@@ -671,7 +672,7 @@ actual fun rememberPlatformLiquidGlassModifier(
                     cachedEffect.tintArgb != drawTintArgb ||
                     cachedEffect.thicknessPx != thicknessPx ||
                     cachedEffect.blurPx != blurPx ||
-                    abs(cachedEffect.darkMix - drawDarkMix) > 0.002f ||
+                    abs(cachedEffect.darkMix - drawDarkMix) > 0.02f ||
                     cachedEffect.refractionFactor != refractionFactor ||
                     cachedEffect.dispersion != dispersion ||
                     cachedEffect.glareFactor != glareFactor ||

@@ -913,13 +913,18 @@ fun HolidayRecap2026Overlay(
     val dampedBeatState = remember { mutableFloatStateOf(0f) }
     val dampedEnergyState = remember { mutableFloatStateOf(0f) }
     val latestRhythmProvider by rememberUpdatedState(rhythmProvider)
+    val calmRhythmCache = remember { arrayOf<com.platter.music.playback.AudioRhythmSnapshot?>(null) }
     val calmRhythmProvider = remember {
         {
             val cur = latestRhythmProvider()
-            cur.copy(
-                energy = dampedEnergyState.floatValue,
-                bassPulse = dampedBeatState.floatValue,
-            )
+            val e = dampedEnergyState.floatValue
+            val b = dampedBeatState.floatValue
+            val prev = calmRhythmCache[0]
+            if (prev != null && prev.energy == e && prev.bassPulse == b && prev.spectrum === cur.spectrum) {
+                prev
+            } else {
+                cur.copy(energy = e, bassPulse = b).also { calmRhythmCache[0] = it }
+            }
         }
     }
     LaunchedEffect(animationsActive) {
@@ -1065,57 +1070,53 @@ fun HolidayRecap2026Overlay(
     ) {
         val isLandscape = maxWidth > maxHeight && maxWidth >= 520.dp
 
-        // 1. Calm winter backdrop + subtle beat glow + snowfall captured into recapBgBackdrop so cards & buttons refract translucently
+        // 1. Calm winter backdrop captured once into recapBgBackdrop; subtle beat glow + snowfall render right above without forcing 60-120 Hz re-record
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .liquidGlassBackdropSource(recapBgBackdrop),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0.00f to palette.background,
-                            0.45f to lerp(palette.background, palette.primary, if (palette.isDark) 0.14f else 0.10f),
-                            0.78f to lerp(palette.background, palette.secondary, if (palette.isDark) 0.12f else 0.08f),
-                            1.00f to palette.background,
-                        ),
+                .liquidGlassBackdropSource(recapBgBackdrop)
+                .background(
+                    Brush.verticalGradient(
+                        0.00f to palette.background,
+                        0.45f to lerp(palette.background, palette.primary, if (palette.isDark) 0.14f else 0.10f),
+                        0.78f to lerp(palette.background, palette.secondary, if (palette.isDark) 0.12f else 0.08f),
+                        1.00f to palette.background,
                     ),
-            )
-            val recapSnowSprites = rememberHolidaySnowSpriteAtlas(isDark = palette.isDark)
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height
-                if (w <= 2f || h <= 2f) return@Canvas
-                val rhythm = calmRhythmProvider()
-                val beatGlow = (rhythm.bassPulse * 0.55f + rhythm.energy * 0.45f).coerceIn(0f, 1f)
-                if (beatGlow > 0.01f) {
-                    val radius = maxOf(w, h) * (0.48f + 0.08f * beatGlow)
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            0f to palette.primary.copy(alpha = (if (palette.isDark) 0.045f else 0.03f) * beatGlow),
-                            0.65f to palette.secondary.copy(alpha = (if (palette.isDark) 0.025f else 0.015f) * beatGlow),
-                            1f to Color.Transparent,
-                            center = Offset(w * 0.5f, h * 0.38f),
-                            radius = radius,
-                        ),
-                        radius = radius,
+                ),
+        )
+        val recapSnowSprites = rememberHolidaySnowSpriteAtlas(isDark = palette.isDark)
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            if (w <= 2f || h <= 2f) return@Canvas
+            val rhythm = calmRhythmProvider()
+            val beatGlow = (rhythm.bassPulse * 0.55f + rhythm.energy * 0.45f).coerceIn(0f, 1f)
+            if (beatGlow > 0.01f) {
+                val radius = maxOf(w, h) * (0.48f + 0.08f * beatGlow)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        0f to palette.primary.copy(alpha = (if (palette.isDark) 0.045f else 0.03f) * beatGlow),
+                        0.65f to palette.secondary.copy(alpha = (if (palette.isDark) 0.025f else 0.015f) * beatGlow),
+                        1f to Color.Transparent,
                         center = Offset(w * 0.5f, h * 0.38f),
-                    )
-                }
-                drawHolidaySnowfall(
-                    isDark = palette.isDark,
-                    timeSec = timeSecProvider(),
-                    isLandscape = isLandscape,
-                    sprites = recapSnowSprites,
+                        radius = radius,
+                    ),
+                    radius = radius,
+                    center = Offset(w * 0.5f, h * 0.38f),
                 )
             }
+            drawHolidaySnowfall(
+                isDark = palette.isDark,
+                timeSec = timeSecProvider(),
+                isLandscape = isLandscape,
+                sprites = recapSnowSprites,
+            )
         }
 
+        val staticFrostTimeProvider = remember { { 3.2f } }
         PlatformHolidayFrostVignette(
             isDark = palette.isDark,
-            timeSecProvider = timeSecProvider,
+            timeSecProvider = staticFrostTimeProvider,
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -1206,8 +1207,7 @@ fun HolidayRecap2026Overlay(
                                         tint = if (soundtrackActiveVisual) palette.primary else Color.Transparent,
                                         strong = false,
                                         useContentBackdrop = false,
-                                        explicitBackdrop = LocalGlassBgBackdrop.current,
-                                        blurRadius = 10.dp,
+                                        blurRadius = 0.dp,
                                         shapeOverride = CircleShape,
                                         tintAlphaScale = 0.54f,
                                     )
@@ -1284,8 +1284,7 @@ fun HolidayRecap2026Overlay(
                                 tint = palette.festiveGold,
                                 strong = false,
                                 useContentBackdrop = false,
-                                explicitBackdrop = LocalGlassBgBackdrop.current,
-                                blurRadius = 10.dp,
+                                blurRadius = 0.dp,
                                 shapeOverride = CircleShape,
                                 tintAlphaScale = 0.54f,
                             ),
@@ -1670,8 +1669,7 @@ private fun RecapGlassIconButton(
                 tint = tint,
                 strong = false,
                 useContentBackdrop = false,
-                explicitBackdrop = LocalGlassBgBackdrop.current,
-                blurRadius = 10.dp,
+                blurRadius = 0.dp,
                 shapeOverride = CircleShape,
                 tintAlphaScale = 0.56f,
             )
@@ -1702,8 +1700,7 @@ private fun RecapGlassPillButton(
                 tint = tint,
                 strong = false,
                 useContentBackdrop = false,
-                explicitBackdrop = LocalGlassBgBackdrop.current,
-                blurRadius = 10.dp,
+                blurRadius = 0.dp,
                 shapeOverride = CircleShape,
                 tintAlphaScale = 0.58f,
             )
@@ -1735,8 +1732,7 @@ private fun RecapGlassCard(
             tint = if (tint != Color.Transparent) tint.copy(alpha = 0.24f) else Color.Transparent,
             strong = strong,
             useContentBackdrop = false,
-            explicitBackdrop = LocalGlassBgBackdrop.current,
-            blurRadius = 12.dp,
+            blurRadius = 0.dp,
             refractionThickness = 15.dp,
             backdropMinIntervalMs = 50L,
             tintAlphaScale = 0.60f,

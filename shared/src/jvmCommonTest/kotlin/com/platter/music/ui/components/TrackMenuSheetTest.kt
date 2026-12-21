@@ -28,6 +28,15 @@ class TrackMenuSheetTest {
 
         val local = withAlbum.copy(id = "local_99", albumId = null)
         assertEquals("Taylor Swift — Blank Space", buildTrackShareText(local))
+
+        val uploaded = withAlbum.copy(id = "up_abc123", albumId = null)
+        assertEquals("Taylor Swift — Blank Space", buildTrackShareText(uploaded))
+
+        val noAlbum = withAlbum.copy(albumId = null)
+        assertEquals(
+            "Taylor Swift — Blank Space\nhttps://music.yandex.ru/track/12345",
+            buildTrackShareText(noAlbum),
+        )
     }
 
     @Test

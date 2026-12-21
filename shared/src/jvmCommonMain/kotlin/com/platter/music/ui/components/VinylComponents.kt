@@ -268,6 +268,7 @@ fun FloatingHeartsOverlay(
     intensity: Float = 0.85f,
     beatProvider: () -> Float = { 0f },
     fallFromTop: Boolean = LocalHolidayDiscFrostEnabled.current,
+    active: Boolean = true,
 ) {
     val particles = remember(heartCount) {
         List(heartCount) { i ->
@@ -296,7 +297,7 @@ fun FloatingHeartsOverlay(
         }
     }
 
-    val animationsActive = LocalPlatterAnimationsActive.current
+    val animationsActive = LocalPlatterAnimationsActive.current && active
     var timeSec by remember { mutableFloatStateOf(0f) }
     var smoothedBeat by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(animationsActive) {

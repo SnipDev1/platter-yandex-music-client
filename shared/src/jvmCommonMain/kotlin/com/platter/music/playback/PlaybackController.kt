@@ -3393,14 +3393,23 @@ class PlaybackController(
         }
     }
 
+    private fun cancelActiveAsrJob() {
+        val jid = activeAsrJobId
+        activeAsrJobId = null
+        asrJob?.cancel()
+        asrJob = null
+        if (!jid.isNullOrBlank()) {
+            scope.launch { repository.cancelServerAsrJob(jid) }
+        }
+    }
+
     private fun fetchLyricsForTrack(
         track: Track,
         resetFirst: Boolean = true,
     ) {
         lyricsJob?.cancel()
         if (resetFirst) {
-            asrJob?.cancel()
-            activeAsrJobId = null
+            cancelActiveAsrJob()
             _state.update { it.copy(serverAsrState = ServerAsrState.Idle) }
         }
         val trackId = track.id
@@ -3429,40 +3438,41 @@ class PlaybackController(
 
     fun recognizeCurrentTrackLyrics() {
         val track = _state.value.currentTrack ?: return
-        asrJob?.cancel()
-        asrJob = scope.launch {
+        cancelActiveAsrJob()
+        var currentJob: Job? = null
+        currentJob = scope.launch {
             try {
                 val result = repository.recognizeTrackLyricsOnServer(
                     track = track,
                     onPreparing = {
-                        if (_state.value.currentTrack?.id == track.id) {
+                        if (asrJob === currentJob && _state.value.currentTrack?.id == track.id) {
                             _state.update { it.copy(serverAsrState = ServerAsrState.Preparing(track.id)) }
                         }
                     },
                     onUploading = { pct ->
-                        if (_state.value.currentTrack?.id == track.id) {
+                        if (asrJob === currentJob && _state.value.currentTrack?.id == track.id) {
                             _state.update { it.copy(serverAsrState = ServerAsrState.Uploading(track.id, pct)) }
                         }
                     },
                     onQueued = { jobId, pos, total, eta ->
-                        activeAsrJobId = jobId
-                        if (_state.value.currentTrack?.id == track.id) {
+                        if (asrJob === currentJob) activeAsrJobId = jobId
+                        if (asrJob === currentJob && _state.value.currentTrack?.id == track.id) {
                             _state.update {
                                 it.copy(serverAsrState = ServerAsrState.Queued(track.id, jobId, pos, total, eta))
                             }
                         }
                     },
                     onProcessing = { jobId, pct, eta ->
-                        activeAsrJobId = jobId
-                        if (_state.value.currentTrack?.id == track.id) {
+                        if (asrJob === currentJob) activeAsrJobId = jobId
+                        if (asrJob === currentJob && _state.value.currentTrack?.id == track.id) {
                             _state.update {
                                 it.copy(serverAsrState = ServerAsrState.Processing(track.id, jobId, pct, eta))
                             }
                         }
                     },
                 )
-                activeAsrJobId = null
-                if (_state.value.currentTrack?.id == track.id) {
+                if (asrJob === currentJob) activeAsrJobId = null
+                if (asrJob === currentJob && _state.value.currentTrack?.id == track.id) {
                     _state.update {
                         it.copy(
                             lyricsResult = if (result !is LyricsResult.Unavailable) result else it.lyricsResult,
@@ -3476,13 +3486,13 @@ class PlaybackController(
                     }
                 }
             } catch (ce: CancellationException) {
-                if (_state.value.currentTrack?.id == track.id) {
+                if (asrJob === currentJob && _state.value.currentTrack?.id == track.id) {
                     _state.update { it.copy(serverAsrState = ServerAsrState.Idle) }
                 }
                 throw ce
             } catch (t: Throwable) {
-                activeAsrJobId = null
-                if (_state.value.currentTrack?.id == track.id) {
+                if (asrJob === currentJob) activeAsrJobId = null
+                if (asrJob === currentJob && _state.value.currentTrack?.id == track.id) {
                     _state.update {
                         it.copy(
                             serverAsrState = ServerAsrState.Error(
@@ -3494,16 +3504,11 @@ class PlaybackController(
                 }
             }
         }
+        asrJob = currentJob
     }
 
     fun cancelLyricsRecognition() {
-        val jid = activeAsrJobId
-        activeAsrJobId = null
-        asrJob?.cancel()
-        asrJob = null
-        if (!jid.isNullOrBlank()) {
-            scope.launch { repository.cancelServerAsrJob(jid) }
-        }
+        cancelActiveAsrJob()
         _state.update { it.copy(serverAsrState = ServerAsrState.Idle) }
     }
 

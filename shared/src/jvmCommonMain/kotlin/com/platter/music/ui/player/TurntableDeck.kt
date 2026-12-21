@@ -34,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableFloatState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -112,6 +113,10 @@ private data class SettlingDiscSnapshot(
     val engravingPlayCount: Int,
     val angleDeg: Float,
 )
+
+private val COVER_SIZE_SUFFIX_REGEX = Regex("/(?:%%|orig|m?\\d+x\\d+)$", RegexOption.IGNORE_CASE)
+
+private fun normalizeAngle360(deg: Float): Float = ((deg % 360f) + 360f) % 360f
 
 @Composable
 fun TurntableDeck(
@@ -200,11 +205,10 @@ fun TurntableDeck(
     val latestOnCommitLiveSwipeNext by rememberUpdatedState(onCommitLiveSwipeNext)
     val latestOnCommitLiveSwipePrev by rememberUpdatedState(onCommitLiveSwipePrev)
 
-    var platterAngleDeg by remember { mutableFloatStateOf(0f) }
+    val platterAngleRef = remember { FloatHolder(0f) }
     val angularVelocityRef = remember { FloatHolder(0f) }
     var currentSpinDegPerSec by remember { mutableFloatStateOf(TonearmGeometry.RPM_33_DEG_PER_SEC) }
     var dragMode by remember { mutableStateOf(DragMode.NONE) }
-    var displayEnergy by remember { mutableFloatStateOf(0f) }
 
     // Scrubbing & inertial coast state
     var isCoastingScrub by remember { mutableStateOf(false) }
@@ -220,27 +224,27 @@ fun TurntableDeck(
     var settleUsesPreviousCover by remember { mutableStateOf(false) }
     var settleDirection by remember { mutableIntStateOf(0) }
     var settlingOutgoingSnap by remember { mutableStateOf<SettlingDiscSnapshot?>(null) }
-    val latestCurrentSnap by rememberUpdatedState(
-        SettlingDiscSnapshot(
-            coverUrl = coverUrl,
-            accentColor = accentColor,
-            secondaryAccentColor = secondaryAccentColor,
-            coverWhiteness = coverWhiteness,
-            medalStyle = medalStyle,
-            engravingArtist = engravingArtist,
-            engravingTitle = engravingTitle,
-            engravingPlayCount = engravingPlayCount,
-            angleDeg = platterAngleDeg,
-        ),
+    val latestCurrentSnap = SettlingDiscSnapshot(
+        coverUrl = coverUrl,
+        accentColor = accentColor,
+        secondaryAccentColor = secondaryAccentColor,
+        coverWhiteness = coverWhiteness,
+        medalStyle = medalStyle,
+        engravingArtist = engravingArtist,
+        engravingTitle = engravingTitle,
+        engravingPlayCount = engravingPlayCount,
+        angleDeg = platterAngleRef.value,
     )
     var prevTrackedKey by remember { mutableStateOf(trackKey) }
-    var lastKnownSnap by remember { mutableStateOf(latestCurrentSnap) }
+    val lastKnownSnapRef = remember { arrayOf(latestCurrentSnap) }
     var swapOutgoingSnap by remember { mutableStateOf<SettlingDiscSnapshot?>(null) }
-    if (trackKey != prevTrackedKey) {
-        swapOutgoingSnap = lastKnownSnap
-        prevTrackedKey = trackKey
+    SideEffect {
+        if (trackKey != prevTrackedKey) {
+            swapOutgoingSnap = lastKnownSnapRef[0]
+            prevTrackedKey = trackKey
+        }
+        lastKnownSnapRef[0] = latestCurrentSnap
     }
-    lastKnownSnap = latestCurrentSnap
 
     fun activeSwipePx(): Float =
         if (dragMode == DragMode.TRACK_SWIPE) manualDragPxState.floatValue else liveSwipeOffset.value
@@ -335,7 +339,6 @@ fun TurntableDeck(
     LaunchedEffect(animationsActive, isPlaying) {
         if (!animationsActive && !isPlaying) {
             angularVelocityRef.value = 0f
-            displayEnergy = 0f
             isCoastingScrub = false
             coastVelocityDegPerSec = 0f
         }
@@ -347,7 +350,6 @@ fun TurntableDeck(
         if (!animationsActive) return@LaunchedEffect
         if (!latestIsPlaying) {
             angularVelocityRef.value = 0f
-            displayEnergy = 0f
         } else if (abs(angularVelocityRef.value) < 0.2f) {
             val rhythm = latestRhythmProvider()
             val startVel = if (latestBpmDiscSpeedEnabled) {
@@ -367,7 +369,6 @@ fun TurntableDeck(
         fun shouldTickFrame(): Boolean {
             if (latestIsPlaying || latestHoldSeekDirectionProvider() != 0 || isCoastingScrub || dragMode != DragMode.NONE) return true
             if (abs(angularVelocityRef.value) > 0.2f) return true
-            if (displayEnergy > 0.002f) return true
             return swapProgress.value < 0.999f
         }
         var lastNanos = 0L
@@ -381,7 +382,7 @@ fun TurntableDeck(
                     val dt = ((nanos - lastNanos) / 1_000_000_000.0f).coerceIn(0f, 0.05f)
                     if (isCoastingScrub && dragMode != DragMode.PLATTER) {
                         val step = TonearmGeometry.stepInertialScrub(coastVelocityDegPerSec, dt)
-                        platterAngleDeg = (platterAngleDeg + step.deltaDeg) % 360f
+                        platterAngleRef.value = normalizeAngle360(platterAngleRef.value + step.deltaDeg)
                         val nextMs = TonearmGeometry.applyPlatterRotationDelta(
                             currentMs = scrubPreviewMs,
                             durationMs = latestDurationMs,
@@ -419,7 +420,7 @@ fun TurntableDeck(
                             val holdAccel = if (targetHoldVel == 0f) 10.5f else 9.0f
                             angularVelocityRef.value += (targetHoldVel - angularVelocityRef.value) * (dt * holdAccel).coerceAtMost(1f)
                             if (abs(angularVelocityRef.value) > 0.2f) {
-                                platterAngleDeg = (((platterAngleDeg + angularVelocityRef.value * dt) % 360f) + 360f) % 360f
+                                platterAngleRef.value = normalizeAngle360(platterAngleRef.value + angularVelocityRef.value * dt)
                             }
                         } else {
                             val rhythm = latestRhythmProvider()
@@ -440,21 +441,10 @@ fun TurntableDeck(
                             val accel = if (latestIsPlaying) 3.8f else 2.6f
                             angularVelocityRef.value += (targetVel - angularVelocityRef.value) * (dt * accel).coerceAtMost(1f)
                             if (abs(angularVelocityRef.value) > 0.2f) {
-                                platterAngleDeg = (((platterAngleDeg + angularVelocityRef.value * dt) % 360f) + 360f) % 360f
+                                platterAngleRef.value = normalizeAngle360(platterAngleRef.value + angularVelocityRef.value * dt)
                             } else if (!latestIsPlaying) {
                                 angularVelocityRef.value = 0f
                             }
-                        }
-                    }
-
-                    if (latestIsPlaying) {
-                        val e = audioEnergyProvider().coerceIn(0f, 1f)
-                        displayEnergy = smoothExp(displayEnergy, e, ratePerSec = 10f, dtSec = dt)
-                    } else {
-                        if (displayEnergy > 0.002f) {
-                            displayEnergy = smoothExp(displayEnergy, 0f, ratePerSec = 10f, dtSec = dt)
-                        } else {
-                            displayEnergy = 0f
                         }
                     }
                 }
@@ -796,7 +786,7 @@ fun TurntableDeck(
                                         )
                                         smoothedFingerVel = smoothedFingerVel * 0.45f + instVel * 0.55f
 
-                                        platterAngleDeg = (platterAngleDeg + delta) % 360f
+                                        platterAngleRef.value = normalizeAngle360(platterAngleRef.value + delta)
                                         scrubPreviewMs = TonearmGeometry.applyPlatterRotationDelta(
                                             currentMs = scrubPreviewMs,
                                             durationMs = latestDurationMs,
@@ -915,7 +905,7 @@ fun TurntableDeck(
                             coverUrl = outSnap?.coverUrl ?: previousCoverUrl,
                             platterCenter = platterCenter,
                             platterRadius = platterRadius,
-                            platterAngleProvider = { outSnap?.angleDeg ?: platterAngleDeg },
+                            platterAngleProvider = { outSnap?.angleDeg ?: platterAngleRef.value },
                             lightTiltProvider = { lightTiltState.value },
                             medalStyle = outSnap?.medalStyle,
                             engravingArtist = outSnap?.engravingArtist.orEmpty(),
@@ -1025,7 +1015,7 @@ fun TurntableDeck(
                         coverUrl = coverUrl,
                         platterCenter = platterCenter,
                         platterRadius = platterRadius,
-                        platterAngleProvider = { platterAngleDeg },
+                        platterAngleProvider = { platterAngleRef.value },
                         lightTiltProvider = { lightTiltState.value },
                         medalStyle = medalStyle,
                         engravingArtist = engravingArtist,
@@ -1106,22 +1096,29 @@ private fun VinylDiscVisual(
 
     Box(modifier = Modifier.fillMaxSize()) {
         // Soft ambient elevation shadow calibrated to fade smoothly as the disc tilts in 3D
+        val shadowBaseAlpha = if (deckColors.isDark) 0.10f else 0.075f
+        val shadowCenter = remember(platterCenter, platterRadius) {
+            platterCenter + Offset(0f, platterRadius * 0.016f)
+        }
+        val shadowOuterRadius = platterRadius * 1.052f
+        val shadowBrush = remember(shadowBaseAlpha, shadowCenter, shadowOuterRadius) {
+            if (shadowOuterRadius <= 1f) null else Brush.radialGradient(
+                0.78f to Color.Transparent,
+                0.92f to Color.Black.copy(alpha = shadowBaseAlpha),
+                1.00f to Color.Transparent,
+                center = shadowCenter,
+                radius = shadowOuterRadius,
+            )
+        }
         Canvas(modifier = Modifier.fillMaxSize()) {
-            if (platterRadius <= 1f) return@Canvas
+            val brush = shadowBrush ?: return@Canvas
             val shadowFade = shadowAlphaProvider().coerceIn(0f, 1f)
             if (shadowFade <= 0.005f) return@Canvas
-            val shadowAlpha = (if (deckColors.isDark) 0.10f else 0.075f) * shadowFade
-            val shadowCenter = platterCenter + Offset(0f, platterRadius * 0.016f)
             drawCircle(
-                brush = Brush.radialGradient(
-                    0.78f to Color.Transparent,
-                    0.92f to Color.Black.copy(alpha = shadowAlpha),
-                    1.00f to Color.Transparent,
-                    center = shadowCenter,
-                    radius = platterRadius * 1.052f,
-                ),
-                radius = platterRadius * 1.052f,
+                brush = brush,
+                radius = shadowOuterRadius,
                 center = shadowCenter,
+                alpha = shadowFade,
             )
         }
 
@@ -1176,7 +1173,7 @@ private fun VinylDiscVisual(
         val labelOffsetY = with(density) { (platterCenter.y - platterRadius * DISC_LABEL_RADIUS_FRAC).toDp() }
         val fallbackCoverUrl = remember(coverUrl) {
             if (!coverUrl.isNullOrBlank() && coverUrl.startsWith("http", ignoreCase = true)) {
-                Regex("/(?:%%|orig|m?\\d+x\\d+)$", RegexOption.IGNORE_CASE)
+                COVER_SIZE_SUFFIX_REGEX
                     .replace(coverUrl, "/200x200")
                     .takeIf { it != coverUrl }
             } else {

@@ -1372,7 +1372,12 @@ class DesktopPlaybackBackend(
                         positionMsState = endMs
                     }
 
-                    val rhythm = rhythmAnalyzer.analyzePcm16(monoScratch, convertedFrames, OUTPUT_SAMPLE_RATE)
+                    val rhythm = rhythmAnalyzer.analyzePcm16(
+                        monoScratch,
+                        convertedFrames,
+                        OUTPUT_SAMPLE_RATE,
+                        fullSpectrumAndTempo = scrubAudioBuffer.fullRhythmEnabled,
+                    )
                     scrubAudioBuffer.updateRhythm(rhythm)
 
                     if (pendingSeekMs.get() >= 0L || localStop.get() || sessionGeneration != gen) {

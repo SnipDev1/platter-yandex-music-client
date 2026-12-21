@@ -28,4 +28,14 @@ class LrcParserTest {
         assertEquals(2, LrcParser.findActiveLineIndex(lines, 30_000L))
         assertEquals(3, LrcParser.findActiveLineIndex(lines, 90_000L))
     }
+
+    @Test
+    fun `formatTimestamp handles zero, negative, standard, and long durations`() {
+        assertEquals("00:00.00", LrcParser.formatTimestamp(0L))
+        assertEquals("00:00.00", LrcParser.formatTimestamp(-500L))
+        assertEquals("00:09.05", LrcParser.formatTimestamp(9_050L))
+        assertEquals("01:05.43", LrcParser.formatTimestamp(65_439L))
+        assertEquals("10:00.00", LrcParser.formatTimestamp(600_000L))
+        assertEquals("105:12.34", LrcParser.formatTimestamp(6_312_340L))
+    }
 }

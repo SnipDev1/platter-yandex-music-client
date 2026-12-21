@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -38,8 +38,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,6 +65,39 @@ import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.liquidGlass
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+
+private data class SyncedEditorRow(
+    val id: Long,
+    val timeMs: Long,
+    val text: String,
+)
+
+@Composable
+private fun StampTimeButton(
+    positionMsFlow: StateFlow<Long>,
+    enabled: Boolean,
+    labelPrefix: String,
+    onStampMs: (Long) -> Unit,
+) {
+    val decisecondFlow = remember(positionMsFlow) {
+        positionMsFlow.map { (it.coerceAtLeast(0L) / 100L) * 100L }.distinctUntilChanged()
+    }
+    val stampMs by decisecondFlow.collectAsStateWithLifecycle(initialValue = positionMsFlow.value)
+    val ts = remember(stampMs) { LrcParser.formatTimestamp(stampMs) }
+    Button(
+        onClick = { onStampMs(positionMsFlow.value.coerceAtLeast(0L)) },
+        enabled = enabled,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+    ) {
+        Text(
+            text = "$labelPrefix [$ts]",
+            fontSize = 12.sp,
+            maxLines = 1,
+        )
+    }
+}
 
 @Composable
 fun LyricsEditorSheet(
@@ -81,7 +116,8 @@ fun LyricsEditorSheet(
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     val isLocalTrack = track.id.startsWith("local_")
-    val posMs by positionMsFlow.collectAsStateWithLifecycle(initialValue = positionMsFlow.value)
+    var nextRowId by remember(track.id, initialLyrics) { mutableLongStateOf(0L) }
+    fun newRow(timeMs: Long, text: String) = SyncedEditorRow(id = nextRowId++, timeMs = timeMs, text = text)
 
     val initialSyncedLines = remember(track.id, initialLyrics) {
         when (initialLyrics) {
@@ -108,7 +144,9 @@ fun LyricsEditorSheet(
     }
     var noteText by remember(track.id) { mutableStateOf("") }
     val syncedLines = remember(track.id, initialLyrics) {
-        mutableStateListOf<LrcLine>().apply { addAll(initialSyncedLines) }
+        mutableStateListOf<SyncedEditorRow>().apply {
+            initialSyncedLines.forEach { add(SyncedEditorRow(id = nextRowId++, timeMs = it.timeMs, text = it.text)) }
+        }
     }
     var activeSyncIdx by remember(track.id) { mutableIntStateOf(0) }
 
@@ -118,10 +156,10 @@ fun LyricsEditorSheet(
         val parsed = LrcParser.parse(plainText)
         syncedLines.clear()
         if (parsed.isNotEmpty()) {
-            syncedLines.addAll(parsed)
+            parsed.forEach { syncedLines.add(newRow(it.timeMs, it.text)) }
         } else {
             val raw = plainText.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
-            syncedLines.addAll(raw.mapIndexed { idx, line -> LrcLine(idx * 3_000L, line) })
+            raw.forEachIndexed { idx, line -> syncedLines.add(newRow(idx * 3_000L, line)) }
         }
         activeSyncIdx = 0
         selectedTab = 1
@@ -129,14 +167,14 @@ fun LyricsEditorSheet(
 
     fun switchToPlainFromSynced() {
         if (syncedLines.isNotEmpty()) {
-            plainText = LrcParser.format(syncedLines.toList())
+            plainText = LrcParser.format(syncedLines.map { LrcLine(it.timeMs, it.text) })
         }
         selectedTab = 0
     }
 
     fun buildPayload(): Triple<Boolean, List<LrcLine>, String>? {
         return if (selectedTab == 1) {
-            val clean = syncedLines.filter { it.text.isNotBlank() }.sortedBy { it.timeMs }
+            val clean = syncedLines.filter { it.text.isNotBlank() }.map { LrcLine(it.timeMs, it.text) }.sortedBy { it.timeMs }
             if (clean.isEmpty()) null else Triple(true, clean, "")
         } else {
             val trimmed = plainText.trim()
@@ -148,6 +186,11 @@ fun LyricsEditorSheet(
                     Triple(false, emptyList(), trimmed)
                 }
             }
+        }
+    }
+    val hasValidPayload by remember(selectedTab, plainText) {
+        derivedStateOf {
+            if (selectedTab == 1) syncedLines.any { it.text.isNotBlank() } else plainText.isNotBlank()
         }
     }
 
@@ -265,34 +308,33 @@ fun LyricsEditorSheet(
                                 tint = colorScheme.primary,
                             )
                         }
-                        Button(
-                            onClick = {
+                        StampTimeButton(
+                            positionMsFlow = positionMsFlow,
+                            enabled = syncedLines.isNotEmpty(),
+                            labelPrefix = strings.lyricsStampTimeAction(),
+                            onStampMs = { nowMs ->
                                 if (syncedLines.isNotEmpty() && activeSyncIdx in syncedLines.indices) {
-                                    syncedLines[activeSyncIdx] = syncedLines[activeSyncIdx].copy(timeMs = posMs)
+                                    syncedLines[activeSyncIdx] = syncedLines[activeSyncIdx].copy(timeMs = nowMs)
                                     if (activeSyncIdx < syncedLines.lastIndex) activeSyncIdx++
                                 }
                             },
-                            enabled = syncedLines.isNotEmpty(),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        ) {
-                            Text(
-                                text = "${strings.lyricsStampTimeAction()} [${LrcParser.formatTimestamp(posMs)}]",
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                            )
-                        }
+                        )
                         Spacer(modifier = Modifier.weight(1f))
                         TextButton(
                             onClick = {
-                                val shifted = LrcParser.shift(syncedLines.toList(), -200L)
-                                syncedLines.clear(); syncedLines.addAll(shifted)
+                                for (i in syncedLines.indices) {
+                                    val r = syncedLines[i]
+                                    syncedLines[i] = r.copy(timeMs = (r.timeMs - 200L).coerceAtLeast(0L))
+                                }
                             },
                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
                         ) { Text("-0.2s", fontSize = 11.sp) }
                         TextButton(
                             onClick = {
-                                val shifted = LrcParser.shift(syncedLines.toList(), 200L)
-                                syncedLines.clear(); syncedLines.addAll(shifted)
+                                for (i in syncedLines.indices) {
+                                    val r = syncedLines[i]
+                                    syncedLines[i] = r.copy(timeMs = (r.timeMs + 200L).coerceAtLeast(0L))
+                                }
                             },
                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
                         ) { Text("+0.2s", fontSize = 11.sp) }
@@ -304,8 +346,11 @@ fun LyricsEditorSheet(
                             .height(230.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        itemsIndexed(syncedLines) { idx, line ->
+                        items(syncedLines, key = { it.id }) { row ->
+                            val idx = syncedLines.indexOfFirst { it.id == row.id }
+                            if (idx < 0) return@items
                             val isActive = idx == activeSyncIdx
+                            val timeLabel = remember(row.timeMs) { LrcParser.formatTimestamp(row.timeMs) }
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = if (isActive) colorScheme.primary.copy(alpha = 0.14f) else colorScheme.surfaceVariant.copy(alpha = 0.55f),
@@ -320,25 +365,34 @@ fun LyricsEditorSheet(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     Text(
-                                        text = LrcParser.formatTimestamp(line.timeMs),
+                                        text = timeLabel,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = colorScheme.primary,
                                         modifier = Modifier.clickable {
-                                            syncedLines[idx] = line.copy(timeMs = (line.timeMs + 100L).coerceAtLeast(0L))
+                                            val curIdx = syncedLines.indexOfFirst { it.id == row.id }
+                                            if (curIdx >= 0) {
+                                                syncedLines[curIdx] = row.copy(timeMs = (row.timeMs + 100L).coerceAtLeast(0L))
+                                            }
                                         },
                                     )
                                     OutlinedTextField(
-                                        value = line.text,
-                                        onValueChange = { syncedLines[idx] = line.copy(text = it) },
+                                        value = row.text,
+                                        onValueChange = { next ->
+                                            val curIdx = syncedLines.indexOfFirst { it.id == row.id }
+                                            if (curIdx >= 0) syncedLines[curIdx] = row.copy(text = next)
+                                        },
                                         singleLine = true,
-                                        modifier = Modifier.weight(1f),
+                                        modifier = Modifier.weight(1f).trackTextInputFocus(),
                                     )
                                     IconButton(
                                         onClick = {
-                                            syncedLines.removeAt(idx)
-                                            if (activeSyncIdx >= syncedLines.size) {
-                                                activeSyncIdx = (syncedLines.size - 1).coerceAtLeast(0)
+                                            val curIdx = syncedLines.indexOfFirst { it.id == row.id }
+                                            if (curIdx >= 0) {
+                                                syncedLines.removeAt(curIdx)
+                                                if (activeSyncIdx >= syncedLines.size) {
+                                                    activeSyncIdx = (syncedLines.size - 1).coerceAtLeast(0)
+                                                }
                                             }
                                         },
                                         modifier = Modifier.size(28.dp),
@@ -348,10 +402,10 @@ fun LyricsEditorSheet(
                                 }
                             }
                         }
-                        item {
+                        item(key = "add_row_btn") {
                             TextButton(
                                 onClick = {
-                                    syncedLines.add(LrcLine(posMs, ""))
+                                    syncedLines.add(newRow(positionMsFlow.value.coerceAtLeast(0L), ""))
                                     activeSyncIdx = syncedLines.lastIndex
                                 },
                             ) {
@@ -380,27 +434,26 @@ fun LyricsEditorSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val payload = buildPayload()
                     OutlinedButton(
                         onClick = {
+                            val payload = buildPayload()
                             if (payload != null) {
                                 onSaveMine(payload.first, payload.second, payload.third)
-                                onDismiss()
                             }
                         },
-                        enabled = payload != null,
+                        enabled = hasValidPayload,
                     ) {
                         Text(strings.lyricsSaveMineAction(), fontSize = 12.5.sp)
                     }
                     if (!isLocalTrack && onSaveAndPublish != null) {
                         Button(
                             onClick = {
+                                val payload = buildPayload()
                                 if (payload != null) {
                                     onSaveAndPublish(payload.first, payload.second, payload.third, noteText)
-                                    onDismiss()
                                 }
                             },
-                            enabled = payload != null,
+                            enabled = hasValidPayload,
                         ) {
                             Text(strings.lyricsSaveAndPublishAction(), fontSize = 12.5.sp)
                         }

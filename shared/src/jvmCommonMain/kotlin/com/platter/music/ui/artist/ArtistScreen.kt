@@ -276,6 +276,9 @@ fun ArtistScreen(
                 ) {
             // Centered Artist Hero (avatar with orbiting similar-artist planets -> name -> Wave + Like)
             item(key = "artistHero", contentType = "artistHero") {
+                val isHeroVisible by remember(listState) {
+                    derivedStateOf { listState.firstVisibleItemIndex == 0 }
+                }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -287,7 +290,7 @@ fun ArtistScreen(
                         displayTitle = displayTitle,
                         similarArtists = similar,
                         orbitPhaseDegState = orbitPhaseDegState,
-                        animationsActive = animationsActive && !showSimilarRoulette,
+                        animationsActive = animationsActive && !showSimilarRoulette && isHeroVisible,
                         hideHeroAvatar = showSimilarRoulette,
                         onAvatarBoundsChanged = { heroAvatarBounds = it },
                         onOpenRoulette = {
@@ -766,7 +769,7 @@ private fun ArtistSimilarRouletteOverlay(
         computeRouletteSlotIndices(wheelNodes.size, orbitingCount)
     }
     val expandAnim = remember { Animatable(0f) }
-    val wheelRotationAnim = remember { Animatable(0f) }
+    val wheelRotationDeg = remember { mutableFloatStateOf(0f) }
     var wheelVelocityDegPerSec by remember { mutableFloatStateOf(7.5f) }
     var lastSpinSign by remember { mutableFloatStateOf(1f) }
     var isUserDragging by remember { mutableStateOf(false) }
@@ -803,11 +806,7 @@ private fun ArtistSimilarRouletteOverlay(
                         targetAmbientDegPerSec = 7.5f * lastSpinSign,
                         dtSec = dtSec,
                     )
-                    scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-                        if (!isUserDragging && !isExiting) {
-                            wheelRotationAnim.snapTo((wheelRotationAnim.value + vel * dtSec) % 360f)
-                        }
-                    }
+                    wheelRotationDeg.floatValue = (wheelRotationDeg.floatValue + vel * dtSec) % 360f
                 }
                 lastNs = frameNs
             }
@@ -931,7 +930,7 @@ private fun ArtistSimilarRouletteOverlay(
                                             triggerDismiss()
                                         } else {
                                             val p = expandAnim.value.coerceIn(0f, 1f)
-                                            val rot = wheelRotationAnim.value
+                                            val rot = wheelRotationDeg.floatValue
                                             var hitArtist: Crate? = null
                                             for (i in wheelNodes.indices) {
                                                 val (nx, ny, _) = computeNodePose(i, p, rot)
@@ -972,9 +971,7 @@ private fun ArtistSimilarRouletteOverlay(
                                         lastMoveUptimeMs = change.uptimeMillis
                                         lastAngleDeg = curDeg
                                         change.consume()
-                                        scope.launch {
-                                            wheelRotationAnim.snapTo(wheelRotationAnim.value + delta)
-                                        }
+                                        wheelRotationDeg.floatValue = (wheelRotationDeg.floatValue + delta) % 360f
                                     }
                                 }
                             }
@@ -997,7 +994,7 @@ private fun ArtistSimilarRouletteOverlay(
                     .size(nodeSizeDp)
                     .graphicsLayer {
                         val p = expandAnim.value.coerceIn(0f, 1f)
-                        val (nx, ny, ns) = computeNodePose(idx, p, wheelRotationAnim.value)
+                        val (nx, ny, ns) = computeNodePose(idx, p, wheelRotationDeg.floatValue)
                         translationX = nx
                         translationY = ny
                         scaleX = ns

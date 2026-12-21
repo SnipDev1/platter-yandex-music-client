@@ -202,9 +202,10 @@ fun CustomLyricsSheet(
                                 val isExpanded = expandedId == entry.id
                                 val authorLabel = entry.authorHandle?.takeIf { it.isNotBlank() }?.let { "@$it" }
                                     ?: entry.authorName.ifBlank { "User" }
-                                val previewText = remember(entry) {
+                                val previewText = remember(entry.id, isExpanded) {
                                     if (entry.isSynced) {
-                                        LrcParser.format(entry.lines.map { LrcLine(it.timeMs, it.text) })
+                                        val limit = if (isExpanded) 24 else 5
+                                        LrcParser.format(entry.lines.take(limit).map { LrcLine(it.timeMs, it.text) })
                                     } else {
                                         entry.fullText
                                     }

@@ -58,7 +58,16 @@ object LrcParser {
         val mins = totalSec / 60L
         val secs = totalSec % 60L
         val centis = (safe % 1000L) / 10L
-        return "%02d:%02d.%02d".format(mins, secs, centis)
+        return buildString(8) {
+            if (mins < 10L) append('0')
+            append(mins)
+            append(':')
+            if (secs < 10L) append('0')
+            append(secs)
+            append('.')
+            if (centis < 10L) append('0')
+            append(centis)
+        }
     }
 
     fun format(lines: List<LrcLine>): String =

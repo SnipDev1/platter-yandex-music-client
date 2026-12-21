@@ -421,7 +421,7 @@ fun ChatConversationSheet(
                             )
                             Text(
                                 text = when {
-                                    isGroup && chat != null -> strings.chatMembersCountLabel(chat.membersCount)
+                                    chat?.kind == "group" -> strings.chatMembersCountLabel(chat.membersCount)
                                     chat?.isOnline == true -> strings.friendsOnlineLabel
                                     else -> strings.friendsOfflineLabel
                                 },
@@ -443,7 +443,9 @@ fun ChatConversationSheet(
                         .weight(1f)
                         .fillMaxWidth(),
                 ) {
-                    val messages = chatPage?.messages.orEmpty()
+                    val messages = remember(chatPage?.messages) {
+                        chatPage?.messages.orEmpty().distinctBy { it.id }
+                    }
                     if (isLoading && messages.isEmpty()) {
                         CircularProgressIndicator(
                             modifier = Modifier.align(Alignment.Center),
@@ -961,11 +963,12 @@ fun CreateGroupChatDialog(
                     modifier = Modifier.fillMaxWidth().trackTextInputFocus(),
                 )
                 Text(strings.selectFriendsForGroup, style = MaterialTheme.typography.labelMedium, color = colorScheme.onSurfaceVariant)
+                val uniqueDialogFriends = remember(friends) { friends.distinctBy { it.uid } }
                 LazyColumn(
                     modifier = Modifier.heightIn(max = 260.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    items(friends, key = { it.uid }) { fr ->
+                    items(uniqueDialogFriends, key = { it.uid }) { fr ->
                         val checked = selectedUids.contains(fr.uid)
                         Surface(
                             shape = RoundedCornerShape(12.dp),

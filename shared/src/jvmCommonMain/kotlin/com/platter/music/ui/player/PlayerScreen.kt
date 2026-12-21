@@ -561,6 +561,7 @@ fun PlayerScreen(
                 heartCount = if (isLandscape) 10 else 8,
                 intensity = 0.88f,
                 beatProvider = beatPulseProvider,
+                active = playerState.isPlaying && !showLyrics && !isMenuFlipping,
             )
         }
 
@@ -1144,6 +1145,7 @@ private fun PlayerDeckStage(
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val uiActions = LocalPlatformUiActions.current
+    val density = LocalDensity.current
     val showDiscLyrics = showLyrics && !uiActions.isDesktop && !isMenuFlipping
     BoxWithConstraints(
         modifier = modifier,
@@ -1210,6 +1212,9 @@ private fun PlayerDeckStage(
                     },
             )
             // Realistic thick frosted-acrylic 3D platter rim rendered smoothly across the full flip
+            val flipRimPath = remember { Path() }
+            val flipRimStroke = remember(density) { Stroke(width = with(density) { 0.75.dp.toPx() }) }
+            val flipBevelStrokePx = remember(density) { with(density) { 0.85.dp.toPx() } }
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val p = menuFlipProgressProvider().coerceIn(0f, 1f)
                 if (p <= 0.001f || p >= 0.999f) return@Canvas
@@ -1234,23 +1239,22 @@ private fun PlayerDeckStage(
                 val backCy = cy - edgeShift
                 val frontCy = cy + edgeShift
 
-                val rimPath = Path().apply {
-                    moveTo(cx + r, backCy)
-                    arcTo(
-                        rect = Rect(cx - r, backCy - ry, cx + r, backCy + ry),
-                        startAngleDegrees = 0f,
-                        sweepAngleDegrees = 180f,
-                        forceMoveTo = false,
-                    )
-                    lineTo(cx - r, frontCy)
-                    arcTo(
-                        rect = Rect(cx - r, frontCy - ry, cx + r, frontCy + ry),
-                        startAngleDegrees = 180f,
-                        sweepAngleDegrees = -180f,
-                        forceMoveTo = false,
-                    )
-                    close()
-                }
+                flipRimPath.reset()
+                flipRimPath.moveTo(cx + r, backCy)
+                flipRimPath.arcTo(
+                    rect = Rect(cx - r, backCy - ry, cx + r, backCy + ry),
+                    startAngleDegrees = 0f,
+                    sweepAngleDegrees = 180f,
+                    forceMoveTo = false,
+                )
+                flipRimPath.lineTo(cx - r, frontCy)
+                flipRimPath.arcTo(
+                    rect = Rect(cx - r, frontCy - ry, cx + r, frontCy + ry),
+                    startAngleDegrees = 180f,
+                    sweepAngleDegrees = -180f,
+                    forceMoveTo = false,
+                )
+                flipRimPath.close()
                 val rimBrush = if (deckColors.isDark) {
                     Brush.horizontalGradient(
                         0.00f to Color(0xFF6B819B).copy(alpha = 0.30f * rimAlpha),
@@ -1272,15 +1276,15 @@ private fun PlayerDeckStage(
                         endX = cx + r,
                     )
                 }
-                drawPath(path = rimPath, brush = rimBrush)
+                drawPath(path = flipRimPath, brush = rimBrush)
                 drawPath(
-                    path = rimPath,
+                    path = flipRimPath,
                     color = if (deckColors.isDark) {
                         Color.White.copy(alpha = 0.30f * rimAlpha)
                     } else {
                         Color.Black.copy(alpha = 0.14f * rimAlpha)
                     },
-                    style = Stroke(width = 0.75.dp.toPx()),
+                    style = flipRimStroke,
                 )
 
                 // Top and bottom specular bevel hairlines along the thick extruded LP wall
@@ -1290,14 +1294,14 @@ private fun PlayerDeckStage(
                         color = Color.White.copy(alpha = 0.42f * sinT * edgeFade),
                         start = Offset(cx - r * 0.94f, cy - bevelY),
                         end = Offset(cx + r * 0.94f, cy - bevelY),
-                        strokeWidth = 0.85.dp.toPx(),
+                        strokeWidth = flipBevelStrokePx,
                         cap = StrokeCap.Round,
                     )
                     drawLine(
                         color = Color.Black.copy(alpha = (if (deckColors.isDark) 0.26f else 0.16f) * sinT * edgeFade),
                         start = Offset(cx - r * 0.94f, cy + bevelY),
                         end = Offset(cx + r * 0.94f, cy + bevelY),
-                        strokeWidth = 0.85.dp.toPx(),
+                        strokeWidth = flipBevelStrokePx,
                         cap = StrokeCap.Round,
                     )
                 }

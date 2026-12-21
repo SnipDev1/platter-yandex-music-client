@@ -135,6 +135,11 @@ fun rememberLiquidGlassBackdrop(): LiquidGlassBackdrop {
             blurredLayer.renderEffect = null
             backdrop.cachedBlurComposeEffect = null
             backdrop.staticBitmap = null
+            for (i in backdrop.staticBitmapPool.indices) {
+                val pooled = backdrop.staticBitmapPool[i]
+                if (pooled is AutoCloseable) runCatching { pooled.close() }
+                backdrop.staticBitmapPool[i] = null
+            }
         }
     }
     return backdrop

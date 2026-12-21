@@ -417,9 +417,10 @@ fun PlatterRoot(
     var fireworkBurstIsLike by remember { mutableStateOf(true) }
     var likeBlizzardEpoch by remember { mutableIntStateOf(0) }
     var discEffectFrameTick by remember { mutableIntStateOf(0) }
+    val discBackdropActiveRef = remember { booleanArrayOf(false) }
     val incomingReactionState = rememberIncomingReactionState(
         reactionBursts = app.friendsController.reactionBursts,
-        onBackgroundFrameTick = { discEffectFrameTick++ },
+        onBackgroundFrameTick = { if (discBackdropActiveRef[0]) discEffectFrameTick++ },
     )
     val queueOpenFractionState = remember { mutableFloatStateOf(0f) }
     val queueCapsuleBoundsRef = remember { mutableStateOf<Rect?>(null) }
@@ -614,14 +615,14 @@ fun PlatterRoot(
         }
     }
 
-    val animationsActiveState = rememberUpdatedState(LocalPlatterAnimationsActive.current)
-    LaunchedEffect(isAuthenticated) {
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(isAuthenticated, lifecycleOwner) {
         if (isAuthenticated) {
             app.friendsController.registerCurrentPushToken()
             app.friendsController.refreshAll(silent = true)
             while (isAuthenticated) {
                 delay(60_000L)
-                if (animationsActiveState.value) {
+                if (lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
                     app.friendsController.refreshAll(silent = true)
                 }
             }
@@ -1833,7 +1834,7 @@ fun PlatterRoot(
     var snowIsLandscape by remember { mutableStateOf(false) }
     val holidayGlassDecorator = rememberProductionHolidayGlassDecorator(enabled = holidayUiActive)
     val holidaySnowOverlaysBlocked = showSettings || showRecap || showHolidayRecap ||
-        openedArtistId != null || openedCrate != null || activeRztTrack != null || showSearch
+        openedArtistId != null || openedCrate != null || activeRztTrack != null || showSearch || showListeningRoom
     val holidaySnowState = rememberHolidaySnowfallState(
         enabled = holidayUiActive && !holidaySnowOverlaysBlocked,
         isDark = deckColors.isDark,
@@ -1925,10 +1926,9 @@ fun PlatterRoot(
                 val handleDragTracksToQueueCancel: () -> Unit = {
                     draggedEnqueueTracks = emptyList()
                 }
-                val navNeedsContentBackdrop by remember(showSearch, showLyrics, pagerState) {
+                val navNeedsContentBackdrop by remember(showSearch, pagerState) {
                     derivedStateOf {
                         showSearch ||
-                            showLyrics ||
                             (pagerState.currentPage != PlatterTab.PLAYER.ordinal && !pagerState.isScrollInProgress)
                     }
                 }
@@ -2963,7 +2963,7 @@ fun PlatterRoot(
                         kotlin.math.abs(pagerState.currentPageOffsetFraction) > 0.005f
                 }
             }
-            val discLyricsOccluded = false
+            val discLyricsOccluded = showLyrics && !uiActions.isDesktop && !activeMenuFromDisc && isPlayerVisibleInPager
             val needsDiscBackdrop by remember(
                 settings.moderateGlassEnabled,
                 mainAreaOccluded,
@@ -2979,10 +2979,12 @@ fun PlatterRoot(
                         !discLyricsOccluded
                 }
             }
+            discBackdropActiveRef[0] = needsDiscBackdrop
             val needsFullRhythm = showHolidayRecap || (
                 !mainAreaOccluded &&
                     openedCrate == null &&
-                    !(discLyricsOccluded && isPlayerVisibleInPager) &&
+                    isPlayerVisibleInPager &&
+                    !discLyricsOccluded &&
                     !showRecap &&
                     activeRztTrack == null
                 )
@@ -3005,7 +3007,7 @@ fun PlatterRoot(
                     burstEpoch = fireworkBurstEpoch,
                     burstColor = if (fireworkBurstIsLike) LikedPink else Color(0xFFFF5252),
                     originPxProvider = discOriginPxProvider,
-                    onFrameTick = { discEffectFrameTick++ },
+                    onFrameTick = { if (needsDiscBackdrop) discEffectFrameTick++ },
                     modifier = Modifier.fillMaxSize(),
                 )
                 IncomingReactionBackgroundOverlay(
@@ -3048,7 +3050,7 @@ fun PlatterRoot(
                         isDark = deckColors.isDark,
                         coverWhiteness = playerState.coverWhiteness,
                         intensityMultiplier = if (discLyricsOccluded && isPlayerVisibleInPager) 0.45f else 1f,
-                        onFrameTick = { discEffectFrameTick++ },
+                        onFrameTick = { if (needsDiscBackdrop) discEffectFrameTick++ },
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -3897,7 +3899,6 @@ fun PlatterRoot(
                     )
                 value = cachedAvatar
                 if (cachedAvatar == null) {
-                    if (activeMenuFromDisc) delay(360L)
                     val fetched = runCatching { app.repository.getArtistAvatar(firstArtist.id) }
                         .getOrNull()
                         ?.let { raw -> formatYandexCoverUrl(raw, 200) }
@@ -3915,7 +3916,6 @@ fun PlatterRoot(
                     value = cached
                 } else {
                     value = RztLookupState.Loading
-                    if (activeMenuFromDisc) delay(360L)
                     value = app.rztClient.lookupTrack(liveMenuTrack)
                 }
             }
@@ -4211,6 +4211,7 @@ fun PlatterRoot(
                     runUiCatching { app.repository.savePersonalLyrics(target, isSynced, lines, fullText) }
                         .onSuccess { saved ->
                             app.playbackController.applyLyricsLocally(target.id, saved)
+                            lyricsEditorTarget = null
                         }
                         .onFailure { err ->
                             snackbarHostState.showSnackbar(err.localizedMessage ?: "Failed to save lyrics")
@@ -4224,6 +4225,8 @@ fun PlatterRoot(
                             val saved = app.repository.savePersonalLyrics(target, isSynced, lines, fullText)
                             app.playbackController.applyLyricsLocally(target.id, saved)
                             app.repository.publishCustomLyrics(target, isSynced, lines, fullText, note)
+                        }.onSuccess {
+                            lyricsEditorTarget = null
                         }.onFailure { err ->
                             snackbarHostState.showSnackbar(err.localizedMessage ?: "Failed to publish lyrics")
                         }
@@ -4339,7 +4342,10 @@ fun PlatterRoot(
                 }
             },
             onSystemShare = {
-                uiActions.shareText(strings.shareTrackChooserTitle, shareText)
+                val opened = uiActions.shareText(strings.shareTrackChooserTitle, shareText)
+                if (!opened && uiActions.isDesktop) {
+                    scope.launch { snackbarHostState.showSnackbar(shareText.lineSequence().firstOrNull() ?: strings.shareAction) }
+                }
             },
             onOpenFriendsHub = {
                 shareChatAttachment = null
@@ -5142,6 +5148,7 @@ private fun PlatterSocialHubHost(
         onToggleHiddenPlaylist = { kind -> app.friendsController.toggleHiddenPlaylist(kind) },
         onLoadFriendProfile = { uid -> app.friendsController.loadFriendProfile(uid) },
         onOpenChat = { chatId -> scope.launch { app.friendsController.loadChat(chatId) } },
+        onCloseChat = { app.friendsController.clearActiveChat() },
         onStartDmChat = { fUid -> app.friendsController.openDmChat(fUid) },
         onCreateGroupChat = { title, uids -> app.friendsController.createGroupChat(title, uids) },
         onUploadChatAvatar = { chatId, bytes -> app.friendsController.uploadChatAvatar(chatId, bytes) },

@@ -53,8 +53,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -64,11 +63,11 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -77,13 +76,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.platter.music.data.api.LrcParser
 import com.platter.music.domain.model.LrcLine
 import com.platter.music.domain.model.LyricsResult
-import com.platter.music.platform.supportsAmbientImageBlur
 import com.platter.music.domain.model.LyricsSourceKind
 import com.platter.music.playback.ServerAsrState
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.formatDurationMs
-import com.platter.music.ui.theme.liquidGlass
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -125,9 +122,6 @@ fun LyricsOverlay(
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     val density = LocalDensity.current
-    val resolvedContainerColor = containerColor ?: colorScheme.surface.copy(
-        alpha = if (supportsAmbientImageBlur()) 0.62f else 0.88f,
-    )
     val resolvedTint = if (tintColor != Color.Unspecified) tintColor else colorScheme.primary
 
     val surfaceMod = if (circular) {
@@ -141,18 +135,19 @@ fun LyricsOverlay(
         val edgeAlpha = if (deckColors.isDark) 0.24f else 0.28f
         modifier
             .clip(CircleShape)
-            .drawBehind {
+            .drawWithCache {
                 val radius = (size.minDimension * 0.5f).coerceAtLeast(1f)
-                drawRect(
-                    brush = Brush.radialGradient(
-                        0.00f to scrimBase.copy(alpha = centerAlpha),
-                        0.56f to scrimBase.copy(alpha = midAlpha),
-                        0.86f to scrimBase.copy(alpha = edgeAlpha),
-                        1.00f to Color.Transparent,
-                        center = center,
-                        radius = radius,
-                    ),
+                val radialBrush = Brush.radialGradient(
+                    0.00f to scrimBase.copy(alpha = centerAlpha),
+                    0.56f to scrimBase.copy(alpha = midAlpha),
+                    0.86f to scrimBase.copy(alpha = edgeAlpha),
+                    1.00f to Color.Transparent,
+                    center = Offset(size.width * 0.5f, size.height * 0.5f),
+                    radius = radius,
                 )
+                onDrawBehind {
+                    drawRect(brush = radialBrush)
+                }
             }
     } else {
         modifier
@@ -174,36 +169,32 @@ fun LyricsOverlay(
             val defaultItemHeightPx = remember(density) {
                 with(density) { 42.dp.toPx() }
             }
-            val fadeMaskModifier = if (circular) {
+            val fadeMaskModifier = remember(circular) {
+                val topStop = if (circular) 0.20f else 0.08f
+                val bottomStop = if (circular) 0.80f else 0.92f
                 Modifier
                     .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                    .drawWithContent {
-                        drawContent()
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                0.0f to Color.Transparent,
-                                0.20f to Color.Black,
-                                0.80f to Color.Black,
-                                1.0f to Color.Transparent,
-                            ),
-                            blendMode = BlendMode.DstIn,
+                    .drawWithCache {
+                        val maskBrush = Brush.verticalGradient(
+                            0.0f to Color.Transparent,
+                            topStop to Color.Black,
+                            bottomStop to Color.Black,
+                            1.0f to Color.Transparent,
                         )
+                        onDrawWithContent {
+                            drawContent()
+                            drawRect(brush = maskBrush, blendMode = BlendMode.DstIn)
+                        }
                     }
-            } else {
-                Modifier
-                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                    .drawWithContent {
-                        drawContent()
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                0.0f to Color.Transparent,
-                                0.08f to Color.Black,
-                                0.92f to Color.Black,
-                                1.0f to Color.Transparent,
-                            ),
-                            blendMode = BlendMode.DstIn,
-                        )
-                    }
+            }
+            val circularShadowStyle = remember(deckColors.isDark) {
+                TextStyle(
+                    shadow = Shadow(
+                        color = if (deckColors.isDark) Color.Black.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.85f),
+                        offset = Offset(0f, 1.5f),
+                        blurRadius = 8f,
+                    ),
+                )
             }
 
             when {
@@ -230,8 +221,8 @@ fun LyricsOverlay(
                     } else {
                         LrcParser.findActiveLineIndex(lyricsResult.lines, positionMs)
                     }
-                    val listState = rememberLazyListState()
-                    var lastManualScrollAtMs by remember { mutableLongStateOf(0L) }
+                    val listState = androidx.compose.runtime.key(lyricsResult) { rememberLazyListState() }
+                    var lastManualScrollAtMs by remember(lyricsResult) { mutableLongStateOf(0L) }
                     val manualScrollDetector = remember {
                         object : NestedScrollConnection {
                             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
@@ -306,6 +297,7 @@ fun LyricsOverlay(
                                 isActive = idx == activeIdx,
                                 circular = circular,
                                 distanceFromActive = if (activeIdx >= 0) abs(idx - activeIdx) else Int.MAX_VALUE,
+                                circularShadowStyle = circularShadowStyle,
                                 onSeekToMs = onSeekToMs,
                             )
                         }
@@ -326,17 +318,7 @@ fun LyricsOverlay(
                             lineHeight = 24.sp,
                             textAlign = if (circular) TextAlign.Center else TextAlign.Start,
                             color = colorScheme.onSurface.copy(alpha = if (circular) 0.96f else 0.92f),
-                            style = if (circular) {
-                                TextStyle(
-                                    shadow = Shadow(
-                                        color = if (deckColors.isDark) Color.Black.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.85f),
-                                        offset = Offset(0f, 1.5f),
-                                        blurRadius = 8f,
-                                    ),
-                                )
-                            } else {
-                                TextStyle.Default
-                            },
+                            style = if (circular) circularShadowStyle else TextStyle.Default,
                         )
                     }
                 }
@@ -530,24 +512,22 @@ private fun LyricLineRow(
     isActive: Boolean,
     circular: Boolean,
     distanceFromActive: Int,
+    circularShadowStyle: TextStyle,
     onSeekToMs: ((Long) -> Unit)?,
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val deckColors = LocalPlatterDeckColors.current
-    val targetTextColor = when {
-        circular && isActive -> colorScheme.onSurface
-        circular && distanceFromActive == 1 -> colorScheme.onSurface.copy(alpha = 0.68f)
-        circular -> colorScheme.onSurface.copy(alpha = 0.38f)
-        isActive -> colorScheme.onSurface
-        else -> colorScheme.onSurfaceVariant.copy(alpha = 0.74f)
-    }
-    val textColor by animateColorAsState(
-        targetValue = targetTextColor,
-        animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
-        label = "lyricLineColor",
-    )
     if (circular) {
-        val lineScale by animateFloatAsState(
+        val targetAlpha = when {
+            isActive -> 1f
+            distanceFromActive == 1 -> 0.68f
+            else -> 0.38f
+        }
+        val lineAlphaState = animateFloatAsState(
+            targetValue = targetAlpha,
+            animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
+            label = "lyricLineAlpha",
+        )
+        val lineScaleState = animateFloatAsState(
             targetValue = when {
                 isActive -> 1.06f
                 distanceFromActive == 1 -> 0.86f
@@ -565,8 +545,10 @@ private fun LyricLineRow(
                 )
                 .padding(horizontal = 10.dp, vertical = 7.dp)
                 .graphicsLayer {
-                    scaleX = lineScale
-                    scaleY = lineScale
+                    val s = lineScaleState.value
+                    scaleX = s
+                    scaleY = s
+                    alpha = lineAlphaState.value
                 },
             contentAlignment = Alignment.Center,
         ) {
@@ -576,17 +558,17 @@ private fun LyricLineRow(
                 fontWeight = FontWeight.SemiBold,
                 lineHeight = 25.sp,
                 textAlign = TextAlign.Center,
-                color = textColor,
-                style = TextStyle(
-                    shadow = Shadow(
-                        color = if (deckColors.isDark) Color.Black.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.85f),
-                        offset = Offset(0f, 1.5f),
-                        blurRadius = if (isActive) 10f else 6f,
-                    ),
-                ),
+                color = colorScheme.onSurface,
+                style = circularShadowStyle,
             )
         }
     } else {
+        val targetTextColor = if (isActive) colorScheme.onSurface else colorScheme.onSurfaceVariant.copy(alpha = 0.74f)
+        val textColor by animateColorAsState(
+            targetValue = targetTextColor,
+            animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
+            label = "lyricLineColor",
+        )
         val timeLabel = remember(line.timeMs) { formatDurationMs(line.timeMs) }
         val lineScaleState = animateFloatAsState(
             targetValue = if (isActive) 1.04f else 0.88f,

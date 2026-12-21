@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -671,10 +672,10 @@ fun HolidaySnowDepthSlot(
             },
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            @Suppress("UNUSED_EXPRESSION")
-            snowState.frameTickProvider()
             val pageOffset = snowState.pageOffsetProvider()
             if (ownerPage >= 0 && abs(pageOffset - ownerPage) >= 0.999f) return@Canvas
+            @Suppress("UNUSED_EXPRESSION")
+            snowState.frameTickProvider()
             if (size.width <= 2f || size.height <= 2f) return@Canvas
             drawHolidaySnowfallPlane(
                 sim = snowState.simulation,
@@ -979,15 +980,27 @@ fun HolidayTopGarlandOverlay(
     var smoothEnergy by remember { mutableFloatStateOf(0f) }
     var smoothBeat by remember { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(animationsActive) {
+    val overlayHeight = statusTopDp + 52.dp
+    val density = LocalDensity.current
+    val offscreenCutoffPx = with(density) { (overlayHeight + 8.dp).toPx() }
+    val latestScrollOffsetProvider by rememberUpdatedState(scrollOffsetPxProvider)
+    LaunchedEffect(animationsActive, offscreenCutoffPx) {
         if (!animationsActive) return@LaunchedEffect
         var lastNs = 0L
         while (true) {
             withFrameNanos { ns ->
+                val dy = latestScrollOffsetProvider().coerceAtLeast(0f)
+                if (dy >= offscreenCutoffPx) {
+                    lastNs = ns
+                    return@withFrameNanos
+                }
+                val playingNow = latestIsPlaying
+                // Throttle idle twinkle to ~30 Hz when paused; keep full refresh rate while reacting to audio.
+                val minStepNs = if (playingNow) 0L else 32_000_000L
+                if (lastNs != 0L && (ns - lastNs) < minStepNs) return@withFrameNanos
                 if (lastNs != 0L) {
-                    val dt = ((ns - lastNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                    val dt = ((ns - lastNs) / 1_000_000_000f).coerceIn(0f, 0.08f)
                     timeSec += dt
-                    val playingNow = latestIsPlaying
                     val targetRhythm = if (playingNow) latestRhythmProvider() else AudioRhythmSnapshot.ZERO
                     val targetEnergy = if (playingNow) targetRhythm.energy.coerceIn(0f, 1f) else 0f
                     val targetBeat = if (playingNow) maxOf(targetRhythm.bassPulse, targetRhythm.midPulse * 0.72f).coerceIn(0f, 1f) else 0f
@@ -999,7 +1012,6 @@ fun HolidayTopGarlandOverlay(
         }
     }
 
-    val overlayHeight = statusTopDp + 52.dp
     Canvas(
         modifier = modifier
             .fillMaxWidth()

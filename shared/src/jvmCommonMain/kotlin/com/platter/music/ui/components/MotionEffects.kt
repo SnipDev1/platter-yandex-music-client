@@ -850,7 +850,10 @@ fun OrbitalSpectrumHalo(
         var lastNanos = 0L
         while (true) {
             val targetAlpha = if (latestIsPlaying && latestVisible) 1f else 0f
-            val maxBand = smoothedBands.maxOrNull() ?: 0f
+            var maxBand = 0f
+            for (b in smoothedBands.indices) {
+                if (smoothedBands[b] > maxBand) maxBand = smoothedBands[b]
+            }
             if (targetAlpha == 0f && haloAlphaRef[0] < 0.006f && maxBand < 0.005f) {
                 smoothedBands.fill(0f)
                 haloAlphaRef[0] = 0f

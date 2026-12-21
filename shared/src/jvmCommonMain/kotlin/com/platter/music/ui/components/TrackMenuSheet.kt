@@ -159,17 +159,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 fun buildTrackShareText(track: Track): String {
+    val artistPrefix = track.artists.takeIf { it.isNotBlank() }?.let { "$it — " }.orEmpty()
+    if (track.id.startsWith("local_") || track.id.startsWith("up_")) {
+        return "$artistPrefix${track.title}"
+    }
     val trackUrl = if (!track.albumId.isNullOrBlank()) {
         "https://music.yandex.ru/album/${track.albumId}/track/${track.id}"
     } else {
         "https://music.yandex.ru/track/${track.id}"
     }
-    val artistPrefix = track.artists.takeIf { it.isNotBlank() }?.let { "$it — " }.orEmpty()
-        return if (track.id.startsWith("local_")) {
-        "$artistPrefix${track.title}"
-    } else {
-        "$artistPrefix${track.title}\n$trackUrl"
-    }
+    return "$artistPrefix${track.title}\n$trackUrl"
 }
 
 private val SleepMoonIconVector: ImageVector by lazy {
@@ -478,7 +477,7 @@ fun TrackMenuSheet(
     }
 
     LaunchedEffect(showLyricsModal, track.id, lyricsReloadSeq) {
-        if (showLyricsModal && !track.id.startsWith("local_")) {
+        if (showLyricsModal) {
             isLyricsLoading = true
             fetchedLyrics = runCatching { onFetchLyrics(track.id) }.getOrDefault(LyricsResult.Unavailable)
             isLyricsLoading = false

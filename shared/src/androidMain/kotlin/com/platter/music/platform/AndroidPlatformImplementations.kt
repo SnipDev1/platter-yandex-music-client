@@ -729,7 +729,7 @@ object AndroidMediaHelper {
         cm.setPrimaryClip(ClipData.newPlainText(label, text))
     }
 
-    fun shareText(context: Context, title: String, text: String) {
+    fun shareText(context: Context, title: String, text: String): Boolean {
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, text)
@@ -737,7 +737,7 @@ object AndroidMediaHelper {
         val chooser = Intent.createChooser(sendIntent, title).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        runCatching { context.startActivity(chooser) }
+        return runCatching { context.startActivity(chooser) }.isSuccess
     }
 
     fun openExternalUrl(context: Context, url: String) {

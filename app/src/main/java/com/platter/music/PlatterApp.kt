@@ -171,10 +171,8 @@ class PlatterApp : Application() {
                 AndroidMediaHelper.copyToClipboard(this@PlatterApp, label, text)
             }
 
-            override fun shareText(title: String, text: String): Boolean {
+            override fun shareText(title: String, text: String): Boolean =
                 AndroidMediaHelper.shareText(this@PlatterApp, title, text)
-                return true
-            }
 
             override fun openExternalUrl(url: String) {
                 AndroidMediaHelper.openExternalUrl(this@PlatterApp, url)
@@ -546,6 +544,7 @@ class PlatterApp : Application() {
                 loader.enqueue(
                     ImageRequest.Builder(this)
                         .data(url)
+                        .size(600)
                         .memoryCachePolicy(CachePolicy.ENABLED)
                         .diskCachePolicy(CachePolicy.ENABLED)
                         .build(),

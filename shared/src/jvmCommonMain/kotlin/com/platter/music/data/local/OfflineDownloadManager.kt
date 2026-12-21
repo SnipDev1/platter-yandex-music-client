@@ -427,12 +427,15 @@ class OfflineDownloadManager(
             val coverPath = runCatching { downloadCoverForTrack(track) }.getOrNull()
             runCatching {
                 val cachedLyrics = dao.getTrackLyrics(track.id)
-                val fcLyrics = if (!isUploaded) fckCensor?.fetchLyrics(track.id) else null
-                if (fcLyrics != null) {
-                    cacheTrackLyrics(track.id, fcLyrics, source = "fckcensor")
-                } else if (cachedLyrics == null && !isUploaded) {
-                    val lyrics = api.getTrackLyrics(track.id)
-                    cacheTrackLyrics(track.id, lyrics, source = "yandex")
+                val keepUserOverride = cachedLyrics?.source == "personal" || cachedLyrics?.source?.startsWith("custom:") == true
+                if (!keepUserOverride) {
+                    val fcLyrics = if (!isUploaded) fckCensor?.fetchLyrics(track.id) else null
+                    if (fcLyrics != null) {
+                        cacheTrackLyrics(track.id, fcLyrics, source = "fckcensor")
+                    } else if (cachedLyrics == null && !isUploaded) {
+                        val lyrics = api.getTrackLyrics(track.id)
+                        cacheTrackLyrics(track.id, lyrics, source = "yandex")
+                    }
                 }
             }
             dao.upsertOfflineFile(
