@@ -17,7 +17,7 @@ import androidx.sqlite.execSQL
         PlayEventEntity::class,
         TrackLyricsEntity::class,
     ],
-    version = 10,
+    version = 11,
     exportSchema = true,
 )
 @ConstructedBy(PlatterDatabaseConstructor::class)
@@ -118,6 +118,12 @@ abstract class PlatterDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("CREATE INDEX IF NOT EXISTS index_play_events_playId ON play_events (playId)")
+            }
+        }
+
         fun allMigrations(): Array<Migration> = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -128,6 +134,7 @@ abstract class PlatterDatabase : RoomDatabase() {
             MIGRATION_7_8,
             MIGRATION_8_9,
             MIGRATION_9_10,
+            MIGRATION_10_11,
         )
     }
 }

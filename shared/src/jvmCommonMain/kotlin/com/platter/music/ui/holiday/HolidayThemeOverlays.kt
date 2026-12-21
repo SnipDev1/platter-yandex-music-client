@@ -124,6 +124,7 @@ fun rememberProductionHolidayGlassDecorator(
                 val liveAccentProvider = LocalPlatterLiveAccentProvider.current
                 val fallbackScheme = MaterialTheme.colorScheme
                 val bevelPath = remember { Path() }
+                val bevelCache = remember { PineIceBevelCache() }
                 Modifier
                     .platformHolidayButtonFrost(
                         shape = shape,
@@ -137,13 +138,13 @@ fun rememberProductionHolidayGlassDecorator(
                         val w = size.width
                         val h = size.height
                         if (w < 10.dp.toPx() || h < 10.dp.toPx()) return@drawWithContent
-                        val outline = shape.createOutline(size, layoutDirection, this)
                         val live = liveAccentProvider?.invoke()
                         val effectiveDark = live?.let { it.darkMix >= 0.5f } ?: elementIsDark
                         val envPrimary = live?.primary ?: fallbackScheme.primary
                         val envSecondary = live?.secondary ?: fallbackScheme.secondary
                         drawPineIceBevelOutline(
-                            outline = outline,
+                            shape = shape,
+                            cache = bevelCache,
                             cachedPath = bevelPath,
                             elementIsDark = effectiveDark,
                             envPrimary = envPrimary,
@@ -671,10 +672,11 @@ fun rememberHolidaySnowfallState(
             withFrameNanos { ns ->
                 if (lastNs != 0L) {
                     val elapsedNs = ns - lastNs
-                    // Cap snowfall simulation to ~60 Hz so 120 Hz displays keep smooth motion at half the GPU cost.
-                    if (elapsedNs < 16_000_000L) return@withFrameNanos
-                    val dt = (elapsedNs / 1_000_000_000f).coerceIn(0f, 0.04f)
                     val playingNow = latestIsPlaying
+                    // Cap snowfall to ~60 Hz while playing/storming and ~31 Hz when calm & paused.
+                    val minStepNs = if (playingNow || sim.stormLevel >= 0.02f) 16_000_000L else 32_000_000L
+                    if (elapsedNs < minStepNs) return@withFrameNanos
+                    val dt = (elapsedNs / 1_000_000_000f).coerceIn(0f, 0.05f)
                     val rhythm = if (playingNow) latestRhythmProvider() else AudioRhythmSnapshot.ZERO
                     sim.step(dtSec = dt, isPlaying = playingNow, rhythm = rhythm)
                     frameTick++
@@ -803,10 +805,11 @@ fun HolidaySnowfallBackdropLayer(
             withFrameNanos { ns ->
                 if (lastNs != 0L) {
                     val elapsedNs = ns - lastNs
-                    // Cap snowfall simulation to ~60 Hz so 120 Hz displays keep smooth motion at half the GPU cost.
-                    if (elapsedNs < 16_000_000L) return@withFrameNanos
-                    val dt = (elapsedNs / 1_000_000_000f).coerceIn(0f, 0.04f)
                     val playingNow = latestIsPlaying
+                    // Cap snowfall to ~60 Hz while playing/storming and ~31 Hz when calm & paused.
+                    val minStepNs = if (playingNow || sim.stormLevel >= 0.02f) 16_000_000L else 32_000_000L
+                    if (elapsedNs < minStepNs) return@withFrameNanos
+                    val dt = (elapsedNs / 1_000_000_000f).coerceIn(0f, 0.05f)
                     val rhythm = if (playingNow) latestRhythmProvider() else AudioRhythmSnapshot.ZERO
                     sim.step(dtSec = dt, isPlaying = playingNow, rhythm = rhythm)
                     frameTick++
@@ -1087,8 +1090,8 @@ fun HolidayTopGarlandOverlay(
                     return@withFrameNanos
                 }
                 val playingNow = latestIsPlaying
-                // Throttle idle twinkle to ~30 Hz when paused; keep full refresh rate while reacting to audio.
-                val minStepNs = if (playingNow) 0L else 32_000_000L
+                // Cap garland twinkle/beat reaction at ~31 Hz so swipes and playback never thrash main/GPU threads.
+                val minStepNs = 32_000_000L
                 if (lastNs != 0L && (ns - lastNs) < minStepNs) return@withFrameNanos
                 if (lastNs != 0L) {
                     val dt = ((ns - lastNs) / 1_000_000_000f).coerceIn(0f, 0.08f)
@@ -1608,8 +1611,8 @@ internal class HolidayGarlandCache {
             lastIsLandscape != isLandscape
         val colorChanged = glowSprites == null || bulbSprites == null || lastIsDark != isDark || lastPriQ != priQ || lastSecQ != secQ
         val nowNs = if (!layoutChanged && colorChanged) System.nanoTime() else 0L
-        // Throttle color-only rebakes during crossfades so we never allocate bitmaps every frame.
-        if (!layoutChanged && (!colorChanged || (lastColorBakeNs != 0L && (nowNs - lastColorBakeNs) < 120_000_000L))) {
+        // Throttle color-only rebakes during crossfades so we never allocate/redraw bitmaps every frame.
+        if (!layoutChanged && (!colorChanged || (lastColorBakeNs != 0L && (nowNs - lastColorBakeNs) < 220_000_000L))) {
             return
         }
 
@@ -1738,9 +1741,15 @@ internal class HolidayGarlandCache {
                 lerp(Color(0xFFE6F6FF), secondaryColor, 0.34f),
                 lerp(Color(0xFFF25C54), secondaryColor, 0.42f),
             )
+            val prevGlows = glowSprites
+            val prevBulbs = bulbSprites
+            val drawScope = CanvasDrawScope()
             glowSprites = Array(envBulbs.size) { idx ->
                 val col = envBulbs[idx]
-                bakeSnowSprite(48) {
+                val reusable = prevGlows?.getOrNull(idx)?.takeIf { it.width == 48 && it.height == 48 }
+                    ?: ImageBitmap(48, 48, ImageBitmapConfig.Argb8888, hasAlpha = true)
+                drawScope.draw(Density(1f), LayoutDirection.Ltr, ComposeGraphicsCanvas(reusable), Size(48f, 48f)) {
+                    drawRect(Color.Transparent, blendMode = BlendMode.Clear)
                     drawCircle(
                         brush = Brush.radialGradient(
                             0f to col,
@@ -1753,10 +1762,15 @@ internal class HolidayGarlandCache {
                         center = Offset(24f, 24f),
                     )
                 }
+                reusable.prepareToDraw()
+                reusable
             }
             bulbSprites = Array(envBulbs.size) { idx ->
                 val col = envBulbs[idx]
-                bakeSnowSprite(24) {
+                val reusable = prevBulbs?.getOrNull(idx)?.takeIf { it.width == 24 && it.height == 24 }
+                    ?: ImageBitmap(24, 24, ImageBitmapConfig.Argb8888, hasAlpha = true)
+                drawScope.draw(Density(1f), LayoutDirection.Ltr, ComposeGraphicsCanvas(reusable), Size(24f, 24f)) {
+                    drawRect(Color.Transparent, blendMode = BlendMode.Clear)
                     val c = Offset(12f, 12f)
                     val br = 11f
                     drawCircle(
@@ -1776,6 +1790,8 @@ internal class HolidayGarlandCache {
                         center = Offset(c.x - br * 0.32f, c.y - br * 0.32f),
                     )
                 }
+                reusable.prepareToDraw()
+                reusable
             }
             lastColorBakeNs = if (nowNs != 0L) nowNs else System.nanoTime()
         }
@@ -2175,20 +2191,65 @@ internal fun DrawScope.drawHolidaySnowfall(
     }
 }
 
+private class PineIceBevelCache {
+    var lastW: Float = -1f
+    var lastH: Float = -1f
+    var lastDensity: Float = -1f
+    var lastIsDark: Boolean? = null
+    var lastPriQ: Int = -1
+    var lastSecQ: Int = -1
+    var outline: Outline? = null
+    var brush: Brush? = null
+    var stroke: Stroke? = null
+}
+
 private fun DrawScope.drawPineIceBevelOutline(
-    outline: Outline,
+    shape: Shape,
+    cache: PineIceBevelCache,
     cachedPath: Path,
     elementIsDark: Boolean,
     envPrimary: Color,
     envSecondary: Color,
 ) {
-    val baseTop = if (elementIsDark) Color(0xFF7AD2FF) else Color(0xFF286AA4)
-    val baseBottom = if (elementIsDark) Color(0xFF3E9AD4) else Color(0xFFBCE6FF)
-    val adaptedTop = lerp(envPrimary, Color.White, if (elementIsDark) 0.42f else 0.12f)
-    val adaptedBottom = lerp(envSecondary, Color(0xFFB8E2FF), if (elementIsDark) 0.25f else 0.35f)
-    val topColor = lerp(baseTop, adaptedTop, 0.62f).copy(alpha = if (elementIsDark) 0.30f else 0.28f)
-    val bottomColor = lerp(baseBottom, adaptedBottom, 0.62f).copy(alpha = if (elementIsDark) 0.16f else 0.24f)
-    val brush = Brush.verticalGradient(0f to topColor, 0.65f to bottomColor, 1f to bottomColor)
+    val sizeChanged = cache.outline == null || cache.lastW != size.width || cache.lastH != size.height || cache.lastDensity != density
+    val outline = if (sizeChanged) {
+        shape.createOutline(size, layoutDirection, this).also {
+            cache.outline = it
+            cache.lastW = size.width
+            cache.lastH = size.height
+            cache.lastDensity = density
+            cachedPath.reset()
+            if (it !is Outline.Rounded ||
+                it.roundRect.topLeftCornerRadius != it.roundRect.topRightCornerRadius ||
+                it.roundRect.topLeftCornerRadius != it.roundRect.bottomLeftCornerRadius ||
+                it.roundRect.topLeftCornerRadius != it.roundRect.bottomRightCornerRadius
+            ) {
+                cachedPath.addOutline(it)
+            }
+            cache.stroke = Stroke(width = 0.75.dp.toPx())
+        }
+    } else {
+        cache.outline!!
+    }
+    val priQ = quantizeRgb4(envPrimary)
+    val secQ = quantizeRgb4(envSecondary)
+    val brush = if (cache.brush == null || cache.lastIsDark != elementIsDark || cache.lastPriQ != priQ || cache.lastSecQ != secQ) {
+        val baseTop = if (elementIsDark) Color(0xFF7AD2FF) else Color(0xFF286AA4)
+        val baseBottom = if (elementIsDark) Color(0xFF3E9AD4) else Color(0xFFBCE6FF)
+        val adaptedTop = lerp(envPrimary, Color.White, if (elementIsDark) 0.42f else 0.12f)
+        val adaptedBottom = lerp(envSecondary, Color(0xFFB8E2FF), if (elementIsDark) 0.25f else 0.35f)
+        val topColor = lerp(baseTop, adaptedTop, 0.62f).copy(alpha = if (elementIsDark) 0.30f else 0.28f)
+        val bottomColor = lerp(baseBottom, adaptedBottom, 0.62f).copy(alpha = if (elementIsDark) 0.16f else 0.24f)
+        Brush.verticalGradient(0f to topColor, 0.65f to bottomColor, 1f to bottomColor).also {
+            cache.brush = it
+            cache.lastIsDark = elementIsDark
+            cache.lastPriQ = priQ
+            cache.lastSecQ = secQ
+        }
+    } else {
+        cache.brush!!
+    }
+    val stroke = cache.stroke ?: Stroke(width = 0.75.dp.toPx()).also { cache.stroke = it }
     when (outline) {
         is Outline.Rounded -> {
             val rr = outline.roundRect
@@ -2197,26 +2258,23 @@ private fun DrawScope.drawPineIceBevelOutline(
                     rr.topLeftCornerRadius == rr.bottomLeftCornerRadius &&
                     rr.topLeftCornerRadius == rr.bottomRightCornerRadius
             if (uniformCorners) {
+                val inset = 0.5.dp.toPx()
                 drawRoundRect(
                     brush = brush,
-                    topLeft = Offset(rr.left + 0.5.dp.toPx(), rr.top + 0.5.dp.toPx()),
+                    topLeft = Offset(rr.left + inset, rr.top + inset),
                     size = Size(
-                        (rr.width - 1.0.dp.toPx()).coerceAtLeast(1f),
-                        (rr.height - 1.0.dp.toPx()).coerceAtLeast(1f),
+                        (rr.width - inset * 2f).coerceAtLeast(1f),
+                        (rr.height - inset * 2f).coerceAtLeast(1f),
                     ),
                     cornerRadius = rr.topLeftCornerRadius,
-                    style = Stroke(width = 0.75.dp.toPx()),
+                    style = stroke,
                 )
             } else {
-                cachedPath.reset()
-                cachedPath.addOutline(outline)
-                drawPath(path = cachedPath, brush = brush, style = Stroke(width = 0.75.dp.toPx()))
+                drawPath(path = cachedPath, brush = brush, style = stroke)
             }
         }
         else -> {
-            cachedPath.reset()
-            cachedPath.addOutline(outline)
-            drawPath(path = cachedPath, brush = brush, style = Stroke(width = 0.75.dp.toPx()))
+            drawPath(path = cachedPath, brush = brush, style = stroke)
         }
     }
 }

@@ -48,6 +48,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,6 +57,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
@@ -224,19 +226,18 @@ fun DiscBackTrackMenu(
                 shapeOverride = CircleShape,
                 backdropMinIntervalMs = 40L,
             )
-            .drawBehind {
+            .drawWithCache {
                 val r = size.minDimension * 0.5f
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        0.0f to discBase.copy(alpha = if (deckColors.isDark) 0.44f else 0.54f),
-                        0.72f to discBase.copy(alpha = if (deckColors.isDark) 0.34f else 0.44f),
-                        1.0f to discBase.copy(alpha = if (deckColors.isDark) 0.24f else 0.32f),
-                        center = center,
-                        radius = r.coerceAtLeast(1f),
-                    ),
-                    radius = r,
-                    center = center,
+                val bgBrush = Brush.radialGradient(
+                    0.0f to discBase.copy(alpha = if (deckColors.isDark) 0.44f else 0.54f),
+                    0.72f to discBase.copy(alpha = if (deckColors.isDark) 0.34f else 0.44f),
+                    1.0f to discBase.copy(alpha = if (deckColors.isDark) 0.24f else 0.32f),
+                    center = Offset(size.width * 0.5f, size.height * 0.5f),
+                    radius = r.coerceAtLeast(1f),
                 )
+                onDrawBehind {
+                    drawCircle(brush = bgBrush, radius = r, center = center)
+                }
             }
             .border(1.dp, rimColor, CircleShape)
             .clickable(
@@ -250,23 +251,31 @@ fun DiscBackTrackMenu(
         val hPad = diam * 0.115f
         val vPad = diam * 0.135f
         val compact = diam < 290.dp
+        val canScroll by remember { derivedStateOf { scrollState.maxValue > 0 } }
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                .drawWithContent {
-                    drawContent()
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            0.00f to Color.Transparent,
-                            0.12f to Color.Black,
-                            0.88f to Color.Black,
-                            1.00f to Color.Transparent,
-                        ),
-                        blendMode = BlendMode.DstIn,
-                    )
-                }
+                .then(
+                    if (canScroll) {
+                        Modifier
+                            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                            .drawWithCache {
+                                val maskBrush = Brush.verticalGradient(
+                                    0.00f to Color.Transparent,
+                                    0.12f to Color.Black,
+                                    0.88f to Color.Black,
+                                    1.00f to Color.Transparent,
+                                )
+                                onDrawWithContent {
+                                    drawContent()
+                                    drawRect(brush = maskBrush, blendMode = BlendMode.DstIn)
+                                }
+                            }
+                    } else {
+                        Modifier
+                    },
+                )
                 .nestedScroll(menuNestedScroll)
                 .verticalScroll(scrollState)
                 .padding(horizontal = hPad, vertical = vPad),

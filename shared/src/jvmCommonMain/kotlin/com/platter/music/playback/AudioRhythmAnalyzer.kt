@@ -354,7 +354,10 @@ class AudioRhythmAnalyzer {
                 framesSinceTempoEval = 0
                 evaluateTempo()
             }
-            computeSpectrumBands()
+            // Run 512-pt FFT every 2nd hop (~25 Hz); UI smooths continuously via smoothExp.
+            if ((totalOnsetFrames and 1) == 0) {
+                computeSpectrumBands()
+            }
         } else {
             framesSinceTempoEval = 0
         }

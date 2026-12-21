@@ -176,6 +176,7 @@ fun Modifier.liquidGlassBackdropSource(
     backdrop: LiquidGlassBackdrop,
     enabled: Boolean = true,
     minRecordIntervalMs: Long = 0L,
+    minRecordIntervalMsProvider: (() -> Long)? = null,
 ): Modifier = this
     .onGloballyPositioned { coords ->
         if (!enabled) return@onGloballyPositioned
@@ -189,9 +190,10 @@ fun Modifier.liquidGlassBackdropSource(
             backdrop.markDisabled()
             drawContent()
         } else if (size.width >= 1f && size.height >= 1f) {
-            val nowNs = if (minRecordIntervalMs > 0L) System.nanoTime() else 0L
+            val intervalMs = minRecordIntervalMsProvider?.invoke() ?: minRecordIntervalMs
+            val nowNs = if (intervalMs > 0L) System.nanoTime() else 0L
             val sizeChanged = backdrop.lastRecordWidth != size.width || backdrop.lastRecordHeight != size.height
-            if (shouldRecordBackdrop(backdrop.isReady, sizeChanged, minRecordIntervalMs, backdrop.lastRecordNanos, nowNs)) {
+            if (shouldRecordBackdrop(backdrop.isReady, sizeChanged, intervalMs, backdrop.lastRecordNanos, nowNs)) {
                 backdrop.layer.record {
                     this@drawWithContent.drawContent()
                 }

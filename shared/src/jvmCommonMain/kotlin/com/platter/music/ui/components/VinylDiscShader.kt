@@ -430,15 +430,19 @@ half4 main(float2 fragCoord) {
     float anisoEnv2 = (ak3_2 * ak3_2) * grooveZone;
 
     float outerBand = smoothstep(0.84, 0.992, r);
-    float rimFresnel = outerBand > 0.0 ? clamp(0.05 + 0.95 * pow(outerBand, 2.6), 0.0, 1.0) : 0.05;
+    float ob2 = outerBand * outerBand;
+    float rimFresnel = outerBand > 0.0 ? clamp(0.05 + 0.95 * (ob2 * sqrt(max(outerBand, 0.0001))), 0.0, 1.0) : 0.05;
     float darkEdge = smoothstep(0.90, 0.972, r) * (1.0 - smoothstep(0.972, 0.996, r));
     float rimMask = smoothstep(0.952, 0.990, r) * (1.0 - smoothstep(0.990, 1.000, r));
     float2 L1dir = normalize(L1.xy);
     float2 L2dir = normalize(L2.xy);
     float2 L3dir = normalize(L3.xy);
-    float rimKey = rimMask > 0.0 ? rimMask * pow(max(0.0, dot(safeP, L1dir)), 2.6) : 0.0;
-    float rimEnv1 = rimMask > 0.0 ? rimMask * pow(max(0.0, dot(safeP, L2dir)), 2.2) : 0.0;
-    float rimEnv2 = rimMask > 0.0 ? rimMask * pow(max(0.0, dot(safeP, L3dir)), 2.2) : 0.0;
+    float rp1 = max(0.0, dot(safeP, L1dir));
+    float rp2 = max(0.0, dot(safeP, L2dir));
+    float rp3 = max(0.0, dot(safeP, L3dir));
+    float rimKey = rimMask > 0.0 ? rimMask * (rp1 * rp1 * sqrt(max(rp1, 0.0001))) : 0.0;
+    float rimEnv1 = rimMask > 0.0 ? rimMask * (rp2 * rp2) : 0.0;
+    float rimEnv2 = rimMask > 0.0 ? rimMask * (rp3 * rp3) : 0.0;
     float labelEdge = smoothstep(grooveStart - 0.010, grooveStart + 0.006, r) * (1.0 - smoothstep(grooveStart + 0.006, grooveStart + 0.032, r))
         * (0.45 + 0.55 * max(0.0, dot(safeP, L1dir)));
 
@@ -499,13 +503,23 @@ half4 main(float2 fragCoord) {
                 float3 Nd = normalize(float3(rnRot.x * 1.32, rnRot.y * 1.32, max(rnTex.z, 0.26)));
                 float ndotl1 = max(dot(Nd, L1), 0.0);
                 float dDiff = 0.54 + 0.30 * ndotl1 + 0.16 * max(dot(Nd, L2), 0.0);
-                float fresnel = pow(1.0 - clamp(Nd.z, 0.0, 1.0), 2.1);
-                float rSpec1 = pow(max(dot(Nd, H1), 0.0), 42.0);
-                float rSpec2 = pow(max(dot(Nd, H2), 0.0), 28.0);
-                float rSpec3 = pow(max(dot(Nd, H3), 0.0), 26.0);
-                float rAniso1 = pow(abs(dot(safeP, axis1)), 2.8);
-                float rAniso2 = pow(abs(dot(safeP, axis2)), 2.5);
-                float rAniso3 = pow(abs(dot(safeP, axis3)), 2.5);
+                float frB = 1.0 - clamp(Nd.z, 0.0, 1.0);
+                float fresnel = frB * frB;
+                float rn1 = max(dot(Nd, H1), 0.0);
+                float rn1_2 = rn1 * rn1; float rn1_4 = rn1_2 * rn1_2; float rn1_8 = rn1_4 * rn1_4; float rn1_16 = rn1_8 * rn1_8;
+                float rSpec1 = rn1_16 * rn1_16 * rn1_8 * rn1_2;
+                float rn2 = max(dot(Nd, H2), 0.0);
+                float rn2_2 = rn2 * rn2; float rn2_4 = rn2_2 * rn2_2; float rn2_8 = rn2_4 * rn2_4; float rn2_16 = rn2_8 * rn2_8;
+                float rSpec2 = rn2_16 * rn2_8 * rn2_4;
+                float rn3 = max(dot(Nd, H3), 0.0);
+                float rn3_2 = rn3 * rn3; float rn3_4 = rn3_2 * rn3_2; float rn3_8 = rn3_4 * rn3_4; float rn3_16 = rn3_8 * rn3_8;
+                float rSpec3 = rn3_16 * rn3_8 * rn3_2;
+                float ra1 = abs(dot(safeP, axis1));
+                float rAniso1 = ra1 * ra1 * ra1;
+                float ra2 = abs(dot(safeP, axis2));
+                float rAniso2 = ra2 * ra2 * sqrt(max(ra2, 0.0001));
+                float ra3 = abs(dot(safeP, axis3));
+                float rAniso3 = ra3 * ra3 * sqrt(max(ra3, 0.0001));
 
                 float lensLip = smoothstep(0.14, 0.20, uRing) * (1.0 - smoothstep(0.20, 0.28, uRing))
                     + smoothstep(0.72, 0.80, uRing) * (1.0 - smoothstep(0.80, 0.86, uRing));
@@ -537,7 +551,11 @@ half4 main(float2 fragCoord) {
                     + colEnv2 * (0.20 * rAniso3 + 0.24 * rSpec3 + 0.10 * rimCatch3)) * (0.46 * gainFactor);
                 float3 keyHighlight = colKey * ((0.20 * rAniso1 + 0.38 * rSpec1 + 0.14 * fresnel * rimCatch1 * rimSoft) * gainFactor);
                 float nhKnife = max(dot(Nd, H1), 0.0);
-                float knifeSpec = (nhKnife > 0.89) ? (pow(nhKnife, 96.0) * 0.40 * rimSoft) : 0.0;
+                float knifeSpec = 0.0;
+                if (nhKnife > 0.89) {
+                    float nk2 = nhKnife * nhKnife; float nk4 = nk2 * nk2; float nk8 = nk4 * nk4; float nk16 = nk8 * nk8; float nk32 = nk16 * nk16;
+                    knifeSpec = nk32 * nk32 * nk32 * 0.40 * rimSoft;
+                }
                 float3 knifeEdge = colKey * ((lensLip * 0.12 * rimCatch1 * rimSoft + knifeSpec) * mix(0.72, 0.48, uIsDark));
 
                 float3 lightTotal = liquidAura + prismWash + envWash + keyHighlight + knifeEdge;
@@ -751,13 +769,23 @@ half4 main(float2 fragCoord) {
                 float3 Nd = normalize(float3(rnRot.x * 1.32, rnRot.y * 1.32, max(rnTex.z, 0.26)));
                 float ndotl1 = max(dot(Nd, L1), 0.0);
                 float dDiff = 0.54 + 0.30 * ndotl1 + 0.16 * max(dot(Nd, L2), 0.0);
-                float fresnel = pow(1.0 - clamp(Nd.z, 0.0, 1.0), 2.1);
-                float rSpec1 = pow(max(dot(Nd, H1), 0.0), 42.0);
-                float rSpec2 = pow(max(dot(Nd, H2), 0.0), 28.0);
-                float rSpec3 = pow(max(dot(Nd, H3), 0.0), 26.0);
-                float rAniso1 = pow(abs(dot(safeP, axis1)), 2.8);
-                float rAniso2 = pow(abs(dot(safeP, axis2)), 2.5);
-                float rAniso3 = pow(abs(dot(safeP, axis3)), 2.5);
+                float frB = 1.0 - clamp(Nd.z, 0.0, 1.0);
+                float fresnel = frB * frB;
+                float rn1 = max(dot(Nd, H1), 0.0);
+                float rn1_2 = rn1 * rn1; float rn1_4 = rn1_2 * rn1_2; float rn1_8 = rn1_4 * rn1_4; float rn1_16 = rn1_8 * rn1_8;
+                float rSpec1 = rn1_16 * rn1_16 * rn1_8 * rn1_2;
+                float rn2 = max(dot(Nd, H2), 0.0);
+                float rn2_2 = rn2 * rn2; float rn2_4 = rn2_2 * rn2_2; float rn2_8 = rn2_4 * rn2_4; float rn2_16 = rn2_8 * rn2_8;
+                float rSpec2 = rn2_16 * rn2_8 * rn2_4;
+                float rn3 = max(dot(Nd, H3), 0.0);
+                float rn3_2 = rn3 * rn3; float rn3_4 = rn3_2 * rn3_2; float rn3_8 = rn3_4 * rn3_4; float rn3_16 = rn3_8 * rn3_8;
+                float rSpec3 = rn3_16 * rn3_8 * rn3_2;
+                float ra1 = abs(dot(safeP, axis1));
+                float rAniso1 = ra1 * ra1 * ra1;
+                float ra2 = abs(dot(safeP, axis2));
+                float rAniso2 = ra2 * ra2 * sqrt(max(ra2, 0.0001));
+                float ra3 = abs(dot(safeP, axis3));
+                float rAniso3 = ra3 * ra3 * sqrt(max(ra3, 0.0001));
 
                 // Deep camera-lens optical RGB dispersion sampled cleanly against blurred u_bg
                 float2 refrOff = Nd.xy * (rSafe * 0.044);
@@ -795,7 +823,11 @@ half4 main(float2 fragCoord) {
                     + colEnv2 * (0.22 * rAniso3 + 0.26 * rSpec3 + 0.12 * rimCatch3)) * (0.45 * gainFactor);
                 float3 keyHighlight = colKey * ((0.22 * rAniso1 + 0.42 * rSpec1 + 0.14 * fresnel * rimCatch1 * rimSoft) * gainFactor);
                 float nhKnife = max(dot(Nd, H1), 0.0);
-                float knifeSpec = (nhKnife > 0.89) ? (pow(nhKnife, 96.0) * 0.40 * rimSoft) : 0.0;
+                float knifeSpec = 0.0;
+                if (nhKnife > 0.89) {
+                    float nk2 = nhKnife * nhKnife; float nk4 = nk2 * nk2; float nk8 = nk4 * nk4; float nk16 = nk8 * nk8; float nk32 = nk16 * nk16;
+                    knifeSpec = nk32 * nk32 * nk32 * 0.40 * rimSoft;
+                }
                 float3 knifeEdge = colKey * ((lensLip * 0.12 * rimCatch1 * rimSoft + knifeSpec) * mix(0.74, 0.48, uIsDark));
 
                 float3 diamondCol = clamp(lensBody + liquidAura + prismWash + envWash + keyHighlight + knifeEdge, 0.0, 1.0);

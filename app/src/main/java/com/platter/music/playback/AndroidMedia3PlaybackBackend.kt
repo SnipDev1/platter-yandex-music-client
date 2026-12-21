@@ -54,6 +54,9 @@ class AndroidMedia3PlaybackBackend(
 
     private val isConnectingService = AtomicBoolean(false)
 
+    @Volatile
+    private var reconnectAttempts: Int = 0
+
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             listeners.forEach { it.onIsPlayingChanged(isPlaying) }
@@ -109,7 +112,11 @@ class AndroidMedia3PlaybackBackend(
                                 it.onIsPlayingChanged(false)
                                 it.onPlaybackStateChanged(isBuffering = false, isReady = false, isEnded = false)
                             }
-                            mainHandler.postDelayed({ connectService() }, 600L)
+                            if (reconnectAttempts < 8) {
+                                val delayMs = minOf(600L shl minOf(reconnectAttempts, 5), 15_000L)
+                                reconnectAttempts++
+                                mainHandler.postDelayed({ connectService() }, delayMs)
+                            }
                         }
                     }
                 },
@@ -121,6 +128,7 @@ class AndroidMedia3PlaybackBackend(
                 runCatching {
                     val controller = future.get()
                     mediaController = controller
+                    reconnectAttempts = 0
                     cachedVolume = controller.volume.coerceIn(0f, 1f)
                     controller.addListener(playerListener)
                     if (!controllerReady.isCompleted) {

@@ -861,13 +861,6 @@ fun OrbitalSpectrumHalo(
         }
     }
     val brushCache = remember { OrbitalBrushCache() }
-    val blurLayer = if (canBlur) rememberGraphicsLayer() else null
-    var lastBlurRadiusPx by remember { mutableFloatStateOf(-1f) }
-    if (blurLayer != null) {
-        DisposableEffect(blurLayer) {
-            onDispose { blurLayer.renderEffect = null }
-        }
-    }
 
     LaunchedEffect(animationsActive, latestIsPlaying, latestVisible) {
         if (!animationsActive) {
@@ -892,6 +885,7 @@ fun OrbitalSpectrumHalo(
                 break
             }
             withFrameNanos { now ->
+                if (lastNanos != 0L && (now - lastNanos) < 16_000_000L) return@withFrameNanos
                 val dt = if (lastNanos == 0L) 0.016f else ((now - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
                 lastNanos = now
 
@@ -927,9 +921,76 @@ fun OrbitalSpectrumHalo(
 
     if (!hasActiveHalo) return
 
+    OrbitalSpectrumHaloCanvas(
+        canBlur = canBlur,
+        frameTickProvider = { frameTick },
+        menuFlipProgressProvider = menuFlipProgressProvider,
+        haloAlphaRef = haloAlphaRef,
+        discDiameterFraction = discDiameterFraction,
+        timeSecRef = timeSecRef,
+        energyRef = energyRef,
+        bassPulseRef = bassPulseRef,
+        midPulseRef = midPulseRef,
+        highPulseRef = highPulseRef,
+        liveAccentProvider = liveAccentProvider,
+        primaryColor = primaryColor,
+        secondaryColor = secondaryColor,
+        adaptedColors = adaptedColors,
+        isDark = isDark,
+        coverWhiteness = coverWhiteness,
+        brushCache = brushCache,
+        paths = paths,
+        smoothedBands = smoothedBands,
+        angles = angles,
+        xs = xs,
+        ys = ys,
+        cosTable = cosTable,
+        sinTable = sinTable,
+        ribbonStrokes = ribbonStrokes,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun OrbitalSpectrumHaloCanvas(
+    canBlur: Boolean,
+    frameTickProvider: () -> Int,
+    menuFlipProgressProvider: () -> Float,
+    haloAlphaRef: FloatArray,
+    discDiameterFraction: Float,
+    timeSecRef: FloatArray,
+    energyRef: FloatArray,
+    bassPulseRef: FloatArray,
+    midPulseRef: FloatArray,
+    highPulseRef: FloatArray,
+    liveAccentProvider: (() -> com.platter.music.ui.theme.PlatterLiveAccent)?,
+    primaryColor: Color,
+    secondaryColor: Color,
+    adaptedColors: Triple<Color, Color, Color>,
+    isDark: Boolean,
+    coverWhiteness: Float,
+    brushCache: OrbitalBrushCache,
+    paths: Array<Path>,
+    smoothedBands: FloatArray,
+    angles: FloatArray,
+    xs: FloatArray,
+    ys: FloatArray,
+    cosTable: FloatArray,
+    sinTable: FloatArray,
+    ribbonStrokes: Array<Stroke>,
+    modifier: Modifier,
+) {
+    val blurLayer = if (canBlur) rememberGraphicsLayer() else null
+    var lastBlurRadiusPx by remember { mutableFloatStateOf(-1f) }
+    if (blurLayer != null) {
+        DisposableEffect(blurLayer) {
+            onDispose { blurLayer.renderEffect = null }
+        }
+    }
+
     Canvas(modifier = modifier) {
         @Suppress("UNUSED_VARIABLE")
-        val tick = frameTick
+        val tick = frameTickProvider()
         val flipP = menuFlipProgressProvider().coerceIn(0f, 1f)
         if (flipP >= 0.5f) return@Canvas
         val alpha = haloAlphaRef[0].coerceIn(0f, 1f)
@@ -947,15 +1008,41 @@ fun OrbitalSpectrumHalo(
         val coronaRadius = (discR * 1.24f).coerceAtLeast(1f)
         val centerOffset = Offset(cx, cy)
         val liveAccent = liveAccentProvider?.invoke()
-        val (colPrimary, colSecondary, colHighlight) = if (liveAccent != null) {
-            adaptOrbitalHaloColors(
-                primaryColor = liveAccent.primary,
-                secondaryColor = liveAccent.secondary,
-                darkMix = liveAccent.darkMix,
-                coverWhiteness = liveAccent.coverWhiteness,
-            )
+        val colPrimary: Color
+        val colSecondary: Color
+        val colHighlight: Color
+        if (liveAccent != null) {
+            val lp = liveAccent.primary
+            val ls = liveAccent.secondary
+            val ld = liveAccent.darkMix
+            val lw = liveAccent.coverWhiteness
+            if (brushCache.lastLivePrimary != lp ||
+                brushCache.lastLiveSecondary != ls ||
+                abs(brushCache.lastLiveDarkMix - ld) > 0.01f ||
+                abs(brushCache.lastLiveWhiteness - lw) > 0.01f
+            ) {
+                val whiteRamp = ((lw - 0.50f) / 0.15f).coerceIn(0f, 1f)
+                val lightExposure = maxOf((1f - ld).coerceIn(0f, 1f), whiteRamp)
+                val contrastTint = 0.45f * lightExposure
+                val c1 = lerp(lp, Color(0xFF1F2433), contrastTint * 0.45f)
+                val c2 = lerp(ls, Color(0xFF1E2B44), contrastTint * 0.40f)
+                val whiteHighlight = 0.56f + (0.25f - 0.56f) * lightExposure
+                val c3 = lerp(lerp(c1, c2, 0.5f), Color.White, whiteHighlight)
+                brushCache.cachedLiveC1 = c1
+                brushCache.cachedLiveC2 = c2
+                brushCache.cachedLiveC3 = c3
+                brushCache.lastLivePrimary = lp
+                brushCache.lastLiveSecondary = ls
+                brushCache.lastLiveDarkMix = ld
+                brushCache.lastLiveWhiteness = lw
+            }
+            colPrimary = brushCache.cachedLiveC1
+            colSecondary = brushCache.cachedLiveC2
+            colHighlight = brushCache.cachedLiveC3
         } else {
-            adaptedColors
+            colPrimary = adaptedColors.first
+            colSecondary = adaptedColors.second
+            colHighlight = adaptedColors.third
         }
         if (brushCache.cx != cx ||
             brushCache.cy != cy ||
@@ -1175,6 +1262,13 @@ private class OrbitalBrushCache(
     var c1: Color = Color.Unspecified,
     var c2: Color = Color.Unspecified,
     var c3: Color = Color.Unspecified,
+    var lastLivePrimary: Color = Color.Unspecified,
+    var lastLiveSecondary: Color = Color.Unspecified,
+    var lastLiveDarkMix: Float = Float.NaN,
+    var lastLiveWhiteness: Float = Float.NaN,
+    var cachedLiveC1: Color = Color.Unspecified,
+    var cachedLiveC2: Color = Color.Unspecified,
+    var cachedLiveC3: Color = Color.Unspecified,
     var coronaBrush: Brush? = null,
     val glowBrushes: Array<Brush?> = arrayOfNulls(3),
     val coreBrushes: Array<Brush?> = arrayOfNulls(3),

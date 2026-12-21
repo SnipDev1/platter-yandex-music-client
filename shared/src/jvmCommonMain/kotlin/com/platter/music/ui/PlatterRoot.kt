@@ -418,9 +418,13 @@ fun PlatterRoot(
     var likeBlizzardEpoch by remember { mutableIntStateOf(0) }
     var discEffectFrameTick by remember { mutableIntStateOf(0) }
     val discBackdropActiveRef = remember { booleanArrayOf(false) }
+    val lastDiscEffectNanos = remember { longArrayOf(0L) }
     val incomingReactionState = rememberIncomingReactionState(
         reactionBursts = app.friendsController.reactionBursts,
-        onBackgroundFrameTick = { if (discBackdropActiveRef[0]) discEffectFrameTick++ },
+        onBackgroundFrameTick = {
+            lastDiscEffectNanos[0] = System.nanoTime()
+            if (discBackdropActiveRef[0]) discEffectFrameTick++
+        },
     )
     val queueOpenFractionState = remember { mutableFloatStateOf(0f) }
     val queueCapsuleBoundsRef = remember { mutableStateOf<Rect?>(null) }
@@ -1497,16 +1501,14 @@ fun PlatterRoot(
     }
     val bgTopColorAnim = remember { ColorAnimatable(coverPrimaryTarget) }
     val bgMidColorAnim = remember { ColorAnimatable(coverSecondaryTarget) }
+    val statsNeededForCollection = pagerState.currentPage == PlatterTab.COLLECTION.ordinal || showRecap || showHolidayRecap
     val statsTracksById by produceState(
         initialValue = emptyMap<String, Track>(),
         key1 = isAuthenticated,
-        key2 = listeningStats,
-        key3 = playStatsPeriod,
+        key2 = statsNeededForCollection,
+        key3 = if (statsNeededForCollection) listeningStats to playStatsPeriod else null,
     ) {
-        if (!isAuthenticated || listeningStats.trackStats.isEmpty()) return@produceState
-        if (value.isEmpty() && pagerState.currentPage != PlatterTab.COLLECTION.ordinal) {
-            delay(500L)
-        }
+        if (!isAuthenticated || !statsNeededForCollection || listeningStats.trackStats.isEmpty()) return@produceState
         val topIds = withContext(Dispatchers.Default) {
             listeningStats.trackStats.values
                 .sortedByDescending { it.countFor(playStatsPeriod) }
@@ -1522,11 +1524,6 @@ fun PlatterRoot(
         }
     }
     val hasTrackBackdrop = !showRecap && !showHolidayRecap && activeRztTrack == null && playerState.currentTrack != null
-    LaunchedEffect(playerState.currentTrack?.id, rztRefreshEpoch) {
-        val tr = playerState.currentTrack ?: return@LaunchedEffect
-        delay(700L)
-        app.rztClient.lookupTrack(tr)
-    }
     val bgIntensityState = animateFloatAsState(
         targetValue = if (hasTrackBackdrop) 1f else 0f,
         animationSpec = tween(450),
@@ -2708,6 +2705,23 @@ fun PlatterRoot(
                     contentBackdrop,
                     enabled = needsContentBackdrop,
                     minRecordIntervalMs = 48L,
+                    minRecordIntervalMsProvider = {
+                        if (playerState.isPlaying ||
+                            pagerState.isScrollInProgress ||
+                            showQueueSheet ||
+                            showWaveTuner ||
+                            showListeningRoom ||
+                            shareChatAttachment != null ||
+                            showSearch ||
+                            openedCrate != null ||
+                            kotlin.math.abs(discSwipeFractionState.floatValue) > 0.001f ||
+                            schemeBlendProgress.value < 0.999f
+                        ) {
+                            64L
+                        } else {
+                            250L
+                        }
+                    },
                 ),
         ) {
             val mainAreaOccluded = showSearch || openedArtistId != null || showSettings || showRecap || showHolidayRecap || activeRztTrack != null
@@ -2838,7 +2852,21 @@ fun PlatterRoot(
                 modifier = Modifier
                     .fillMaxSize()
                     .onSizeChanged { bgBackdropSize = it }
-                    .liquidGlassBackdropSource(bgBackdrop, enabled = !showRecap && !showHolidayRecap && activeRztTrack == null, minRecordIntervalMs = 48L)
+                    .liquidGlassBackdropSource(
+                        bgBackdrop,
+                        enabled = !showRecap && !showHolidayRecap && activeRztTrack == null,
+                        minRecordIntervalMs = 48L,
+                        minRecordIntervalMsProvider = {
+                            if (kotlin.math.abs(discSwipeFractionState.floatValue) > 0.001f ||
+                                schemeBlendProgress.value < 0.999f ||
+                                bgIntensityState.value in 0.002f..0.998f
+                            ) {
+                                48L
+                            } else {
+                                500L
+                            }
+                        },
+                    )
                     .drawBehind {
                         drawRect(stableLiveAccentProvider().background)
                     },
@@ -2858,7 +2886,10 @@ fun PlatterRoot(
                                         model = req,
                                         contentDescription = null,
                                         contentScale = ContentScale.Crop,
-                                        onSuccess = { ambientCoverImages[url] = it.result.image },
+                                        onSuccess = {
+                                            ambientCoverImages[url] = it.result.image
+                                            bgBackdrop.lastRecordNanos = 0L
+                                        },
                                         onError = { ambientCoverImages.remove(url) },
                                         modifier = Modifier
                                             .fillMaxSize()
@@ -3039,7 +3070,22 @@ fun PlatterRoot(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .liquidGlassBackdropSource(discBackdrop, enabled = needsDiscBackdrop, minRecordIntervalMs = 32L)
+                    .liquidGlassBackdropSource(
+                        discBackdrop,
+                        enabled = needsDiscBackdrop,
+                        minRecordIntervalMs = 32L,
+                        minRecordIntervalMsProvider = {
+                            if (playerState.isPlaying ||
+                                kotlin.math.abs(discSwipeFractionState.floatValue) > 0.001f ||
+                                schemeBlendProgress.value < 0.999f ||
+                                (System.nanoTime() - lastDiscEffectNanos[0]) < 250_000_000L
+                            ) {
+                                32L
+                            } else {
+                                300L
+                            }
+                        },
+                    )
                     .drawBehind {
                         @Suppress("UNUSED_VARIABLE")
                         val effectTick = discEffectFrameTick
@@ -3052,14 +3098,17 @@ fun PlatterRoot(
                     burstEpoch = fireworkBurstEpoch,
                     burstColor = if (fireworkBurstIsLike) LikedPink else Color(0xFFFF5252),
                     originPxProvider = discOriginPxProvider,
-                    onFrameTick = { if (needsDiscBackdrop) discEffectFrameTick++ },
+                    onFrameTick = {
+                        lastDiscEffectNanos[0] = System.nanoTime()
+                        if (needsDiscBackdrop) discEffectFrameTick++
+                    },
                     modifier = Modifier.fillMaxSize(),
                 )
                 IncomingReactionBackgroundOverlay(
                     state = incomingReactionState,
                     modifier = Modifier.fillMaxSize(),
                 )
-                if (hasTrackBackdrop && !mainAreaOccluded && openedCrate == null && !showRecap && !showHolidayRecap && activeRztTrack == null) {
+                if (hasTrackBackdrop && !mainAreaOccluded && openedCrate == null && isPlayerVisibleInPager && !showRecap && !showHolidayRecap && activeRztTrack == null) {
                     val auroraFallbackPrimary = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary
                     val auroraFallbackSecondary = playerState.coverSecondaryArgb?.let(::Color) ?: colorScheme.secondary
                     LivingLightAuroraBackground(
@@ -3095,7 +3144,10 @@ fun PlatterRoot(
                         isDark = deckColors.isDark,
                         coverWhiteness = playerState.coverWhiteness,
                         intensityMultiplier = if (discLyricsOccluded && isPlayerVisibleInPager) 0.45f else 1f,
-                        onFrameTick = { if (needsDiscBackdrop) discEffectFrameTick++ },
+                        onFrameTick = {
+                            lastDiscEffectNanos[0] = System.nanoTime()
+                            if (needsDiscBackdrop) discEffectFrameTick++
+                        },
                         modifier = Modifier.fillMaxSize(),
                     )
                 }

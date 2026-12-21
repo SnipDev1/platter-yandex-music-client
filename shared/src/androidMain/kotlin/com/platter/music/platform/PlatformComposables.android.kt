@@ -98,6 +98,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.CompositingStrategy
+import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
@@ -107,6 +108,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalGraphicsContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -201,6 +203,9 @@ private class AndroidAmbientBoxBlurTransformation(
         }
         val pixels = IntArray(w * h)
         argb.getPixels(pixels, 0, w, 0, 0, w, h)
+        if (argb !== input) {
+            argb.recycle()
+        }
         boxBlurArgbPixels(pixels, w, h, radiusPx)
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         out.setPixels(pixels, 0, w, 0, 0, w, h)
@@ -254,6 +259,13 @@ private class CachedAndroidGlassEffect(
     }
 }
 
+private val AMBIENT_GRAD_STOPS = floatArrayOf(0f, 0.38f, 0.76f, 1f)
+private val ambientScratchLock = Any()
+private val ambientCoverPaint = Paint().apply { isFilterBitmap = true }
+private val ambientGradPaint = Paint()
+private val ambientRectF = RectF()
+private val ambientGradColors = IntArray(4)
+
 actual fun updatePlatformStaticAmbientBackdrop(
     backdrop: LiquidGlassBackdrop,
     sourceWidthPx: Float,
@@ -292,49 +304,46 @@ actual fun updatePlatformStaticAmbientBackdrop(
     }
     pool[nextSlot] = bmp
     backdrop.staticBitmapPoolIndex = nextSlot
-    val canvas = AndroidCanvas(bmp)
-    canvas.drawColor(backgroundColor.toArgb())
+    synchronized(ambientScratchLock) {
+        val canvas = AndroidCanvas(bmp)
+        canvas.drawColor(backgroundColor.toArgb())
 
-    fun drawScaledCover(img: Any?, alphaVal: Float) {
-        val coverBmp = (img as? coil3.BitmapImage)?.bitmap ?: return
-        if (coverBmp.isRecycled || coverBmp.width <= 1 || coverBmp.height <= 1 || alphaVal <= 0.002f) return
-        val srcW = coverBmp.width.toFloat()
-        val srcH = coverBmp.height.toFloat()
-        val cropScale = maxOf(bw / srcW, bh / srcH) * 1.18f
-        val drawW = srcW * cropScale
-        val drawH = srcH * cropScale
-        val left = (bw - drawW) * 0.5f
-        val top = (bh - drawH) * 0.5f
-        val paint = Paint().apply {
-            isFilterBitmap = true
-            this.alpha = (alphaVal * 255f).roundToInt().coerceIn(0, 255)
+        fun drawScaledCover(img: Any?, alphaVal: Float) {
+            val coverBmp = (img as? coil3.BitmapImage)?.bitmap ?: return
+            if (coverBmp.isRecycled || coverBmp.width <= 1 || coverBmp.height <= 1 || alphaVal <= 0.002f) return
+            val srcW = coverBmp.width.toFloat()
+            val srcH = coverBmp.height.toFloat()
+            val cropScale = maxOf(bw / srcW, bh / srcH) * 1.18f
+            val drawW = srcW * cropScale
+            val drawH = srcH * cropScale
+            val left = (bw - drawW) * 0.5f
+            val top = (bh - drawH) * 0.5f
+            ambientCoverPaint.alpha = (alphaVal * 255f).roundToInt().coerceIn(0, 255)
+            ambientRectF.set(left, top, left + drawW, top + drawH)
+            canvas.drawBitmap(coverBmp, null, ambientRectF, ambientCoverPaint)
         }
-        canvas.drawBitmap(coverBmp, null, RectF(left, top, left + drawW, top + drawH), paint)
-    }
 
-    if (hasTrackBackdrop) {
-        drawScaledCover(coverImage, coverAlpha * intensity)
-        drawScaledCover(overlayCoverImage, overlayCoverAlpha * intensity)
-    }
+        if (hasTrackBackdrop) {
+            drawScaledCover(coverImage, coverAlpha * intensity)
+            drawScaledCover(overlayCoverImage, overlayCoverAlpha * intensity)
+        }
 
-    val gradColors = intArrayOf(
-        topColor.copy(alpha = (topGradAlpha * intensity).coerceIn(0f, 1f)).toArgb(),
-        midColor.copy(alpha = (midGradAlpha * intensity).coerceIn(0f, 1f)).toArgb(),
-        midColor.copy(alpha = (lowGradAlpha * intensity).coerceIn(0f, 1f)).toArgb(),
-        backgroundColor.copy(alpha = 0.82f).toArgb(),
-    )
-    val gradPaint = Paint().apply {
-        shader = LinearGradient(
+        ambientGradColors[0] = topColor.copy(alpha = (topGradAlpha * intensity).coerceIn(0f, 1f)).toArgb()
+        ambientGradColors[1] = midColor.copy(alpha = (midGradAlpha * intensity).coerceIn(0f, 1f)).toArgb()
+        ambientGradColors[2] = midColor.copy(alpha = (lowGradAlpha * intensity).coerceIn(0f, 1f)).toArgb()
+        ambientGradColors[3] = backgroundColor.copy(alpha = 0.82f).toArgb()
+        ambientGradPaint.shader = LinearGradient(
             0f,
             0f,
             0f,
             bh.toFloat(),
-            gradColors,
-            floatArrayOf(0f, 0.38f, 0.76f, 1f),
+            ambientGradColors,
+            AMBIENT_GRAD_STOPS,
             Shader.TileMode.CLAMP,
         )
+        canvas.drawRect(0f, 0f, bw.toFloat(), bh.toFloat(), ambientGradPaint)
+        ambientGradPaint.shader = null
     }
-    canvas.drawRect(0f, 0f, bw.toFloat(), bh.toFloat(), gradPaint)
     bmp.prepareToDraw()
 
     Snapshot.withoutReadObservation {
@@ -443,7 +452,8 @@ actual fun rememberPlatformLiquidGlassModifier(
     val baseTintArgb = effectiveTint.toArgb()
     val baseDarkMix = if (isDark) 1f else 0f
 
-    val panelLayer = rememberGraphicsLayer()
+    val graphicsContext = LocalGraphicsContext.current
+    val panelLayerRef = remember { arrayOfNulls<GraphicsLayer>(1) }
     val runtimeShader = remember { RuntimeShader(LIQUID_GLASS_AGSL_SHADER) }
     val cachedEffect = remember { CachedAndroidGlassEffect() }
     var panelBasePos by remember { mutableStateOf(Offset.Zero) }
@@ -451,9 +461,15 @@ actual fun rememberPlatformLiquidGlassModifier(
     val latestRestingRootPositionProvider by rememberUpdatedState(restingRootPositionProvider)
     val latestLiveGlassStyleProvider by rememberUpdatedState(liveGlassStyleProvider)
 
-    DisposableEffect(panelLayer) {
+    DisposableEffect(graphicsContext) {
         onDispose {
-            panelLayer.renderEffect = null
+            panelLayerRef[0]?.let { layer ->
+                layer.renderEffect = null
+                graphicsContext.releaseGraphicsLayer(layer)
+                panelLayerRef[0] = null
+            }
+            cachedEffect.lastBackdropRef = null
+            cachedEffect.directPaint.shader = null
             cachedEffect.effect = null
             cachedEffect.staticBitmapShader0 = null
             cachedEffect.lastStaticBitmap0 = null
@@ -514,9 +530,11 @@ actual fun rememberPlatformLiquidGlassModifier(
                 ) {
                     @Suppress("UNUSED_VARIABLE")
                     val _ver = activeBackdrop.staticBitmapVersion
-                    if (panelLayer.renderEffect != null) {
-                        panelLayer.renderEffect = null
-                        cachedEffect.effect = null
+                    panelLayerRef[0]?.let { existingLayer ->
+                        if (existingLayer.renderEffect != null) {
+                            existingLayer.renderEffect = null
+                            cachedEffect.effect = null
+                        }
                     }
                     val bgShader = cachedEffect.resolveStaticBitmapShader(staticBmp)
                     cachedEffect.staticMatrix.setScale(
@@ -598,6 +616,9 @@ actual fun rememberPlatformLiquidGlassModifier(
                     return@drawWithContent
                 }
 
+                val panelLayer = panelLayerRef[0] ?: graphicsContext.createGraphicsLayer().also {
+                    panelLayerRef[0] = it
+                }
                 val usedSharedBlur = if (effectiveBlurPx > 0.5f) {
                     ensureAndroidSharedBlurredBackdrop(
                         backdrop = activeBackdrop,
@@ -1322,8 +1343,9 @@ private fun AgslVinylSpindleOverlay(
         }
         return
     }
-    val spindleLayer = rememberGraphicsLayer().apply {
-        compositingStrategy = CompositingStrategy.Offscreen
+    val spindleLayer = rememberGraphicsLayer()
+    remember(spindleLayer) {
+        spindleLayer.compositingStrategy = CompositingStrategy.Offscreen
     }
     val cacheState = remember { floatArrayOf(Float.NaN, Float.NaN, Float.NaN, Float.NaN, Float.NaN) }
     val nativePaint = remember {
@@ -1453,6 +1475,12 @@ private fun AgslLivingLightAuroraCanvas(
     val auroraLayer = rememberGraphicsLayer()
     val nativePaint = remember { Paint() }
     val liveAccentProvider = LocalPlatterLiveAccentProvider.current
+    DisposableEffect(auroraLayer) {
+        onDispose {
+            auroraLayer.renderEffect = null
+            nativePaint.shader = null
+        }
+    }
 
     Canvas(modifier = modifier) {
         @Suppress("UNUSED_VARIABLE")
@@ -2085,6 +2113,7 @@ actual fun Modifier.platformHolidayButtonFrost(
     val nativePaint = remember { Paint().apply { isAntiAlias = true } }
     val stableSeed = remember { nextHolidayFrostSeed() }
     val clipOutlinePath = remember { Path() }
+    val geomCache = remember { FloatArray(9) { Float.NaN } } // w, h, density, refW, refH, tr, br, tl, bl
     val liveAccentProvider = LocalPlatterLiveAccentProvider.current
     val fallbackScheme = MaterialTheme.colorScheme
     return this.drawWithContent {
@@ -2093,9 +2122,6 @@ actual fun Modifier.platformHolidayButtonFrost(
         val h = size.height
         val minValidPx = 10.dp.toPx()
         if (w < minValidPx || h < minValidPx) return@drawWithContent
-        val outline = shape.createOutline(size, layoutDirection, this)
-        clipOutlinePath.reset()
-        clipOutlinePath.addOutline(outline)
 
         val refSz = referenceSizeProvider?.invoke()
         val useRef = refSz != null && refSz != Size.Unspecified && refSz.width >= minValidPx && refSz.height >= minValidPx
@@ -2105,31 +2131,40 @@ actual fun Modifier.platformHolidayButtonFrost(
         val sy = h / shaderH
         val needScale = useRef && (kotlin.math.abs(sx - 1f) > 0.001f || kotlin.math.abs(sy - 1f) > 0.001f)
 
-        val maxCornerPx = (minOf(shaderW, shaderH) * 0.5f).coerceAtLeast(0.5f)
         val tr: Float
         val br: Float
         val tl: Float
         val bl: Float
-        if (needScale) {
-            val fb = cornerRadius.toPx().coerceIn(0.5f, maxCornerPx)
-            tr = fb; br = fb; tl = fb; bl = fb
-        } else {
-            when (outline) {
-                is Outline.Rounded -> {
-                    val rr = outline.roundRect
-                    tr = rr.topRightCornerRadius.x.coerceIn(0.5f, maxCornerPx)
-                    br = rr.bottomRightCornerRadius.x.coerceIn(0.5f, maxCornerPx)
-                    tl = rr.topLeftCornerRadius.x.coerceIn(0.5f, maxCornerPx)
-                    bl = rr.bottomLeftCornerRadius.x.coerceIn(0.5f, maxCornerPx)
-                }
-                is Outline.Rectangle -> {
-                    tr = 0.5f; br = 0.5f; tl = 0.5f; bl = 0.5f
-                }
-                else -> {
-                    val fb = cornerRadius.toPx().coerceIn(0.5f, maxCornerPx)
-                    tr = fb; br = fb; tl = fb; bl = fb
+        if (geomCache[0] != w || geomCache[1] != h || geomCache[2] != density || geomCache[3] != shaderW || geomCache[4] != shaderH) {
+            val outline = shape.createOutline(size, layoutDirection, this)
+            clipOutlinePath.reset()
+            clipOutlinePath.addOutline(outline)
+            val maxCornerPx = (minOf(shaderW, shaderH) * 0.5f).coerceAtLeast(0.5f)
+            if (needScale) {
+                val fb = cornerRadius.toPx().coerceIn(0.5f, maxCornerPx)
+                tr = fb; br = fb; tl = fb; bl = fb
+            } else {
+                when (outline) {
+                    is Outline.Rounded -> {
+                        val rr = outline.roundRect
+                        tr = rr.topRightCornerRadius.x.coerceIn(0.5f, maxCornerPx)
+                        br = rr.bottomRightCornerRadius.x.coerceIn(0.5f, maxCornerPx)
+                        tl = rr.topLeftCornerRadius.x.coerceIn(0.5f, maxCornerPx)
+                        bl = rr.bottomLeftCornerRadius.x.coerceIn(0.5f, maxCornerPx)
+                    }
+                    is Outline.Rectangle -> {
+                        tr = 0.5f; br = 0.5f; tl = 0.5f; bl = 0.5f
+                    }
+                    else -> {
+                        val fb = cornerRadius.toPx().coerceIn(0.5f, maxCornerPx)
+                        tr = fb; br = fb; tl = fb; bl = fb
+                    }
                 }
             }
+            geomCache[0] = w; geomCache[1] = h; geomCache[2] = density; geomCache[3] = shaderW; geomCache[4] = shaderH
+            geomCache[5] = tr; geomCache[6] = br; geomCache[7] = tl; geomCache[8] = bl
+        } else {
+            tr = geomCache[5]; br = geomCache[6]; tl = geomCache[7]; bl = geomCache[8]
         }
         val live = liveAccentProvider?.invoke()
         val darkMix = live?.darkMix ?: if (elementIsDark) 1f else 0f

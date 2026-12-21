@@ -150,6 +150,7 @@ class FriendsController(
     private var refreshDebounceJob: Job? = null
     private var presenceRefreshJob: Job? = null
     private var lastSyncedHash: Int = 0
+    private var lastBaseSyncedHash: Int = 0
     private var lastLoadedAtMs: Long = 0L
     private var avatarResetByUser: Boolean = false
 
@@ -350,6 +351,7 @@ class FriendsController(
         presenceRefreshJob?.cancel()
         presenceRefreshJob = null
         lastSyncedHash = 0
+        lastBaseSyncedHash = 0
         lastLoadedAtMs = 0L
         avatarResetByUser = false
         prefs?.clearCachedFriendProfile()
@@ -404,6 +406,7 @@ class FriendsController(
         val baseSig = accountUid.hashCode() * 31 + candidateCrates.map {
             it.first.id to it.first.revision to it.first.trackCount
         }.hashCode()
+        if (baseSig == lastBaseSyncedHash && lastSyncedHash != 0) return
         val syncablePlaylists = candidateCrates.take(30).map { (c, isLikes) ->
             val kind = if (isLikes) 3 else (c.kind ?: 0)
             val owner = if (isLikes) accountUid else (c.ownerUid ?: accountUid)
@@ -421,8 +424,12 @@ class FriendsController(
             )
         }
         val sig = baseSig * 31 + syncablePlaylists.sumOf { it.trackIds.size }
-        if (sig == lastSyncedHash) return
+        if (sig == lastSyncedHash) {
+            lastBaseSyncedHash = baseSig
+            return
+        }
         lastSyncedHash = sig
+        lastBaseSyncedHash = baseSig
         // Never send Yandex displayName/avatarUrl during playlist sync; custom Platter profile has priority.
         val updatedMe = runCatching {
             friendsApi.updateProfile(
@@ -434,6 +441,7 @@ class FriendsController(
             )
         }.onFailure {
             lastSyncedHash = 0
+        lastBaseSyncedHash = 0
         }.getOrNull() ?: return
 
         applyLoadedMe(updatedMe)
@@ -938,7 +946,7 @@ class FriendsController(
             val resp = friendsApi.getTrackComments(cleanTid)
             _state.update { cur ->
                 cur.copy(
-                    trackCommentsByTrackId = cur.trackCommentsByTrackId + (cleanTid to resp.comments),
+                    trackCommentsByTrackId = putBoundedComments(cur.trackCommentsByTrackId, cleanTid, resp.comments),
                     loadingCommentTrackIds = cur.loadingCommentTrackIds - cleanTid,
                 )
             }
@@ -960,7 +968,7 @@ class FriendsController(
             _state.update { cur ->
                 val existing = cur.trackCommentsByTrackId[track.id].orEmpty()
                 val next = (listOf(comment) + existing).distinctBy { it.id }
-                cur.copy(trackCommentsByTrackId = cur.trackCommentsByTrackId + (track.id to next))
+                cur.copy(trackCommentsByTrackId = putBoundedComments(cur.trackCommentsByTrackId, track.id, next))
             }
             uiActions?.triggerHaptic(PlatterHaptic.MESSAGE_SENT)
             comment
@@ -974,10 +982,31 @@ class FriendsController(
             _state.update { cur ->
                 val existing = cur.trackCommentsByTrackId[cleanTid].orEmpty()
                 cur.copy(
-                    trackCommentsByTrackId = cur.trackCommentsByTrackId + (cleanTid to existing.filterNot { it.id == commentId }),
+                    trackCommentsByTrackId = putBoundedComments(cur.trackCommentsByTrackId, cleanTid, existing.filterNot { it.id == commentId }),
                 )
             }
             uiActions?.triggerHaptic(PlatterHaptic.LIGHT_TAP)
         }
+    }
+
+    private fun putBoundedComments(
+        existing: Map<String, List<TrackCommentDto>>,
+        trackId: String,
+        comments: List<TrackCommentDto>,
+    ): Map<String, List<TrackCommentDto>> {
+        val next = LinkedHashMap<String, List<TrackCommentDto>>(existing.size + 1)
+        next.putAll(existing)
+        next.remove(trackId)
+        next[trackId] = comments
+        while (next.size > 64) {
+            val it = next.entries.iterator()
+            if (it.hasNext()) {
+                it.next()
+                it.remove()
+            } else {
+                break
+            }
+        }
+        return next
     }
 }

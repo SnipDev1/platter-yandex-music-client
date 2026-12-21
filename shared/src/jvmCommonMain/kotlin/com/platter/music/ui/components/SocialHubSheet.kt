@@ -460,7 +460,7 @@ fun SocialHubSheet(
                     shapeOverride = drawerShape,
                     translationOffsetProvider = { Offset(translationXProvider(), 0f) },
                     restingRootPositionProvider = { Offset.Zero },
-                    backdropMinIntervalMs = if (isDragging) 16L else 48L,
+                    backdropMinIntervalMs = if (isDragging) 24L else 120L,
                 )
                 .drawBehind {
                     val dragFraction = (-dragOffsetX / panelWidthPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
@@ -1483,7 +1483,7 @@ private fun UnifiedFriendsChatsTab(
                     modifier = Modifier.padding(top = 2.dp),
                 )
             }
-            items(friendsState.incoming, key = { "req_${it.uid}" }) { req ->
+            items(friendsState.incoming, key = { "req_${it.uid}" }, contentType = { "incomingRequest" }) { req ->
                 IncomingRequestCompactRow(
                     item = req,
                     cardBg = cardBg,
@@ -1534,7 +1534,7 @@ private fun UnifiedFriendsChatsTab(
                 }
             }
         } else {
-            items(entries, key = { it.key }) { entry ->
+            items(entries, key = { it.key }, contentType = { "chatListEntry" }) { entry ->
                 when (entry) {
                     is UnifiedSocialEntry.GroupChatEntry -> {
                         val chat = entry.chat
@@ -1672,7 +1672,7 @@ private fun UnifiedFriendsChatsTab(
                     }
                 }
             }
-            items(globalSearchHits, key = { "gsr_${it.uid}" }) { item ->
+            items(globalSearchHits, key = { "gsr_${it.uid}" }, contentType = { "globalSearchHit" }) { item ->
                 FriendSearchCompactRow(
                     item = item,
                     cardBg = cardBg,
@@ -2287,7 +2287,7 @@ private fun InPlaceChatScreen(
                                 )
                             }
                         }
-                        itemsIndexed(attachQueueTracks, key = { idx, tr -> "q_${idx}_${tr.id}" }) { _, tr ->
+                        itemsIndexed(attachQueueTracks, key = { idx, tr -> "q_${idx}_${tr.id}" }, contentType = { _, _ -> "attachTrack" }) { _, tr ->
                             AttachChip(
                                 icon = Icons.Rounded.MusicNote,
                                 label = tr.title,
@@ -2640,7 +2640,7 @@ private fun InPlaceChatScreen(
                     modifier = Modifier.heightIn(max = 300.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    items(forwardChats, key = { "fc_${it.id}" }) { ch ->
+                    items(forwardChats, key = { "fc_${it.id}" }, contentType = { "forwardChat" }) { ch ->
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = cardBg,
@@ -2674,7 +2674,7 @@ private fun InPlaceChatScreen(
                             }
                         }
                     }
-                    items(extraFriends, key = { "ff_${it.uid}" }) { fr ->
+                    items(extraFriends, key = { "ff_${it.uid}" }, contentType = { "forwardFriend" }) { fr ->
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = cardBg,
@@ -3455,7 +3455,7 @@ private fun InPlaceGroupSettingsScreen(
                 }
             }
 
-            items(members, key = { "mem_${it.uid}" }) { member ->
+            items(members, key = { "mem_${it.uid}" }, contentType = { "chatMember" }) { member ->
                 val roleLabel = when (member.role) {
                     "owner" -> strings.groupRoleOwner
                     "admin" -> strings.groupRoleAdmin
@@ -3686,7 +3686,7 @@ private fun InPlaceCreateGroupScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(bottom = 14.dp),
         ) {
-            items(filteredFriends, key = { it.uid }) { friend ->
+            items(filteredFriends, key = { it.uid }, contentType = { "friendRow" }) { friend ->
                 val checked = selectedUids.contains(friend.uid)
                 Surface(
                     shape = RoundedCornerShape(16.dp),
@@ -3826,7 +3826,7 @@ private fun InPlaceAddFriendScreen(
                     }
                 }
             }
-            items(friendsState.searchResults, key = { "sr_${it.uid}" }) { item ->
+            items(friendsState.searchResults, key = { "sr_${it.uid}" }, contentType = { "searchResult" }) { item ->
                 FriendSearchCompactRow(
                     item = item,
                     cardBg = cardBg,
@@ -3844,7 +3844,7 @@ private fun InPlaceAddFriendScreen(
                         modifier = Modifier.padding(top = 6.dp),
                     )
                 }
-                items(friendsState.outgoing, key = { "out_${it.uid}" }) { req ->
+                items(friendsState.outgoing, key = { "out_${it.uid}" }, contentType = { "outgoingRequest" }) { req ->
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = cardBg,
@@ -4214,7 +4214,7 @@ private fun InPlaceFriendProfileScreen(
                             )
                         }
                     }
-                    items(commonTracks.take(15), key = { "fc_${it.first.id}" }) { (tr, meta) ->
+                    items(commonTracks.take(15), key = { "fc_${it.first.id}" }, contentType = { "commonTrack" }) { (tr, meta) ->
                         FriendProfileTrackRow(
                             track = tr,
                             playsBadge = if (meta.reason == "liked") 0 else maxOf(meta.myPlays, meta.friendPlays),
@@ -4266,7 +4266,7 @@ private fun InPlaceFriendProfileScreen(
                             }
                         }
                         val visibleTopTracks = if (showAllTopTracks) topTracks else topTracks.take(5)
-                        items(visibleTopTracks, key = { "ft_${it.id}" }) { tr ->
+                        items(visibleTopTracks, key = { "ft_${it.id}" }, contentType = { "friendTopTrack" }) { tr ->
                             val friendPlays = loaded?.friendTrackPlays?.get(tr.id) ?: 0
                             FriendProfileTrackRow(
                                 track = tr,
@@ -4313,7 +4313,7 @@ private fun InPlaceFriendProfileScreen(
                             }
                         }
                         val visibleTopAlbums = if (showAllTopAlbums) topAlbums else topAlbums.take(5)
-                        items(visibleTopAlbums, key = { "fa_${it.albumId}" }) { alb ->
+                        items(visibleTopAlbums, key = { "fa_${it.albumId}" }, contentType = { "friendTopAlbum" }) { alb ->
                             val albCover = formatYandexCoverUrl(alb.coverUri, 120)
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
@@ -4381,7 +4381,7 @@ private fun InPlaceFriendProfileScreen(
                             }.distinctBy { it.id }
                         }
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            items(cratesList, key = { it.id }) { pl ->
+                            items(cratesList, key = { it.id }, contentType = { "friendPlaylist" }) { pl ->
                                 val plCover = pl.coverUrl(200)
                                 Surface(
                                     shape = RoundedCornerShape(16.dp),
@@ -5087,7 +5087,7 @@ private fun InPlaceNotificationsScreen(
                         color = colorScheme.primary,
                     )
                 }
-                items(friendsState.incoming, key = { "notif_req_${it.uid}" }) { req ->
+                items(friendsState.incoming, key = { "notif_req_${it.uid}" }, contentType = { "notifRequest" }) { req ->
                     IncomingRequestCompactRow(
                         item = req,
                         cardBg = cardBg,
@@ -5126,7 +5126,7 @@ private fun InPlaceNotificationsScreen(
                     }
                 }
             } else {
-                items(grouped, key = { it.key }) { entry ->
+                items(grouped, key = { it.key }, contentType = { "notifItem" }) { entry ->
                     val item = entry.primaryItem
                     val subtitle = when (item.kind) {
                         "reaction" -> {

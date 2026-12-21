@@ -656,7 +656,7 @@ fun CollectionScreen(
                     }
                 } else {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(sortedFriends, key = { "cf_${it.uid}" }) { fr ->
+                        items(sortedFriends, key = { "cf_${it.uid}" }, contentType = { "friendChip" }) { fr ->
                             Surface(
                                 onClick = { onOpenFriendProfile(fr) },
                                 shape = RoundedCornerShape(16.dp),

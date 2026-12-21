@@ -287,6 +287,66 @@ private class CachedDesktopGlassEffect(
     var cachedStaticSrcH: Float = Float.NaN,
 )
 
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.ensureDesktopSharedBlurredBackdrop(
+    backdrop: LiquidGlassBackdrop,
+    blurPx: Float,
+    minIntervalMs: Long,
+): Boolean {
+    val srcW = backdrop.layer.size.width
+    val srcH = backdrop.layer.size.height
+    if (srcW <= 1 || srcH <= 1 || blurPx <= 0.5f) return false
+
+    val blurScale = 0.36f
+    val bucketBlurPx = if (blurPx in 6.dp.toPx()..18.dp.toPx()) 12.dp.toPx() else blurPx
+    val bw = (srcW * blurScale).roundToInt().coerceAtLeast(2)
+    val bh = (srcH * blurScale).roundToInt().coerceAtLeast(2)
+    val sx = bw.toFloat() / srcW.toFloat()
+    val sy = bh.toFloat() / srcH.toFloat()
+    val scaledBlurPx = (bucketBlurPx * blurScale).coerceAtLeast(1f)
+
+    if (backdrop.cachedBlurComposeEffect == null ||
+        kotlin.math.abs(backdrop.cachedBlurRadiusPx - bucketBlurPx) > maxOf(backdrop.cachedBlurRadiusPx, bucketBlurPx) * 0.45f
+    ) {
+        backdrop.cachedBlurComposeEffect = runCatching {
+            ImageFilter.makeBlur(scaledBlurPx, scaledBlurPx, FilterTileMode.CLAMP, null, null).asComposeRenderEffect()
+        }.getOrNull() ?: return false
+        backdrop.cachedBlurRadiusPx = bucketBlurPx
+    }
+    if (backdrop.blurredLayer.renderEffect !== backdrop.cachedBlurComposeEffect) {
+        backdrop.blurredLayer.renderEffect = backdrop.cachedBlurComposeEffect
+    }
+
+    val version = backdrop.frameVersion
+    val nowNs = if (minIntervalMs > 0L) System.nanoTime() else 0L
+    val neverRecorded = backdrop.blurredVersion < 0
+    val sizeChanged = backdrop.blurredWidth != bw ||
+        backdrop.blurredHeight != bh ||
+        backdrop.blurredSourceWidth != srcW ||
+        backdrop.blurredSourceHeight != srcH
+    val radiusChanged = kotlin.math.abs(backdrop.blurredRadiusPx - bucketBlurPx) > maxOf(backdrop.blurredRadiusPx, bucketBlurPx) * 0.45f
+    val versionChanged = backdrop.blurredVersion != version
+    val intervalElapsed = neverRecorded ||
+        minIntervalMs <= 0L ||
+        backdrop.lastBlurRecordNanos == 0L ||
+        (nowNs - backdrop.lastBlurRecordNanos) >= minIntervalMs * 1_000_000L
+
+    if (neverRecorded || sizeChanged || radiusChanged || (versionChanged && intervalElapsed)) {
+        backdrop.blurredLayer.record(size = IntSize(bw, bh)) {
+            scale(scaleX = sx, scaleY = sy, pivot = Offset.Zero) {
+                drawLayer(backdrop.layer)
+            }
+        }
+        backdrop.blurredWidth = bw
+        backdrop.blurredHeight = bh
+        backdrop.blurredSourceWidth = srcW
+        backdrop.blurredSourceHeight = srcH
+        backdrop.blurredRadiusPx = bucketBlurPx
+        backdrop.blurredVersion = version
+        backdrop.lastBlurRecordNanos = nowNs
+    }
+    return true
+}
+
 actual fun updatePlatformStaticAmbientBackdrop(
     backdrop: LiquidGlassBackdrop,
     sourceWidthPx: Float,
@@ -570,22 +630,44 @@ actual fun rememberPlatformLiquidGlassModifier(
                     return@drawWithContent
                 }
 
-                val backdropVersion = activeBackdrop.frameVersion
-                val nowNs = if (backdropMinIntervalMs > 0L) System.nanoTime() else 0L
+                val usedSharedBlur = if (effectiveBlurPx > 0.5f) {
+                    ensureDesktopSharedBlurredBackdrop(
+                        backdrop = activeBackdrop,
+                        blurPx = effectiveBlurPx,
+                        minIntervalMs = backdropMinIntervalMs,
+                    )
+                } else {
+                    false
+                }
+                val backdropVersion = if (usedSharedBlur) activeBackdrop.blurredVersion else activeBackdrop.frameVersion
+                val nowNs = if (!usedSharedBlur && backdropMinIntervalMs > 0L) System.nanoTime() else 0L
                 val geometryOrSizeChanged = cachedEffect.lastBackdropRef !== activeBackdrop ||
                     cachedEffect.lastRecordedW != w ||
                     cachedEffect.lastRecordedH != h ||
                     kotlin.math.abs(dx - cachedEffect.lastDx) > 0.25f ||
                     kotlin.math.abs(dy - cachedEffect.lastDy) > 0.25f
                 val versionChanged = cachedEffect.lastBackdropVersion != backdropVersion
-                val intervalElapsed = backdropMinIntervalMs <= 0L ||
+                val intervalElapsed = usedSharedBlur ||
+                    backdropMinIntervalMs <= 0L ||
                     cachedEffect.lastRecordNanos == 0L ||
                     (nowNs - cachedEffect.lastRecordNanos) >= backdropMinIntervalMs * 1_000_000L
 
                 if (geometryOrSizeChanged || (versionChanged && intervalElapsed)) {
-                    panelLayer.record(size = IntSize(w, h)) {
-                        translate(left = -dx, top = -dy) {
-                            drawLayer(activeBackdrop.layer)
+                    if (usedSharedBlur && activeBackdrop.blurredSourceWidth > 0 && activeBackdrop.blurredSourceHeight > 0) {
+                        val sx = activeBackdrop.blurredWidth.toFloat() / activeBackdrop.blurredSourceWidth.toFloat()
+                        val sy = activeBackdrop.blurredHeight.toFloat() / activeBackdrop.blurredSourceHeight.toFloat()
+                        panelLayer.record(size = IntSize(w, h)) {
+                            translate(left = -dx, top = -dy) {
+                                scale(scaleX = 1f / sx, scaleY = 1f / sy, pivot = Offset.Zero) {
+                                    drawLayer(activeBackdrop.blurredLayer)
+                                }
+                            }
+                        }
+                    } else {
+                        panelLayer.record(size = IntSize(w, h)) {
+                            translate(left = -dx, top = -dy) {
+                                drawLayer(activeBackdrop.layer)
+                            }
                         }
                     }
                     cachedEffect.lastBackdropRef = activeBackdrop
@@ -619,7 +701,7 @@ actual fun rememberPlatformLiquidGlassModifier(
                     cachedEffect.tintArgb != drawTintArgb ||
                     cachedEffect.thicknessPx != thicknessPx ||
                     cachedEffect.blurPx != effectiveBlurPx ||
-                    kotlin.math.abs(cachedEffect.darkMix - drawDarkMix) > 0.002f ||
+                    kotlin.math.abs(cachedEffect.darkMix - drawDarkMix) > 0.02f ||
                     cachedEffect.refractionFactor != refractionFactor ||
                     cachedEffect.dispersion != dispersion ||
                     cachedEffect.glareFactor != glareFactor ||
@@ -651,7 +733,7 @@ actual fun rememberPlatformLiquidGlassModifier(
                             builder.uniform("u_glareAngle", glareAngleRad)
                             builder.uniform("u_darkEdgeFactor", darkEdgeFactor)
                             builder.uniform("u_isDark", drawDarkMix)
-                            blurFilter = if (effectiveBlurPx > 0.5f) {
+                            blurFilter = if (effectiveBlurPx > 0.5f && !usedSharedBlur) {
                                 ImageFilter.makeBlur(effectiveBlurPx, effectiveBlurPx, FilterTileMode.CLAMP, null, null)
                             } else {
                                 null
@@ -1118,6 +1200,7 @@ actual fun PlatformLivingLightAuroraCanvas(
 
     DisposableEffect(skiaPaint, auroraBuilder, auroraLayer) {
         onDispose {
+            auroraLayer.renderEffect = null
             runCatching { skiaPaint.close() }
             runCatching { auroraBuilder.close() }
         }
