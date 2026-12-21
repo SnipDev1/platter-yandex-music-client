@@ -322,4 +322,32 @@ class HolidayRecapSoundtrackTest {
             }
         }
     }
+
+    @Test
+    fun `snowfall simulation precomputed fields stay finite and partition all planes in calm and storm steps`() {
+        val sim = HolidaySnowfallSimulation(isLandscape = false)
+        val seen = HashSet<Int>()
+        for (p in 0..3) {
+            for (idx in sim.planeIndices[p]) {
+                assertTrue("Duplicate flake index $idx", seen.add(idx))
+                assertEquals(p, sim.plane[idx])
+                assertTrue(sim.depthWind[idx] > 0f && sim.depthFall[idx] > 0f)
+            }
+        }
+        assertEquals(sim.count, seen.size)
+
+        val initialY0 = sim.y[0]
+        repeat(10) { sim.step(dtSec = 0.016f, isPlaying = false, rhythm = AudioRhythmSnapshot.ZERO) }
+        assertTrue("Calm step should advance base flakes", sim.y[0] != initialY0)
+        assertEquals(0f, sim.stormLevel, 0.0001f)
+
+        val loud = AudioRhythmSnapshot(energy = 0.95f, bassPulse = 0.95f, dynamism = 0.9f)
+        repeat(40) { sim.step(dtSec = 0.025f, isPlaying = true, rhythm = loud) }
+        assertTrue("Expected storm ramp on loud beat, got ${sim.stormLevel}", sim.stormLevel > 0.2f)
+        for (i in 0 until sim.count) {
+            assertTrue("Non-finite position x[$i]=${sim.x[i]}", sim.x[i].isFinite())
+            assertTrue("Non-finite position y[$i]=${sim.y[i]}", sim.y[i].isFinite())
+            assertTrue("Non-finite rotDeg[$i]=${sim.rotDeg[i]}", sim.rotDeg[i].isFinite())
+        }
+    }
 }

@@ -1834,7 +1834,7 @@ fun PlatterRoot(
     var snowIsLandscape by remember { mutableStateOf(false) }
     val holidayGlassDecorator = rememberProductionHolidayGlassDecorator(enabled = holidayUiActive)
     val holidaySnowOverlaysBlocked = showSettings || showRecap || showHolidayRecap ||
-        openedArtistId != null || openedCrate != null || activeRztTrack != null || showSearch || showListeningRoom
+        openedArtistId != null || openedCrate != null || activeRztTrack != null || showSearch
     val holidaySnowState = rememberHolidaySnowfallState(
         enabled = holidayUiActive && !holidaySnowOverlaysBlocked,
         isDark = deckColors.isDark,

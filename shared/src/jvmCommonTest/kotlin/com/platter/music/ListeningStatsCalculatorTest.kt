@@ -99,6 +99,15 @@ class ListeningStatsCalculatorTest {
     }
 
     @Test
+    fun `shouldCountPreviousPlayBeforeRestart counts completed or threshold plays only`() {
+        assertTrue(ListeningStatsCalculator.shouldCountPreviousPlayBeforeRestart(180_000L, 12_000L, milestoneScrobbleSent = true))
+        assertTrue(ListeningStatsCalculator.shouldCountPreviousPlayBeforeRestart(180_000L, 30_000L, milestoneScrobbleSent = false))
+        assertTrue(ListeningStatsCalculator.shouldCountPreviousPlayBeforeRestart(40_000L, 20_000L, milestoneScrobbleSent = false))
+        assertFalse(ListeningStatsCalculator.shouldCountPreviousPlayBeforeRestart(40_000L, 10_000L, milestoneScrobbleSent = false))
+        assertFalse(ListeningStatsCalculator.shouldCountPreviousPlayBeforeRestart(180_000L, 5_000L, milestoneScrobbleSent = false))
+    }
+
+    @Test
     fun `computeQueueAfterRemoval shifts active index cleanly across cases`() {
         fun track(id: String) = Track(id = id, title = "Track $id", artists = "Artist")
         val q = listOf(track("t0"), track("t1"), track("t2"))

@@ -1800,6 +1800,9 @@ class PlaybackController(
             return
         }
         lastLocalTakeoverWallMs = maxOf(lastLocalTakeoverWallMs, System.currentTimeMillis())
+        if (!s.isRemoteMirror && !isRoomParticipant && clamped <= 2_000L && milestoneScrobbleSent) {
+            flushAndResetPlaySessionForRestart(s)
+        }
         backend.resetTimeline(clamped)
         backend.seekTo(clamped)
         _positionMs.value = clamped
@@ -1982,6 +1985,26 @@ class PlaybackController(
         }
     }
 
+    private fun flushAndResetPlaySessionForRestart(s: PlayerState = _state.value) {
+        val track = s.currentTrack ?: return
+        val liveRun = if (lastPlayingTickMs > 0L) {
+            (monotonicMs() - lastPlayingTickMs).coerceAtLeast(0L)
+        } else {
+            0L
+        }
+        val dur = s.durationMs.takeIf { it > 0L } ?: track.durationMs
+        val countsAsFinishedPlay = ListeningStatsCalculator.shouldCountPreviousPlayBeforeRestart(
+            durationMs = dur,
+            accumulatedPlayedMs = accumulatedPlayedMs + liveRun,
+            milestoneScrobbleSent = milestoneScrobbleSent,
+        )
+        reportCurrentFinishedOrSkipped(skipped = !countsAsFinishedPlay)
+        if (s.isPlaying) {
+            currentPlayId = UUID.randomUUID().toString()
+            lastPlayingTickMs = monotonicMs()
+        }
+    }
+
     fun skipPrevious() {
         if (!guardRoomPermission(RoomPermission.SKIP)) return
         if (isRoomParticipant) {
@@ -1992,6 +2015,7 @@ class PlaybackController(
         val s = _state.value
         val prevIdx = s.prevTrackIndex()
         if (livePositionMs() > 4_000L || prevIdx == null) {
+            flushAndResetPlaySessionForRestart(s)
             seekToMs(0L)
             return
         }

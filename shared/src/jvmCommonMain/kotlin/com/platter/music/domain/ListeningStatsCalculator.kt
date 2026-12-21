@@ -181,6 +181,12 @@ object ListeningStatsCalculator {
         return minOf(30_000L, (durationMs / 2L).coerceAtLeast(minFloor))
     }
 
+    fun shouldCountPreviousPlayBeforeRestart(
+        durationMs: Long,
+        accumulatedPlayedMs: Long,
+        milestoneScrobbleSent: Boolean,
+    ): Boolean = milestoneScrobbleSent || accumulatedPlayedMs >= playCountThresholdMs(durationMs)
+
     fun formatWeightedStreams(value: Double): String {
         val roundedInt = value.roundToLong()
         return if (abs(value - roundedInt) < 0.05) {

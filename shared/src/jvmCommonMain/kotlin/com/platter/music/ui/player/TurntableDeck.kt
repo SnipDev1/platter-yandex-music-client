@@ -47,6 +47,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -205,7 +206,7 @@ fun TurntableDeck(
     val latestOnCommitLiveSwipeNext by rememberUpdatedState(onCommitLiveSwipeNext)
     val latestOnCommitLiveSwipePrev by rememberUpdatedState(onCommitLiveSwipePrev)
 
-    val platterAngleRef = remember { FloatHolder(0f) }
+    val platterAngleState = remember { mutableFloatStateOf(0f) }
     val angularVelocityRef = remember { FloatHolder(0f) }
     var currentSpinDegPerSec by remember { mutableFloatStateOf(TonearmGeometry.RPM_33_DEG_PER_SEC) }
     var dragMode by remember { mutableStateOf(DragMode.NONE) }
@@ -233,17 +234,20 @@ fun TurntableDeck(
         engravingArtist = engravingArtist,
         engravingTitle = engravingTitle,
         engravingPlayCount = engravingPlayCount,
-        angleDeg = platterAngleRef.value,
+        angleDeg = 0f,
     )
     var prevTrackedKey by remember { mutableStateOf(trackKey) }
     val lastKnownSnapRef = remember { arrayOf(latestCurrentSnap) }
     var swapOutgoingSnap by remember { mutableStateOf<SettlingDiscSnapshot?>(null) }
     SideEffect {
+        val snapWithAngle = Snapshot.withoutReadObservation {
+            latestCurrentSnap.copy(angleDeg = platterAngleState.floatValue)
+        }
         if (trackKey != prevTrackedKey) {
             swapOutgoingSnap = lastKnownSnapRef[0]
             prevTrackedKey = trackKey
         }
-        lastKnownSnapRef[0] = latestCurrentSnap
+        lastKnownSnapRef[0] = snapWithAngle
     }
 
     fun activeSwipePx(): Float =
@@ -382,7 +386,7 @@ fun TurntableDeck(
                     val dt = ((nanos - lastNanos) / 1_000_000_000.0f).coerceIn(0f, 0.05f)
                     if (isCoastingScrub && dragMode != DragMode.PLATTER) {
                         val step = TonearmGeometry.stepInertialScrub(coastVelocityDegPerSec, dt)
-                        platterAngleRef.value = normalizeAngle360(platterAngleRef.value + step.deltaDeg)
+                        platterAngleState.floatValue = normalizeAngle360(platterAngleState.floatValue + step.deltaDeg)
                         val nextMs = TonearmGeometry.applyPlatterRotationDelta(
                             currentMs = scrubPreviewMs,
                             durationMs = latestDurationMs,
@@ -420,7 +424,7 @@ fun TurntableDeck(
                             val holdAccel = if (targetHoldVel == 0f) 10.5f else 9.0f
                             angularVelocityRef.value += (targetHoldVel - angularVelocityRef.value) * (dt * holdAccel).coerceAtMost(1f)
                             if (abs(angularVelocityRef.value) > 0.2f) {
-                                platterAngleRef.value = normalizeAngle360(platterAngleRef.value + angularVelocityRef.value * dt)
+                                platterAngleState.floatValue = normalizeAngle360(platterAngleState.floatValue + angularVelocityRef.value * dt)
                             }
                         } else {
                             val rhythm = latestRhythmProvider()
@@ -441,7 +445,7 @@ fun TurntableDeck(
                             val accel = if (latestIsPlaying) 3.8f else 2.6f
                             angularVelocityRef.value += (targetVel - angularVelocityRef.value) * (dt * accel).coerceAtMost(1f)
                             if (abs(angularVelocityRef.value) > 0.2f) {
-                                platterAngleRef.value = normalizeAngle360(platterAngleRef.value + angularVelocityRef.value * dt)
+                                platterAngleState.floatValue = normalizeAngle360(platterAngleState.floatValue + angularVelocityRef.value * dt)
                             } else if (!latestIsPlaying) {
                                 angularVelocityRef.value = 0f
                             }
@@ -786,7 +790,7 @@ fun TurntableDeck(
                                         )
                                         smoothedFingerVel = smoothedFingerVel * 0.45f + instVel * 0.55f
 
-                                        platterAngleRef.value = normalizeAngle360(platterAngleRef.value + delta)
+                                        platterAngleState.floatValue = normalizeAngle360(platterAngleState.floatValue + delta)
                                         scrubPreviewMs = TonearmGeometry.applyPlatterRotationDelta(
                                             currentMs = scrubPreviewMs,
                                             durationMs = latestDurationMs,
@@ -905,7 +909,7 @@ fun TurntableDeck(
                             coverUrl = outSnap?.coverUrl ?: previousCoverUrl,
                             platterCenter = platterCenter,
                             platterRadius = platterRadius,
-                            platterAngleProvider = { outSnap?.angleDeg ?: platterAngleRef.value },
+                            platterAngleProvider = { outSnap?.angleDeg ?: platterAngleState.floatValue },
                             lightTiltProvider = { lightTiltState.value },
                             medalStyle = outSnap?.medalStyle,
                             engravingArtist = outSnap?.engravingArtist.orEmpty(),
@@ -1015,7 +1019,7 @@ fun TurntableDeck(
                         coverUrl = coverUrl,
                         platterCenter = platterCenter,
                         platterRadius = platterRadius,
-                        platterAngleProvider = { platterAngleRef.value },
+                        platterAngleProvider = { platterAngleState.floatValue },
                         lightTiltProvider = { lightTiltState.value },
                         medalStyle = medalStyle,
                         engravingArtist = engravingArtist,

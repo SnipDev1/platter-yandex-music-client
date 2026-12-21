@@ -69,22 +69,34 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
 val LocalHolidayDiscFrostEnabled = staticCompositionLocalOf { false }
 
+private val CORNER_ORB_ANCHORS: Array<FloatArray> = arrayOf(
+    floatArrayOf(0.11f, 0.11f, 0.16f),
+    floatArrayOf(0.89f, 0.14f, 0.18f),
+    floatArrayOf(0.16f, 0.86f, 0.15f),
+    floatArrayOf(0.85f, 0.84f, 0.17f),
+)
+
 @Composable
-private fun rememberHolidayClockSec(animationsActive: Boolean): State<Float> {
+private fun rememberHolidayClockSec(
+    animationsActive: Boolean,
+    minStepNs: Long = 0L,
+): State<Float> {
     val timeSec = remember { mutableFloatStateOf(2.4f) }
-    LaunchedEffect(animationsActive) {
+    LaunchedEffect(animationsActive, minStepNs) {
         if (!animationsActive) return@LaunchedEffect
         var lastNs = 0L
         while (true) {
             withFrameNanos { ns ->
+                if (lastNs != 0L && (ns - lastNs) < minStepNs) return@withFrameNanos
                 if (lastNs != 0L) {
-                    timeSec.floatValue += ((ns - lastNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                    timeSec.floatValue += ((ns - lastNs) / 1_000_000_000f).coerceIn(0f, 0.08f)
                 }
                 lastNs = ns
             }
@@ -141,7 +153,25 @@ fun HolidayProductionBackdropLayer(
     animationsActive: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val timeSec = rememberHolidayClockSec(animationsActive)
+    val timeSec = rememberHolidayClockSec(animationsActive, minStepNs = 40_000_000L)
+    val orbSprites = remember(isDark) {
+        val alpha = if (isDark) 0.07f else 0.045f
+        Array(CORNER_ORB_ANCHORS.size) { idx ->
+            val col = PINE_BOUGH_BULBS[idx % PINE_BOUGH_BULBS.size]
+            bakeSnowSprite(64) {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        0f to col.copy(alpha = alpha),
+                        1f to Color.Transparent,
+                        center = Offset(32f, 32f),
+                        radius = 31f,
+                    ),
+                    radius = 31f,
+                    center = Offset(32f, 32f),
+                )
+            }
+        }
+    }
     PlatformHolidayFrostVignette(
         isDark = isDark,
         timeSecProvider = { 1.2f },
@@ -151,29 +181,19 @@ fun HolidayProductionBackdropLayer(
         val w = size.width
         val h = size.height
         if (w <= 2f || h <= 2f) return@Canvas
-        val cols = PINE_BOUGH_BULBS
-        val anchors = listOf(
-            Triple(0.11f, 0.11f, 0.16f),
-            Triple(0.89f, 0.14f, 0.18f),
-            Triple(0.16f, 0.86f, 0.15f),
-            Triple(0.85f, 0.84f, 0.17f),
-        )
         val t = timeSec.value
-        anchors.forEachIndexed { idx, (fx, fy, rf) ->
-            val col = cols[idx % cols.size]
-            val cx = w * (fx + 0.015f * sin(t * 0.45f + idx))
-            val cy = h * (fy + 0.012f * cos(t * 0.35f + idx))
-            val rad = minOf(w, h) * rf
-            val alpha = if (isDark) 0.07f else 0.045f
-            drawCircle(
-                brush = Brush.radialGradient(
-                    0f to col.copy(alpha = alpha),
-                    1f to Color.Transparent,
-                    center = Offset(cx, cy),
-                    radius = rad,
-                ),
-                radius = rad,
-                center = Offset(cx, cy),
+        val minDim = minOf(w, h)
+        for (idx in CORNER_ORB_ANCHORS.indices) {
+            val anchor = CORNER_ORB_ANCHORS[idx]
+            val cx = w * (anchor[0] + 0.015f * sin(t * 0.45f + idx))
+            val cy = h * (anchor[1] + 0.012f * cos(t * 0.35f + idx))
+            val rad = minDim * anchor[2]
+            drawSpriteCentered(
+                sprite = orbSprites[idx],
+                cx = cx,
+                cy = cy,
+                radiusPx = rad * (32f / 31f),
+                alpha = 1f,
             )
         }
     }
@@ -375,7 +395,11 @@ internal class HolidaySnowfallSimulation(val isLandscape: Boolean) {
     val swayFreq = FloatArray(count)
     val swayAmp = FloatArray(count)
     val rotSpeed = FloatArray(count)
+    val rotSpeedDeg = FloatArray(count)
     val speedJitter = FloatArray(count)
+    val depthWind = FloatArray(count)
+    val depthFall = FloatArray(count)
+    val isCrystal = BooleanArray(count)
     val stormThreshold = FloatArray(count)
 
     val x = FloatArray(count)
@@ -384,6 +408,7 @@ internal class HolidaySnowfallSimulation(val isLandscape: Boolean) {
     val vy = FloatArray(count)
     val swayPhase = FloatArray(count)
     val rot = FloatArray(count)
+    val rotDeg = FloatArray(count)
     val activeAlpha = FloatArray(count)
 
     var stormLevel: Float = 0f
@@ -398,6 +423,7 @@ internal class HolidaySnowfallSimulation(val isLandscape: Boolean) {
         internal set
 
     init {
+        val radToDeg = 180f / PI.toFloat()
         for (i in 0 until count) {
             val pRoll = holidayHash01(i * 11 + 3)
             val p = when {
@@ -407,6 +433,7 @@ internal class HolidaySnowfallSimulation(val isLandscape: Boolean) {
                 else -> 3          // foreground chrome: over top/bottom buttons, garlands & queue island
             }
             plane[i] = p
+            isCrystal[i] = p == 3 || (p == 2 && i % 3 == 0)
             sizeDp[i] = when (p) {
                 0 -> 2.0f + holidayHash01(i * 37 + 9) * 1.6f
                 1 -> 1.5f + holidayHash01(i * 37 + 9) * 1.1f
@@ -432,8 +459,22 @@ internal class HolidaySnowfallSimulation(val isLandscape: Boolean) {
                 2 -> 0.023f
                 else -> 0.029f
             }
-            rotSpeed[i] = (0.28f + holidayHash01(i * 23 + 5) * 0.26f) * if (i % 2 == 0) 1f else -1f
+            val rs = (0.28f + holidayHash01(i * 23 + 5) * 0.26f) * if (i % 2 == 0) 1f else -1f
+            rotSpeed[i] = rs
+            rotSpeedDeg[i] = rs * radToDeg
             speedJitter[i] = 0.78f + holidayHash01(i * 31 + 13) * 0.48f
+            depthWind[i] = when (p) {
+                0 -> 0.48f
+                1 -> 0.85f
+                2 -> 1.20f
+                else -> 1.55f
+            } * speedJitter[i]
+            depthFall[i] = when (p) {
+                0 -> 1.45f
+                1 -> 2.05f
+                2 -> 2.45f
+                else -> 2.80f
+            }
             stormThreshold[i] = if (i < baseCount) {
                 0f
             } else {
@@ -445,14 +486,9 @@ internal class HolidaySnowfallSimulation(val isLandscape: Boolean) {
             y[i] = -0.06f + holidayHash01(i * 29 + 11) * 1.12f
             swayPhase[i] = holidayHash01(i * 43 + 17) * (2f * PI.toFloat())
             rot[i] = i.toFloat()
+            rotDeg[i] = (i.toFloat() * radToDeg) % 360f
             activeAlpha[i] = if (i < baseCount) 1f else 0f
-            val initWindMult = when (p) {
-                0 -> 0.48f
-                1 -> 0.85f
-                2 -> 1.20f
-                else -> 1.55f
-            } * speedJitter[i]
-            vx[i] = cos(swayPhase[i]) * swayAmp[i] + 0.014f * initWindMult
+            vx[i] = cos(swayPhase[i]) * swayAmp[i] + 0.014f * depthWind[i]
             vy[i] = baseFall[i]
         }
     }
@@ -474,6 +510,30 @@ internal class HolidaySnowfallSimulation(val isLandscape: Boolean) {
             isPlaying = isPlaying,
             rhythm = if (isPlaying) rhythm else AudioRhythmSnapshot.ZERO,
         )
+        val isCalm = stormLevel < 0.005f && beatPeakHold < 0.005f && rawTarget < 0.005f
+        if (isCalm) {
+            stormLevel = 0f
+            beatPeakHold = 0f
+            bassGust = 0f
+            for (i in 0 until baseCount) {
+                swayPhase[i] += dt * swayFreq[i]
+                val nextVx = cos(swayPhase[i]) * swayAmp[i] + 0.014f * depthWind[i]
+                val nextVy = baseFall[i]
+                vx[i] = nextVx
+                vy[i] = nextVy
+                x[i] += nextVx * dt
+                y[i] += nextVy * dt
+                if (isCrystal[i]) {
+                    rot[i] += dt * rotSpeed[i]
+                    rotDeg[i] = (rotDeg[i] + dt * rotSpeedDeg[i]) % 360f
+                }
+                if (y[i] > 1.08f) y[i] -= 1.16f
+                if (x[i] > 1.08f) x[i] -= 1.16f
+                if (x[i] < -0.08f) x[i] += 1.16f
+            }
+            return
+        }
+
         val holdRate = if (rawTarget > beatPeakHold) 5.0f else 0.65f
         beatPeakHold = smoothExp(beatPeakHold, rawTarget, ratePerSec = holdRate, dtSec = dt)
         val stormRate = if (beatPeakHold > stormLevel) 1.65f else 0.42f
@@ -489,26 +549,24 @@ internal class HolidaySnowfallSimulation(val isLandscape: Boolean) {
         val gustWave = (0.5f + 0.5f * sin(gustClock * 0.78f) * cos(gustClock * 0.37f + 1.1f)).coerceIn(0f, 1f)
         mistPhase += dt * (0.04f + stormLevel * 0.32f + bassGust * 0.08f)
 
+        // Precompute per-frame exponential blend factors once instead of calling exp() 3-4x per flake.
+        val velAlpha = (1f - exp(-3.2f * dt)).coerceIn(0f, 1f)
+        val fadeInAlpha = (1f - exp(-2.4f * dt)).coerceIn(0f, 1f)
+        val fadeOutAlpha = (1f - exp(-1.4f * dt)).coerceIn(0f, 1f)
+        val baseWind = 0.014f + stormLevel * 0.24f + stormLevel * stormLevel * 0.44f +
+            stormLevel * gustWave * 0.14f + bassGust * 0.11f
+        val calmScale = 1f - stormLevel * 0.78f
+        val rotStormMult = 1f + stormLevel * 2.4f
         val extraSpan = (count - baseCount).coerceAtLeast(1)
+
         for (i in 0 until count) {
             val targetActive = if (i < baseCount) {
                 1f
             } else {
                 ((stormLevel - stormThreshold[i]) / 0.26f).coerceIn(0f, 1f)
             }
-            val p = plane[i]
-            val depthWind = when (p) {
-                0 -> 0.48f
-                1 -> 0.85f
-                2 -> 1.20f
-                else -> 1.55f
-            } * speedJitter[i]
-            val depthFall = when (p) {
-                0 -> 1.45f
-                1 -> 2.05f
-                2 -> 2.45f
-                else -> 2.80f
-            }
+            val dWind = depthWind[i]
+            val dFall = depthFall[i]
             if (i >= baseCount && activeAlpha[i] < 0.01f && targetActive > 0.02f) {
                 val seed = (i - baseCount).toFloat() / extraSpan
                 if (i % 2 == 0) {
@@ -518,30 +576,28 @@ internal class HolidaySnowfallSimulation(val isLandscape: Boolean) {
                     x[i] = -0.06f
                     y[i] = -0.04f + seed * 0.88f
                 }
-                vx[i] = (0.014f + stormLevel * 0.24f + stormLevel * stormLevel * 0.44f + stormLevel * gustWave * 0.14f + bassGust * 0.11f) * depthWind
-                vy[i] = baseFall[i] * (1f + stormLevel * depthFall + bassGust * 0.32f)
+                vx[i] = baseWind * dWind
+                vy[i] = baseFall[i] * (1f + stormLevel * dFall + bassGust * 0.32f)
             }
-            activeAlpha[i] = smoothExp(
-                activeAlpha[i],
-                targetActive,
-                ratePerSec = if (targetActive > activeAlpha[i]) 2.4f else 1.4f,
-                dtSec = dt,
-            )
+            val aCur = activeAlpha[i]
+            activeAlpha[i] = aCur + (targetActive - aCur) * (if (targetActive > aCur) fadeInAlpha else fadeOutAlpha)
             if (activeAlpha[i] < 0.004f && targetActive <= 0.004f) continue
 
             swayPhase[i] += dt * swayFreq[i]
-            val calmDrift = cos(swayPhase[i]) * swayAmp[i] * (1f - stormLevel * 0.78f)
-            val windForward = (0.014f + stormLevel * 0.24f + stormLevel * stormLevel * 0.44f +
-                stormLevel * gustWave * 0.14f + bassGust * 0.11f) * depthWind
-            val turb = sin(swayPhase[i] * 1.25f + y[i] * 4.5f) * (0.028f * stormLevel * depthWind)
+            val calmDrift = cos(swayPhase[i]) * swayAmp[i] * calmScale
+            val windForward = baseWind * dWind
+            val turb = sin(swayPhase[i] * 1.25f + y[i] * 4.5f) * (0.028f * stormLevel * dWind)
             val targetVx = calmDrift + windForward + turb
-            val targetVy = baseFall[i] * (1f + stormLevel * depthFall + bassGust * 0.32f)
+            val targetVy = baseFall[i] * (1f + stormLevel * dFall + bassGust * 0.32f)
 
-            vx[i] = smoothExp(vx[i], targetVx, ratePerSec = 3.2f, dtSec = dt)
-            vy[i] = smoothExp(vy[i], targetVy, ratePerSec = 3.2f, dtSec = dt)
+            vx[i] += (targetVx - vx[i]) * velAlpha
+            vy[i] += (targetVy - vy[i]) * velAlpha
             x[i] += vx[i] * dt
             y[i] += vy[i] * dt
-            rot[i] += dt * rotSpeed[i] * (1f + stormLevel * 2.4f)
+            if (isCrystal[i]) {
+                rot[i] += dt * rotSpeed[i] * rotStormMult
+                rotDeg[i] = (rotDeg[i] + dt * rotSpeedDeg[i] * rotStormMult) % 360f
+            }
 
             if (y[i] > 1.08f) y[i] -= 1.16f
             if (x[i] > 1.08f) x[i] -= 1.16f
@@ -556,6 +612,7 @@ class HolidaySnowfallState internal constructor(
     val enabled: Boolean,
     val isDark: Boolean,
     internal val sprites: HolidaySnowSpriteAtlas,
+    internal val sizePx: FloatArray,
     internal val vignetteCache: HolidayVignetteBrushCache,
     internal val pageOffsetProvider: () -> Float,
     internal val rootWidthPxProvider: () -> Float,
@@ -583,6 +640,8 @@ fun rememberHolidaySnowfallState(
     val latestRootHeightPxProvider by rememberUpdatedState(rootHeightPxProvider)
     val latestPageOffsetProvider by rememberUpdatedState(pageOffsetProvider)
     val sim = remember(isLandscape) { HolidaySnowfallSimulation(isLandscape = isLandscape) }
+    val density = LocalDensity.current.density
+    val sizePx = remember(sim, density) { FloatArray(sim.count) { i -> sim.sizeDp[i] * density } }
     val sprites = rememberHolidaySnowSpriteAtlas(isDark = isDark)
     val vignetteCache = remember { HolidayVignetteBrushCache() }
     var frameTick by remember { mutableIntStateOf(0) }
@@ -604,12 +663,13 @@ fun rememberHolidaySnowfallState(
         }
     }
 
-    return remember(sim, enabled, isDark, sprites, vignetteCache) {
+    return remember(sim, enabled, isDark, sprites, sizePx, vignetteCache) {
         HolidaySnowfallState(
             simulation = sim,
             enabled = enabled,
             isDark = isDark,
             sprites = sprites,
+            sizePx = sizePx,
             vignetteCache = vignetteCache,
             pageOffsetProvider = { latestPageOffsetProvider() },
             rootWidthPxProvider = { latestRootWidthPxProvider() },
@@ -637,6 +697,7 @@ fun HolidaySnowPlaneFullCanvas(
             isDark = snowState.isDark,
             pageOffset = pageOffset,
             sprites = snowState.sprites,
+            precomputedSizePx = snowState.sizePx,
             vignetteCache = snowState.vignetteCache,
         )
     }
@@ -683,6 +744,7 @@ fun HolidaySnowDepthSlot(
                 isDark = snowState.isDark,
                 pageOffset = pageOffset,
                 sprites = snowState.sprites,
+                precomputedSizePx = snowState.sizePx,
                 vignetteCache = snowState.vignetteCache,
             )
         }
@@ -746,6 +808,7 @@ internal fun DrawScope.drawHolidaySnowfallPlane(
     isDark: Boolean,
     pageOffset: Float = 0f,
     sprites: HolidaySnowSpriteAtlas? = null,
+    precomputedSizePx: FloatArray? = null,
     vignetteCache: HolidayVignetteBrushCache? = null,
 ) {
     val w = size.width
@@ -835,9 +898,9 @@ internal fun DrawScope.drawHolidaySnowfallPlane(
         val cx = nx * w
         val cy = ny * h
 
+        val r = if (precomputedSizePx != null) precomputedSizePx[i] else sim.sizeDp[i].dp.toPx()
         when (targetPlane) {
             0 -> {
-                val r = sim.sizeDp[i].dp.toPx()
                 val alpha = (sim.baseAlpha[i] * active * (1f + storm * 0.25f)).coerceAtMost(0.30f)
                 if (sprites != null) {
                     drawSpriteCentered(
@@ -863,7 +926,6 @@ internal fun DrawScope.drawHolidaySnowfallPlane(
                 }
             }
             1 -> {
-                val r = sim.sizeDp[i].dp.toPx()
                 val alpha = (sim.baseAlpha[i] * active * (1f + storm * 0.25f)).coerceAtMost(0.62f)
                 if (sprites != null) {
                     drawSpriteCentered(
@@ -889,9 +951,8 @@ internal fun DrawScope.drawHolidaySnowfallPlane(
                 }
             }
             2 -> {
-                val r = sim.sizeDp[i].dp.toPx()
                 val alpha = (sim.baseAlpha[i] * active * (1f + storm * 0.25f)).coerceAtMost(0.66f)
-                if (i % 3 == 0) {
+                if (sim.isCrystal[i]) {
                     if (sprites != null) {
                         drawSpriteCentered(
                             sprite = sprites.crystalSprite,
@@ -899,7 +960,7 @@ internal fun DrawScope.drawHolidaySnowfallPlane(
                             cy = cy,
                             radiusPx = r * (32f / 21f),
                             alpha = alpha,
-                            rotationDeg = sim.rot[i] * (180f / PI.toFloat()),
+                            rotationDeg = sim.rotDeg[i],
                         )
                     } else {
                         drawDendriticSnowflake(
@@ -935,7 +996,6 @@ internal fun DrawScope.drawHolidaySnowfallPlane(
                 }
             }
             else -> {
-                val r = sim.sizeDp[i].dp.toPx()
                 val alpha = (sim.baseAlpha[i] * active * (1f + storm * 0.20f)).coerceAtMost(0.58f)
                 if (sprites != null) {
                     drawSpriteCentered(
@@ -944,7 +1004,7 @@ internal fun DrawScope.drawHolidaySnowfallPlane(
                         cy = cy,
                         radiusPx = r * (32f / 21f),
                         alpha = alpha,
-                        rotationDeg = sim.rot[i] * (180f / PI.toFloat()),
+                        rotationDeg = sim.rotDeg[i],
                     )
                 } else {
                     drawDendriticSnowflake(
