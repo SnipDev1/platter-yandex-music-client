@@ -107,6 +107,11 @@ class LiquidGlassBackdrop(
         lastRecordNanos = 0L
         lastRecordWidth = -1f
         lastRecordHeight = -1f
+        blurredVersion = -1
+        blurredWidth = -1
+        blurredHeight = -1
+        blurredLayer.renderEffect = null
+        cachedBlurComposeEffect = null
         Snapshot.withoutReadObservation {
             if (isReady) {
                 isReady = false
@@ -600,9 +605,10 @@ half4 main(float2 fragCoord) {
     float nmerged = max(-dist, 0.0);
     float thickness = max(u_refThickness, 1.0);
 
+    float2 safeMaxPos = max(u_resolution - float2(0.5), float2(0.5));
     // Interior fast-path: skip Snell, SDF normals, Fresnel & bezel glare when deep inside panel
     if (nmerged >= thickness && nmerged >= glareBandPx) {
-        float2 safePos = clamp(fragCoord, float2(0.5), max(u_resolution - float2(0.5), float2(0.5)));
+        float2 safePos = clamp(fragCoord, float2(0.5), safeMaxPos);
         float3 interiorRgb = mix(u_bg.eval(safePos).rgb, u_tint.rgb, clamp(u_tint.a, 0.0, 0.90));
         return half4(clamp(interiorRgb, float3(0.0), float3(1.0)) * cov, cov);
     }
@@ -617,7 +623,7 @@ half4 main(float2 fragCoord) {
     float2 normal = calcNormal(p, halfSize, r);
     float3 glassRgb;
     if (edgeFactor <= 0.0001) {
-        float2 safePos = clamp(fragCoord, float2(0.5), max(u_resolution - float2(0.5), float2(0.5)));
+        float2 safePos = clamp(fragCoord, float2(0.5), safeMaxPos);
         glassRgb = u_bg.eval(safePos).rgb;
     } else {
         float2 refrOffset = -normal * edgeFactor * thickness * 0.85;

@@ -162,9 +162,8 @@ class PlatterPlaybackService : MediaSessionService() {
                         val state = playbackState
                         val ctrlState = app.playbackController.state.value
                         updateWakeLock(
-                            playWhenReady ||
-                                ctrlState.isTonearmOnRecord ||
-                                (state == Player.STATE_READY || state == Player.STATE_BUFFERING),
+                            (playWhenReady && (state == Player.STATE_READY || state == Player.STATE_BUFFERING)) ||
+                                (ctrlState.isTonearmOnRecord && state != Player.STATE_ENDED && state != Player.STATE_IDLE),
                         )
                     }
 

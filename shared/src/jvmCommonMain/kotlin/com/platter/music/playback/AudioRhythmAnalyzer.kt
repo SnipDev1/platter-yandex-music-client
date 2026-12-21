@@ -113,10 +113,13 @@ class AudioRhythmAnalyzer {
     private val fftRe = FloatArray(FFT_SIZE)
     private val fftIm = FloatArray(FFT_SIZE)
     private val bandLevels = FloatArray(SPECTRUM_BAND_COUNT)
-    private val spectrumPool = Array(4) { FloatArray(SPECTRUM_BAND_COUNT) }
+    private val spectrumPool = Array(8) { FloatArray(SPECTRUM_BAND_COUNT) }
     private var spectrumPoolIdx: Int = 0
     private val bandStartBins = IntArray(SPECTRUM_BAND_COUNT)
     private val bandEndBins = IntArray(SPECTRUM_BAND_COUNT)
+    private var hopDirty: Boolean = true
+    private var lastSnapshot: AudioRhythmSnapshot = AudioRhythmSnapshot.ZERO
+    private var lastSnapshotIncludeSpectrum: Boolean? = null
 
     init {
         rebuildSpectrumBins(sampleRate)
@@ -154,6 +157,9 @@ class AudioRhythmAnalyzer {
         fftRing.fill(0f)
         fftWriteIdx = 0
         bandLevels.fill(0f)
+        hopDirty = true
+        lastSnapshot = AudioRhythmSnapshot.ZERO
+        lastSnapshotIncludeSpectrum = null
     }
 
     fun analyzePcm16(
@@ -222,17 +228,20 @@ class AudioRhythmAnalyzer {
     }
 
     fun currentSnapshot(includeSpectrum: Boolean = true): AudioRhythmSnapshot {
+        if (!hopDirty && lastSnapshotIncludeSpectrum == includeSpectrum) {
+            return lastSnapshot
+        }
         val totalE = (bassEnergy * 0.50f + midEnergy * 0.35f + highEnergy * 0.15f).coerceIn(0f, 1f)
         val dyn = (totalE * 0.55f + onsetDensity * 0.45f).coerceIn(0f, 1f)
         val spectrumOut = if (includeSpectrum) {
             val slot = spectrumPool[spectrumPoolIdx]
-            spectrumPoolIdx = (spectrumPoolIdx + 1) and 3
+            spectrumPoolIdx = (spectrumPoolIdx + 1) and 7
             bandLevels.copyInto(slot)
             slot
         } else {
             AudioRhythmSnapshot.EMPTY_SPECTRUM
         }
-        return AudioRhythmSnapshot(
+        val snap = AudioRhythmSnapshot(
             energy = totalE,
             bassEnergy = bassEnergy,
             midEnergy = midEnergy,
@@ -245,6 +254,10 @@ class AudioRhythmAnalyzer {
             dynamism = dyn,
             spectrum = spectrumOut,
         )
+        hopDirty = false
+        lastSnapshot = snap
+        lastSnapshotIncludeSpectrum = includeSpectrum
+        return snap
     }
 
     private fun configureSampleRate(srRaw: Int) {
@@ -345,6 +358,7 @@ class AudioRhythmAnalyzer {
         } else {
             framesSinceTempoEval = 0
         }
+        hopDirty = true
     }
 
     private fun computeSpectrumBands() {
@@ -440,10 +454,7 @@ class AudioRhythmAnalyzer {
             // Scale by len/(len-lag) so longer lags aren't penalized by shorter overlap
             val normCorr = (dot / sumSq) * (len.toFloat() / limit.toFloat())
             lagScores[lag] = normCorr
-            val bpm = (ONSET_HZ * 60f) / lag.toFloat()
-            // Gentle perceptual prior centered near 118 BPM helps break octave ambiguity
-            val z = (bpm - 118f) / 56f
-            val prior = exp((-0.5f * z * z).toDouble()).toFloat()
+            val prior = TEMPO_PRIOR[lag]
             val weighted = normCorr * (0.78f + 0.22f * prior)
             if (weighted > bestWeighted) {
                 bestWeighted = weighted
@@ -531,6 +542,16 @@ class AudioRhythmAnalyzer {
 
         val TWIDDLE_SIN = FloatArray(HALF_FFT) { k ->
             sin(-2.0 * PI * k / FFT_SIZE.toDouble()).toFloat()
+        }
+
+        val TEMPO_PRIOR = FloatArray(LAG_MAX + 1) { lag ->
+            if (lag < LAG_MIN) {
+                0f
+            } else {
+                val bpm = (ONSET_HZ * 60f) / lag.toFloat()
+                val z = (bpm - 118f) / 56f
+                exp((-0.5f * z * z).toDouble()).toFloat()
+            }
         }
 
         fun computeAlpha(cutoffHz: Double, sr: Int): Float {

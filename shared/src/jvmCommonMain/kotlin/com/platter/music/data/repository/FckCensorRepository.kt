@@ -464,12 +464,11 @@ class FckCensorRepository(
     val status: StateFlow<FckCensorStatus> = _status.asStateFlow()
 
     init {
-        loadFromDisk()
-        if (autoRefreshOnInit) {
-            scope.launch {
-                if (isEnabled()) {
-                    ensureFresh()
-                }
+        scope.launch {
+            if (!isEnabled()) return@launch
+            loadFromDisk()
+            if (autoRefreshOnInit) {
+                ensureFresh()
             }
         }
     }

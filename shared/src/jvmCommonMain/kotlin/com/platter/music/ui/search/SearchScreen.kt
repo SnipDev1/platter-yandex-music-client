@@ -180,7 +180,7 @@ fun SearchScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .liquidGlassBackdropSource(searchScrollBackdrop),
+                .liquidGlassBackdropSource(searchScrollBackdrop, minRecordIntervalMs = 48L),
             contentAlignment = Alignment.TopCenter,
         ) {
             Spacer(

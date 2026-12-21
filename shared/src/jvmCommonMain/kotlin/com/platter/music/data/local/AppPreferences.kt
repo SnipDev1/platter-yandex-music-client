@@ -467,23 +467,25 @@ class AppPreferences(
     }
 
     fun setChatDraft(chatId: Long, text: String) {
-        val raw = store.getString(KEY_CHAT_DRAFTS, null)
-        val map = (if (raw != null) {
-            runCatching { json.decodeFromString<Map<String, String>>(raw) }.getOrDefault(emptyMap())
-        } else {
-            emptyMap()
-        }).toMutableMap()
-        val key = chatId.toString()
-        if (text.isBlank()) {
-            map.remove(key)
-        } else {
-            map[key] = text.take(1500)
+        synchronized(prefsWriteLock) {
+            val raw = store.getString(KEY_CHAT_DRAFTS, null)
+            val map = (if (raw != null) {
+                runCatching { json.decodeFromString<Map<String, String>>(raw) }.getOrDefault(emptyMap())
+            } else {
+                emptyMap()
+            }).toMutableMap()
+            val key = chatId.toString()
+            if (text.isBlank()) {
+                map.remove(key)
+            } else {
+                map[key] = text.take(1500)
+            }
+            while (map.size > 50) {
+                val firstKey = map.keys.firstOrNull() ?: break
+                map.remove(firstKey)
+            }
+            store.putString(KEY_CHAT_DRAFTS, json.encodeToString(map))
         }
-        while (map.size > 50) {
-            val firstKey = map.keys.firstOrNull() ?: break
-            map.remove(firstKey)
-        }
-        store.putString(KEY_CHAT_DRAFTS, json.encodeToString(map))
     }
 
     private fun readSettings(): AppSettings {

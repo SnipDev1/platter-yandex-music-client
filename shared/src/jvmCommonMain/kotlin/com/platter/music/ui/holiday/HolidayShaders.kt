@@ -186,7 +186,7 @@ half4 main(float2 fragCoord) {
     float rSafe = max(u_radius, 1.0);
     float2 p = (fragCoord - u_center) / rSafe;
     float r = length(p);
-    if (r < 0.348 || r > 0.998) {
+    if (r < 0.58 || r > 0.998) {
         return half4(0.0);
     }
 
@@ -399,11 +399,14 @@ half4 main(float2 fragCoord) {
     float3 rainbow = 0.5 + 0.5 * cos(phase + float3(0.0, 2.094, 4.188));
     float prismMask = specularFan * (0.45 + 0.55 * grooveLines) * (1.0 - trackGap * 0.6);
 
-    // Smooth satin Simplex rime along outer grooves
-    float nCV1 = snoise(dRot * 3.8 + float2(0.8, -1.2)) * 0.5 + 0.5;
-    float nCV2 = snoise(dRot * 10.5 + float2(nCV1 * 1.2, 0.6)) * 0.5 + 0.5;
-    float outerFrost = smoothstep(0.30, 0.80, nCV1 * 0.65 + nCV2 * 0.35)
-        * smoothstep(0.66, 0.95, r) * (1.0 - smoothstep(0.975, 1.0, r));
+    // Smooth satin Simplex rime along outer grooves (skip snoise on inner 44% where outerFrost == 0)
+    float outerFrost = 0.0;
+    if (r > 0.66 && r < 1.0) {
+        float nCV1 = snoise(dRot * 3.8 + float2(0.8, -1.2)) * 0.5 + 0.5;
+        float nCV2 = snoise(dRot * 10.5 + float2(nCV1 * 1.2, 0.6)) * 0.5 + 0.5;
+        outerFrost = smoothstep(0.30, 0.80, nCV1 * 0.65 + nCV2 * 0.35)
+            * smoothstep(0.66, 0.95, r) * (1.0 - smoothstep(0.975, 1.0, r));
+    }
 
     float fr = clamp(smoothstep(0.45, 1.0, r), 0.0001, 1.0);
     float fresnel = fr * fr * sqrt(fr);

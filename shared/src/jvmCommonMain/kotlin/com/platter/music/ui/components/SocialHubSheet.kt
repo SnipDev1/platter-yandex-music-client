@@ -137,6 +137,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
 import com.platter.music.data.api.ChatAttachmentDto
 import com.platter.music.data.api.ChatImageUploadResponseDto
 import com.platter.music.data.api.ChatMemberDto
@@ -1289,7 +1291,7 @@ private fun SocialThreeDotMenuCard(
                 isDark = deckColors.isDark,
                 tint = colorScheme.primary.copy(alpha = 0.22f),
                 strong = true,
-                useContentBackdrop = true,
+                useContentBackdrop = false,
                 blurRadius = 18.dp,
                 refractionThickness = 18.dp,
                 dispersion = 4.4f,
@@ -2091,6 +2093,9 @@ private fun InPlaceChatScreen(
                     modifier = Modifier.align(Alignment.Center).size(26.dp),
                 )
             } else {
+                val membersByUid = remember(page?.members) {
+                    page?.members?.associateBy { it.uid }.orEmpty()
+                }
                 LazyColumn(
                     state = listState,
                     reverseLayout = true,
@@ -2098,7 +2103,11 @@ private fun InPlaceChatScreen(
                     contentPadding = PaddingValues(vertical = 8.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    itemsIndexed(uniqueMsgs, key = { _, m -> m.id }) { idx, msg ->
+                    itemsIndexed(
+                        items = uniqueMsgs,
+                        key = { _, m -> m.id },
+                        contentType = { _, m -> m.attachment?.type ?: "text" },
+                    ) { idx, msg ->
                         val older = uniqueMsgs.getOrNull(idx + 1)
                         val newer = uniqueMsgs.getOrNull(idx - 1)
                         val msgDay = chatDayKey(msg.createdAtMs)
@@ -2113,9 +2122,9 @@ private fun InPlaceChatScreen(
                             abs(newer.createdAtMs - msg.createdAtMs) <= 180_000L
 
                         val isMine = msg.senderUid == myUid
-                        val canDelete = isMine || (isGroup && summary?.myRole in setOf("owner", "admin"))
+                        val canDelete = isMine || (isGroup && (summary?.myRole == "owner" || summary?.myRole == "admin"))
                         val memberAvatar = if (!isMine && isGroup && !isGroupedWithNewer) {
-                            msg.senderAvatarUrl ?: page?.members?.firstOrNull { it.uid == msg.senderUid }?.avatarUrl
+                            msg.senderAvatarUrl ?: membersByUid[msg.senderUid]?.avatarUrl
                         } else {
                             null
                         }
@@ -2728,8 +2737,12 @@ private fun InPlaceChatScreen(
                     }
                 },
         ) {
+            val viewerCtx = LocalPlatformContext.current
+            val viewerReq = remember(imgUrl, viewerCtx) {
+                ImageRequest.Builder(viewerCtx).data(imgUrl).size(1280).build()
+            }
             AsyncImage(
-                model = imgUrl,
+                model = viewerReq,
                 contentDescription = strings.chatPhotoLabel,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
@@ -2991,8 +3004,12 @@ private fun InPlaceChatMessageBubble(
 
                         msg.attachment?.let { att ->
                             if (att.type == "image" && !att.imageUrl.isNullOrBlank()) {
+                                val thumbCtx = LocalPlatformContext.current
+                                val thumbReq = remember(att.imageUrl, thumbCtx) {
+                                    ImageRequest.Builder(thumbCtx).data(att.imageUrl).size(512).build()
+                                }
                                 AsyncImage(
-                                    model = att.imageUrl,
+                                    model = thumbReq,
                                     contentDescription = att.title,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier

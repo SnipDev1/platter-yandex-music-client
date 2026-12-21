@@ -13,6 +13,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
@@ -1526,16 +1527,18 @@ internal fun SharedPullToOpenAlbumsSection(
         }
     }
 
-    LaunchedEffect(rowState.isScrollInProgress) {
-        if (!rowState.isScrollInProgress && pullPx.value > 0f) {
-            val shouldOpen = pullPx.value >= triggerPx
-            if (shouldOpen && !triggeredOpen) {
-                triggeredOpen = true
-                latestOnOpenAll()
+    LaunchedEffect(rowState) {
+        snapshotFlow { rowState.isScrollInProgress }.collect { scrolling ->
+            if (!scrolling && pullPx.value > 0f) {
+                val shouldOpen = pullPx.value >= triggerPx
+                if (shouldOpen && !triggeredOpen) {
+                    triggeredOpen = true
+                    latestOnOpenAll()
+                }
+                didTickThreshold = false
+                pullPx.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium))
+                triggeredOpen = false
             }
-            didTickThreshold = false
-            pullPx.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium))
-            triggeredOpen = false
         }
     }
 
@@ -1561,9 +1564,9 @@ internal fun SharedPullToOpenAlbumsSection(
                 .clipToBounds()
                 .nestedScroll(pullNestedScroll),
         ) {
-            val frac = (pullPx.value / triggerPx).coerceIn(0f, 1.3f)
-            if (frac > 0.03f) {
-                val ready = frac >= 1f
+            val showPullBadge by remember(triggerPx) { derivedStateOf { pullPx.value > triggerPx * 0.03f } }
+            val ready by remember(triggerPx) { derivedStateOf { pullPx.value >= triggerPx } }
+            if (showPullBadge) {
                 Surface(
                     shape = RoundedCornerShape(topEnd = 22.dp, bottomEnd = 22.dp, topStart = 8.dp, bottomStart = 8.dp),
                     color = if (ready) {
@@ -1578,7 +1581,7 @@ internal fun SharedPullToOpenAlbumsSection(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
                         .graphicsLayer {
-                            val clamped = frac.coerceIn(0f, 1f)
+                            val clamped = (pullPx.value / triggerPx).coerceIn(0f, 1f)
                             alpha = clamped
                             scaleX = 0.72f + 0.28f * clamped
                             scaleY = 0.72f + 0.28f * clamped

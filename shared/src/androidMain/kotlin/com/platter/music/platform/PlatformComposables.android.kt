@@ -830,10 +830,6 @@ private object AndroidVinylTextureCache {
             "textures/vinyl_albedo.png",
             "textures/vinyl_normal.png",
             "textures/ring_normal.png",
-            "textures/ring_diamond_normal.png",
-            "textures/ring_gold.png",
-            "textures/ring_silver.png",
-            "textures/ring_diamond.png",
             "textures/spindle_albedo.png",
             "textures/spindle_normal.png",
             "textures/vinyl_albedo_mini.png",
@@ -842,9 +838,7 @@ private object AndroidVinylTextureCache {
             for (p in paths) {
                 if (p.endsWith("_mini.png")) imageBitmap(p) else shader(p)
             }
-            for (slot in 0..2) {
-                discRuntimeShader(slot)
-            }
+            discRuntimeShader(0)
         } else {
             for (p in paths) {
                 if (!p.endsWith("_normal.png")) imageBitmap(p)
@@ -857,17 +851,19 @@ private object AndroidVinylTextureCache {
         get() = preloadedOnce
 
     val hasFullShaders: Boolean
-        get() = shader("textures/vinyl_albedo.png") != null &&
-            shader("textures/vinyl_normal.png") != null &&
-            shader("textures/ring_normal.png") != null &&
-            shader("textures/ring_diamond_normal.png") != null &&
-            shader("textures/ring_gold.png") != null &&
-            shader("textures/ring_silver.png") != null &&
-            shader("textures/ring_diamond.png") != null
+        get() = listOf(
+            "textures/vinyl_albedo.png",
+            "textures/vinyl_normal.png",
+            "textures/ring_normal.png",
+            "textures/ring_diamond_normal.png",
+            "textures/ring_gold.png",
+            "textures/ring_silver.png",
+            "textures/ring_diamond.png",
+        ).all { AndroidVinylTextureCache::class.java.classLoader?.getResource(it) != null }
 
     val hasSpindleShaders: Boolean
-        get() = shader("textures/spindle_albedo.png") != null &&
-            shader("textures/spindle_normal.png") != null
+        get() = AndroidVinylTextureCache::class.java.classLoader?.getResource("textures/spindle_albedo.png") != null &&
+            AndroidVinylTextureCache::class.java.classLoader?.getResource("textures/spindle_normal.png") != null
 }
 
 fun preloadAndroidVinylTextures() {
@@ -1455,14 +1451,6 @@ private fun AgslLivingLightAuroraCanvas(
 ) {
     val auroraShader = remember { RuntimeShader(LIVING_LIGHT_AURORA_AGSL_SHADER) }
     val auroraLayer = rememberGraphicsLayer()
-    LaunchedEffect(auroraLayer) {
-        auroraLayer.compositingStrategy = CompositingStrategy.Offscreen
-        auroraLayer.renderEffect = RenderEffect.createBlurEffect(
-            6f,
-            6f,
-            Shader.TileMode.CLAMP,
-        ).asComposeRenderEffect()
-    }
     val nativePaint = remember { Paint() }
     val liveAccentProvider = LocalPlatterLiveAccentProvider.current
 
@@ -1858,6 +1846,7 @@ actual fun PlatformHolidayFrostVignette(
     }
     // Cache key: bw, bh, darkQ, priQ, secQ, timeQ
     val cacheKey = remember { IntArray(6) { -1 } }
+    val lastColorBakeNs = remember { longArrayOf(0L) }
     val liveAccentProvider = LocalPlatterLiveAccentProvider.current
     val fallbackScheme = MaterialTheme.colorScheme
     Canvas(modifier = modifier) {
@@ -1884,13 +1873,10 @@ actual fun PlatformHolidayFrostVignette(
             val priQ = quantizeColorRgb4(envPri)
             val secQ = quantizeColorRgb4(envSec)
             val timeQ = (tVal * 10f).roundToInt()
-            if (cacheKey[0] != bw ||
-                cacheKey[1] != bh ||
-                cacheKey[2] != darkQ ||
-                cacheKey[3] != priQ ||
-                cacheKey[4] != secQ ||
-                cacheKey[5] != timeQ
-            ) {
+            val layoutChanged = cacheKey[0] != bw || cacheKey[1] != bh || cacheKey[2] != darkQ || cacheKey[5] != timeQ
+            val colorChanged = cacheKey[3] != priQ || cacheKey[4] != secQ
+            val nowNs = if (!layoutChanged && colorChanged) System.nanoTime() else 0L
+            if (layoutChanged || (colorChanged && (lastColorBakeNs[0] == 0L || (nowNs - lastColorBakeNs[0]) >= 120_000_000L))) {
                 val baseWarm = Color(0xFFE6F4FF)
                 val envWarm = lerp(envSec, lerp(envSec, Color.White, 0.24f), darkMix)
                 val warmTint = lerp(baseWarm, envWarm, 0.68f)
@@ -1913,6 +1899,7 @@ actual fun PlatformHolidayFrostVignette(
                 cacheKey[3] = priQ
                 cacheKey[4] = secQ
                 cacheKey[5] = timeQ
+                lastColorBakeNs[0] = if (nowNs != 0L) nowNs else System.nanoTime()
             }
             scale(scaleX = w / bw.toFloat(), scaleY = h / bh.toFloat(), pivot = Offset.Zero) {
                 drawLayer(vignetteLayer)
@@ -2213,6 +2200,7 @@ actual fun PlatformHolidayDiscFrostOverlay(
     }
     // Cache key: sidePx, darkQ, priQ, secQ
     val cacheKey = remember { IntArray(4) { -1 } }
+    val lastColorBakeNs = remember { longArrayOf(0L) }
     val liveAccentProvider = LocalPlatterLiveAccentProvider.current
     val fallbackScheme = MaterialTheme.colorScheme
     Canvas(modifier = modifier) {
@@ -2224,12 +2212,15 @@ actual fun PlatformHolidayDiscFrostOverlay(
         val envPri = live?.primary ?: fallbackScheme.primary
         val envSec = live?.secondary ?: fallbackScheme.secondary
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null && frostLayer != null) {
-            // Bake noise shader at 0.5x disc diameter once per size/palette bucket and rotate the layer on GPU.
-            val side = platterRadius.roundToInt().coerceAtLeast(4)
+            // Bake noise shader at 0.5x disc diameter (16px bucket) once per size/palette bucket and rotate on GPU.
+            val side = (((platterRadius.roundToInt() + 8) / 16) * 16).coerceAtLeast(16)
             val darkQ = (darkMix * 15f).roundToInt()
             val priQ = quantizeColorRgb4(envPri)
             val secQ = quantizeColorRgb4(envSec)
-            if (cacheKey[0] != side || cacheKey[1] != darkQ || cacheKey[2] != priQ || cacheKey[3] != secQ) {
+            val layoutChanged = cacheKey[0] != side || cacheKey[1] != darkQ
+            val colorChanged = cacheKey[2] != priQ || cacheKey[3] != secQ
+            val nowNs = if (!layoutChanged && colorChanged) System.nanoTime() else 0L
+            if (layoutChanged || (colorChanged && (lastColorBakeNs[0] == 0L || (nowNs - lastColorBakeNs[0]) >= 120_000_000L))) {
                 val half = side * 0.5f
                 shader.setFloatUniform("u_center", half, half)
                 shader.setFloatUniform("u_radius", half)
@@ -2249,6 +2240,7 @@ actual fun PlatformHolidayDiscFrostOverlay(
                 cacheKey[1] = darkQ
                 cacheKey[2] = priQ
                 cacheKey[3] = secQ
+                lastColorBakeNs[0] = if (nowNs != 0L) nowNs else System.nanoTime()
             }
             val angleDeg = platterAngleProvider()
             val drawScale = (platterRadius * 2f) / side.toFloat()

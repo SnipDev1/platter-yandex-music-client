@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
@@ -28,6 +29,8 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Canvas as ComposeGraphicsCanvas
 import androidx.compose.ui.graphics.Color
@@ -38,13 +41,17 @@ import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -663,7 +670,10 @@ fun rememberHolidaySnowfallState(
         while (true) {
             withFrameNanos { ns ->
                 if (lastNs != 0L) {
-                    val dt = ((ns - lastNs) / 1_000_000_000f).coerceIn(0f, 0.04f)
+                    val elapsedNs = ns - lastNs
+                    // Cap snowfall simulation to ~60 Hz so 120 Hz displays keep smooth motion at half the GPU cost.
+                    if (elapsedNs < 16_000_000L) return@withFrameNanos
+                    val dt = (elapsedNs / 1_000_000_000f).coerceIn(0f, 0.04f)
                     val playingNow = latestIsPlaying
                     val rhythm = if (playingNow) latestRhythmProvider() else AudioRhythmSnapshot.ZERO
                     sim.step(dtSec = dt, isPlaying = playingNow, rhythm = rhythm)
@@ -698,10 +708,9 @@ fun HolidaySnowPlaneFullCanvas(
 ) {
     val snowState = LocalHolidaySnowfallState.current ?: return
     if (!snowState.enabled) return
-    val orbSprites = if (includeBackdropOrbs && plane == 0) {
-        remember(snowState.isDark) { buildHolidayCornerOrbSprites(snowState.isDark) }
-    } else {
-        null
+    val wantOrbs = includeBackdropOrbs && plane == 0
+    val orbSprites = remember(wantOrbs, snowState.isDark) {
+        if (wantOrbs) buildHolidayCornerOrbSprites(snowState.isDark) else null
     }
     Canvas(modifier = modifier) {
         @Suppress("UNUSED_EXPRESSION")
@@ -793,7 +802,10 @@ fun HolidaySnowfallBackdropLayer(
         while (true) {
             withFrameNanos { ns ->
                 if (lastNs != 0L) {
-                    val dt = ((ns - lastNs) / 1_000_000_000f).coerceIn(0f, 0.04f)
+                    val elapsedNs = ns - lastNs
+                    // Cap snowfall simulation to ~60 Hz so 120 Hz displays keep smooth motion at half the GPU cost.
+                    if (elapsedNs < 16_000_000L) return@withFrameNanos
+                    val dt = (elapsedNs / 1_000_000_000f).coerceIn(0f, 0.04f)
                     val playingNow = latestIsPlaying
                     val rhythm = if (playingNow) latestRhythmProvider() else AudioRhythmSnapshot.ZERO
                     sim.step(dtSec = dt, isPlaying = playingNow, rhythm = rhythm)
@@ -1138,7 +1150,7 @@ fun HolidayProductionForegroundLayer(
     animationsActive: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val timeSec = rememberHolidayClockSec(animationsActive)
+    val timeSec = rememberHolidayClockSec(animationsActive, minStepNs = 32_000_000L)
     val garlandCache = remember { HolidayGarlandCache() }
     Canvas(modifier = modifier) {
         val w = size.width
@@ -1216,14 +1228,17 @@ fun HolidayLikeBlizzardOverlay(
     if (!isStorming || !animationsActive) return
     val sprites = rememberHolidaySnowSpriteAtlas(isDark = isDark)
 
-    val mistBlurModifier = if (supportsAmbientImageBlur()) {
-        Modifier.fillMaxSize().blur(14.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
-    } else {
-        Modifier.fillMaxSize()
+    val canBlur = remember { supportsAmbientImageBlur() }
+    val mistBlurLayer = if (canBlur) rememberGraphicsLayer() else null
+    var lastMistBlurPx by remember { mutableFloatStateOf(-1f) }
+    if (mistBlurLayer != null) {
+        DisposableEffect(mistBlurLayer) {
+            onDispose { mistBlurLayer.renderEffect = null }
+        }
     }
 
-    // Soft diffused frost-mist pulse + swirling wind ribbons under blur behind the disc
-    Canvas(modifier = modifier.then(mistBlurModifier)) {
+    // Soft diffused frost-mist pulse + swirling wind ribbons under downscaled 0.35x blur behind the disc
+    Canvas(modifier = modifier.fillMaxSize()) {
         val p = progress.coerceIn(0f, 1f)
         if (p <= 0.001f || p >= 0.999f) return@Canvas
         val w = size.width
@@ -1235,44 +1250,74 @@ fun HolidayLikeBlizzardOverlay(
         val mistEnv = kotlin.math.sin((p * PI).coerceIn(0.0, PI)).toFloat().pow(0.85f)
         val coldMist = if (isDark) Color(0xFFCFEFFF) else Color(0xFF8EC6F2)
         val frostRing = if (isDark) Color(0xFFF0F9FF) else Color(0xFFB5DCF8)
-
         val mistR = (maxR * (0.24f + 0.72f * (1f - (1f - p).pow(2.2f)))).coerceAtLeast(1f)
-        drawCircle(
-            brush = Brush.radialGradient(
-                0.00f to Color.Transparent,
-                0.35f to coldMist.copy(alpha = (if (isDark) 0.24f else 0.16f) * mistEnv),
-                0.68f to frostRing.copy(alpha = (if (isDark) 0.30f else 0.20f) * mistEnv),
-                1.00f to Color.Transparent,
-                center = origin,
+
+        val drawMist: DrawScope.() -> Unit = {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0.00f to Color.Transparent,
+                    0.35f to coldMist.copy(alpha = (if (isDark) 0.24f else 0.16f) * mistEnv),
+                    0.68f to frostRing.copy(alpha = (if (isDark) 0.30f else 0.20f) * mistEnv),
+                    1.00f to Color.Transparent,
+                    center = origin,
+                    radius = mistR,
+                ),
                 radius = mistR,
-            ),
-            radius = mistR,
-            center = origin,
-        )
-
-        for (i in 0 until 18) {
-            val baseAng = i * (2f * PI.toFloat() / 18f) + holidayHash01(i * 19 + 5) * 0.4f
-            val delayFrac = holidayHash01(i * 13 + 7) * 0.18f
-            val st = ((p - delayFrac) / (1f - delayFrac)).coerceIn(0f, 1f)
-            if (st <= 0.01f || st >= 0.99f) continue
-
-            val ease = 1f - (1f - st).pow(2.2f)
-            val radialScale = 0.56f + holidayHash01(i * 31 + 3) * 0.52f
-            val spiralTwist = st * (1.15f + holidayHash01(i * 23) * 0.6f)
-            val rPos = maxR * (0.16f + 0.84f * ease) * radialScale
-            val windDriftX = st * st * 42.dp.toPx() * (0.5f + holidayHash01(i * 41) * 0.7f)
-            val px = origin.x + cos(baseAng + spiralTwist) * rPos + windDriftX
-            val py = origin.y + sin(baseAng + spiralTwist) * rPos + st * 18.dp.toPx()
-            val puffRad = (24f + holidayHash01(i * 47) * 32f).dp.toPx() * (0.5f + 0.6f * st)
-            val a = ((0.14f + holidayHash01(i * 53) * 0.14f) * (1f - st).pow(1.1f) *
-                kotlin.math.sin((st * PI).coerceIn(0.0, PI)).toFloat()).coerceIn(0f, 0.28f)
-            drawSpriteCentered(
-                sprite = sprites.mistSprite,
-                cx = px,
-                cy = py,
-                radiusPx = puffRad * (32f / 31f),
-                alpha = a,
+                center = origin,
             )
+
+            for (i in 0 until 18) {
+                val baseAng = i * (2f * PI.toFloat() / 18f) + holidayHash01(i * 19 + 5) * 0.4f
+                val delayFrac = holidayHash01(i * 13 + 7) * 0.18f
+                val st = ((p - delayFrac) / (1f - delayFrac)).coerceIn(0f, 1f)
+                if (st <= 0.01f || st >= 0.99f) continue
+
+                val ease = 1f - (1f - st).pow(2.2f)
+                val radialScale = 0.56f + holidayHash01(i * 31 + 3) * 0.52f
+                val spiralTwist = st * (1.15f + holidayHash01(i * 23) * 0.6f)
+                val rPos = maxR * (0.16f + 0.84f * ease) * radialScale
+                val windDriftX = st * st * 42.dp.toPx() * (0.5f + holidayHash01(i * 41) * 0.7f)
+                val px = origin.x + cos(baseAng + spiralTwist) * rPos + windDriftX
+                val py = origin.y + sin(baseAng + spiralTwist) * rPos + st * 18.dp.toPx()
+                val puffRad = (24f + holidayHash01(i * 47) * 32f).dp.toPx() * (0.5f + 0.6f * st)
+                val a = ((0.14f + holidayHash01(i * 53) * 0.14f) * (1f - st).pow(1.1f) *
+                    kotlin.math.sin((st * PI).coerceIn(0.0, PI)).toFloat()).coerceIn(0f, 0.28f)
+                drawSpriteCentered(
+                    sprite = sprites.mistSprite,
+                    cx = px,
+                    cy = py,
+                    radiusPx = puffRad * (32f / 31f),
+                    alpha = a,
+                )
+            }
+        }
+
+        if (mistBlurLayer != null) {
+            val blurScale = 0.35f
+            val bw = (w * blurScale).roundToInt().coerceAtLeast(2)
+            val bh = (h * blurScale).roundToInt().coerceAtLeast(2)
+            val sx = bw.toFloat() / w
+            val sy = bh.toFloat() / h
+            val scaledBlurPx = (14.dp.toPx() * blurScale).coerceAtLeast(1f)
+            if (mistBlurLayer.renderEffect == null || abs(lastMistBlurPx - scaledBlurPx) > 0.25f) {
+                mistBlurLayer.renderEffect = BlurEffect(
+                    renderEffect = null,
+                    radiusX = scaledBlurPx,
+                    radiusY = scaledBlurPx,
+                    edgeTreatment = TileMode.Clamp,
+                )
+                lastMistBlurPx = scaledBlurPx
+            }
+            mistBlurLayer.record(size = IntSize(bw, bh)) {
+                scale(scaleX = sx, scaleY = sy, pivot = Offset.Zero) {
+                    drawMist()
+                }
+            }
+            scale(scaleX = 1f / sx, scaleY = 1f / sy, pivot = Offset.Zero) {
+                drawLayer(mistBlurLayer)
+            }
+        } else {
+            drawMist()
         }
     }
 
@@ -1561,7 +1606,7 @@ internal class HolidayGarlandCache {
             lastDensity != density ||
             lastIsDark != isDark ||
             lastIsLandscape != isLandscape
-        val colorChanged = glowSprites == null || bulbSprites == null || lastPriQ != priQ || lastSecQ != secQ
+        val colorChanged = glowSprites == null || bulbSprites == null || lastIsDark != isDark || lastPriQ != priQ || lastSecQ != secQ
         val nowNs = if (!layoutChanged && colorChanged) System.nanoTime() else 0L
         // Throttle color-only rebakes during crossfades so we never allocate bitmaps every frame.
         if (!layoutChanged && (!colorChanged || (lastColorBakeNs != 0L && (nowNs - lastColorBakeNs) < 120_000_000L))) {
@@ -1597,7 +1642,12 @@ internal class HolidayGarlandCache {
             bulbY[i] = anchor.y + baseBulbR * 1.15f
         }
 
-        val bmp = ImageBitmap(wInt, hInt, ImageBitmapConfig.Argb8888, hasAlpha = true)
+        val existingBmp = staticBitmap
+        val bmp = if (!layoutChanged && existingBmp != null && existingBmp.width == wInt && existingBmp.height == hInt) {
+            existingBmp
+        } else {
+            ImageBitmap(wInt, hInt, ImageBitmapConfig.Argb8888, hasAlpha = true)
+        }
         val canvas = ComposeGraphicsCanvas(bmp)
         CanvasDrawScope().draw(
             density = Density(density),
@@ -1605,6 +1655,9 @@ internal class HolidayGarlandCache {
             canvas = canvas,
             size = Size(wInt.toFloat(), hInt.toFloat()),
         ) {
+            if (bmp === existingBmp) {
+                drawRect(Color.Transparent, blendMode = BlendMode.Clear)
+            }
             val secAmbient = lerp(secondaryColor, Color(0xFF0E2B1E), 0.78f)
             val frostHighlight = lerp(
                 if (isDark) Color(0xFFE2F2FF) else Color(0xFF6B94BA),
@@ -1928,17 +1981,19 @@ internal fun DrawScope.drawDendriticSnowflake(
     haloColor: Color,
     strokePx: Float,
 ) {
-    drawCircle(
-        brush = Brush.radialGradient(
-            0f to haloColor,
-            0.65f to haloColor.copy(alpha = haloColor.alpha * 0.35f),
-            1f to Color.Transparent,
-            center = center,
+    if (haloColor.alpha > 0.005f) {
+        drawCircle(
+            brush = Brush.radialGradient(
+                0f to haloColor,
+                0.65f to haloColor.copy(alpha = haloColor.alpha * 0.35f),
+                1f to Color.Transparent,
+                center = center,
+                radius = radius * 1.35f,
+            ),
             radius = radius * 1.35f,
-        ),
-        radius = radius * 1.35f,
-        center = center,
-    )
+            center = center,
+        )
+    }
     for (arm in 0 until 3) {
         val a = rotationRad + arm * (PI.toFloat() / 3f)
         val dx = radius * cos(a)

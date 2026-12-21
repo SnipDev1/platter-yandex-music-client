@@ -531,7 +531,6 @@ fun PlatterRoot(
 
     val settings by app.preferences.settings.collectAsStateWithLifecycle()
     val playerState by app.playbackController.state.collectAsStateWithLifecycle()
-    val sleepTimerState by app.playbackController.sleepTimerFlow.collectAsStateWithLifecycle()
     val roomState by app.playbackController.roomState.collectAsStateWithLifecycle()
     val pendingRoomJoinCode by app.playbackController.pendingRoomJoinCode.collectAsStateWithLifecycle()
     val friendsState by app.friendsController.state.collectAsStateWithLifecycle()
@@ -685,7 +684,6 @@ fun PlatterRoot(
     val listeningStats by app.repository.listeningStatsFlow.collectAsStateWithLifecycle()
     val localDeviceTracks by app.repository.localDeviceTracksFlow.collectAsStateWithLifecycle()
     val offlineIds by app.repository.offlineTrackIdsFlow.collectAsStateWithLifecycle(initialValue = emptySet())
-    val offlineBytes by app.offlineManager.totalOfflineBytes.collectAsStateWithLifecycle(initialValue = 0L)
     val energyProvider = remember(app) { { app.scrubAudioBuffer.liveAudioEnergy } }
     val beatProvider = remember(app) { { app.scrubAudioBuffer.liveBeatPulse } }
     val rhythmProvider = remember(app) { { app.scrubAudioBuffer.liveRhythm } }
@@ -717,16 +715,35 @@ fun PlatterRoot(
 
     var lastRecapCacheKey by remember { mutableStateOf<Any?>(null) }
     val needRecapLoad = showRecap || showHolidayRecap || preloadHolidayRecap
-    val recapStatsSignature = remember(listeningStats, recapPeriod) {
-        var totalAll = 0
-        var totalPeriod = 0
-        var maxLastPlayed = 0L
-        for (st in listeningStats.trackStats.values) {
-            totalAll += st.allTimeCount
-            totalPeriod += st.countFor(recapPeriod)
-            if (st.lastPlayedAtMs > maxLastPlayed) maxLastPlayed = st.lastPlayedAtMs
+    val recapStatsSignature = remember(needRecapLoad, listeningStats, recapPeriod) {
+        if (!needRecapLoad) {
+            null
+        } else {
+            var totalAll = 0
+            var totalPeriod = 0
+            var totalListenedMs = 0L
+            var maxLastPlayed = 0L
+            var xorIds = 0
+            for (st in listeningStats.trackStats.values) {
+                totalAll += st.allTimeCount
+                totalPeriod += st.countFor(recapPeriod)
+                totalListenedMs += st.totalListenedMs
+                if (st.lastPlayedAtMs > maxLastPlayed) maxLastPlayed = st.lastPlayedAtMs
+                xorIds = xorIds xor (st.trackId.hashCode() * 31 + st.allTimeCount)
+            }
+            listOf<Any>(
+                java.time.LocalDate.now(),
+                listeningStats.trackStats.size,
+                totalAll,
+                totalPeriod,
+                totalListenedMs,
+                maxLastPlayed,
+                xorIds,
+                listeningStats.periodRangeLabel,
+                listeningStats.topArtists.hashCode(),
+                listeningStats.periodAnalytics.hashCode(),
+            )
         }
-        Triple(listeningStats.trackStats.size, totalAll to totalPeriod, maxLastPlayed)
     }
     LaunchedEffect(needRecapLoad, recapPeriod, recapStatsSignature, personalTopTrackIds, recapReloadTick) {
         if (!needRecapLoad) {
@@ -734,7 +751,8 @@ fun PlatterRoot(
             recapErrorMessage = null
             return@LaunchedEffect
         }
-        val key = listOf<Any>(recapPeriod, recapStatsSignature, personalTopTrackIds, recapReloadTick)
+        val sig = recapStatsSignature ?: return@LaunchedEffect
+        val key = listOf<Any>(recapPeriod, sig, personalTopTrackIds, recapReloadTick)
         if (currentRecap != null && lastRecapCacheKey == key) {
             isRecapLoading = false
             recapErrorMessage = null
@@ -1618,6 +1636,9 @@ fun PlatterRoot(
     val latestSchemeCurrentTrackId by rememberUpdatedState(playerState.currentTrack?.id)
     LaunchedEffect(Unit) {
         snapshotFlow {
+            if (kotlin.math.abs(discSwipeFractionState.floatValue) > 0.002f || pendingSwipeBgSnap[0]) {
+                return@snapshotFlow null
+            }
             val phase = resolveSwipeTransitionPhase(
                 rawFrac = discSwipeFractionState.floatValue,
                 pendingSnap = pendingSwipeBgSnap[0],
@@ -1645,8 +1666,6 @@ fun PlatterRoot(
                     lerpColorScheme(curBlended, latestPrevScheme, q)
                 }
                 else -> curBlended
-            }.takeUnless {
-                kotlin.math.abs(discSwipeFractionState.floatValue) > 0.002f || pendingSwipeBgSnap[0]
             }
         }
             .distinctUntilChanged()
@@ -2223,6 +2242,7 @@ fun PlatterRoot(
                                                     value = app.rztClient.lookupTrack(liveDiscTrack)
                                                 }
                                             }
+                                            val discSleepTimerState by app.playbackController.sleepTimerFlow.collectAsStateWithLifecycle()
                                             DiscBackTrackMenu(
                                                 track = liveDiscTrack,
                                                 isLiked = likedTrackIds.contains(liveDiscTrack.id) || liveDiscTrack.isLiked,
@@ -2277,7 +2297,7 @@ fun PlatterRoot(
                                                         customLyricsTarget = liveDiscTrack
                                                     }
                                                 },
-                                                sleepTimerState = sleepTimerState,
+                                                sleepTimerState = discSleepTimerState,
                                                 onSetSleepTimerMinutes = { minutes ->
                                                     app.playbackController.setSleepTimerMinutes(minutes)
                                                 },
@@ -2687,7 +2707,7 @@ fun PlatterRoot(
                 .liquidGlassBackdropSource(
                     contentBackdrop,
                     enabled = needsContentBackdrop,
-                    minRecordIntervalMs = if (showListeningRoom) 16L else 48L,
+                    minRecordIntervalMs = 48L,
                 ),
         ) {
             val mainAreaOccluded = showSearch || openedArtistId != null || showSettings || showRecap || showHolidayRecap || activeRztTrack != null
@@ -2818,8 +2838,7 @@ fun PlatterRoot(
                 modifier = Modifier
                     .fillMaxSize()
                     .onSizeChanged { bgBackdropSize = it }
-                    .graphicsLayer {}
-                    .liquidGlassBackdropSource(bgBackdrop, enabled = !showRecap && !showHolidayRecap && activeRztTrack == null)
+                    .liquidGlassBackdropSource(bgBackdrop, enabled = !showRecap && !showHolidayRecap && activeRztTrack == null, minRecordIntervalMs = 48L)
                     .drawBehind {
                         drawRect(stableLiveAccentProvider().background)
                     },
@@ -3003,7 +3022,11 @@ fun PlatterRoot(
             }
             discBackdropActiveRef[0] = needsDiscBackdrop
             val needsFullRhythm = showHolidayRecap || (
-                !mainAreaOccluded &&
+                LocalPlatterAnimationsActive.current &&
+                    !mainAreaOccluded &&
+                    !showQueueSheet &&
+                    !showWaveTuner &&
+                    !showListeningRoom &&
                     openedCrate == null &&
                     isPlayerVisibleInPager &&
                     !discLyricsOccluded &&
@@ -3016,7 +3039,7 @@ fun PlatterRoot(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .liquidGlassBackdropSource(discBackdrop, enabled = needsDiscBackdrop)
+                    .liquidGlassBackdropSource(discBackdrop, enabled = needsDiscBackdrop, minRecordIntervalMs = 32L)
                     .drawBehind {
                         @Suppress("UNUSED_VARIABLE")
                         val effectTick = discEffectFrameTick
@@ -3226,7 +3249,6 @@ fun PlatterRoot(
                     app = app,
                     uiActions = uiActions,
                     settings = settings,
-                    offlineBytes = offlineBytes,
                     isCheckingUpdate = isCheckingUpdate,
                     onCheckingUpdateChanged = { isCheckingUpdate = it },
                     onAvailableUpdateFound = { availableUpdate = it },
@@ -4034,7 +4056,7 @@ fun PlatterRoot(
                 onRemoveAction = activeMenuRemoveAction?.second,
                 flipFromDisc = activeMenuFromDisc,
                 onFlipProgressChanged = { p -> discMenuFlipProgressState.floatValue = p },
-                sleepTimerState = sleepTimerState,
+                sleepTimerState = app.playbackController.sleepTimerFlow.collectAsStateWithLifecycle().value,
                 onSetSleepTimerMinutes = { minutes ->
                     app.playbackController.setSleepTimerMinutes(minutes)
                 },
@@ -4449,12 +4471,14 @@ fun PlatterRoot(
 
     statsTrack?.let { t ->
         val detailedAnalytics by produceState<TrackDetailedAnalytics?>(
-            initialValue = ListeningRecapCalculator.computeTrackDetails(t, listeningStats, emptyList()),
+            initialValue = null,
             key1 = t.id,
             key2 = listeningStats,
         ) {
-            val evs = app.repository.loadPlayEventsForTrack(t.id)
-            value = ListeningRecapCalculator.computeTrackDetails(t, listeningStats, evs)
+            value = withContext(Dispatchers.Default) {
+                val evs = app.repository.loadPlayEventsForTrack(t.id)
+                ListeningRecapCalculator.computeTrackDetails(t, listeningStats, evs)
+            }
         }
         TrackStatsSheet(
             track = t,
@@ -4769,7 +4793,6 @@ private fun PlatterSettingsOverlay(
     app: PlatterContainer,
     uiActions: PlatformUiActions,
     settings: AppSettings,
-    offlineBytes: Long,
     isCheckingUpdate: Boolean,
     onCheckingUpdateChanged: (Boolean) -> Unit,
     onAvailableUpdateFound: (ReleaseUpdate) -> Unit,
@@ -4793,6 +4816,7 @@ private fun PlatterSettingsOverlay(
     val scope = rememberCoroutineScope()
 
     PlatformBackHandler(onBack = onDismiss)
+    val offlineBytes by app.offlineManager.totalOfflineBytes.collectAsStateWithLifecycle(initialValue = 0L)
     val settingsScrollBackdrop = rememberLiquidGlassBackdrop()
     Box(
         modifier = Modifier
@@ -4806,7 +4830,7 @@ private fun PlatterSettingsOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .liquidGlassBackdropSource(settingsScrollBackdrop),
+                .liquidGlassBackdropSource(settingsScrollBackdrop, minRecordIntervalMs = 48L),
         ) {
             Spacer(
                 modifier = Modifier

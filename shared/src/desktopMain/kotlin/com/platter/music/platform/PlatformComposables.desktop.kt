@@ -744,17 +744,19 @@ internal object DesktopVinylTextureCache {
         if (style == DiscMedalStyle.DIAMOND) "textures/ring_diamond_normal.png" else "textures/ring_normal.png"
 
     val hasFullShaders: Boolean
-        get() = shader("textures/vinyl_albedo.png") != null &&
-            shader("textures/vinyl_normal.png") != null &&
-            shader("textures/ring_normal.png") != null &&
-            shader("textures/ring_diamond_normal.png") != null &&
-            shader("textures/ring_gold.png") != null &&
-            shader("textures/ring_silver.png") != null &&
-            shader("textures/ring_diamond.png") != null
+        get() = listOf(
+            "textures/vinyl_albedo.png",
+            "textures/vinyl_normal.png",
+            "textures/ring_normal.png",
+            "textures/ring_diamond_normal.png",
+            "textures/ring_gold.png",
+            "textures/ring_silver.png",
+            "textures/ring_diamond.png",
+        ).all { DesktopVinylTextureCache::class.java.classLoader.getResource(it) != null }
 
     val hasSpindleShaders: Boolean
-        get() = shader("textures/spindle_albedo.png") != null &&
-            shader("textures/spindle_normal.png") != null
+        get() = DesktopVinylTextureCache::class.java.classLoader.getResource("textures/spindle_albedo.png") != null &&
+            DesktopVinylTextureCache::class.java.classLoader.getResource("textures/spindle_normal.png") != null
 }
 
 private val DesktopZeroTiltState: State<Offset> = mutableStateOf(Offset.Zero)
@@ -1111,14 +1113,6 @@ actual fun PlatformLivingLightAuroraCanvas(
 
     val auroraBuilder = remember(auroraEffect) { RuntimeShaderBuilder(auroraEffect) }
     val auroraLayer = rememberGraphicsLayer()
-    LaunchedEffect(auroraLayer) {
-        auroraLayer.compositingStrategy = CompositingStrategy.Offscreen
-        auroraLayer.renderEffect = androidx.compose.ui.graphics.BlurEffect(
-            6f,
-            6f,
-            androidx.compose.ui.graphics.TileMode.Clamp,
-        )
-    }
     val skiaPaint = remember { SkiaPaint().apply { isAntiAlias = true } }
     val liveAccentProvider = LocalPlatterLiveAccentProvider.current
 
@@ -1619,6 +1613,9 @@ actual fun PlatformHolidayFrostVignette(
     val effect = DesktopShaderCache.holidayFrostVignetteEffect
     val builder = remember(effect) { effect?.let(::RuntimeShaderBuilder) }
     val skiaPaint = remember { SkiaPaint().apply { isAntiAlias = true } }
+    val vignetteLayer = if (builder != null && !desktopSoftwareRenderDetected) rememberGraphicsLayer() else null
+    val cacheKey = remember { IntArray(6) { -1 } }
+    val lastColorBakeNs = remember { longArrayOf(0L) }
     val liveAccentProvider = LocalPlatterLiveAccentProvider.current
     val fallbackScheme = MaterialTheme.colorScheme
     DisposableEffect(builder, skiaPaint) {
@@ -1642,23 +1639,51 @@ actual fun PlatformHolidayFrostVignette(
             darkMix,
         )
         val frostColor = lerp(baseFrost, envFrost, 0.62f)
-        if (builder != null && !desktopSoftwareRenderDetected) {
-            val baseWarm = Color(0xFFE6F4FF)
-            val envWarm = lerp(envSec, lerp(envSec, Color.White, 0.24f), darkMix)
-            val warmTint = lerp(baseWarm, envWarm, 0.68f)
-            builder.uniform("u_resolution", w, h)
-            builder.uniform("u_time", timeSecProvider())
-            builder.uniform("u_frostColor", frostColor.red, frostColor.green, frostColor.blue)
-            builder.uniform("u_warmTint", warmTint.red, warmTint.green, warmTint.blue)
-            builder.uniform("u_strength", 0.78f + (0.88f - 0.78f) * darkMix)
-            builder.uniform("u_warmMix", 0.44f)
-            val shader = builder.makeShader()
-            skiaPaint.shader = shader
-            drawIntoCanvas { canvas ->
-                canvas.nativeCanvas.drawRect(SkiaRect.makeWH(w, h), skiaPaint)
+        if (builder != null && !desktopSoftwareRenderDetected && vignetteLayer != null) {
+            val scaleFactor = 0.4f
+            val bw = (w * scaleFactor).roundToInt().coerceAtLeast(2)
+            val bh = (h * scaleFactor).roundToInt().coerceAtLeast(2)
+            val tVal = timeSecProvider()
+            val darkQ = (darkMix * 15f).roundToInt()
+            val priQ = com.platter.music.ui.holiday.quantizeRgb4(envPri)
+            val secQ = com.platter.music.ui.holiday.quantizeRgb4(envSec)
+            val timeQ = (tVal * 10f).roundToInt()
+            val layoutChanged = cacheKey[0] != bw || cacheKey[1] != bh || cacheKey[2] != darkQ || cacheKey[5] != timeQ
+            val colorChanged = cacheKey[3] != priQ || cacheKey[4] != secQ
+            val nowNs = if (!layoutChanged && colorChanged) System.nanoTime() else 0L
+            if (layoutChanged || (colorChanged && (lastColorBakeNs[0] == 0L || (nowNs - lastColorBakeNs[0]) >= 120_000_000L))) {
+                val baseWarm = Color(0xFFE6F4FF)
+                val envWarm = lerp(envSec, lerp(envSec, Color.White, 0.24f), darkMix)
+                val warmTint = lerp(baseWarm, envWarm, 0.68f)
+                builder.uniform("u_resolution", bw.toFloat(), bh.toFloat())
+                builder.uniform("u_time", tVal)
+                builder.uniform("u_frostColor", frostColor.red, frostColor.green, frostColor.blue)
+                builder.uniform("u_warmTint", warmTint.red, warmTint.green, warmTint.blue)
+                builder.uniform("u_strength", 0.78f + (0.88f - 0.78f) * darkMix)
+                builder.uniform("u_warmMix", 0.44f)
+                val shader = builder.makeShader()
+                try {
+                    skiaPaint.shader = shader
+                    vignetteLayer.record(size = IntSize(bw, bh)) {
+                        drawIntoCanvas { canvas ->
+                            canvas.nativeCanvas.drawRect(SkiaRect.makeWH(bw.toFloat(), bh.toFloat()), skiaPaint)
+                        }
+                    }
+                } finally {
+                    skiaPaint.shader = null
+                    shader.close()
+                }
+                cacheKey[0] = bw
+                cacheKey[1] = bh
+                cacheKey[2] = darkQ
+                cacheKey[3] = priQ
+                cacheKey[4] = secQ
+                cacheKey[5] = timeQ
+                lastColorBakeNs[0] = if (nowNs != 0L) nowNs else System.nanoTime()
             }
-            skiaPaint.shader = null
-            shader.close()
+            scale(scaleX = w / bw.toFloat(), scaleY = h / bh.toFloat(), pivot = Offset.Zero) {
+                drawLayer(vignetteLayer)
+            }
         } else {
             drawRect(
                 brush = Brush.radialGradient(
@@ -1935,6 +1960,9 @@ actual fun PlatformHolidayDiscFrostOverlay(
     val effect = DesktopShaderCache.holidayDiscFrostEffect
     val builder = remember(effect) { effect?.let(::RuntimeShaderBuilder) }
     val skiaPaint = remember { SkiaPaint().apply { isAntiAlias = true } }
+    val frostLayer = if (builder != null && !desktopSoftwareRenderDetected) rememberGraphicsLayer() else null
+    val cacheKey = remember { IntArray(4) { -1 } }
+    val lastColorBakeNs = remember { longArrayOf(0L) }
     val liveAccentProvider = LocalPlatterLiveAccentProvider.current
     val fallbackScheme = MaterialTheme.colorScheme
     DisposableEffect(builder, skiaPaint) {
@@ -1951,31 +1979,50 @@ actual fun PlatformHolidayDiscFrostOverlay(
         val darkMix = live?.darkMix ?: if (isDark) 1f else 0f
         val envPri = live?.primary ?: fallbackScheme.primary
         val envSec = live?.secondary ?: fallbackScheme.secondary
-        if (builder != null && !desktopSoftwareRenderDetected) {
-            val angleRad = Math.toRadians(platterAngleProvider().toDouble()).toFloat()
-            val tilt = lightTiltProvider()
-            builder.uniform("u_center", platterCenter.x, platterCenter.y)
-            builder.uniform("u_radius", platterRadius)
-            builder.uniform("u_angleRad", angleRad)
-            builder.uniform("u_isDark", darkMix)
-            builder.uniform("u_lightTilt", tilt.x, tilt.y)
-            builder.uniform("u_envPrimary", envPri.red, envPri.green, envPri.blue)
-            builder.uniform("u_envSecondary", envSec.red, envSec.green, envSec.blue)
-            val shader = builder.makeShader()
-            skiaPaint.shader = shader
-            drawIntoCanvas { canvas ->
-                canvas.nativeCanvas.drawRect(
-                    SkiaRect.makeLTRB(
-                        (platterCenter.x - platterRadius).coerceAtLeast(0f),
-                        (platterCenter.y - platterRadius).coerceAtLeast(0f),
-                        (platterCenter.x + platterRadius).coerceAtMost(w),
-                        (platterCenter.y + platterRadius).coerceAtMost(h),
-                    ),
-                    skiaPaint,
-                )
+        if (builder != null && !desktopSoftwareRenderDetected && frostLayer != null) {
+            val side = (((platterRadius.roundToInt() + 8) / 16) * 16).coerceAtLeast(16)
+            val darkQ = (darkMix * 15f).roundToInt()
+            val priQ = com.platter.music.ui.holiday.quantizeRgb4(envPri)
+            val secQ = com.platter.music.ui.holiday.quantizeRgb4(envSec)
+            val layoutChanged = cacheKey[0] != side || cacheKey[1] != darkQ
+            val colorChanged = cacheKey[2] != priQ || cacheKey[3] != secQ
+            val nowNs = if (!layoutChanged && colorChanged) System.nanoTime() else 0L
+            if (layoutChanged || (colorChanged && (lastColorBakeNs[0] == 0L || (nowNs - lastColorBakeNs[0]) >= 120_000_000L))) {
+                val half = side * 0.5f
+                builder.uniform("u_center", half, half)
+                builder.uniform("u_radius", half)
+                builder.uniform("u_angleRad", 0f)
+                builder.uniform("u_isDark", darkMix)
+                builder.uniform("u_lightTilt", 0f, 0f)
+                builder.uniform("u_envPrimary", envPri.red, envPri.green, envPri.blue)
+                builder.uniform("u_envSecondary", envSec.red, envSec.green, envSec.blue)
+                val shader = builder.makeShader()
+                try {
+                    skiaPaint.shader = shader
+                    frostLayer.record(size = IntSize(side, side)) {
+                        drawIntoCanvas { canvas ->
+                            canvas.nativeCanvas.drawRect(SkiaRect.makeWH(side.toFloat(), side.toFloat()), skiaPaint)
+                        }
+                    }
+                } finally {
+                    skiaPaint.shader = null
+                    shader.close()
+                }
+                cacheKey[0] = side
+                cacheKey[1] = darkQ
+                cacheKey[2] = priQ
+                cacheKey[3] = secQ
+                lastColorBakeNs[0] = if (nowNs != 0L) nowNs else System.nanoTime()
             }
-            skiaPaint.shader = null
-            shader.close()
+            val angleDeg = platterAngleProvider()
+            val drawScale = (platterRadius * 2f) / side.toFloat()
+            rotate(degrees = angleDeg, pivot = platterCenter) {
+                translate(left = platterCenter.x - platterRadius, top = platterCenter.y - platterRadius) {
+                    scale(scaleX = drawScale, scaleY = drawScale, pivot = Offset.Zero) {
+                        drawLayer(frostLayer)
+                    }
+                }
+            }
         } else {
             val frostR = platterRadius * 0.78f
             val frostW = platterRadius * 0.38f

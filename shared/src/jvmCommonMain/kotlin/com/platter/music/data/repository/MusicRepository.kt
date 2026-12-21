@@ -896,7 +896,7 @@ class MusicRepository(
                     }.getOrDefault(emptyList())
                     for (pl in userPlaylists) {
                         if (sessionEpoch.get() != epoch) return@withLock
-                        val cachedCount = runCatching { dao.getTracksForCrate(pl.id).size }.getOrDefault(0)
+                        val cachedCount = runCatching { dao.getCrateTrackCount(pl.id) }.getOrDefault(0)
                         if (pl.trackCount > 0 && cachedCount == pl.trackCount) continue
                         runCatching { loadCrateTracks(pl) }
                     }
@@ -1828,7 +1828,7 @@ class MusicRepository(
     }
 
     suspend fun getSyncedTrackIdsForCrate(crate: Crate, limit: Int = 300): List<String> = withContext(Dispatchers.IO) {
-        val cachedIds = dao.getTracksForCrate(crate.id).map { it.id }
+        val cachedIds = dao.getTrackIdsForCrate(crate.id)
         if (cachedIds.isNotEmpty()) {
             cachedIds.distinct().take(limit)
         } else if (crate.type == CrateType.LIKES) {
@@ -1839,9 +1839,9 @@ class MusicRepository(
     }
 
     suspend fun isTrackInPlaylist(playlist: Crate, trackId: String): Boolean = withContext(Dispatchers.IO) {
-        val cached = dao.getTracksForCrate(playlist.id)
+        val cached = dao.getTrackIdsForCrate(playlist.id)
         if (cached.isNotEmpty()) {
-            return@withContext cached.any { it.id == trackId }
+            return@withContext cached.contains(trackId)
         }
         val fetched = runCatching { loadCrateTracks(playlist).second }.getOrDefault(emptyList())
         fetched.any { it.id == trackId }

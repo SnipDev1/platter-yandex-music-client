@@ -356,100 +356,114 @@ fun FireworkBurstOverlay(
 
     if (!isBursting || !animationsActive) return
 
-    // Gaussian blur on the firework layer diffuses sparks & shockwave into an atmospheric glow behind the disc.
-    val blurModifier = if (supportsAmbientImageBlur()) {
-        Modifier.blur(20.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
-    } else {
-        Modifier
+    val canBlur = remember { supportsAmbientImageBlur() }
+    val blurLayer = if (canBlur) rememberGraphicsLayer() else null
+    var lastBlurRadiusPx by remember { mutableFloatStateOf(-1f) }
+    if (blurLayer != null) {
+        DisposableEffect(blurLayer) {
+            onDispose { blurLayer.renderEffect = null }
+        }
     }
-    Canvas(modifier = modifier.fillMaxSize().then(blurModifier)) {
+    Canvas(modifier = modifier.fillMaxSize()) {
         val t = progress
-        if (t <= 0.001f || t >= 1f) return@Canvas
+        if (t <= 0.001f || t >= 1f || size.width <= 1f || size.height <= 1f) return@Canvas
         val center = originPxProvider?.invoke() ?: Offset(size.width * 0.5f, size.height * 0.46f)
         val maxR = maxOf(size.width, size.height) * 0.62f
 
-        // Shockwave bloom behind sparks
-        val flashAlpha = (1f - (t / 0.62f).coerceIn(0f, 1f)).pow(1.35f)
-        if (flashAlpha > 0.01f) {
-            val bloomR = (maxR * (0.22f + 0.82f * (1f - (1f - t).pow(2.8f)))).coerceAtLeast(1f)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.64f * flashAlpha),
-                        burstColor.copy(alpha = 0.92f * flashAlpha),
-                        Color(0xFFFF1E78).copy(alpha = 0.50f * flashAlpha),
-                        Color.Transparent,
+        val drawBurst: DrawScope.() -> Unit = {
+            val flashAlpha = (1f - (t / 0.62f).coerceIn(0f, 1f)).pow(1.35f)
+            if (flashAlpha > 0.01f) {
+                val bloomR = (maxR * (0.22f + 0.82f * (1f - (1f - t).pow(2.8f)))).coerceAtLeast(1f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.64f * flashAlpha),
+                            burstColor.copy(alpha = 0.92f * flashAlpha),
+                            Color(0xFFFF1E78).copy(alpha = 0.50f * flashAlpha),
+                            Color.Transparent,
+                        ),
+                        center = center,
+                        radius = bloomR,
                     ),
                     center = center,
                     radius = bloomR,
-                ),
-                center = center,
-                radius = bloomR,
-            )
-        }
+                )
+            }
 
-        // Expanding soft feathered shockwave ring
-        val waveT = (1f - (1f - t).pow(2.5f))
-        val waveAlpha = (1f - t).pow(1.2f) * 0.78f
-        if (waveAlpha > 0.02f) {
-            val ringR = maxR * (0.08f + 0.78f * waveT)
-            val halfWidthPx = (20.dp * (1f - t * 0.4f)).toPx()
-            val outerRingR = (ringR + halfWidthPx).coerceAtLeast(1f)
-            val innerStop = ((ringR - halfWidthPx) / outerRingR).coerceIn(0f, 0.94f)
-            val midStop = (ringR / outerRingR).coerceIn(innerStop + 0.01f, 0.98f)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    0.00f to Color.Transparent,
-                    innerStop to Color.Transparent,
-                    midStop to lerp(burstColor, Color.White, 0.36f).copy(alpha = waveAlpha),
-                    1.00f to Color.Transparent,
+            val waveT = (1f - (1f - t).pow(2.5f))
+            val waveAlpha = (1f - t).pow(1.2f) * 0.78f
+            if (waveAlpha > 0.02f) {
+                val ringR = maxR * (0.08f + 0.78f * waveT)
+                val ringStroke = (22.dp * (1f - t * 0.4f)).toPx().coerceAtLeast(1f)
+                drawCircle(
+                    color = lerp(burstColor, Color.White, 0.36f).copy(alpha = waveAlpha * 0.65f),
                     center = center,
-                    radius = outerRingR,
-                ),
-                center = center,
-                radius = outerRingR,
-            )
-        }
+                    radius = ringR,
+                    style = Stroke(width = ringStroke),
+                )
+            }
 
-        for (spark in sparks) {
-            val st = ((t - spark.phaseLag) / (1f - spark.phaseLag)).coerceIn(0f, 1f)
-            if (st <= 0f || st >= 1f) continue
-            val ease = 1f - (1f - st).pow(2.7f)
-            val prevSt = (st - 0.16f).coerceAtLeast(0f)
-            val prevEase = 1f - (1f - prevSt).pow(2.7f)
-            val dist = maxR * spark.speedFrac * ease
-            val prevDist = maxR * spark.speedFrac * prevEase
-            val gravY = size.height * spark.gravityFrac * st * st
-            val prevGravY = size.height * spark.gravityFrac * prevSt * prevSt
-            val head = Offset(center.x + spark.cosA * dist, center.y + spark.sinA * dist + gravY)
-            val tail = Offset(center.x + spark.cosA * prevDist, center.y + spark.sinA * prevDist + prevGravY)
-            val alpha = (1f - st).pow(1.25f)
-            val sizePx = spark.sizeDp.dp.toPx()
-            drawLine(
-                brush = Brush.linearGradient(
-                    0f to Color.Transparent,
-                    0.5f to spark.color.copy(alpha = alpha * 0.55f),
-                    1f to spark.color.copy(alpha = alpha * 0.85f),
+            for (spark in sparks) {
+                val st = ((t - spark.phaseLag) / (1f - spark.phaseLag)).coerceIn(0f, 1f)
+                if (st <= 0f || st >= 1f) continue
+                val ease = 1f - (1f - st).pow(2.7f)
+                val prevSt = (st - 0.16f).coerceAtLeast(0f)
+                val prevEase = 1f - (1f - prevSt).pow(2.7f)
+                val dist = maxR * spark.speedFrac * ease
+                val prevDist = maxR * spark.speedFrac * prevEase
+                val gravY = size.height * spark.gravityFrac * st * st
+                val prevGravY = size.height * spark.gravityFrac * prevSt * prevSt
+                val head = Offset(center.x + spark.cosA * dist, center.y + spark.sinA * dist + gravY)
+                val tail = Offset(center.x + spark.cosA * prevDist, center.y + spark.sinA * prevDist + prevGravY)
+                val alpha = (1f - st).pow(1.25f)
+                val sizePx = spark.sizeDp.dp.toPx()
+                // Solid trail + double head disc inside the 0.35x Gaussian blur avoids 96 Brush allocs/frame.
+                drawLine(
+                    color = spark.color.copy(alpha = alpha * 0.62f),
                     start = tail,
                     end = head,
-                ),
-                start = tail,
-                end = head,
-                strokeWidth = sizePx * 2.1f,
-                cap = StrokeCap.Round,
-            )
-            val headGlowR = (sizePx * 3.4f).coerceAtLeast(1f)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    0.00f to lerp(spark.color, Color.White, 0.45f).copy(alpha = alpha * 0.82f),
-                    0.42f to spark.color.copy(alpha = alpha * 0.44f),
-                    1.00f to Color.Transparent,
+                    strokeWidth = sizePx * 1.9f,
+                    cap = StrokeCap.Round,
+                )
+                drawCircle(
+                    color = spark.color.copy(alpha = alpha * 0.46f),
+                    radius = sizePx * 2.8f,
                     center = head,
-                    radius = headGlowR,
-                ),
-                radius = headGlowR,
-                center = head,
-            )
+                )
+                drawCircle(
+                    color = lerp(spark.color, Color.White, 0.45f).copy(alpha = alpha * 0.85f),
+                    radius = sizePx * 1.4f,
+                    center = head,
+                )
+            }
+        }
+
+        if (blurLayer != null) {
+            val blurScale = 0.35f
+            val bw = (size.width * blurScale).roundToInt().coerceAtLeast(2)
+            val bh = (size.height * blurScale).roundToInt().coerceAtLeast(2)
+            val sx = bw.toFloat() / size.width
+            val sy = bh.toFloat() / size.height
+            val scaledBlurPx = (20.dp.toPx() * blurScale).coerceAtLeast(1f)
+            if (blurLayer.renderEffect == null || abs(lastBlurRadiusPx - scaledBlurPx) > 0.25f) {
+                blurLayer.renderEffect = BlurEffect(
+                    renderEffect = null,
+                    radiusX = scaledBlurPx,
+                    radiusY = scaledBlurPx,
+                    edgeTreatment = TileMode.Clamp,
+                )
+                lastBlurRadiusPx = scaledBlurPx
+            }
+            blurLayer.record(size = IntSize(bw, bh)) {
+                scale(scaleX = sx, scaleY = sy, pivot = Offset.Zero) {
+                    drawBurst()
+                }
+            }
+            scale(scaleX = 1f / sx, scaleY = 1f / sy, pivot = Offset.Zero) {
+                drawLayer(blurLayer)
+            }
+        } else {
+            drawBurst()
         }
     }
 }
@@ -497,13 +511,13 @@ half4 main(float2 fragCoord) {
     float s2 = 0.32 + 0.16 * u_mid;
     float s3 = 0.26 + 0.15 * u_high + 0.10 * u_energy;
 
-    float d1 = length(p - c1);
-    float d2 = length(p - c2);
-    float d3 = length(p - c3);
+    float2 dv1 = p - c1;
+    float2 dv2 = p - c2;
+    float2 dv3 = p - c3;
 
-    float g1 = exp(-(d1 * d1) / max(s1 * s1, 0.03)) * (0.14 + 0.44 * u_bass + 0.40 * u_bassPulse);
-    float g2 = exp(-(d2 * d2) / max(s2 * s2, 0.03)) * (0.12 + 0.42 * u_mid);
-    float g3 = exp(-(d3 * d3) / max(s3 * s3, 0.03)) * (0.10 + 0.38 * u_high + 0.20 * u_energy);
+    float g1 = exp(-dot(dv1, dv1) / max(s1 * s1, 0.03)) * (0.14 + 0.44 * u_bass + 0.40 * u_bassPulse);
+    float g2 = exp(-dot(dv2, dv2) / max(s2 * s2, 0.03)) * (0.12 + 0.42 * u_mid);
+    float g3 = exp(-dot(dv3, dv3) / max(s3 * s3, 0.03)) * (0.10 + 0.38 * u_high + 0.20 * u_energy);
 
     // Fluid audio-reactive silk undulation + beat-pulsing corona around the platter
     float wave1 = sin(p.x * 2.4 - p.y * 1.7 + t * 0.72 + sin(p.y * 1.9 + t * 0.46) * 0.65);

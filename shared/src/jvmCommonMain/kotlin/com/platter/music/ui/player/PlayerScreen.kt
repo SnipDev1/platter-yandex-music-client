@@ -1183,7 +1183,7 @@ private fun PlayerDeckStage(
         ) {
             OrbitalSpectrumHalo(
                 isPlaying = playerState.isVisuallyPlaying,
-                visible = true,
+                visible = !isMenuFlipping,
                 rhythmProvider = rhythmProvider,
                 primaryColor = primaryColor,
                 secondaryColor = secondaryColor,

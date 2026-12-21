@@ -1594,7 +1594,13 @@ fun HolidayRecap2026Overlay(
         }
 
         // 3. Frosted pine-bough garland crowning top bezel
-        Canvas(modifier = Modifier.fillMaxSize()) {
+        val garlandCache = remember { HolidayGarlandCache() }
+        Canvas(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(statusTopDp + 52.dp),
+        ) {
             val w = size.width
             val h = size.height
             if (w <= 2f || h <= 2f) return@Canvas
@@ -1605,6 +1611,7 @@ fun HolidayRecap2026Overlay(
                 width = w,
                 baseY = baseY,
                 isLandscape = isLandscape,
+                cache = garlandCache,
             )
         }
     }

@@ -357,10 +357,11 @@ uniform float uWhiteRainbow;
 half4 main(float2 fragCoord) {
     float rSafe = max(uRadius, 1.0);
     float2 p = (fragCoord - uCenter) / rSafe;
-    float r = length(p);
-    if (r > 1.005 || r < 0.332) {
+    float r2 = dot(p, p);
+    if (r2 > 1.010025 || r2 < 0.110224) {
         return half4(0.0);
     }
+    float r = sqrt(r2);
 
     float hasRing = step(0.5, uRingMode);
     float grooveStart = mix(0.348, 0.408, hasRing);
@@ -429,15 +430,15 @@ half4 main(float2 fragCoord) {
     float anisoEnv2 = (ak3_2 * ak3_2) * grooveZone;
 
     float outerBand = smoothstep(0.84, 0.992, r);
-    float rimFresnel = clamp(0.05 + 0.95 * pow(outerBand, 2.6), 0.0, 1.0);
+    float rimFresnel = outerBand > 0.0 ? clamp(0.05 + 0.95 * pow(outerBand, 2.6), 0.0, 1.0) : 0.05;
     float darkEdge = smoothstep(0.90, 0.972, r) * (1.0 - smoothstep(0.972, 0.996, r));
     float rimMask = smoothstep(0.952, 0.990, r) * (1.0 - smoothstep(0.990, 1.000, r));
     float2 L1dir = normalize(L1.xy);
     float2 L2dir = normalize(L2.xy);
     float2 L3dir = normalize(L3.xy);
-    float rimKey = rimMask * pow(max(0.0, dot(safeP, L1dir)), 2.6);
-    float rimEnv1 = rimMask * pow(max(0.0, dot(safeP, L2dir)), 2.2);
-    float rimEnv2 = rimMask * pow(max(0.0, dot(safeP, L3dir)), 2.2);
+    float rimKey = rimMask > 0.0 ? rimMask * pow(max(0.0, dot(safeP, L1dir)), 2.6) : 0.0;
+    float rimEnv1 = rimMask > 0.0 ? rimMask * pow(max(0.0, dot(safeP, L2dir)), 2.2) : 0.0;
+    float rimEnv2 = rimMask > 0.0 ? rimMask * pow(max(0.0, dot(safeP, L3dir)), 2.2) : 0.0;
     float labelEdge = smoothstep(grooveStart - 0.010, grooveStart + 0.006, r) * (1.0 - smoothstep(grooveStart + 0.006, grooveStart + 0.032, r))
         * (0.45 + 0.55 * max(0.0, dot(safeP, L1dir)));
 

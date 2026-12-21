@@ -284,17 +284,14 @@ class CloudPlaybackSyncClient(
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     if (activeSocket !== webSocket || intentionalStop) return
-                    parseIncomingLyricsUpdatedTrackId(text)?.let { trackId ->
-                        _lyricsUpdatedTrackIds.tryEmit(trackId)
-                        return
-                    }
-                    parseIncomingFriendEvent(text)?.let { ev ->
-                        _friendEvents.tryEmit(ev)
-                        return
-                    }
-                    parseIncomingFrame(text)?.let { state ->
-                        if (state.deviceId != deviceIdProvider()) {
-                            onRemoteStateCallback?.invoke(state)
+                    val frame = runCatching { json.decodeFromString<CloudSyncIncomingFrameWire>(text) }.getOrNull() ?: return
+                    when (frame.type) {
+                        "lyrics_updated" -> frame.trackId.takeIf { it.isNotBlank() }?.let { _lyricsUpdatedTrackIds.tryEmit(it) }
+                        "friend_event" -> _friendEvents.tryEmit(toFriendEvent(frame))
+                        "remote_state" -> toRemotePlaybackState(frame)?.let { state ->
+                            if (state.deviceId != deviceIdProvider()) {
+                                onRemoteStateCallback?.invoke(state)
+                            }
                         }
                     }
                 }
@@ -340,34 +337,28 @@ class CloudPlaybackSyncClient(
         if (frame.type != "lyrics_updated") null else frame.trackId.takeIf { it.isNotBlank() }
     }.getOrNull()
 
-    internal fun parseIncomingFriendEvent(text: String): FriendRealtimeEvent? = runCatching {
-        val frame = json.decodeFromString<CloudSyncIncomingFrameWire>(text)
-        if (frame.type != "friend_event") return null
-        FriendRealtimeEvent(
-            event = frame.event,
-            uid = frame.uid,
-            chatId = frame.chatId,
-            messageId = frame.messageId,
-            emoji = frame.emoji,
-            fromName = frame.fromName,
-            fromAvatarUrl = frame.fromAvatarUrl,
-            trackId = frame.trackId,
-            trackTitle = frame.trackTitle,
-            preview = frame.preview,
-            roomCode = frame.roomCode,
-            online = frame.online,
-            eventId = frame.eventId,
-        )
-    }.getOrNull()
+    private fun toFriendEvent(frame: CloudSyncIncomingFrameWire): FriendRealtimeEvent = FriendRealtimeEvent(
+        event = frame.event,
+        uid = frame.uid,
+        chatId = frame.chatId,
+        messageId = frame.messageId,
+        emoji = frame.emoji,
+        fromName = frame.fromName,
+        fromAvatarUrl = frame.fromAvatarUrl,
+        trackId = frame.trackId,
+        trackTitle = frame.trackTitle,
+        preview = frame.preview,
+        roomCode = frame.roomCode,
+        online = frame.online,
+        eventId = frame.eventId,
+    )
 
-    internal fun parseIncomingFrame(text: String): CloudRemotePlaybackState? = runCatching {
-        val frame = json.decodeFromString<CloudSyncIncomingFrameWire>(text)
-        if (frame.type != "remote_state") return null
+    private fun toRemotePlaybackState(frame: CloudSyncIncomingFrameWire): CloudRemotePlaybackState? {
         val crateDto = frame.crate ?: return null
         if (frame.queue.isEmpty() || frame.deviceId.isBlank()) return null
         val tracks = frame.queue.map { it.toDomain() }
         val safeIdx = frame.currentIndex.coerceIn(0, tracks.lastIndex)
-        CloudRemotePlaybackState(
+        return CloudRemotePlaybackState(
             deviceId = frame.deviceId,
             deviceName = frame.deviceName.ifBlank { "Device" },
             deviceType = frame.deviceType.ifBlank { "ANDROID" },
@@ -381,5 +372,15 @@ class CloudPlaybackSyncClient(
             queue = tracks,
             serverMs = frame.serverMs,
         )
+    }
+
+    internal fun parseIncomingFriendEvent(text: String): FriendRealtimeEvent? = runCatching {
+        val frame = json.decodeFromString<CloudSyncIncomingFrameWire>(text)
+        if (frame.type != "friend_event") null else toFriendEvent(frame)
+    }.getOrNull()
+
+    internal fun parseIncomingFrame(text: String): CloudRemotePlaybackState? = runCatching {
+        val frame = json.decodeFromString<CloudSyncIncomingFrameWire>(text)
+        if (frame.type != "remote_state") null else toRemotePlaybackState(frame)
     }.getOrNull()
 }

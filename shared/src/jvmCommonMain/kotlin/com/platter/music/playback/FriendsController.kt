@@ -148,6 +148,7 @@ class FriendsController(
     val reactionBursts: SharedFlow<IncomingReactionBurst> = _reactionBursts.asSharedFlow()
 
     private var refreshDebounceJob: Job? = null
+    private var presenceRefreshJob: Job? = null
     private var lastSyncedHash: Int = 0
     private var lastLoadedAtMs: Long = 0L
     private var avatarResetByUser: Boolean = false
@@ -255,19 +256,22 @@ class FriendsController(
                     }
                     "presence" -> {
                         _state.update { cur -> mergeFriendPresence(cur, ev.uid, ev.online) }
-                        if (ev.online != false) {
-                            refreshDebounceJob?.cancel()
-                            refreshDebounceJob = scope.launch {
+                        if (ev.online != false && isAppInForeground()) {
+                            presenceRefreshJob?.cancel()
+                            presenceRefreshJob = scope.launch {
                                 delay(450L)
-                                refreshAll(silent = true, includeInbox = false)
+                                if (isAppInForeground()) {
+                                    refreshAll(silent = true, includeInbox = false)
+                                }
                             }
                         }
                     }
                 }
-                if (ev.event != "presence" && ev.event != "chat_read") {
+                if (ev.event != "presence" && ev.event != "chat_read" && isAppInForeground()) {
                     refreshDebounceJob?.cancel()
                     refreshDebounceJob = scope.launch {
                         delay(220L)
+                        if (!isAppInForeground()) return@launch
                         refreshAll(silent = true)
                         val openChat = _state.value.activeChatId
                         if (openChat != null && (ev.chatId == openChat || ev.event == "chat_message" || ev.event == "chat_message_deleted" || ev.event == "chat_reaction" || ev.event == "chat_updated")) {
@@ -343,6 +347,8 @@ class FriendsController(
     fun resetSession() {
         refreshDebounceJob?.cancel()
         refreshDebounceJob = null
+        presenceRefreshJob?.cancel()
+        presenceRefreshJob = null
         lastSyncedHash = 0
         lastLoadedAtMs = 0L
         avatarResetByUser = false

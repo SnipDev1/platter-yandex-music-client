@@ -226,7 +226,7 @@ fun ArtistScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .liquidGlassBackdropSource(artistScrollBackdrop),
+                .liquidGlassBackdropSource(artistScrollBackdrop, minRecordIntervalMs = 48L),
             contentAlignment = Alignment.TopCenter,
         ) {
             Spacer(
@@ -638,16 +638,15 @@ private fun ArtistOrbitalHeroAvatar(
                 val planetUrl = remember(art.coverUri) { art.coverUrl(120) }
                 val angleOffsetDeg = idx * (360f / count)
                 val borderColor = Color.White.copy(alpha = if (deckColors.isDark) 0.28f else 0.74f)
+                val isFront by remember(angleOffsetDeg) {
+                    derivedStateOf {
+                        sin((orbitPhaseDegState.floatValue + angleOffsetDeg) * PI.toFloat() / 180f) > 0f
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .size(26.dp)
-                        .layout { measurable, constraints ->
-                            val placeable = measurable.measure(constraints)
-                            layout(placeable.width, placeable.height) {
-                                val rad = (orbitPhaseDegState.floatValue + angleOffsetDeg) * PI.toFloat() / 180f
-                                placeable.placeRelative(0, 0, zIndex = if (sin(rad) > 0f) 1f else -1f)
-                            }
-                        }
+                        .zIndex(if (isFront) 1f else -1f)
                         .graphicsLayer {
                             val rad = (orbitPhaseDegState.floatValue + angleOffsetDeg) * PI.toFloat() / 180f
                             val sinA = sin(rad)

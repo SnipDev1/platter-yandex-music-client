@@ -485,19 +485,40 @@ class OfflineDownloadManager(
     internal companion object {
         val SAFE_TRACK_ID_REGEX = Regex("^[A-Za-z0-9:_-]{1,64}$")
         val SIZE_SUFFIX_REGEX = Regex("/(?:%%|orig|m?\\d+x\\d+)$", RegexOption.IGNORE_CASE)
+        private val HEX_CHARS = charArrayOf('0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f')
+        private val SHA256_TL = ThreadLocal.withInitial { MessageDigest.getInstance("SHA-256") }
 
         fun canonicalCoverKey(rawUrlOrUri: String): String? {
-            val stripped = rawUrlOrUri.trim()
-                .removePrefix("https://")
-                .removePrefix("http://")
-                .substringBefore('?')
-                .substringBefore('#')
-                .trimEnd('/')
+            val trimmed = rawUrlOrUri.trim()
+            val afterScheme = when {
+                trimmed.startsWith("https://") -> trimmed.substring(8)
+                trimmed.startsWith("http://") -> trimmed.substring(7)
+                else -> trimmed
+            }
+            val qIdx = afterScheme.indexOf('?')
+            val hIdx = afterScheme.indexOf('#')
+            val cutEnd = when {
+                qIdx >= 0 && hIdx >= 0 -> minOf(qIdx, hIdx)
+                qIdx >= 0 -> qIdx
+                hIdx >= 0 -> hIdx
+                else -> afterScheme.length
+            }
+            var end = cutEnd
+            while (end > 0 && afterScheme[end - 1] == '/') end--
+            if (end == 0) return null
+            val stripped = afterScheme.substring(0, end)
             val normalized = stripped.replace(SIZE_SUFFIX_REGEX, "").trimEnd('/')
             if (normalized.isBlank()) return null
-            val digest = MessageDigest.getInstance("SHA-256")
-                .digest(normalized.toByteArray(Charsets.UTF_8))
-            return digest.take(12).joinToString("") { b -> "%02x".format(b.toInt() and 0xFF) }
+            val md = SHA256_TL.get() ?: MessageDigest.getInstance("SHA-256").also { SHA256_TL.set(it) }
+            md.reset()
+            val digest = md.digest(normalized.toByteArray(Charsets.UTF_8))
+            val out = CharArray(24)
+            for (i in 0 until 12) {
+                val v = digest[i].toInt() and 0xFF
+                out[i * 2] = HEX_CHARS[v ushr 4]
+                out[i * 2 + 1] = HEX_CHARS[v and 0x0F]
+            }
+            return String(out)
         }
     }
 }
