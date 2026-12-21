@@ -63,6 +63,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -83,6 +84,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
@@ -112,6 +114,7 @@ import androidx.compose.ui.platform.LocalGraphicsContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -151,6 +154,9 @@ import com.platter.music.ui.holiday.HOLIDAY_FROST_VIGNETTE_AGSL
 import com.platter.music.ui.holiday.HOLIDAY_RECAP_AURORA_AGSL
 import com.platter.music.ui.holiday.nextHolidayFrostSeed
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.abs
@@ -239,6 +245,12 @@ private class CachedAndroidGlassEffect(
     var darkEdgeFactor: Float = -1f,
     var effect: androidx.compose.ui.graphics.RenderEffect? = null,
     var lastRecordNanos: Long = 0L,
+    var bakedBitmap: ImageBitmap? = null,
+    var bakedGen: Int = -1,
+    var desiredGen: Int = 0,
+    var scheduledGen: Int = -1,
+    var bakeJob: Job? = null,
+    var disposed: Boolean = false,
     var lastStaticBitmap0: Any? = null,
     var staticBitmapShader0: BitmapShader? = null,
     var lastStaticBitmap1: Any? = null,
@@ -457,13 +469,22 @@ actual fun rememberPlatformLiquidGlassModifier(
     val panelLayerRef = remember { arrayOfNulls<GraphicsLayer>(1) }
     val runtimeShader = remember { RuntimeShader(LIQUID_GLASS_AGSL_SHADER) }
     val cachedEffect = remember { CachedAndroidGlassEffect() }
+    val bakeScope = rememberCoroutineScope()
+    var bakedTick by remember { mutableIntStateOf(0) }
     var panelBasePos by remember { mutableStateOf(Offset.Zero) }
     val latestTranslationOffsetProvider by rememberUpdatedState(translationOffsetProvider)
     val latestRestingRootPositionProvider by rememberUpdatedState(restingRootPositionProvider)
     val latestLiveGlassStyleProvider by rememberUpdatedState(liveGlassStyleProvider)
 
     DisposableEffect(graphicsContext) {
+        cachedEffect.disposed = false
         onDispose {
+            cachedEffect.disposed = true
+            cachedEffect.bakeJob?.cancel()
+            cachedEffect.bakeJob = null
+            cachedEffect.bakedBitmap = null
+            cachedEffect.bakedGen = -1
+            cachedEffect.scheduledGen = -1
             panelLayerRef[0]?.let { layer ->
                 layer.renderEffect = null
                 graphicsContext.releaseGraphicsLayer(layer)
@@ -654,7 +675,9 @@ actual fun rememberPlatformLiquidGlassModifier(
                     cachedEffect.lastRecordNanos == 0L ||
                     (nowNs - cachedEffect.lastRecordNanos) >= backdropMinIntervalMs * 1_000_000L
 
+                var layerDirty = false
                 if (geometryOrSourceChanged || (versionChanged && intervalElapsed)) {
+                    layerDirty = true
                     if (usedSharedBlur && activeBackdrop.blurredSourceWidth > 0 && activeBackdrop.blurredSourceHeight > 0) {
                         val sx = activeBackdrop.blurredWidth.toFloat() / activeBackdrop.blurredSourceWidth.toFloat()
                         val sy = activeBackdrop.blurredHeight.toFloat() / activeBackdrop.blurredSourceHeight.toFloat()
@@ -761,16 +784,57 @@ actual fun rememberPlatformLiquidGlassModifier(
                     cachedEffect.darkEdgeFactor = darkEdgeFactor
                     cachedEffect.effect = nextComposeEffect
                     panelLayer.renderEffect = nextComposeEffect
+                    layerDirty = true
                 }
                 if (panelLayer.renderEffect !== cachedEffect.effect) {
                     panelLayer.renderEffect = cachedEffect.effect
                 }
-                if (panelScale < 1f) {
-                    scale(scaleX = size.width / pw.toFloat(), scaleY = size.height / ph.toFloat(), pivot = Offset.Zero) {
+                @Suppress("UNUSED_VARIABLE")
+                val bakeRead = bakedTick
+                if (layerDirty && panelScale < 1f) {
+                    cachedEffect.desiredGen += 1
+                    if (geometryOrSourceChanged || paramsChanged) {
+                        cachedEffect.bakedBitmap = null
+                        cachedEffect.bakedGen = -1
+                    }
+                }
+                val baked = if (panelScale < 1f && cachedEffect.bakedGen == cachedEffect.desiredGen) {
+                    cachedEffect.bakedBitmap
+                } else {
+                    null
+                }
+                if (baked != null) {
+                    drawImage(
+                        image = baked,
+                        dstOffset = IntOffset.Zero,
+                        dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1)),
+                        filterQuality = FilterQuality.Low,
+                    )
+                } else {
+                    if (panelScale < 1f) {
+                        scale(scaleX = size.width / pw.toFloat(), scaleY = size.height / ph.toFloat(), pivot = Offset.Zero) {
+                            drawLayer(panelLayer)
+                        }
+                        if (cachedEffect.scheduledGen != cachedEffect.desiredGen) {
+                            val targetGen = cachedEffect.desiredGen
+                            cachedEffect.scheduledGen = targetGen
+                            cachedEffect.bakeJob?.cancel()
+                            // Flatten settled RenderEffect panelLayer into a flat Bitmap to stop per-frame blur+AGSL re-evaluation during scroll.
+                            cachedEffect.bakeJob = bakeScope.launch {
+                                delay(120L)
+                                if (cachedEffect.disposed || cachedEffect.desiredGen != targetGen) return@launch
+                                val layer = panelLayerRef[0] ?: return@launch
+                                if (layer.size.width <= 1 || layer.size.height <= 1) return@launch
+                                val snapshot = runCatching { layer.toImageBitmap() }.getOrNull() ?: return@launch
+                                if (cachedEffect.disposed || cachedEffect.desiredGen != targetGen || snapshot.width <= 1 || snapshot.height <= 1) return@launch
+                                cachedEffect.bakedBitmap = snapshot
+                                cachedEffect.bakedGen = targetGen
+                                bakedTick += 1
+                            }
+                        }
+                    } else {
                         drawLayer(panelLayer)
                     }
-                } else {
-                    drawLayer(panelLayer)
                 }
             } else {
                 drawRect(color = drawTint)
