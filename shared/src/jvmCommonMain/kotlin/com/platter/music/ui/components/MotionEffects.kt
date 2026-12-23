@@ -131,12 +131,38 @@ fun HoldReactionButton(
                     }
                 }
             }
-            .pointerInput(enabled) {
+            .pointerInput(enabled, uiActions.isDesktop) {
                 val maxDriftPx = viewConfig.touchSlop * 2.2f
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     if (!latestEnabled) return@awaitEachGesture
                     down.consume()
+                    if (uiActions.isDesktop) {
+                        var releasedInBounds = false
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!ch.pressed) {
+                                ch.consume()
+                                releasedInBounds = hypot(ch.position.x - down.position.x, ch.position.y - down.position.y) <= maxDriftPx
+                                break
+                            }
+                        }
+                        if (releasedInBounds && latestEnabled) {
+                            latestOnTriggered()
+                            if (latestCelebrate) {
+                                latestOnBurst()
+                                scope.launch {
+                                    popScale.snapTo(1.30f)
+                                    popScale.animateTo(
+                                        targetValue = 1f,
+                                        animationSpec = spring(dampingRatio = 0.50f, stiffness = Spring.StiffnessMedium),
+                                    )
+                                }
+                            }
+                        }
+                        return@awaitEachGesture
+                    }
                     isHolding = true
                     var committed = false
 
@@ -532,14 +558,14 @@ half4 main(float2 fragCoord) {
     float corona = exp(-(ringDelta * ringDelta) * 8.5) * (0.06 + 0.28 * u_bass + 0.30 * u_bassPulse);
 
     float lightModeBoost = clamp(max(1.0 - u_isDark, smoothstep(0.25, 0.75, u_coverWhiteness)), 0.0, 1.0);
-    float3 pri = mix(u_primary, u_primary * 0.76, lightModeBoost * 0.55);
-    float3 sec = mix(u_secondary, u_secondary * 0.76, lightModeBoost * 0.55);
-    float3 hi = mix(u_highlight, mix(u_highlight, u_secondary, 0.45), lightModeBoost * 0.65);
+    float3 pri = mix(u_primary, u_primary * 0.82, lightModeBoost * 0.35);
+    float3 sec = mix(u_secondary, u_secondary * 0.82, lightModeBoost * 0.35);
+    float3 hi = mix(u_highlight, mix(u_highlight, u_secondary, 0.52), lightModeBoost * 0.55);
 
     float3 rgb = pri * (g1 + corona * 0.75) + sec * (g2 + corona * 0.35) + hi * (g3 + caustic);
     float rawAlpha = (g1 * 0.48 + g2 * 0.44 + g3 * 0.40 + caustic * 0.44 + corona * 0.42);
-    float baseScale = mix(0.62, 0.78, u_isDark);
-    float outAlpha = clamp(rawAlpha * baseScale * u_intensity, 0.0, 0.68);
+    float baseScale = mix(0.84, 0.78, u_isDark);
+    float outAlpha = clamp(rawAlpha * baseScale * u_intensity, 0.0, 0.74);
     float weightSum = max(g1 + g2 + g3 + caustic + corona, 0.001);
     float3 normRgb = clamp(rgb / weightSum, 0.0, 1.0);
     return half4(clamp(normRgb * outAlpha, 0.0, 1.0), outAlpha);
@@ -706,7 +732,7 @@ internal fun FallbackLivingLightAuroraCanvas(
         val high = highProvider()
         val bassPulse = bassPulseProvider()
         val energy = energyProvider()
-        val alphaBase = (if (isDark) 0.42f else if (coverWhiteness > 0.55f) 0.34f else 0.28f) * intensity
+        val alphaBase = (if (isDark) 0.42f else if (coverWhiteness > 0.55f) 0.46f else 0.42f) * intensity
 
         val c1 = Offset(
             center.x + minDim * (0.24f * cos(t * 0.42f)),
@@ -1026,16 +1052,10 @@ private fun OrbitalSpectrumHaloCanvas(
                 abs(brushCache.lastLiveDarkMix - ld) > 0.01f ||
                 abs(brushCache.lastLiveWhiteness - lw) > 0.01f
             ) {
-                val whiteRamp = ((lw - 0.50f) / 0.15f).coerceIn(0f, 1f)
-                val lightExposure = maxOf((1f - ld).coerceIn(0f, 1f), whiteRamp)
-                val contrastTint = 0.45f * lightExposure
-                val c1 = lerp(lp, Color(0xFF1F2433), contrastTint * 0.45f)
-                val c2 = lerp(ls, Color(0xFF1E2B44), contrastTint * 0.40f)
-                val whiteHighlight = 0.56f + (0.25f - 0.56f) * lightExposure
-                val c3 = lerp(lerp(c1, c2, 0.5f), Color.White, whiteHighlight)
-                brushCache.cachedLiveC1 = c1
-                brushCache.cachedLiveC2 = c2
-                brushCache.cachedLiveC3 = c3
+                val adapted = adaptOrbitalHaloColors(lp, ls, ld, lw)
+                brushCache.cachedLiveC1 = adapted.first
+                brushCache.cachedLiveC2 = adapted.second
+                brushCache.cachedLiveC3 = adapted.third
                 brushCache.lastLivePrimary = lp
                 brushCache.lastLiveSecondary = ls
                 brushCache.lastLiveDarkMix = ld
@@ -1119,11 +1139,11 @@ private fun OrbitalSpectrumHaloCanvas(
         }
         val effDarkMix = liveAccent?.darkMix ?: if (isDark) 1f else 0f
         val effWhiteness = liveAccent?.coverWhiteness ?: coverWhiteness
-        val lightBoost = 1f + 0.15f * maxOf(
+        val lightBoost = 1f + 0.42f * maxOf(
             (1f - effDarkMix).coerceIn(0f, 1f),
             ((effWhiteness - 0.50f) / 0.15f).coerceIn(0f, 1f),
         )
-        val coronaAlpha = (alpha * (0.14f + 0.22f * energy + 0.16f * bassP) * lightBoost).coerceIn(0f, 0.44f)
+        val coronaAlpha = (alpha * (0.14f + 0.22f * energy + 0.16f * bassP) * lightBoost).coerceIn(0f, 0.62f)
 
         val drawHaloContent: DrawScope.() -> Unit = {
             if (coronaAlpha > 0.004f) {
@@ -1171,8 +1191,8 @@ private fun OrbitalSpectrumHaloCanvas(
                 }
                 path.close()
 
-                val gAlpha = (glowAlpha * alpha * lightBoost).coerceIn(0f, 0.72f)
-                val cAlpha = (coreAlpha * alpha * lightBoost).coerceIn(0f, 0.85f)
+                val gAlpha = (glowAlpha * alpha * lightBoost).coerceIn(0f, 0.88f)
+                val cAlpha = (coreAlpha * alpha * lightBoost).coerceIn(0f, 0.96f)
                 val gBrush = brushCache.glowBrushes[ribbonIdx]
                 val cBrush = brushCache.coreBrushes[ribbonIdx]
                 if (canBlur) {
@@ -1236,7 +1256,7 @@ private fun OrbitalSpectrumHaloCanvas(
             val bh = (size.height * blurScale).roundToInt().coerceAtLeast(2)
             val sx = bw.toFloat() / size.width
             val sy = bh.toFloat() / size.height
-            val scaledBlurPx = (12.dp.toPx() * blurScale).coerceAtLeast(1f)
+            val scaledBlurPx = (8.5.dp.toPx() * blurScale).coerceAtLeast(1f)
             if (blurLayer.renderEffect == null || abs(lastBlurRadiusPx - scaledBlurPx) > 0.25f) {
                 blurLayer.renderEffect = BlurEffect(
                     renderEffect = null,
@@ -1287,10 +1307,46 @@ private fun adaptOrbitalHaloColors(
 ): Triple<Color, Color, Color> {
     val whiteRamp = ((coverWhiteness - 0.50f) / 0.15f).coerceIn(0f, 1f)
     val lightExposure = maxOf((1f - darkMix).coerceIn(0f, 1f), whiteRamp)
-    val contrastTint = 0.45f * lightExposure
-    val c1 = lerp(primaryColor, Color(0xFF1F2433), contrastTint * 0.45f)
-    val c2 = lerp(secondaryColor, Color(0xFF1E2B44), contrastTint * 0.40f)
-    val whiteHighlight = 0.56f + (0.25f - 0.56f) * lightExposure
+    val c1 = boostLightHaloColor(primaryColor, lightExposure)
+    val c2 = boostLightHaloColor(secondaryColor, lightExposure)
+    val whiteHighlight = 0.56f + (0.20f - 0.56f) * lightExposure
     val c3 = lerp(lerp(c1, c2, 0.5f), Color.White, whiteHighlight)
     return Triple(c1, c2, c3)
+}
+
+private fun boostLightHaloColor(color: Color, lightExposure: Float): Color {
+    if (lightExposure <= 0.01f) return color
+    val r = color.red
+    val g = color.green
+    val b = color.blue
+    val maxC = maxOf(r, g, b)
+    val minC = minOf(r, g, b)
+    val d = maxC - minC
+    val l = (maxC + minC) * 0.5f
+    val s = if (d < 1e-4f) 0f else d / (1f - abs(2f * l - 1f)).coerceAtLeast(1e-4f)
+    if (s < 0.08f) {
+        val targetL = l.coerceIn(0.38f, 0.48f)
+        val neutral = Color(targetL, targetL, targetL, color.alpha)
+        return lerp(color, neutral, lightExposure)
+    }
+    var h = when (maxC) {
+        r -> ((g - b) / d) % 6f
+        g -> (b - r) / d + 2f
+        else -> (r - g) / d + 4f
+    } * 60f
+    if (h < 0f) h += 360f
+    val targetS = maxOf(s, 0.80f).coerceIn(0f, 0.96f)
+    val targetL = l.coerceIn(0.38f, 0.48f)
+    val c = (1f - abs(2f * targetL - 1f)) * targetS
+    val x = c * (1f - abs((h / 60f) % 2f - 1f))
+    val m = targetL - c * 0.5f
+    val (rr, gg, bb) = when {
+        h < 60f -> Triple(c, x, 0f)
+        h < 120f -> Triple(x, c, 0f)
+        h < 180f -> Triple(0f, c, x)
+        h < 240f -> Triple(0f, x, c)
+        h < 300f -> Triple(x, 0f, c)
+        else -> Triple(c, 0f, x)
+    }
+    return lerp(color, Color(rr + m, gg + m, bb + m, color.alpha), lightExposure)
 }

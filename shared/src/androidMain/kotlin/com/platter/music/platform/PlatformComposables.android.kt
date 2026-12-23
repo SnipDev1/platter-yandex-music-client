@@ -32,6 +32,8 @@ import androidx.activity.compose.BackHandler
 import androidx.annotation.ChecksSdkIntAtLeast
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -63,7 +65,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -154,9 +155,6 @@ import com.platter.music.ui.holiday.HOLIDAY_FROST_VIGNETTE_AGSL
 import com.platter.music.ui.holiday.HOLIDAY_RECAP_AURORA_AGSL
 import com.platter.music.ui.holiday.nextHolidayFrostSeed
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.abs
@@ -246,13 +244,6 @@ private class CachedAndroidGlassEffect(
     var effect: androidx.compose.ui.graphics.RenderEffect? = null,
     var lastRecordNanos: Long = 0L,
     var lastWasStaticLayer: Boolean = false,
-    var bakedBitmap: ImageBitmap? = null,
-    var bakedGen: Int = -1,
-    var desiredGen: Int = 0,
-    var scheduledGen: Int = -1,
-    var bakeJob: Job? = null,
-    var lastBakeCompletedNanos: Long = 0L,
-    var disposed: Boolean = false,
     var lastStaticBitmap0: Any? = null,
     var staticBitmapShader0: BitmapShader? = null,
     var lastStaticBitmap1: Any? = null,
@@ -346,7 +337,9 @@ actual fun updatePlatformStaticAmbientBackdrop(
         ambientGradColors[0] = topColor.copy(alpha = (topGradAlpha * intensity).coerceIn(0f, 1f)).toArgb()
         ambientGradColors[1] = midColor.copy(alpha = (midGradAlpha * intensity).coerceIn(0f, 1f)).toArgb()
         ambientGradColors[2] = midColor.copy(alpha = (lowGradAlpha * intensity).coerceIn(0f, 1f)).toArgb()
-        ambientGradColors[3] = backgroundColor.copy(alpha = 0.82f).toArgb()
+        val bgLuma = backgroundColor.red * 0.299f + backgroundColor.green * 0.587f + backgroundColor.blue * 0.114f
+        val bottomFadeAlpha = 0.60f + 0.22f * ((0.55f - bgLuma) / 0.45f).coerceIn(0f, 1f)
+        ambientGradColors[3] = backgroundColor.copy(alpha = bottomFadeAlpha).toArgb()
         ambientGradPaint.shader = LinearGradient(
             0f,
             0f,
@@ -469,25 +462,21 @@ actual fun rememberPlatformLiquidGlassModifier(
 
     val graphicsContext = LocalGraphicsContext.current
     val panelLayerRef = remember { arrayOfNulls<GraphicsLayer>(1) }
+    val flattenedLayerRef = remember { arrayOfNulls<GraphicsLayer>(1) }
     val runtimeShader = remember { RuntimeShader(LIQUID_GLASS_AGSL_SHADER) }
     val cachedEffect = remember { CachedAndroidGlassEffect() }
-    val bakeScope = rememberCoroutineScope()
-    var bakedTick by remember { mutableIntStateOf(0) }
     var panelBasePos by remember { mutableStateOf(Offset.Zero) }
     val latestTranslationOffsetProvider by rememberUpdatedState(translationOffsetProvider)
     val latestRestingRootPositionProvider by rememberUpdatedState(restingRootPositionProvider)
     val latestLiveGlassStyleProvider by rememberUpdatedState(liveGlassStyleProvider)
 
     DisposableEffect(graphicsContext) {
-        cachedEffect.disposed = false
         onDispose {
-            cachedEffect.disposed = true
-            cachedEffect.bakeJob?.cancel()
-            cachedEffect.bakeJob = null
-            cachedEffect.bakedBitmap = null
-            cachedEffect.bakedGen = -1
-            cachedEffect.scheduledGen = -1
-            cachedEffect.lastBakeCompletedNanos = 0L
+            flattenedLayerRef[0]?.let { layer ->
+                layer.renderEffect = null
+                graphicsContext.releaseGraphicsLayer(layer)
+                flattenedLayerRef[0] = null
+            }
             panelLayerRef[0]?.let { layer ->
                 layer.renderEffect = null
                 graphicsContext.releaseGraphicsLayer(layer)
@@ -616,11 +605,11 @@ actual fun rememberPlatformLiquidGlassModifier(
                     val staticColorOrPosDirty = cachedEffect.lastSourceVersion != staticVer ||
                         cachedEffect.tintArgb != drawTintArgb ||
                         abs(cachedEffect.darkMix - drawDarkMix) > 0.02f ||
-                        abs(dx - cachedEffect.lastDx) > 24f ||
-                        abs(dy - cachedEffect.lastDy) > 24f
+                        abs(dx - cachedEffect.lastDx) > 12f ||
+                        abs(dy - cachedEffect.lastDy) > 12f
                     val nowNs = if (!staticGeomDirty && staticColorOrPosDirty) System.nanoTime() else 0L
                     val staticDirty = staticGeomDirty ||
-                        (staticColorOrPosDirty && (cachedEffect.lastRecordNanos == 0L || (nowNs - cachedEffect.lastRecordNanos) >= 64_000_000L))
+                        (staticColorOrPosDirty && (cachedEffect.lastRecordNanos == 0L || (nowNs - cachedEffect.lastRecordNanos) >= 24_000_000L))
                     if (staticDirty) {
                         val bgShader = cachedEffect.resolveStaticBitmapShader(staticBmp)
                         cachedEffect.staticMatrix.setScale(
@@ -858,55 +847,22 @@ actual fun rememberPlatformLiquidGlassModifier(
                 if (panelLayer.renderEffect !== cachedEffect.effect) {
                     panelLayer.renderEffect = cachedEffect.effect
                 }
-                @Suppress("UNUSED_VARIABLE")
-                val bakeRead = bakedTick
-                if (layerDirty && panelScale < 1f) {
-                    cachedEffect.desiredGen += 1
-                    if (geometryOrSourceChanged || paramsChanged) {
-                        cachedEffect.bakedBitmap = null
-                        cachedEffect.bakedGen = -1
+                if (panelScale < 1f) {
+                    // Flatten RenderEffect into a second GPU Offscreen layer so child scrolls skip re-blurring with zero toImageBitmap() flicker.
+                    val flatLayer = flattenedLayerRef[0] ?: graphicsContext.createGraphicsLayer().also {
+                        it.compositingStrategy = CompositingStrategy.Offscreen
+                        flattenedLayerRef[0] = it
                     }
-                }
-                val baked = if (panelScale < 1f) cachedEffect.bakedBitmap else null
-                if (panelScale < 1f &&
-                    backdropMinIntervalMs >= 400L &&
-                    cachedEffect.scheduledGen != cachedEffect.desiredGen &&
-                    (cachedEffect.bakedBitmap == null ||
-                        (cachedEffect.bakedGen != cachedEffect.desiredGen &&
-                            (System.nanoTime() - cachedEffect.lastBakeCompletedNanos) >= 2_500_000_000L))
-                ) {
-                    val targetGen = cachedEffect.desiredGen
-                    cachedEffect.scheduledGen = targetGen
-                    cachedEffect.bakeJob?.cancel()
-                    // Flatten settled RenderEffect panelLayer into a flat Bitmap to stop per-frame blur+AGSL re-evaluation during scroll.
-                    cachedEffect.bakeJob = bakeScope.launch {
-                        delay(360L)
-                        if (cachedEffect.disposed || cachedEffect.desiredGen != targetGen) return@launch
-                        val layer = panelLayerRef[0] ?: return@launch
-                        if (layer.size.width <= 1 || layer.size.height <= 1) return@launch
-                        val snapshot = runCatching { layer.toImageBitmap() }.getOrNull() ?: return@launch
-                        if (cachedEffect.disposed || cachedEffect.desiredGen != targetGen || snapshot.width <= 1 || snapshot.height <= 1) return@launch
-                        cachedEffect.bakedBitmap = snapshot
-                        cachedEffect.bakedGen = targetGen
-                        cachedEffect.lastBakeCompletedNanos = System.nanoTime()
-                        bakedTick += 1
-                    }
-                }
-                if (baked != null) {
-                    drawImage(
-                        image = baked,
-                        dstOffset = IntOffset.Zero,
-                        dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1)),
-                        filterQuality = FilterQuality.Low,
-                    )
-                } else {
-                    if (panelScale < 1f) {
-                        scale(scaleX = size.width / pw.toFloat(), scaleY = size.height / ph.toFloat(), pivot = Offset.Zero) {
+                    if (layerDirty || flatLayer.size.width != pw || flatLayer.size.height != ph) {
+                        flatLayer.record(size = IntSize(pw, ph)) {
                             drawLayer(panelLayer)
                         }
-                    } else {
-                        drawLayer(panelLayer)
                     }
+                    scale(scaleX = size.width / pw.toFloat(), scaleY = size.height / ph.toFloat(), pivot = Offset.Zero) {
+                        drawLayer(flatLayer)
+                    }
+                } else {
+                    drawLayer(panelLayer)
                 }
             } else {
                 drawRect(color = drawTint)
@@ -2111,6 +2067,20 @@ actual fun PlatformRztWebView(
 
 actual fun tracksKeyboardShortcutFocus(): Boolean = false
 
+@Composable
+actual fun PlatformVerticalScrollbar(
+    listState: LazyListState,
+    modifier: Modifier,
+) = Unit
+
+@Composable
+actual fun PlatformVerticalScrollbar(
+    scrollState: ScrollState,
+    modifier: Modifier,
+) = Unit
+
+actual fun Modifier.desktopRightClick(onRightClick: () -> Unit): Modifier = this
+
 private object AndroidHolidayShaderHelper {
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     fun compile(name: String, agsl: String): RuntimeShader? = runCatching {
@@ -2160,7 +2130,7 @@ actual fun PlatformHolidayFrostVignette(
         val darkMix = live?.darkMix ?: if (isDark) 1f else 0f
         val envPri = live?.primary ?: fallbackScheme.primary
         val envSec = live?.secondary ?: fallbackScheme.secondary
-        val baseFrost = lerp(Color(0xFF4C7BA6), Color(0xFFC5EBFF), darkMix)
+        val baseFrost = lerp(Color(0xFF28598A), Color(0xFFC5EBFF), darkMix)
         val envFrost = lerp(
             lerp(envPri, Color(0xFF1F3852), 0.22f),
             lerp(envPri, Color.White, 0.28f),
@@ -2180,14 +2150,14 @@ actual fun PlatformHolidayFrostVignette(
             val colorChanged = cacheKey[2] != darkQ || cacheKey[3] != priQ || cacheKey[4] != secQ
             val nowNs = if (!layoutChanged && colorChanged) System.nanoTime() else 0L
             if (layoutChanged || (colorChanged && (lastColorBakeNs[0] == 0L || (nowNs - lastColorBakeNs[0]) >= 120_000_000L))) {
-                val baseWarm = Color(0xFFE6F4FF)
+                val baseWarm = lerp(Color(0xFF5A9AD0), Color(0xFFE6F4FF), darkMix)
                 val envWarm = lerp(envSec, lerp(envSec, Color.White, 0.24f), darkMix)
                 val warmTint = lerp(baseWarm, envWarm, 0.68f)
                 shader.setFloatUniform("u_resolution", bw.toFloat(), bh.toFloat())
                 shader.setFloatUniform("u_time", tVal)
                 shader.setFloatUniform("u_frostColor", frostColor.red, frostColor.green, frostColor.blue)
                 shader.setFloatUniform("u_warmTint", warmTint.red, warmTint.green, warmTint.blue)
-                shader.setFloatUniform("u_strength", 0.78f + (0.88f - 0.78f) * darkMix)
+                shader.setFloatUniform("u_strength", 0.96f + (0.88f - 0.96f) * darkMix)
                 shader.setFloatUniform("u_warmMix", 0.44f)
                 nativePaint.shader = null
                 nativePaint.shader = shader

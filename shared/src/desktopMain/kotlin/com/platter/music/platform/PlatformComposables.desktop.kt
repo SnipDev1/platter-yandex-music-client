@@ -1,7 +1,14 @@
 package com.platter.music.platform
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -219,7 +226,7 @@ fun updateDesktopSoftwareRenderFromWindow(window: AwtWindow?): Boolean {
 
 actual fun supportsAmbientImageBlur(): Boolean = !desktopSoftwareRenderDetected
 
-actual fun usesLiveAmbientCoverBlur(): Boolean = supportsAmbientImageBlur()
+actual fun usesLiveAmbientCoverBlur(): Boolean = false
 
 actual fun Modifier.platformAmbientBlur(radius: Dp): Modifier =
     if (desktopSoftwareRenderDetected) this else this.blur(radius)
@@ -285,6 +292,8 @@ private class CachedDesktopGlassEffect(
     var cachedStaticDy: Float = Float.NaN,
     var cachedStaticSrcW: Float = Float.NaN,
     var cachedStaticSrcH: Float = Float.NaN,
+    var cachedStaticBuilder: RuntimeShaderBuilder? = null,
+    var cachedStaticEffectRef: RuntimeEffect? = null,
 )
 
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.ensureDesktopSharedBlurredBackdrop(
@@ -412,11 +421,13 @@ actual fun updatePlatformStaticAmbientBackdrop(
             drawScaledBlurCover(overlayCoverImage, overlayCoverAlpha * intensity)
         }
 
+        val bgLuma = backgroundColor.red * 0.299f + backgroundColor.green * 0.587f + backgroundColor.blue * 0.114f
+        val bottomFadeAlpha = 0.60f + 0.22f * ((0.55f - bgLuma) / 0.45f).coerceIn(0f, 1f)
         val gradColors = intArrayOf(
             topColor.copy(alpha = (topGradAlpha * intensity).coerceIn(0f, 1f)).toArgb(),
             midColor.copy(alpha = (midGradAlpha * intensity).coerceIn(0f, 1f)).toArgb(),
             midColor.copy(alpha = (lowGradAlpha * intensity).coerceIn(0f, 1f)).toArgb(),
-            backgroundColor.copy(alpha = 0.82f).toArgb(),
+            backgroundColor.copy(alpha = bottomFadeAlpha).toArgb(),
         )
         val gradShader = SkiaShader.makeLinearGradient(
             0f, 0f, 0f, bh.toFloat(),
@@ -499,6 +510,9 @@ actual fun rememberPlatformLiquidGlassModifier(
             runCatching { cachedEffect.cachedStaticShader?.close() }
             cachedEffect.cachedStaticShader = null
             cachedEffect.cachedStaticImage = null
+            runCatching { cachedEffect.cachedStaticBuilder?.close() }
+            cachedEffect.cachedStaticBuilder = null
+            cachedEffect.cachedStaticEffectRef = null
             runCatching { cachedEffect.directPaint.close() }
         }
     }
@@ -591,7 +605,15 @@ actual fun rememberPlatformLiquidGlassModifier(
                     }
                     val bgShader = cachedEffect.cachedStaticShader
                     if (bgShader != null) {
-                        val builder = RuntimeShaderBuilder(effect)
+                        val builder = if (cachedEffect.cachedStaticEffectRef === effect && cachedEffect.cachedStaticBuilder != null) {
+                            cachedEffect.cachedStaticBuilder!!
+                        } else {
+                            runCatching { cachedEffect.cachedStaticBuilder?.close() }
+                            RuntimeShaderBuilder(effect).also {
+                                cachedEffect.cachedStaticBuilder = it
+                                cachedEffect.cachedStaticEffectRef = effect
+                            }
+                        }
                         var glassShader: SkiaShader? = null
                         try {
                             builder.child("u_bg", bgShader)
@@ -621,7 +643,6 @@ actual fun rememberPlatformLiquidGlassModifier(
                             cachedEffect.directPaint.shader = null
                         } finally {
                             glassShader?.close()
-                            builder.close()
                         }
                     } else {
                         drawRect(color = drawTint)
@@ -1699,6 +1720,37 @@ actual fun PlatformRztWebView(
 actual fun tracksKeyboardShortcutFocus(): Boolean = true
 
 @Composable
+actual fun PlatformVerticalScrollbar(
+    listState: LazyListState,
+    modifier: Modifier,
+) {
+    VerticalScrollbar(
+        adapter = rememberScrollbarAdapter(listState),
+        modifier = modifier,
+    )
+}
+
+@Composable
+actual fun PlatformVerticalScrollbar(
+    scrollState: ScrollState,
+    modifier: Modifier,
+) {
+    VerticalScrollbar(
+        adapter = rememberScrollbarAdapter(scrollState),
+        modifier = modifier,
+    )
+}
+
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+actual fun Modifier.desktopRightClick(onRightClick: () -> Unit): Modifier =
+    this.onPointerEvent(PointerEventType.Press) { event ->
+        if (event.buttons.isSecondaryPressed) {
+            onRightClick()
+            event.changes.forEach { it.consume() }
+        }
+    }
+
+@Composable
 actual fun PlatformHolidayFrostVignette(
     isDark: Boolean,
     timeSecProvider: () -> Float,
@@ -1729,7 +1781,7 @@ actual fun PlatformHolidayFrostVignette(
         val darkMix = live?.darkMix ?: if (isDark) 1f else 0f
         val envPri = live?.primary ?: fallbackScheme.primary
         val envSec = live?.secondary ?: fallbackScheme.secondary
-        val baseFrost = lerp(Color(0xFF4C7BA6), Color(0xFFC5EBFF), darkMix)
+        val baseFrost = lerp(Color(0xFF28598A), Color(0xFFC5EBFF), darkMix)
         val envFrost = lerp(
             lerp(envPri, Color(0xFF1F3852), 0.22f),
             lerp(envPri, Color.White, 0.28f),
@@ -1749,14 +1801,14 @@ actual fun PlatformHolidayFrostVignette(
             val colorChanged = cacheKey[3] != priQ || cacheKey[4] != secQ
             val nowNs = if (!layoutChanged && colorChanged) System.nanoTime() else 0L
             if (layoutChanged || (colorChanged && (lastColorBakeNs[0] == 0L || (nowNs - lastColorBakeNs[0]) >= 120_000_000L))) {
-                val baseWarm = Color(0xFFE6F4FF)
+                val baseWarm = lerp(Color(0xFF5A9AD0), Color(0xFFE6F4FF), darkMix)
                 val envWarm = lerp(envSec, lerp(envSec, Color.White, 0.24f), darkMix)
                 val warmTint = lerp(baseWarm, envWarm, 0.68f)
                 builder.uniform("u_resolution", bw.toFloat(), bh.toFloat())
                 builder.uniform("u_time", tVal)
                 builder.uniform("u_frostColor", frostColor.red, frostColor.green, frostColor.blue)
                 builder.uniform("u_warmTint", warmTint.red, warmTint.green, warmTint.blue)
-                builder.uniform("u_strength", 0.78f + (0.88f - 0.78f) * darkMix)
+                builder.uniform("u_strength", 0.96f + (0.88f - 0.96f) * darkMix)
                 builder.uniform("u_warmMix", 0.44f)
                 val shader = builder.makeShader()
                 try {
@@ -1945,6 +1997,8 @@ actual fun Modifier.platformHolidayButtonFrost(
     val effect = DesktopShaderCache.holidayButtonIceEffect
     val builder = remember(effect) { effect?.let(::RuntimeShaderBuilder) }
     val skiaPaint = remember { SkiaPaint().apply { isAntiAlias = true } }
+    val frostLayer = rememberGraphicsLayer()
+    val frostKey = remember { FloatArray(10) { Float.NaN } }
     val stableSeed = remember { nextHolidayFrostSeed() }
     val clipOutlinePath = remember { Path() }
     val liveAccentProvider = LocalPlatterLiveAccentProvider.current
@@ -2007,32 +2061,63 @@ actual fun Modifier.platformHolidayButtonFrost(
         clipPath(clipOutlinePath) {
             if (builder != null && !desktopSoftwareRenderDetected) {
                 val bandPx = (if (isStrong) 8.0f else 6.6f).dp.toPx().coerceAtMost(minOf(shaderW, shaderH) * 0.36f)
-                builder.uniform("u_resolution", shaderW, shaderH)
-                builder.uniform("u_cornerRadii", tr, br, tl, bl)
-                builder.uniform("u_isDark", darkMix)
-                builder.uniform("u_density", density)
-                builder.uniform("u_iceBandPx", bandPx)
-                builder.uniform("u_frostStrength", 0.92f)
-                builder.uniform("u_warmGlow", 0.36f)
-                builder.uniform("u_glacierMix", 0.62f)
-                builder.uniform("u_seed", stableSeed)
-                builder.uniform("u_envPrimary", envPri.red, envPri.green, envPri.blue)
-                builder.uniform("u_envSecondary", envSec.red, envSec.green, envSec.blue)
-                val shader = builder.makeShader()
-                skiaPaint.shader = shader
-                drawIntoCanvas { canvas ->
-                    if (needScale) {
-                        val nc = canvas.nativeCanvas
-                        nc.save()
-                        nc.scale(sx, sy)
-                        nc.drawRect(SkiaRect.makeWH(shaderW, shaderH), skiaPaint)
-                        nc.restore()
-                    } else {
-                        canvas.nativeCanvas.drawRect(SkiaRect.makeWH(w, h), skiaPaint)
+                val darkQ = (darkMix * 16f).roundToInt().toFloat()
+                val priQ = com.platter.music.ui.holiday.quantizeRgb4(envPri).toFloat()
+                val secQ = com.platter.music.ui.holiday.quantizeRgb4(envSec).toFloat()
+                val lw = shaderW.roundToInt().coerceAtLeast(1)
+                val lh = shaderH.roundToInt().coerceAtLeast(1)
+                val dirty = frostKey[0] != lw.toFloat() ||
+                    frostKey[1] != lh.toFloat() ||
+                    frostKey[2] != tr ||
+                    frostKey[3] != br ||
+                    frostKey[4] != tl ||
+                    frostKey[5] != bl ||
+                    frostKey[6] != darkQ ||
+                    frostKey[7] != priQ ||
+                    frostKey[8] != secQ ||
+                    frostKey[9] != bandPx
+                if (dirty) {
+                    builder.uniform("u_resolution", shaderW, shaderH)
+                    builder.uniform("u_cornerRadii", tr, br, tl, bl)
+                    builder.uniform("u_isDark", darkMix)
+                    builder.uniform("u_density", density)
+                    builder.uniform("u_iceBandPx", bandPx)
+                    builder.uniform("u_frostStrength", 0.92f)
+                    builder.uniform("u_warmGlow", 0.36f)
+                    builder.uniform("u_glacierMix", 0.62f)
+                    builder.uniform("u_seed", stableSeed)
+                    builder.uniform("u_envPrimary", envPri.red, envPri.green, envPri.blue)
+                    builder.uniform("u_envSecondary", envSec.red, envSec.green, envSec.blue)
+                    val shader = builder.makeShader()
+                    try {
+                        skiaPaint.shader = shader
+                        frostLayer.record(size = IntSize(lw, lh)) {
+                            drawIntoCanvas { canvas ->
+                                canvas.nativeCanvas.drawRect(SkiaRect.makeWH(lw.toFloat(), lh.toFloat()), skiaPaint)
+                            }
+                        }
+                    } finally {
+                        skiaPaint.shader = null
+                        shader.close()
                     }
+                    frostKey[0] = lw.toFloat()
+                    frostKey[1] = lh.toFloat()
+                    frostKey[2] = tr
+                    frostKey[3] = br
+                    frostKey[4] = tl
+                    frostKey[5] = bl
+                    frostKey[6] = darkQ
+                    frostKey[7] = priQ
+                    frostKey[8] = secQ
+                    frostKey[9] = bandPx
                 }
-                skiaPaint.shader = null
-                shader.close()
+                if (needScale) {
+                    scale(scaleX = sx, scaleY = sy, pivot = Offset.Zero) {
+                        drawLayer(frostLayer)
+                    }
+                } else {
+                    drawLayer(frostLayer)
+                }
             } else {
                 drawRect(
                     brush = Brush.verticalGradient(

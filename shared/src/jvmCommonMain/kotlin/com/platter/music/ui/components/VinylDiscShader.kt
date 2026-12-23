@@ -262,7 +262,7 @@ internal fun DrawScope.drawFallbackVinylDisc(
         )
     }
     drawCircle(
-        color = Color.Black.copy(alpha = 0.16f),
+        color = Color.Black.copy(alpha = if (isDark) 0.18f else 0.28f),
         radius = platterRadius * 0.992f,
         center = platterCenter,
         style = Stroke(width = (platterRadius * 0.010f).coerceAtLeast(1.0f)),
@@ -448,20 +448,20 @@ half4 main(float2 fragCoord) {
 
     float3 envWash = colEnv1 * (0.28 + 0.42 * max(0.0, dot(safeP, L2dir)))
         + colEnv2 * (0.24 + 0.38 * max(0.0, dot(safeP, L3dir)));
-    float3 clearTint = mix(envWash * (uIsDark > 0.5 ? 0.58 : 0.36), vRgb * diff, clamp(vAlpha * 1.4, 0.15, 0.72));
+    float3 clearTint = mix(envWash * mix(0.48, 0.58, uIsDark), vRgb * diff, clamp(vAlpha * 1.4, 0.15, 0.72));
     float3 lightSum = colKey * (spec1 + anisoKey * 0.20 + rimKey * 0.18 + labelEdge * 0.18)
         + colEnv1 * (spec2 + anisoEnv1 * 0.24 + rimEnv1 * 0.22)
         + colEnv2 * (spec3 + anisoEnv2 * 0.20 + rimEnv2 * 0.18);
 
     float3 vinylCol = mix(clearTint, envWash, clamp(rimFresnel * 0.48 + 0.14, 0.0, 0.68))
-        + lightSum * (uIsDark > 0.5 ? 0.92 : 0.72);
-    vinylCol *= (1.0 - darkEdge * (uIsDark > 0.5 ? 0.32 : 0.20));
+        + lightSum * mix(0.84, 0.92, uIsDark);
+    vinylCol *= (1.0 - darkEdge * mix(0.46, 0.32, uIsDark));
 
     float bodyMask = smoothstep(0.335, 0.350, r);
     float vinylAlpha = clamp(
-        (0.14 + vAlpha * 0.40 + rimFresnel * 0.30 + (rimKey + rimEnv1 + rimEnv2) * 0.16 + labelEdge * 0.20 + (spec1 + spec2 + spec3 + anisoKey * 0.32) * 0.45) * bodyMask,
+        (mix(0.28, 0.14, uIsDark) + vAlpha * 0.42 + rimFresnel * 0.30 + (rimKey + rimEnv1 + rimEnv2) * 0.16 + labelEdge * 0.20 + (spec1 + spec2 + spec3 + anisoKey * 0.32) * 0.45) * bodyMask,
         0.0,
-        0.86
+        0.88
     );
     if (uWhiteRainbow > 0.001) {
         float ang = atan(p.y, p.x);
@@ -718,14 +718,15 @@ half4 main(float2 fragCoord) {
         * (0.45 + 0.55 * max(0.0, dot(safeP, L1dir)));
 
     // Frosted optical glass body over hardware-blurred [u_bg] + multi-source light reflections
-    float3 glassTint = mix(float3(0.97, 0.985, 1.0), mix(colEnv1, colEnv2, 0.5), 0.08 * (0.4 + 0.6 * outerBand));
+    float3 baseGlassNeutral = mix(float3(0.86, 0.90, 0.96), float3(0.97, 0.985, 1.0), uIsDark);
+    float3 glassTint = mix(baseGlassNeutral, mix(colEnv1, colEnv2, 0.5), mix(0.14, 0.08, uIsDark) * (0.4 + 0.6 * outerBand));
     float3 crystalBase = blurredBg * glassTint;
-    float etchWeight = clamp(vAlpha * mix(0.24, 0.16, uIsDark), 0.04, 0.20);
+    float etchWeight = clamp(vAlpha * mix(0.28, 0.16, uIsDark), 0.06, 0.24);
     float3 glassSurface = mix(crystalBase, vRgb * diff, etchWeight);
-    glassSurface *= (1.0 - darkEdge * (uIsDark > 0.5 ? 0.30 : 0.18));
+    glassSurface *= (1.0 - darkEdge * mix(0.38, 0.30, uIsDark));
 
-    float keyGain = (uIsDark > 0.5) ? 0.82 : 0.65;
-    float envGain = (uIsDark > 0.5) ? 0.88 : 0.58;
+    float keyGain = mix(0.76, 0.82, uIsDark);
+    float envGain = mix(0.78, 0.88, uIsDark);
     float3 glassCol = glassSurface
         + colKey * ((spec1 + anisoKey * 0.18 + rimKey * 0.18 + labelEdge * 0.18) * keyGain)
         + colEnv1 * ((spec2 + anisoEnv1 * 0.22 + rimEnv1 * 0.22) * envGain)

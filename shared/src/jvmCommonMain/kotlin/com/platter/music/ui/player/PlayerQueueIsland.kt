@@ -902,6 +902,15 @@ fun DesktopInlineQueueCard(
     val initialIdx = if (currentIndex in tracks.indices) (currentIndex - 1).coerceAtLeast(0) else 0
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIdx)
 
+    com.platter.music.platform.PlatformBackHandler(enabled = true) {
+        if (isSearchOpen) {
+            isSearchOpen = false
+            searchQuery = ""
+        } else {
+            onDismiss()
+        }
+    }
+
     LaunchedEffect(isSearchOpen) {
         if (isSearchOpen) searchFocusRequester.requestFocus()
     }

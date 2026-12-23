@@ -122,6 +122,12 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -470,11 +476,11 @@ fun SocialHubSheet(
                     shapeOverride = drawerShape,
                     translationOffsetProvider = { Offset(translationXProvider(), 0f) },
                     restingRootPositionProvider = { Offset.Zero },
-                    backdropMinIntervalMs = if (drawerSettled) 2_000L else 32L,
+                    backdropMinIntervalMs = if (drawerSettled) 64L else 32L,
                 )
                 .drawBehind {
                     val dragFraction = (-dragOffsetX / panelWidthPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
-                    val extraAlpha = openAnim.value.coerceIn(0f, 1f) * (1f - dragFraction) * 0.18f
+                    val extraAlpha = openAnim.value.coerceIn(0f, 1f) * (1f - dragFraction) * 0.13f
                     if (extraAlpha > 0.002f) {
                         drawRect(extraFrostColor.copy(alpha = extraAlpha))
                     }
@@ -2048,13 +2054,15 @@ private fun InPlaceChatScreen(
             }
         }
 
+        val opaqueBase = if (deckColors.isDark) Color(0xFF1A1F2B) else Color(0xFFFFFFFF)
+        val opaqueBorder = colorScheme.outlineVariant.copy(alpha = if (deckColors.isDark) 0.34f else 0.48f)
         // Active Group Room Banner
         val activeRoomCode = if (isGroup) summary?.activeRoomCode else null
         if (!activeRoomCode.isNullOrBlank()) {
             Spacer(Modifier.height(8.dp))
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.18f else 0.14f),
+                color = androidx.compose.ui.graphics.lerp(opaqueBase, colorScheme.primary, if (deckColors.isDark) 0.22f else 0.14f),
                 border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.42f)),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2155,8 +2163,8 @@ private fun InPlaceChatScreen(
                                     ) {
                                         Surface(
                                             shape = CircleShape,
-                                            color = cardBg,
-                                            border = BorderStroke(0.8.dp, cardBorder),
+                                            color = opaqueBase,
+                                            border = BorderStroke(0.8.dp, opaqueBorder),
                                         ) {
                                             Text(
                                                 text = dayLabel,
@@ -2265,8 +2273,8 @@ private fun InPlaceChatScreen(
             }
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = cardBg,
-                border = BorderStroke(1.dp, cardBorder),
+                color = opaqueBase,
+                border = BorderStroke(1.dp, opaqueBorder),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 4.dp),
@@ -2348,7 +2356,7 @@ private fun InPlaceChatScreen(
         replyTarget?.let { rep ->
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = colorScheme.primary.copy(alpha = 0.14f),
+                color = androidx.compose.ui.graphics.lerp(opaqueBase, colorScheme.primary, if (deckColors.isDark) 0.18f else 0.12f),
                 border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.35f)),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2396,8 +2404,8 @@ private fun InPlaceChatScreen(
         Spacer(Modifier.height(6.dp))
         Surface(
             shape = CircleShape,
-            color = cardBg,
-            border = BorderStroke(1.dp, cardBorder),
+            color = opaqueBase,
+            border = BorderStroke(1.dp, opaqueBorder),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Row(
@@ -2483,7 +2491,37 @@ private fun InPlaceChatScreen(
                         maxLines = 4,
                         textStyle = MaterialTheme.typography.bodyMedium.copy(color = colorScheme.onSurface),
                         cursorBrush = SolidColor(colorScheme.primary),
-                        modifier = Modifier.fillMaxWidth().trackTextInputFocus(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .trackTextInputFocus()
+                            .onPreviewKeyEvent { ev ->
+                                if (uiActions.isDesktop &&
+                                    ev.type == KeyEventType.KeyDown &&
+                                    (ev.key == Key.Enter || ev.key == Key.NumPadEnter) &&
+                                    !ev.isShiftPressed
+                                ) {
+                                    if (!isSending && draft.isNotBlank()) {
+                                        val txt = draft.trim()
+                                        val repId = replyTarget?.id
+                                        draft = ""
+                                        replyTarget = null
+                                        onSaveChatDraft(chatId, "")
+                                        isSending = true
+                                        scope.launch {
+                                            onSendMessage(txt, null, repId).onSuccess {
+                                                scrollToBottomNow()
+                                            }.onFailure {
+                                                draft = txt
+                                                onSaveChatDraft(chatId, txt)
+                                            }
+                                            isSending = false
+                                        }
+                                    }
+                                    true
+                                } else {
+                                    false
+                                }
+                            },
                     )
                 }
                 val canSend = !isSending && draft.isNotBlank()
@@ -2841,15 +2879,17 @@ private fun InPlaceChatMessageBubble(
     val swipeOffsetX = remember(msg.id) { Animatable(0f) }
     val replyThresholdPx = with(density) { 46.dp.toPx() }
     val maxSwipePx = with(density) { 68.dp.toPx() }
+    val opaqueBase = if (deckColors.isDark) Color(0xFF1A1F2B) else Color(0xFFFFFFFF)
+    val opaqueBorder = colorScheme.outlineVariant.copy(alpha = if (deckColors.isDark) 0.34f else 0.48f)
     val bubbleBg = when {
-        isHighlighted -> colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.42f else 0.30f)
-        isMine -> colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.24f else 0.16f)
-        else -> cardBg
+        isHighlighted -> androidx.compose.ui.graphics.lerp(opaqueBase, colorScheme.primary, if (deckColors.isDark) 0.46f else 0.30f)
+        isMine -> androidx.compose.ui.graphics.lerp(opaqueBase, colorScheme.primary, if (deckColors.isDark) 0.30f else 0.16f)
+        else -> opaqueBase
     }
     val bubbleBorder = when {
         isHighlighted -> colorScheme.primary
-        isMine -> colorScheme.primary.copy(alpha = 0.40f)
-        else -> cardBorder
+        isMine -> colorScheme.primary.copy(alpha = 0.46f)
+        else -> opaqueBorder
     }
     val bubbleShape = remember(isMine, isFirstInGroup, isLastInGroup) {
         RoundedCornerShape(
@@ -2981,7 +3021,7 @@ private fun InPlaceChatMessageBubble(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(colorScheme.primary.copy(alpha = 0.12f))
+                                    .background(androidx.compose.ui.graphics.lerp(bubbleBg, colorScheme.primary, if (deckColors.isDark) 0.18f else 0.12f))
                                     .combinedClickable(
                                         onClick = { onTapReplyQuote(rep.id) },
                                         onDoubleClick = onDoubleTapHeart,
@@ -3042,8 +3082,12 @@ private fun InPlaceChatMessageBubble(
                                 val cov = formatYandexCoverUrl(att.coverUri, 150)
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
-                                    color = if (deckColors.isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.55f),
-                                    border = BorderStroke(0.8.dp, cardBorder),
+                                    color = androidx.compose.ui.graphics.lerp(
+                                        bubbleBg,
+                                        if (deckColors.isDark) Color(0xFF252B3A) else Color(0xFFF0F4FA),
+                                        0.78f,
+                                    ),
+                                    border = BorderStroke(0.8.dp, opaqueBorder),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(12.dp))
@@ -3164,10 +3208,14 @@ private fun InPlaceChatMessageBubble(
                         msg.reactions.forEach { r ->
                             Surface(
                                 shape = CircleShape,
-                                color = if (r.reactedByMe) colorScheme.primary.copy(alpha = 0.22f) else cardBg,
+                                color = if (r.reactedByMe) {
+                                    androidx.compose.ui.graphics.lerp(opaqueBase, colorScheme.primary, if (deckColors.isDark) 0.32f else 0.18f)
+                                } else {
+                                    if (deckColors.isDark) Color(0xFF202636) else Color(0xFFF3F6FB)
+                                },
                                 border = BorderStroke(
                                     1.dp,
-                                    if (r.reactedByMe) colorScheme.primary.copy(alpha = 0.50f) else cardBorder,
+                                    if (r.reactedByMe) colorScheme.primary.copy(alpha = 0.56f) else opaqueBorder,
                                 ),
                                 modifier = Modifier
                                     .clip(CircleShape)

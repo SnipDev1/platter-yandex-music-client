@@ -27,6 +27,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import com.platter.music.platform.LocalPlatformUiActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
@@ -347,137 +354,6 @@ internal fun TrackCommentsSheet(
 }
 
 @Composable
-internal fun QuickTrackCommentDialog(
-    track: Track,
-    commentsCount: Int,
-    strings: PlatterStrings,
-    onPostComment: suspend (String) -> Result<TrackCommentDto>,
-    onOpenAllComments: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    val deckColors = LocalPlatterDeckColors.current
-    val scope = rememberCoroutineScope()
-    val focusRequester = remember { FocusRequester() }
-    var draft by remember(track.id) { mutableStateOf("") }
-    var isSending by remember { mutableStateOf(false) }
-
-    LaunchedEffect(track.id) {
-        focusRequester.requestFocus()
-    }
-
-    fun submit() {
-        val clean = draft.trim()
-        if (clean.isEmpty() || isSending) return
-        isSending = true
-        scope.launch {
-            val res = onPostComment(clean)
-            isSending = false
-            if (res.isSuccess) {
-                onDismiss()
-            }
-        }
-    }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .widthIn(max = 440.dp)
-                .liquidGlass(
-                    cornerRadius = 24.dp,
-                    isDark = deckColors.isDark,
-                    strong = true,
-                    useContentBackdrop = false,
-                )
-                .padding(18.dp),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = strings.trackCommentLeaveTitle,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colorScheme.onSurface,
-                        )
-                        Text(
-                            text = "${track.title} — ${track.artists}",
-                            fontSize = 12.sp,
-                            color = colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    GlassCircleButton(
-                        onClick = onDismiss,
-                        size = 32.dp,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = strings.close,
-                            tint = colorScheme.onSurface,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
-
-                TrackCommentComposerBar(
-                    draft = draft,
-                    onDraftChange = { next ->
-                        draft = if (next.length <= MAX_TRACK_COMMENT_LENGTH) next else next.take(MAX_TRACK_COMMENT_LENGTH)
-                    },
-                    placeholder = strings.trackCommentPlaceholder,
-                    isSending = isSending,
-                    onSubmit = ::submit,
-                    focusRequester = focusRequester,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    TextButton(
-                        onClick = {
-                            onDismiss()
-                            onOpenAllComments()
-                        },
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ChatBubbleOutline,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (commentsCount > 0) {
-                                "${strings.trackCommentsTitle} ($commentsCount)"
-                            } else {
-                                strings.trackCommentsTitle
-                            },
-                            fontSize = 13.sp,
-                        )
-                    }
-                    TextButton(onClick = onDismiss) {
-                        Text(text = strings.cancel, fontSize = 13.sp)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun TrackCommentRow(
     comment: TrackCommentDto,
     canDelete: Boolean,
@@ -575,6 +451,7 @@ private fun TrackCommentComposerBar(
     focusRequester: FocusRequester? = null,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val uiActions = LocalPlatformUiActions.current
     val canSend = draft.trim().isNotEmpty() && !isSending
     Surface(
         shape = RoundedCornerShape(22.dp),
@@ -618,6 +495,19 @@ private fun TrackCommentComposerBar(
                     keyboardActions = KeyboardActions(onSend = { if (canSend) onSubmit() }),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .trackTextInputFocus()
+                        .onPreviewKeyEvent { ev ->
+                            if (uiActions.isDesktop &&
+                                ev.type == KeyEventType.KeyDown &&
+                                (ev.key == Key.Enter || ev.key == Key.NumPadEnter) &&
+                                !ev.isShiftPressed
+                            ) {
+                                if (canSend) onSubmit()
+                                true
+                            } else {
+                                false
+                            }
+                        }
                         .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier),
                 )
             }

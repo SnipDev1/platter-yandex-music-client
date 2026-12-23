@@ -673,8 +673,8 @@ fun rememberHolidaySnowfallState(
                 if (lastNs != 0L) {
                     val elapsedNs = ns - lastNs
                     val playingNow = latestIsPlaying
-                    // Cap snowfall to ~50 Hz while playing/storming and ~25 Hz when calm & paused.
-                    val minStepNs = if (playingNow || sim.stormLevel >= 0.02f) 20_000_000L else 40_000_000L
+                    // Cap snowfall to ~83 Hz while playing/storming and ~62 Hz when calm & paused.
+                    val minStepNs = if (playingNow || sim.stormLevel >= 0.02f) 12_000_000L else 16_000_000L
                     if (elapsedNs < minStepNs) return@withFrameNanos
                     val dt = (elapsedNs / 1_000_000_000f).coerceIn(0f, 0.05f)
                     val rhythm = if (playingNow) latestRhythmProvider() else AudioRhythmSnapshot.ZERO
@@ -806,8 +806,8 @@ fun HolidaySnowfallBackdropLayer(
                 if (lastNs != 0L) {
                     val elapsedNs = ns - lastNs
                     val playingNow = latestIsPlaying
-                    // Cap snowfall to ~50 Hz while playing/storming and ~25 Hz when calm & paused.
-                    val minStepNs = if (playingNow || sim.stormLevel >= 0.02f) 20_000_000L else 40_000_000L
+                    // Cap snowfall to ~83 Hz while playing/storming and ~62 Hz when calm & paused.
+                    val minStepNs = if (playingNow || sim.stormLevel >= 0.02f) 12_000_000L else 16_000_000L
                     if (elapsedNs < minStepNs) return@withFrameNanos
                     val dt = (elapsedNs / 1_000_000_000f).coerceIn(0f, 0.05f)
                     val rhythm = if (playingNow) latestRhythmProvider() else AudioRhythmSnapshot.ZERO
@@ -1133,17 +1133,19 @@ fun HolidayTopGarlandOverlay(
                 sharedSnow!!.frameTickProvider()
                 val nowNs = System.nanoTime()
                 val prevNs = lastGarlandNs[0]
-                if (prevNs != 0L) {
-                    val dt = ((nowNs - prevNs) / 1_000_000_000f).coerceIn(0f, 0.08f)
-                    val playingNow = latestIsPlaying
-                    garlandState[0] += dt
-                    val targetRhythm = if (playingNow) latestRhythmProvider() else AudioRhythmSnapshot.ZERO
-                    val targetEnergy = if (playingNow) targetRhythm.energy.coerceIn(0f, 1f) else 0f
-                    val targetBeat = if (playingNow) maxOf(targetRhythm.bassPulse, targetRhythm.midPulse * 0.72f).coerceIn(0f, 1f) else 0f
-                    garlandState[1] = smoothExp(garlandState[1], targetEnergy, ratePerSec = 9f, dtSec = dt)
-                    garlandState[2] = smoothExp(garlandState[2], targetBeat, ratePerSec = 14f, dtSec = dt)
+                if (prevNs == 0L || (nowNs - prevNs) >= 28_000_000L) {
+                    if (prevNs != 0L) {
+                        val dt = ((nowNs - prevNs) / 1_000_000_000f).coerceIn(0f, 0.08f)
+                        val playingNow = latestIsPlaying
+                        garlandState[0] += dt
+                        val targetRhythm = if (playingNow) latestRhythmProvider() else AudioRhythmSnapshot.ZERO
+                        val targetEnergy = if (playingNow) targetRhythm.energy.coerceIn(0f, 1f) else 0f
+                        val targetBeat = if (playingNow) maxOf(targetRhythm.bassPulse, targetRhythm.midPulse * 0.72f).coerceIn(0f, 1f) else 0f
+                        garlandState[1] = smoothExp(garlandState[1], targetEnergy, ratePerSec = 9f, dtSec = dt)
+                        garlandState[2] = smoothExp(garlandState[2], targetBeat, ratePerSec = 14f, dtSec = dt)
+                    }
+                    lastGarlandNs[0] = nowNs
                 }
-                lastGarlandNs[0] = nowNs
             }
         } else {
             @Suppress("UNUSED_EXPRESSION")

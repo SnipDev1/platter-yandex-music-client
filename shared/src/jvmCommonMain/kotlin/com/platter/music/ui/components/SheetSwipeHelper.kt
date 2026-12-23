@@ -21,8 +21,10 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.pointer.pointerInput
@@ -38,6 +40,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.platter.music.platform.LocalPlatformUiActions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
@@ -86,6 +89,7 @@ fun rememberVerticalSheetSwipeState(
     onDismiss: () -> Unit,
 ): VerticalSheetSwipeState {
     val density = LocalDensity.current
+    val uiActions = LocalPlatformUiActions.current
     val scope = rememberCoroutineScope()
     val dismissThresholdPx = with(density) { dismissThreshold.toPx() }
     val minFlingDragPx = with(density) { 8.dp.toPx() }
@@ -101,10 +105,10 @@ fun rememberVerticalSheetSwipeState(
 
     lateinit var state: VerticalSheetSwipeState
 
-    val nestedScrollConnection = remember(dismissThresholdPx, minFlingDragPx, preFlingVelocityPx) {
+    val nestedScrollConnection = remember(dismissThresholdPx, minFlingDragPx, preFlingVelocityPx, uiActions.isDesktop) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && dragOffsetY.value > 0f && available.y < 0f) {
+                if (!uiActions.isDesktop && source == NestedScrollSource.UserInput && dragOffsetY.value > 0f && available.y < 0f) {
                     val consumedY = maxOf(available.y, -dragOffsetY.value)
                     val next = (dragOffsetY.value + consumedY).coerceAtLeast(0f)
                     scope.launch(start = CoroutineStart.UNDISPATCHED) { dragOffsetY.snapTo(next) }
@@ -118,7 +122,7 @@ fun rememberVerticalSheetSwipeState(
                 available: Offset,
                 source: NestedScrollSource,
             ): Offset {
-                if (source == NestedScrollSource.UserInput && available.y > 0f && latestIsAtTop()) {
+                if (!uiActions.isDesktop && source == NestedScrollSource.UserInput && available.y > 0f && latestIsAtTop()) {
                     val next = (dragOffsetY.value + available.y).coerceAtLeast(0f)
                     scope.launch(start = CoroutineStart.UNDISPATCHED) { dragOffsetY.snapTo(next) }
                     return Offset(0f, available.y)
@@ -127,7 +131,7 @@ fun rememberVerticalSheetSwipeState(
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
-                if (dragOffsetY.value > 0f) {
+                if (!uiActions.isDesktop && dragOffsetY.value > 0f) {
                     isFlingSettling = true
                     try {
                         if (dragOffsetY.value >= dismissThresholdPx ||
@@ -267,9 +271,12 @@ fun VerticalTrackIndexLabel(
                 layout(layoutW, layoutH) {
                     val x = (layoutW - placeable.width) / 2
                     val y = (layoutH - placeable.height) / 2
-                    placeable.placeWithLayer(x, y) {
-                        rotationZ = -90f
-                    }
+                    placeable.place(x, y)
+                }
+            }
+            .drawWithContent {
+                rotate(-90f) {
+                    this@drawWithContent.drawContent()
                 }
             },
     )

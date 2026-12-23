@@ -18,6 +18,7 @@ import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Tray
 import androidx.compose.ui.window.Window
@@ -55,9 +56,12 @@ import com.platter.music.platform.DesktopSecureTokenStore
 import com.platter.music.platform.DesktopSingleInstance
 import com.platter.music.platform.LinuxTrayCallbacks
 import com.platter.music.platform.LinuxTrayMenuState
+import com.platter.music.platform.DesktopShortcutAction
 import com.platter.music.platform.LocalDesktopBackDispatcher
 import com.platter.music.platform.LocalDesktopJcefDir
+import com.platter.music.platform.LocalDesktopShortcuts
 import com.platter.music.platform.LocalPlatterAnimationsActive
+import kotlinx.coroutines.flow.MutableSharedFlow
 import com.platter.music.platform.PlaybackBackend
 import com.platter.music.platform.updateDesktopSoftwareRenderFromWindow
 import com.platter.music.ui.PlatterAppScreen
@@ -191,7 +195,7 @@ fun main(args: Array<String>) {
             }
             .memoryCache {
                 MemoryCache.Builder()
-                    .maxSizeBytes(24L * 1024L * 1024L)
+                    .maxSizeBytes(80L * 1024L * 1024L)
                     .build()
             }
             .diskCache {
@@ -321,7 +325,24 @@ fun main(args: Array<String>) {
 
         val settings by container.preferences.settings.collectAsState()
         val strings = remember(settings.appLanguage) { resolveStrings(settings.appLanguage) }
-        val windowState = rememberWindowState(width = 1140.dp, height = 760.dp)
+        val savedW = keyValueStore.getLong("desktop_win_w", 1140L).toInt().coerceIn(480, 3840)
+        val savedH = keyValueStore.getLong("desktop_win_h", 760L).toInt().coerceIn(620, 2160)
+        val savedMax = keyValueStore.getBoolean("desktop_win_max", false)
+        val windowState = rememberWindowState(
+            placement = if (savedMax) WindowPlacement.Maximized else WindowPlacement.Floating,
+            width = savedW.dp,
+            height = savedH.dp,
+        )
+        val shortcutBus = remember { MutableSharedFlow<DesktopShortcutAction>(extraBufferCapacity = 8) }
+        LaunchedEffect(windowState.size, windowState.placement) {
+            delay(400L)
+            val isMax = windowState.placement == WindowPlacement.Maximized
+            keyValueStore.putBoolean("desktop_win_max", isMax)
+            if (!isMax) {
+                keyValueStore.putLong("desktop_win_w", windowState.size.width.value.toLong().coerceIn(480L, 3840L))
+                keyValueStore.putLong("desktop_win_h", windowState.size.height.value.toLong().coerceIn(620L, 2160L))
+            }
+        }
 
         fun quitCompletely() {
             shutdownAll()
@@ -479,11 +500,12 @@ fun main(args: Array<String>) {
             state = windowState,
             title = windowTitle,
             icon = windowIconPainter,
-            onKeyEvent = { event ->
+            onPreviewKeyEvent = { event ->
                 if (event.type != KeyEventType.KeyDown) return@Window false
+                val mod = event.isCtrlPressed || event.isMetaPressed
                 when {
                     event.key == Key.Escape -> backDispatcher.dispatch()
-                    event.key == Key.Q && (event.isCtrlPressed || event.isMetaPressed) -> {
+                    event.key == Key.Q && mod -> {
                         quitCompletely()
                         true
                     }
@@ -513,10 +535,32 @@ fun main(args: Array<String>) {
                         container.playbackController.seekToMs(prevPos)
                         true
                     }
-                    event.key == Key.L && event.isCtrlPressed -> {
+                    event.key == Key.DirectionUp -> {
+                        val nextVol = (container.playbackController.volumeFlow.value + 0.05f).coerceIn(0f, 1f)
+                        container.playbackController.setVolume(nextVol)
+                        true
+                    }
+                    event.key == Key.DirectionDown -> {
+                        val nextVol = (container.playbackController.volumeFlow.value - 0.05f).coerceIn(0f, 1f)
+                        container.playbackController.setVolume(nextVol)
+                        true
+                    }
+                    event.key == Key.M && !mod -> {
+                        container.playbackController.toggleMute()
+                        true
+                    }
+                    event.key == Key.L && mod -> {
                         container.playbackController.toggleLikeCurrent()
                         true
                     }
+                    event.key == Key.F && mod -> shortcutBus.tryEmit(DesktopShortcutAction.OPEN_SEARCH)
+                    event.key == Key.One && mod -> shortcutBus.tryEmit(DesktopShortcutAction.TAB_PLAYER)
+                    event.key == Key.Two && mod -> shortcutBus.tryEmit(DesktopShortcutAction.TAB_COLLECTION)
+                    event.key == Key.Comma && mod -> shortcutBus.tryEmit(DesktopShortcutAction.OPEN_SETTINGS)
+                    event.key == Key.Q && !mod -> shortcutBus.tryEmit(DesktopShortcutAction.TOGGLE_QUEUE)
+                    event.key == Key.Y && !mod -> shortcutBus.tryEmit(DesktopShortcutAction.TOGGLE_LYRICS)
+                    event.key == Key.S && !mod -> shortcutBus.tryEmit(DesktopShortcutAction.TOGGLE_SHUFFLE)
+                    event.key == Key.R && !mod -> shortcutBus.tryEmit(DesktopShortcutAction.CYCLE_REPEAT)
                     else -> false
                 }
             },
@@ -540,6 +584,7 @@ fun main(args: Array<String>) {
             CompositionLocalProvider(
                 LocalDesktopBackDispatcher provides backDispatcher,
                 LocalDesktopJcefDir provides paths.jcefDir,
+                LocalDesktopShortcuts provides shortcutBus,
                 LocalPlatterAnimationsActive provides (windowVisible && !windowState.isMinimized),
             ) {
                 PlatterAppScreen(container = container)
