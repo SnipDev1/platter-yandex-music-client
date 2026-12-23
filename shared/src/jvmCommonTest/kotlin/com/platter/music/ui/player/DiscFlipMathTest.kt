@@ -53,10 +53,13 @@ class DiscFlipMathTest {
     }
 
     @Test
-    fun settleTargetResolvesAtThreshold() {
+    fun settleTargetResolvesAtThresholdAndFlingVelocity() {
         assertEquals(0f, resolveDiscFlipSettleTarget(0f), 1e-4f)
-        assertEquals(0f, resolveDiscFlipSettleTarget(0.499f), 1e-4f)
-        assertEquals(1f, resolveDiscFlipSettleTarget(0.5f), 1e-4f)
-        assertEquals(1f, resolveDiscFlipSettleTarget(0.9f), 1e-4f)
+        assertEquals(0f, resolveDiscFlipSettleTarget(0.64f), 1e-4f)
+        assertEquals(1f, resolveDiscFlipSettleTarget(0.65f), 1e-4f)
+        assertEquals(1f, resolveDiscFlipSettleTarget(0.95f), 1e-4f)
+        assertEquals(0f, resolveDiscFlipSettleTarget(0.85f, velocityYPxPerSec = 500f), 1e-4f)
+        assertEquals(1f, resolveDiscFlipSettleTarget(0.95f, velocityYPxPerSec = 500f), 1e-4f)
+        assertEquals(1f, resolveDiscFlipSettleTarget(0.80f, velocityYPxPerSec = 150f), 1e-4f)
     }
 }

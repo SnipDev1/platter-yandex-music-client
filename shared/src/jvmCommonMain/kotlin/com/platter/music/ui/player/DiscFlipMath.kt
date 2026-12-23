@@ -80,5 +80,11 @@ internal fun computeDiscToSquareCornerDp(
  * Resolves the target settled flip progress (0f = disc front, 1f = menu back)
  * when a scrub gesture ends or a stuck mid-flip state needs recovery.
  */
-internal fun resolveDiscFlipSettleTarget(progress: Float, openThreshold: Float = 0.5f): Float =
-    if (progress.coerceIn(0f, 1f) >= openThreshold) 1f else 0f
+internal fun resolveDiscFlipSettleTarget(
+    progress: Float,
+    velocityYPxPerSec: Float = 0f,
+    openThreshold: Float = 0.65f,
+): Float {
+    val p = progress.coerceIn(0f, 1f)
+    return if (p < openThreshold || (velocityYPxPerSec > 420f && p < 0.92f)) 0f else 1f
+}

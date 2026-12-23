@@ -1,11 +1,12 @@
 package com.platter.music.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -25,13 +26,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.AddToQueue
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -43,22 +48,24 @@ import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
@@ -77,31 +84,31 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.platter.music.data.api.RztLookupState
 import com.platter.music.domain.model.RepeatMode
 import com.platter.music.domain.model.Track
 import com.platter.music.playback.SleepTimerState
-import com.platter.music.platform.PlatformBackHandler
 import com.platter.music.platform.LocalPlatformUiActions
+import com.platter.music.platform.PlatformBackHandler
 import com.platter.music.ui.player.computeDiscFlipBackPose
 import com.platter.music.ui.player.computeDiscFlipThicknessPx
 import com.platter.music.ui.player.computeDiscToSquareCornerDp
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.liquidGlass
-import kotlin.math.PI
-import kotlin.math.sin
 
 /**
- * Strictly circular flip-side menu rendered directly inside the vinyl disc bounds
+ * Rounded-square frosted flip-side track menu morphed directly from the vinyl disc bounds
  * so all surrounding player controls (and Desktop lyrics) remain fully interactive.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -143,7 +150,7 @@ fun DiscBackTrackMenu(
     commentsCount: Int = 0,
     onOpenComments: (() -> Unit)? = null,
     onScrubFlipDelta: ((Float) -> Unit)? = null,
-    onScrubFlipEnd: (() -> Unit)? = null,
+    onScrubFlipEnd: ((Float) -> Unit)? = null,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -156,30 +163,50 @@ fun DiscBackTrackMenu(
     var showSleepOptions by remember { mutableStateOf(false) }
     var showArtistPicker by remember(track.id) { mutableStateOf(false) }
     val scrollState = rememberScrollState()
-    val menuNestedScroll = remember(scrollState, onScrubFlipDelta, onScrubFlipEnd, uiActions.isDesktop) {
+    val menuInteractive by remember(flipProgressProvider) {
+        derivedStateOf { flipProgressProvider() > 0.5f }
+    }
+
+    val menuNestedScroll = remember(scrollState, flipProgressProvider, onScrubFlipDelta, onScrubFlipEnd, uiActions.isDesktop) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (!uiActions.isDesktop && source == NestedScrollSource.UserInput && scrollState.value == 0 && available.y > 0f && onScrubFlipDelta != null) {
-                    onScrubFlipDelta(available.y)
-                    return Offset(0f, available.y)
+                if (!uiActions.isDesktop && source == NestedScrollSource.UserInput && onScrubFlipDelta != null) {
+                    val midFlip = flipProgressProvider() < 0.999f
+                    if (midFlip || (scrollState.value == 0 && available.y > 0f)) {
+                        onScrubFlipDelta(available.y)
+                        return Offset(0f, available.y)
+                    }
                 }
                 return Offset.Zero
             }
 
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (!uiActions.isDesktop && source == NestedScrollSource.UserInput && scrollState.value == 0 && available.y > 0f && onScrubFlipDelta != null) {
-                    onScrubFlipDelta(available.y)
-                    return Offset(0f, available.y)
+                if (!uiActions.isDesktop && source == NestedScrollSource.UserInput && onScrubFlipDelta != null) {
+                    val midFlip = flipProgressProvider() < 0.999f
+                    if (midFlip || (scrollState.value == 0 && available.y > 0f)) {
+                        onScrubFlipDelta(available.y)
+                        return Offset(0f, available.y)
+                    }
                 }
                 return Offset.Zero
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
-                if (!uiActions.isDesktop && scrollState.value == 0 && available.y > 0f && onScrubFlipEnd != null) {
-                    onScrubFlipEnd()
+                if (!uiActions.isDesktop && flipProgressProvider() < 0.999f && onScrubFlipEnd != null) {
+                    onScrubFlipEnd(available.y)
                     return available
                 }
                 return Velocity.Zero
+            }
+        }
+    }
+
+    // Guarantee a gentle lift or cancelled scroll can never leave the 3D panel stuck mid-flip.
+    LaunchedEffect(scrollState, uiActions.isDesktop) {
+        if (uiActions.isDesktop) return@LaunchedEffect
+        snapshotFlow { scrollState.isScrollInProgress }.collect { scrolling ->
+            if (!scrolling && flipProgressProvider() < 0.999f) {
+                onScrubFlipEnd?.invoke(0f)
             }
         }
     }
@@ -191,7 +218,7 @@ fun DiscBackTrackMenu(
     )
 
     val discBase = if (deckColors.isDark) {
-        lerp(Color(0xFF0A0E16), tintColor, 0.16f)
+        lerp(Color(0xFF0B1018), tintColor, 0.16f)
     } else {
         lerp(Color(0xFFF3F7FC), tintColor, 0.08f)
     }
@@ -211,8 +238,11 @@ fun DiscBackTrackMenu(
         }
     }
     val rimColor = Color.White.copy(alpha = if (deckColors.isDark) 0.22f else 0.72f)
-    val pillFill = Color.White.copy(alpha = if (deckColors.isDark) 0.09f else 0.56f)
-    val pillBorder = BorderStroke(0.75.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.62f))
+    val tileFill = Color.White.copy(alpha = if (deckColors.isDark) 0.085f else 0.58f)
+    val tileBorder = BorderStroke(0.75.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.15f else 0.64f))
+    val cardFill = Color.White.copy(alpha = if (deckColors.isDark) 0.065f else 0.50f)
+    val cardShape = remember { RoundedCornerShape(16.dp) }
+    val hairlineColor = if (deckColors.isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.07f)
 
     BoxWithConstraints(
         modifier = modifier
@@ -245,11 +275,12 @@ fun DiscBackTrackMenu(
             )
             .drawBehind {
                 drawRect(
-                    color = discBase.copy(alpha = if (deckColors.isDark) 0.14f else 0.22f),
+                    color = discBase.copy(alpha = if (deckColors.isDark) 0.22f else 0.26f),
                 )
             }
             .border(1.dp, rimColor, morphShape)
             .clickable(
+                enabled = menuInteractive,
                 indication = null,
                 interactionSource = remember { MutableInteractionSource() },
                 onClick = {},
@@ -257,10 +288,9 @@ fun DiscBackTrackMenu(
         contentAlignment = Alignment.Center,
     ) {
         val diam = minOf(maxWidth, maxHeight)
-        val hPad = 14.dp
-        val vPad = 10.dp
         val compact = diam < 290.dp
         val canScroll by remember { derivedStateOf { scrollState.maxValue > 0 } }
+        val handleVelTracker = remember { VelocityTracker() }
 
         Column(
             modifier = Modifier
@@ -272,8 +302,8 @@ fun DiscBackTrackMenu(
                             .drawWithCache {
                                 val maskBrush = Brush.verticalGradient(
                                     0.00f to Color.Transparent,
-                                    0.12f to Color.Black,
-                                    0.88f to Color.Black,
+                                    0.04f to Color.Black,
+                                    0.96f to Color.Black,
                                     1.00f to Color.Transparent,
                                 )
                                 onDrawWithContent {
@@ -287,156 +317,381 @@ fun DiscBackTrackMenu(
                 )
                 .nestedScroll(menuNestedScroll)
                 .verticalScroll(scrollState)
-                .padding(horizontal = hPad, vertical = vPad),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
         ) {
-            // Drag handle to flip back to disc front
+            // Drag handle (plus desktop Close button)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .pointerInput(Unit) {
                         detectVerticalDragGestures(
-                            onDragEnd = { onScrubFlipEnd?.invoke() },
-                            onDragCancel = { onScrubFlipEnd?.invoke() },
+                            onDragStart = { handleVelTracker.resetTracking() },
+                            onDragEnd = {
+                                val vy = handleVelTracker.calculateVelocity().y
+                                onScrubFlipEnd?.invoke(vy)
+                            },
+                            onDragCancel = { onScrubFlipEnd?.invoke(0f) },
                         ) { change, dragAmount ->
                             change.consume()
+                            handleVelTracker.addPosition(change.uptimeMillis, change.position)
                             onScrubFlipDelta?.invoke(dragAmount)
                         }
                     }
-                    .padding(vertical = 4.dp),
-                contentAlignment = Alignment.Center,
+                    .padding(vertical = 3.dp),
             ) {
                 Box(
                     modifier = Modifier
-                        .width(34.dp)
+                        .align(Alignment.Center)
+                        .width(36.dp)
                         .height(3.5.dp)
                         .clip(CircleShape)
-                        .background(colorScheme.onSurfaceVariant.copy(alpha = 0.45f)),
+                        .background(colorScheme.onSurfaceVariant.copy(alpha = 0.48f)),
                 )
-            }
-
-            // Desktop-only close button (mobile uses swipe-down or back)
-            if (uiActions.isDesktop) {
-                Box(
-                    modifier = Modifier
-                        .size(26.dp)
-                        .clip(CircleShape)
-                        .background(pillFill)
-                        .border(0.7.dp, rimColor.copy(alpha = 0.55f), CircleShape)
-                        .clickable(onClick = onDismiss),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = strings.close,
-                        tint = colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(14.dp),
-                    )
+                if (uiActions.isDesktop) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(tileFill)
+                            .border(0.7.dp, rimColor.copy(alpha = 0.55f), CircleShape)
+                            .clickable(onClick = onDismiss),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = strings.close,
+                            tint = colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(13.dp),
+                        )
+                    }
                 }
             }
 
-            // Quick circular icon actions row
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp, Alignment.CenterHorizontally),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+            // Equal-weight Quick Actions Bar
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                DiscQuickIconBtn(
+                DiscQuickActionTile(
                     icon = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                     tint = if (isLiked) LikedPink else colorScheme.onSurface,
                     active = isLiked,
-                    size = if (compact) 34.dp else 38.dp,
+                    fill = tileFill,
+                    border = tileBorder,
+                    height = if (compact) 40.dp else 44.dp,
                     onClick = onToggleLike,
+                    modifier = Modifier.weight(1f),
                 )
                 Surface(
                     onClick = onToggleDislike,
-                    shape = CircleShape,
-                    color = if (isDisliked) colorScheme.error.copy(alpha = 0.18f) else pillFill,
-                    border = if (isDisliked) BorderStroke(0.8.dp, colorScheme.error.copy(alpha = 0.55f)) else pillBorder,
-                    modifier = Modifier.size(if (compact) 34.dp else 38.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isDisliked) colorScheme.error.copy(alpha = 0.18f) else tileFill,
+                    border = if (isDisliked) BorderStroke(0.8.dp, colorScheme.error.copy(alpha = 0.55f)) else tileBorder,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(if (compact) 40.dp else 44.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         CrossedHeartIcon(
                             isDisliked = isDisliked,
                             tint = if (isDisliked) colorScheme.error else colorScheme.onSurface,
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(18.dp),
                         )
                     }
                 }
                 if (!isLocalTrack) {
-                    DiscQuickIconBtn(
+                    DiscQuickActionTile(
                         icon = if (isOffline) DownloadedTrayIconVector else Icons.Rounded.Download,
                         tint = if (isOffline) colorScheme.primary else colorScheme.onSurface,
                         active = isOffline,
-                        size = if (compact) 34.dp else 38.dp,
+                        fill = tileFill,
+                        border = tileBorder,
+                        height = if (compact) 40.dp else 44.dp,
                         onClick = onDownload,
+                        modifier = Modifier.weight(1f),
                     )
                 }
                 if (onOpenShareSheet != null) {
-                    DiscQuickIconBtn(
+                    DiscQuickActionTile(
                         icon = Icons.Rounded.Share,
                         tint = colorScheme.onSurface,
                         active = false,
-                        size = if (compact) 34.dp else 38.dp,
+                        fill = tileFill,
+                        border = tileBorder,
+                        height = if (compact) 40.dp else 44.dp,
                         onClick = onOpenShareSheet,
+                        modifier = Modifier.weight(1f),
                     )
                 }
                 if (onOpenComments != null && !isLocalTrack) {
-                    DiscQuickIconBtn(
+                    DiscQuickActionTile(
                         icon = Icons.Rounded.ChatBubbleOutline,
                         tint = if (commentsCount > 0) colorScheme.primary else colorScheme.onSurface,
                         active = commentsCount > 0,
-                        size = if (compact) 34.dp else 38.dp,
+                        badgeCount = commentsCount,
+                        fill = tileFill,
+                        border = tileBorder,
+                        height = if (compact) 40.dp else 44.dp,
                         onClick = onOpenComments,
+                        modifier = Modifier.weight(1f),
                     )
                 }
-                DiscQuickIconBtn(
-                    icon = Icons.Rounded.Info,
-                    tint = colorScheme.onSurface,
-                    active = false,
-                    size = if (compact) 34.dp else 38.dp,
-                    onClick = {
-                        onDismiss()
-                        onOpenDetails()
-                    },
-                )
             }
 
             if (showArtistPicker && track.artistRefs.size > 1) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { showArtistPicker = false }
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    track.artistRefs.forEach { ref ->
-                        DiscMenuPillRow(
-                            icon = Icons.Rounded.Person,
-                            label = ref.name,
-                            fill = pillFill,
-                            border = pillBorder,
-                            compact = compact,
-                            onClick = {
-                                showArtistPicker = false
-                                onDismiss()
-                                onOpenArtist(ref.id, ref.name)
-                            },
-                        )
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = strings.close,
+                        tint = colorScheme.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = strings.artistsCaps,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colorScheme.primary,
+                    )
+                }
+                Surface(
+                    shape = cardShape,
+                    color = cardFill,
+                    border = tileBorder,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        track.artistRefs.forEachIndexed { idx, ref ->
+                            if (idx > 0) HorizontalDivider(color = hairlineColor)
+                            DiscMenuGroupedRow(
+                                icon = Icons.Rounded.Person,
+                                label = ref.name,
+                                compact = compact,
+                                onClick = {
+                                    showArtistPicker = false
+                                    onDismiss()
+                                    onOpenArtist(ref.id, ref.name)
+                                },
+                            )
+                        }
                     }
                 }
             } else {
-                // Playback mode pills if available
-                if (onToggleShuffle != null || onCycleRepeat != null) {
+                // 2-column primary grid
+                if (canEnqueueInRoom && canEditQueue) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        DiscMenuGridTile(
+                            icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                            label = strings.playNextAction,
+                            fill = tileFill,
+                            border = tileBorder,
+                            compact = compact,
+                            onClick = {
+                                onPlayNext()
+                                onDismiss()
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        DiscMenuGridTile(
+                            icon = Icons.Rounded.AddToQueue,
+                            label = strings.addToQueueAction,
+                            fill = tileFill,
+                            border = tileBorder,
+                            compact = compact,
+                            onClick = {
+                                onAddToQueue()
+                                onDismiss()
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+
+                val showWave = !isLocalTrack && !isUploadedTrack && !playbackLocked
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    DiscMenuGridTile(
+                        icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                        label = strings.addToPlaylistAction,
+                        fill = tileFill,
+                        border = tileBorder,
+                        compact = compact,
+                        onClick = {
+                            onAddToPlaylist()
+                            onDismiss()
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (showWave) {
+                        DiscMenuGridTile(
+                            icon = Icons.Rounded.GraphicEq,
+                            label = strings.myWaveTitle,
+                            fill = tileFill,
+                            border = tileBorder,
+                            compact = compact,
+                            accent = true,
+                            onClick = {
+                                onDismiss()
+                                onStartWave()
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+
+                // Grouped navigation card
+                Surface(
+                    shape = cardShape,
+                    color = cardFill,
+                    border = tileBorder,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        var hasPrevRow = false
+                        if (track.artistRefs.isNotEmpty()) {
+                            DiscMenuGroupedRow(
+                                icon = Icons.Rounded.Person,
+                                label = if (track.artistRefs.size == 1) track.artistRefs.first().name else strings.artistsCaps,
+                                compact = compact,
+                                onClick = {
+                                    if (track.artistRefs.size == 1) {
+                                        val ref = track.artistRefs.first()
+                                        onDismiss()
+                                        onOpenArtist(ref.id, ref.name)
+                                    } else {
+                                        showArtistPicker = true
+                                    }
+                                },
+                            )
+                            hasPrevRow = true
+                        }
+                        if (!track.albumId.isNullOrBlank()) {
+                            if (hasPrevRow) HorizontalDivider(color = hairlineColor)
+                            DiscMenuGroupedRow(
+                                icon = Icons.Rounded.Album,
+                                label = track.albumTitle?.takeIf { it.isNotBlank() } ?: strings.openAlbum,
+                                compact = compact,
+                                onClick = {
+                                    onDismiss()
+                                    onOpenAlbum()
+                                },
+                            )
+                            hasPrevRow = true
+                        }
+                        if (hasPrevRow) HorizontalDivider(color = hairlineColor)
+                        DiscMenuGroupedRow(
+                            icon = Icons.Rounded.Info,
+                            label = strings.trackDetailsAction,
+                            compact = compact,
+                            onClick = {
+                                onDismiss()
+                                onOpenDetails()
+                            },
+                        )
+                        if (!isLocalTrack && !isUploadedTrack) {
+                            HorizontalDivider(color = hairlineColor)
+                            val score = (rztState as? RztLookupState.Found)?.release?.totalScore
+                            DiscMenuGroupedRow(
+                                icon = Icons.Rounded.Star,
+                                label = strings.rztTitle,
+                                badge = score?.let { "$it/90" },
+                                accent = rztState is RztLookupState.Found,
+                                compact = compact,
+                                onClick = {
+                                    onDismiss()
+                                    onOpenRzt()
+                                },
+                            )
+                        }
+                    }
+                }
+
+                // Lyrics strip
+                if (onToggleLyrics != null || onOpenFullLyrics != null || onOpenCustomLyrics != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (onToggleLyrics != null) {
+                            DiscMenuGridTile(
+                                icon = Icons.Rounded.Lyrics,
+                                label = strings.lyricsDesc,
+                                fill = tileFill,
+                                border = tileBorder,
+                                compact = true,
+                                onClick = {
+                                    onDismiss()
+                                    onToggleLyrics()
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (onOpenFullLyrics != null) {
+                            DiscMenuGridTile(
+                                icon = Icons.Rounded.ContentCopy,
+                                label = strings.copyLyricsAction,
+                                fill = tileFill,
+                                border = tileBorder,
+                                compact = true,
+                                onClick = {
+                                    onDismiss()
+                                    onOpenFullLyrics()
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (onOpenCustomLyrics != null) {
+                            DiscMenuGridTile(
+                                icon = Icons.Rounded.Edit,
+                                label = if (isLocalTrack) strings.editLyricsAction() else strings.customLyricsTitle(),
+                                fill = tileFill,
+                                border = tileBorder,
+                                compact = true,
+                                onClick = {
+                                    onDismiss()
+                                    onOpenCustomLyrics()
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+
+                // Playback & Sleep timer chips
+                if (onToggleShuffle != null || onCycleRepeat != null || onSetSleepTimerMinutes != null || onCancelSleepTimer != null) {
+                    val sleepBadge = when {
+                        sleepTimerState.untilTrackEnd -> strings.sleepTimerEndOfTrack
+                        sleepTimerState.remainingMs != null && sleepTimerState.remainingMs > 0L ->
+                            strings.formatSleepTimerRemaining(sleepTimerState.remainingMs)
+                        else -> null
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         if (onToggleShuffle != null && isShuffleEnabled != null) {
                             DiscCompactChip(
                                 icon = Icons.Rounded.Shuffle,
                                 label = strings.shuffleModeLabel(isShuffleEnabled),
                                 active = isShuffleEnabled,
-                                fill = pillFill,
-                                border = pillBorder,
+                                fill = tileFill,
+                                border = tileBorder,
                                 onClick = onToggleShuffle,
                             )
                         }
@@ -445,174 +700,23 @@ fun DiscBackTrackMenu(
                                 icon = if (repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                                 label = strings.repeatModeLabel(repeatMode),
                                 active = repeatMode != RepeatMode.OFF,
-                                fill = pillFill,
-                                border = pillBorder,
+                                fill = tileFill,
+                                border = tileBorder,
                                 onClick = onCycleRepeat,
                             )
                         }
+                        if (onSetSleepTimerMinutes != null || onCancelSleepTimer != null) {
+                            DiscCompactChip(
+                                icon = SleepMoonIconVector,
+                                label = sleepBadge ?: strings.sleepTimerTitle,
+                                active = sleepTimerState.isActive,
+                                fill = tileFill,
+                                border = tileBorder,
+                                onClick = { showSleepOptions = !showSleepOptions },
+                            )
+                        }
                     }
-                }
-
-                // Core menu actions
-                if (canEnqueueInRoom && canEditQueue) {
-                    DiscMenuPillRow(
-                        icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
-                        label = strings.playNextAction,
-                        fill = pillFill,
-                        border = pillBorder,
-                        compact = compact,
-                        onClick = {
-                            onPlayNext()
-                            onDismiss()
-                        },
-                    )
-                    DiscMenuPillRow(
-                        icon = Icons.Rounded.AddToQueue,
-                        label = strings.addToQueueAction,
-                        fill = pillFill,
-                        border = pillBorder,
-                        compact = compact,
-                        onClick = {
-                            onAddToQueue()
-                            onDismiss()
-                        },
-                    )
-                }
-
-                DiscMenuPillRow(
-                    icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                    label = strings.addToPlaylistAction,
-                    fill = pillFill,
-                    border = pillBorder,
-                    compact = compact,
-                    onClick = {
-                        onAddToPlaylist()
-                        onDismiss()
-                    },
-                )
-
-                if (track.artistRefs.isNotEmpty()) {
-                    DiscMenuPillRow(
-                        icon = Icons.Rounded.Person,
-                        label = if (track.artistRefs.size == 1) track.artistRefs.first().name else strings.artistsCaps,
-                        fill = pillFill,
-                        border = pillBorder,
-                        compact = compact,
-                        onClick = {
-                            if (track.artistRefs.size == 1) {
-                                val ref = track.artistRefs.first()
-                                onDismiss()
-                                onOpenArtist(ref.id, ref.name)
-                            } else {
-                                showArtistPicker = true
-                            }
-                        },
-                    )
-                }
-
-                if (!track.albumId.isNullOrBlank()) {
-                    DiscMenuPillRow(
-                        icon = Icons.Rounded.Album,
-                        label = track.albumTitle?.takeIf { it.isNotBlank() } ?: strings.openAlbum,
-                        fill = pillFill,
-                        border = pillBorder,
-                        compact = compact,
-                        onClick = {
-                            onDismiss()
-                            onOpenAlbum()
-                        },
-                    )
-                }
-
-                if (!isLocalTrack && !isUploadedTrack && !playbackLocked) {
-                    DiscMenuPillRow(
-                        icon = Icons.Rounded.GraphicEq,
-                        label = strings.myWaveTitle,
-                        fill = pillFill,
-                        border = pillBorder,
-                        compact = compact,
-                        accent = true,
-                        onClick = {
-                            onDismiss()
-                            onStartWave()
-                        },
-                    )
-                }
-
-                if (onToggleLyrics != null) {
-                    DiscMenuPillRow(
-                        icon = Icons.Rounded.Lyrics,
-                        label = strings.showLyricsAction,
-                        fill = pillFill,
-                        border = pillBorder,
-                        compact = compact,
-                        onClick = {
-                            onDismiss()
-                            onToggleLyrics()
-                        },
-                    )
-                }
-
-                if (onOpenFullLyrics != null) {
-                    DiscMenuPillRow(
-                        icon = Icons.Rounded.Lyrics,
-                        label = strings.lyricsDesc,
-                        fill = pillFill,
-                        border = pillBorder,
-                        compact = compact,
-                        onClick = {
-                            onDismiss()
-                            onOpenFullLyrics()
-                        },
-                    )
-                }
-
-                if (onOpenCustomLyrics != null) {
-                    DiscMenuPillRow(
-                        icon = Icons.Rounded.Lyrics,
-                        label = if (isLocalTrack) strings.editLyricsAction() else strings.customLyricsTitle(),
-                        fill = pillFill,
-                        border = pillBorder,
-                        compact = compact,
-                        onClick = {
-                            onDismiss()
-                            onOpenCustomLyrics()
-                        },
-                    )
-                }
-
-                if (!isLocalTrack && !isUploadedTrack) {
-                    DiscMenuPillRow(
-                        icon = Icons.Rounded.Star,
-                        label = when (rztState) {
-                            is RztLookupState.Found -> {
-                                val sc = rztState.release.totalScore
-                                if (sc != null) "${strings.rztTitle} · $sc/90" else strings.rztTitle
-                            }
-                            else -> strings.rztTitle
-                        },
-                        fill = pillFill,
-                        border = pillBorder,
-                        compact = compact,
-                        onClick = {
-                            onDismiss()
-                            onOpenRzt()
-                        },
-                    )
-                }
-
-                if (onSetSleepTimerMinutes != null || onCancelSleepTimer != null) {
-                    val sleepActive = sleepTimerState.isActive
-                    DiscMenuPillRow(
-                        icon = Icons.Rounded.Info,
-                        label = strings.sleepTimerTitle,
-                        fill = if (sleepActive) colorScheme.primary.copy(alpha = 0.22f) else pillFill,
-                        border = pillBorder,
-                        compact = compact,
-                        accent = sleepActive,
-                        onClick = { showSleepOptions = !showSleepOptions },
-                    )
-                    if (showSleepOptions) {
+                    AnimatedVisibility(visible = showSleepOptions) {
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
                             verticalArrangement = Arrangement.spacedBy(5.dp),
@@ -622,8 +726,8 @@ fun DiscBackTrackMenu(
                                     icon = null,
                                     label = "${min}m",
                                     active = false,
-                                    fill = pillFill,
-                                    border = pillBorder,
+                                    fill = tileFill,
+                                    border = tileBorder,
                                     onClick = {
                                         onSetSleepTimerMinutes?.invoke(min)
                                         showSleepOptions = false
@@ -635,15 +739,15 @@ fun DiscBackTrackMenu(
                                     icon = null,
                                     label = strings.sleepTimerEndOfTrack,
                                     active = sleepTimerState.untilTrackEnd,
-                                    fill = pillFill,
-                                    border = pillBorder,
+                                    fill = tileFill,
+                                    border = tileBorder,
                                     onClick = {
                                         onSetSleepTimerEndOfTrack()
                                         showSleepOptions = false
                                     },
                                 )
                             }
-                            if (sleepActive && onCancelSleepTimer != null) {
+                            if (sleepTimerState.isActive && onCancelSleepTimer != null) {
                                 DiscCompactChip(
                                     icon = Icons.Rounded.Close,
                                     label = strings.sleepTimerOff,
@@ -661,42 +765,63 @@ fun DiscBackTrackMenu(
                 }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(4.dp))
         }
     }
 }
 
 @Composable
-private fun DiscQuickIconBtn(
+private fun DiscQuickActionTile(
     icon: ImageVector,
     tint: Color,
     active: Boolean,
-    size: androidx.compose.ui.unit.Dp,
+    fill: Color,
+    border: BorderStroke,
+    height: Dp,
+    badgeCount: Int = 0,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val deckColors = LocalPlatterDeckColors.current
-    val fill = if (active) tint.copy(alpha = if (deckColors.isDark) 0.22f else 0.16f) else Color.White.copy(alpha = if (deckColors.isDark) 0.09f else 0.56f)
-    val border = if (active) tint.copy(alpha = 0.52f) else Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.62f)
+    val resolvedFill = if (active) tint.copy(alpha = if (deckColors.isDark) 0.22f else 0.16f) else fill
+    val resolvedBorder = if (active) BorderStroke(0.8.dp, tint.copy(alpha = 0.52f)) else border
     Surface(
         onClick = onClick,
-        shape = CircleShape,
-        color = fill,
-        border = BorderStroke(0.8.dp, border),
-        modifier = Modifier.size(size),
+        shape = RoundedCornerShape(14.dp),
+        color = resolvedFill,
+        border = resolvedBorder,
+        modifier = modifier.height(height),
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = tint,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(18.dp),
             )
+            if (badgeCount > 0) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 4.dp, end = 4.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary)
+                        .padding(horizontal = 4.dp, vertical = 0.5.dp),
+                ) {
+                    Text(
+                        text = if (badgeCount > 99) "99+" else badgeCount.toString(),
+                        fontSize = 8.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun DiscMenuPillRow(
+private fun DiscMenuGridTile(
     icon: ImageVector,
     label: String,
     fill: Color,
@@ -704,42 +829,97 @@ private fun DiscMenuPillRow(
     compact: Boolean,
     accent: Boolean = false,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val contentColor = if (accent) colorScheme.primary else colorScheme.onSurface
     Surface(
         onClick = onClick,
-        shape = CircleShape,
+        shape = RoundedCornerShape(14.dp),
         color = if (accent) colorScheme.primary.copy(alpha = 0.16f) else fill,
         border = if (accent) BorderStroke(0.8.dp, colorScheme.primary.copy(alpha = 0.45f)) else border,
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(if (compact) 32.dp else 36.dp),
+        modifier = modifier.height(if (compact) 36.dp else 40.dp),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = if (accent) colorScheme.primary else colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(if (compact) 15.dp else 16.dp),
+                modifier = Modifier.size(if (compact) 14.dp else 15.dp),
             )
             Text(
                 text = label,
-                fontSize = if (compact) 11.5.sp else 12.5.sp,
+                fontSize = if (compact) 10.5.sp else 11.5.sp,
                 fontWeight = FontWeight.Medium,
                 color = contentColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.weight(1f, fill = false),
             )
         }
+    }
+}
+
+@Composable
+private fun DiscMenuGroupedRow(
+    icon: ImageVector,
+    label: String,
+    compact: Boolean,
+    badge: String? = null,
+    accent: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(if (compact) 36.dp else 40.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (accent) colorScheme.primary else colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(16.dp),
+        )
+        Text(
+            text = label,
+            fontSize = if (compact) 11.5.sp else 12.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = if (accent) colorScheme.primary else colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (!badge.isNullOrBlank()) {
+            Surface(
+                shape = CircleShape,
+                color = colorScheme.primary.copy(alpha = 0.18f),
+            ) {
+                Text(
+                    text = badge,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                )
+            }
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = null,
+            tint = colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+            modifier = Modifier.size(17.dp),
+        )
     }
 }
 
@@ -760,7 +940,7 @@ private fun DiscCompactChip(
         border = if (active) BorderStroke(0.8.dp, colorScheme.primary.copy(alpha = 0.50f)) else border,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -778,6 +958,7 @@ private fun DiscCompactChip(
                 fontWeight = FontWeight.Medium,
                 color = if (active) colorScheme.primary else colorScheme.onSurface,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }

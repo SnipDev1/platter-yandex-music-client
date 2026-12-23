@@ -171,7 +171,7 @@ fun buildTrackShareText(track: Track): String {
     return "$artistPrefix${track.title}\n$trackUrl"
 }
 
-private val SleepMoonIconVector: ImageVector by lazy {
+internal val SleepMoonIconVector: ImageVector by lazy {
     ImageVector.Builder(
         name = "SleepMoon",
         defaultWidth = 24.dp,

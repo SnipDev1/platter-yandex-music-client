@@ -110,6 +110,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -456,6 +457,7 @@ fun PlatterRoot(
     var discMenuClosing by remember { mutableStateOf(false) }
     var discMenuFlipJob by remember { mutableStateOf<Job?>(null) }
     var discMenuScrubbing by remember { mutableStateOf(false) }
+    var lastDiscScrubNanos by remember { mutableLongStateOf(0L) }
     val discMenuFlipAnim = remember { Animatable(0f) }
     val discMenuFlipProgressState = remember { mutableFloatStateOf(0f) }
     var activeMenuRemoveAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
@@ -1318,10 +1320,10 @@ fun PlatterRoot(
     }
 
     fun dismissDiscMenu(immediate: Boolean = false) {
+        discMenuScrubbing = false
         if (!activeMenuFromDisc || immediate) {
             discMenuFlipJob?.cancel()
             discMenuFlipJob = null
-            discMenuScrubbing = false
             discMenuClosing = false
             activeMenuTrack = null
             activeMenuFromDisc = false
@@ -1331,7 +1333,7 @@ fun PlatterRoot(
             return
         }
         if (discMenuClosing && discMenuFlipJob?.isActive == true) return
-        settleDiscFlipTo(target = 0f, dismissOnEnd = true, durationMs = 420)
+        settleDiscFlipTo(target = 0f, dismissOnEnd = true, durationMs = 360)
     }
 
     fun openTrackMenuFromDisc(track: Track) {
@@ -1877,12 +1879,28 @@ fun PlatterRoot(
             discMenuFlipAnim.snapTo(0f)
         }
     }
-    LaunchedEffect(activeMenuTrack, activeMenuFromDisc, discMenuScrubbing, discMenuFlipJob) {
-        if (activeMenuTrack != null && activeMenuFromDisc && !discMenuScrubbing && discMenuFlipJob?.isActive != true) {
-            val p = discMenuFlipProgressState.floatValue
-            if (p in 0.001f..0.999f) {
-                val target = resolveDiscFlipSettleTarget(p)
-                settleDiscFlipTo(target = target, dismissOnEnd = target == 0f, durationMs = 280)
+    LaunchedEffect(activeMenuTrack, activeMenuFromDisc, discMenuScrubbing, discMenuFlipJob, lastDiscScrubNanos) {
+        if (activeMenuTrack != null && activeMenuFromDisc) {
+            if (discMenuScrubbing) {
+                delay(750L)
+                if (discMenuScrubbing && (System.nanoTime() - lastDiscScrubNanos) >= 700_000_000L) {
+                    discMenuScrubbing = false
+                    val p = discMenuFlipProgressState.floatValue
+                    if (p <= 0.001f) {
+                        dismissDiscMenu(immediate = true)
+                    } else if (p < 0.999f) {
+                        val target = resolveDiscFlipSettleTarget(p)
+                        settleDiscFlipTo(target = target, dismissOnEnd = target == 0f, durationMs = 280)
+                    }
+                }
+            } else if (discMenuFlipJob?.isActive != true) {
+                val p = discMenuFlipProgressState.floatValue
+                if (p <= 0.001f) {
+                    dismissDiscMenu(immediate = true)
+                } else if (p < 0.999f) {
+                    val target = resolveDiscFlipSettleTarget(p)
+                    settleDiscFlipTo(target = target, dismissOnEnd = target == 0f, durationMs = 280)
+                }
             }
         }
     }
@@ -2166,13 +2184,23 @@ fun PlatterRoot(
                         !showHolidayRecap &&
                         activeRztTrack == null
                     val isPageVisible = overlaysClear && when (page) {
-                        PlatterTab.PLAYER.ordinal -> pagerState.currentPage == page || pagerState.isScrollInProgress
+                        PlatterTab.PLAYER.ordinal -> pagerState.currentPage == page ||
+                            pagerState.isScrollInProgress ||
+                            kotlin.math.abs(pagerState.currentPageOffsetFraction) > 0.001f
                         else -> pagerState.currentPage == page && !pagerState.isScrollInProgress
                     }
                     CompositionLocalProvider(
                         LocalPlatterAnimationsActive provides (parentAnimationsActive && isPageVisible),
                     ) {
-                        Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
+                        val shouldClipPage = page != PlatterTab.PLAYER.ordinal ||
+                            kotlin.math.abs(discSwipeFractionState.floatValue) > 0.001f
+                        Box(
+                            modifier = if (shouldClipPage) {
+                                Modifier.fillMaxSize().clipToBounds()
+                            } else {
+                                Modifier.fillMaxSize()
+                            },
+                        ) {
                             when (PlatterTab.entries[page]) {
                             PlatterTab.PLAYER -> {
                                 val desktopVolume by app.playbackController.volumeFlow.collectAsStateWithLifecycle()
@@ -2422,23 +2450,25 @@ fun PlatterRoot(
                                                     null
                                                 },
                                                 onScrubFlipDelta = { dragAmount ->
+                                                    lastDiscScrubNanos = System.nanoTime()
                                                     discMenuFlipJob?.cancel()
                                                     discMenuFlipJob = null
                                                     discMenuScrubbing = true
                                                     val next = (discMenuFlipProgressState.floatValue - dragAmount / 240f).coerceIn(0f, 1f)
                                                     discMenuFlipProgressState.floatValue = next
                                                 },
-                                                onScrubFlipEnd = {
+                                                onScrubFlipEnd = { vyPxPerSec ->
                                                     discMenuScrubbing = false
-                                                    if (discMenuFlipProgressState.floatValue < 0.65f) {
-                                                        settleDiscFlipTo(target = 0f, dismissOnEnd = true, durationMs = 340)
-                                                    } else {
-                                                        settleDiscFlipTo(target = 1f, dismissOnEnd = false, durationMs = 280)
-                                                    }
+                                                    val target = resolveDiscFlipSettleTarget(discMenuFlipProgressState.floatValue, vyPxPerSec)
+                                                    settleDiscFlipTo(
+                                                        target = target,
+                                                        dismissOnEnd = target == 0f,
+                                                        durationMs = if (target == 0f) 320 else 260,
+                                                    )
                                                 },
                                                 onDismiss = { dismissDiscMenu() },
                                                 modifier = Modifier
-                                                    .size(deckSize * 0.95f)
+                                                    .size(deckSize * 0.96f)
                                                     .zIndex(9f),
                                             )
                                         }
@@ -2478,7 +2508,21 @@ fun PlatterRoot(
                             }
 
                             PlatterTab.COLLECTION -> {
+                            val collectionRootOccluded = showSearch || openedArtistId != null
                             Box(modifier = Modifier.fillMaxSize()) {
+                            CompositionLocalProvider(
+                                LocalPlatterAnimationsActive provides (parentAnimationsActive && isPageVisible && !collectionRootOccluded),
+                            ) {
+                            Box(
+                                modifier = if (collectionRootOccluded) {
+                                    Modifier
+                                        .fillMaxSize()
+                                        .drawWithContent {}
+                                        .clearAndSetSemantics { invisibleToUser() }
+                                } else {
+                                    Modifier.fillMaxSize()
+                                },
+                            ) {
                             CollectionScreen(
                                 crates = crates,
                                 listState = collectionListState,
@@ -2615,12 +2659,22 @@ fun PlatterRoot(
                                 zIndex = 2.5f,
                                 ownerPage = PlatterTab.COLLECTION.ordinal,
                             )
+                            }
+                            }
                             if (showSearch) {
-                                PlatformBackHandler(enabled = isCollectionTabActive) { showSearch = false }
+                                val searchOccludedByArtist = openedArtistId != null
+                                PlatformBackHandler(enabled = isCollectionTabActive && !searchOccludedByArtist) { showSearch = false }
                                 Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
+                                    modifier = (if (searchOccludedByArtist) {
+                                        Modifier
+                                            .fillMaxSize()
+                                            .drawWithContent {}
+                                            .clearAndSetSemantics { invisibleToUser() }
+                                    } else {
+                                        Modifier.fillMaxSize()
+                                    })
                                         .clickable(
+                                            enabled = !searchOccludedByArtist,
                                             interactionSource = remember { MutableInteractionSource() },
                                             indication = null,
                                             onClick = {},
@@ -3140,7 +3194,7 @@ fun PlatterRoot(
                         when {
                             isQueueSettled -> if (playerState.isPlaying) 2_000L else 60_000L
                             isSocialSettled -> if (playerState.isPlaying) 64L else 4_000L
-                            openedArtistId != null && !showListeningRoom && !showWaveTuner && shareChatAttachment == null -> 4_000L
+                            isCollectionTabActive && openedArtistId != null && !showListeningRoom && !showWaveTuner && shareChatAttachment == null -> 4_000L
                             showListeningRoom -> if (playerState.isPlaying) 320L else 4_000L
                             showQueueSheet -> if (playerState.isPlaying) 220L else 4_000L
                             playerState.isPlaying ||
@@ -3551,7 +3605,7 @@ fun PlatterRoot(
                     state = incomingReactionState,
                     modifier = Modifier.fillMaxSize(),
                 )
-                if (hasTrackBackdrop && !mainAreaOccluded && isPlayerVisibleInPager && !showRecap && !showHolidayRecap && activeRztTrack == null) {
+                if (hasTrackBackdrop && !mainAreaOccluded && !showRecap && !showHolidayRecap && activeRztTrack == null) {
                     val auroraFallbackPrimary = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary
                     val auroraFallbackSecondary = playerState.coverSecondaryArgb?.let(::Color) ?: colorScheme.secondary
                     LivingLightAuroraBackground(

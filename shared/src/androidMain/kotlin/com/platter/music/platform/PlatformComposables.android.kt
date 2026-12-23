@@ -90,6 +90,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CornerBasedShape
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.asComposeRenderEffect
@@ -2389,14 +2392,14 @@ actual fun Modifier.platformHolidayButtonFrost(
         val sy = h / shaderH
         val needScale = useRef && (kotlin.math.abs(sx - 1f) > 0.001f || kotlin.math.abs(sy - 1f) > 0.001f)
 
+        val isDynamicShape = shape !is CornerBasedShape && shape !== RectangleShape && shape !== CircleShape
         val tr: Float
         val br: Float
         val tl: Float
         val bl: Float
-        if (geomCache[0] != w || geomCache[1] != h || geomCache[2] != density || geomCache[3] != shaderW || geomCache[4] != shaderH) {
+        val layoutDirty = geomCache[0] != w || geomCache[1] != h || geomCache[2] != density || geomCache[3] != shaderW || geomCache[4] != shaderH
+        if (isDynamicShape || layoutDirty) {
             val outline = shape.createOutline(size, layoutDirection, this)
-            clipOutlinePath.reset()
-            clipOutlinePath.addOutline(outline)
             val maxCornerPx = (minOf(shaderW, shaderH) * 0.5f).coerceAtLeast(0.5f)
             if (needScale) {
                 val fb = cornerRadius.toPx().coerceIn(0.5f, maxCornerPx)
@@ -2419,8 +2422,16 @@ actual fun Modifier.platformHolidayButtonFrost(
                     }
                 }
             }
-            geomCache[0] = w; geomCache[1] = h; geomCache[2] = density; geomCache[3] = shaderW; geomCache[4] = shaderH
-            geomCache[5] = tr; geomCache[6] = br; geomCache[7] = tl; geomCache[8] = bl
+            val radiiChanged = kotlin.math.abs(tr - geomCache[5]) > 0.5f ||
+                kotlin.math.abs(br - geomCache[6]) > 0.5f ||
+                kotlin.math.abs(tl - geomCache[7]) > 0.5f ||
+                kotlin.math.abs(bl - geomCache[8]) > 0.5f
+            if (layoutDirty || radiiChanged) {
+                clipOutlinePath.reset()
+                clipOutlinePath.addOutline(outline)
+                geomCache[0] = w; geomCache[1] = h; geomCache[2] = density; geomCache[3] = shaderW; geomCache[4] = shaderH
+                geomCache[5] = tr; geomCache[6] = br; geomCache[7] = tl; geomCache[8] = bl
+            }
         } else {
             tr = geomCache[5]; br = geomCache[6]; tl = geomCache[7]; bl = geomCache[8]
         }

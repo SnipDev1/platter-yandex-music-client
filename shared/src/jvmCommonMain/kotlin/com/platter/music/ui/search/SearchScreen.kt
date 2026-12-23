@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -91,24 +92,22 @@ import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.Track
 import com.platter.music.platform.LocalPlatterAnimationsActive
+import com.platter.music.platform.PlatformVerticalScrollbar
 import com.platter.music.ui.collection.CollectionCard
 import com.platter.music.ui.components.FckCensorBadge
 import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.LocalIsFckCensorTrack
+import com.platter.music.ui.components.LocalLikedPulseAlpha
 import com.platter.music.ui.components.LocalPopularTrackIds
 import com.platter.music.ui.components.VinylTrackCover
 import com.platter.music.ui.components.likedPulseBorderAndTint
-import com.platter.music.ui.components.rememberLikedPulseAlphaState
 import com.platter.music.ui.components.trackCoverDragToQueue
 import com.platter.music.ui.components.trackTextInputFocus
 import com.platter.music.ui.theme.GlassCircleButton
-import com.platter.music.ui.theme.LocalGlassBgBackdrop
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.formatDurationMs
 import com.platter.music.ui.theme.liquidGlass
-import com.platter.music.ui.theme.liquidGlassBackdropSource
-import com.platter.music.ui.theme.rememberLiquidGlassBackdrop
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -164,9 +163,18 @@ fun SearchScreen(
 
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val bgBackdrop = LocalGlassBgBackdrop.current
-    val searchScrollBackdrop = rememberLiquidGlassBackdrop()
     val searchFocusRequester = remember { FocusRequester() }
+    val rowShape = remember { RoundedCornerShape(18.dp) }
+    val sharedLikedPulse = LocalLikedPulseAlpha.current
+    val rowBgColor = remember(deckColors.isDark) {
+        Color.White.copy(alpha = if (deckColors.isDark) 0.08f else 0.46f)
+    }
+    val rowBorderColor = remember(deckColors.isDark) {
+        Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.55f)
+    }
+    val iconBtnBg = remember(deckColors.isDark) {
+        Color.White.copy(alpha = if (deckColors.isDark) 0.09f else 0.50f)
+    }
     LaunchedEffect(Unit) {
         searchFocusRequester.requestFocus()
     }
@@ -177,22 +185,10 @@ fun SearchScreen(
             .imePadding(),
         contentAlignment = Alignment.TopCenter,
     ) {
-        // Scrollable results recorded into local searchScrollBackdrop so top controls refract & blur live results
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .liquidGlassBackdropSource(searchScrollBackdrop, minRecordIntervalMs = 48L),
+            modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.TopCenter,
         ) {
-            Spacer(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .drawBehind {
-                        if (bgBackdrop?.isReady == true) {
-                            drawLayer(bgBackdrop.layer)
-                        }
-                    },
-            )
             when {
                 query.trim().length < 2 -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -214,11 +210,7 @@ fun SearchScreen(
                 }
                 results != null -> {
                     val searchListState = rememberLazyListState()
-                    val isListScrolling by remember { derivedStateOf { searchListState.isScrollInProgress } }
                     val animationsActive = LocalPlatterAnimationsActive.current
-                    CompositionLocalProvider(
-                        LocalPlatterAnimationsActive provides (animationsActive && !isListScrolling),
-                    ) {
                     LazyColumn(
                         state = searchListState,
                         modifier = Modifier
@@ -230,10 +222,10 @@ fun SearchScreen(
                             end = 14.dp,
                             bottom = navBottom + 16.dp + bottomContentPadding,
                         ),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         if (results.artists.isNotEmpty()) {
-                        item(contentType = "artistsSection") {
+                        item(key = "artists_section", contentType = "artistsSection") {
                             Text(
                                 text = strings.artistsCaps,
                                 style = MaterialTheme.typography.labelSmall,
@@ -293,7 +285,7 @@ fun SearchScreen(
                     }
 
                     if (results.tracks.isNotEmpty()) {
-                        item(contentType = "sectionLabel") {
+                        item(key = "tracks_label", contentType = "sectionLabel") {
                             Text(
                                 text = strings.tracksCaps,
                                 style = MaterialTheme.typography.labelSmall,
@@ -302,145 +294,149 @@ fun SearchScreen(
                         }
                         itemsIndexed(results.tracks, key = { idx, item -> "${item.id}_$idx" }, contentType = { _, _ -> "searchTrackRow" }) { _, track ->
                             val isLiked = likedTrackIds.contains(track.id)
-                            val pulseAlphaState = rememberLikedPulseAlphaState(enabled = isLiked)
-                            Surface(
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .likedPulseBorderAndTint(
-                                        enabled = isLiked,
-                                        alphaState = pulseAlphaState,
-                                        cornerRadius = 20.dp,
-                                        borderWidth = 1.2.dp,
-                                        tintAlphaFactor = 0.04f,
+                                    .clip(rowShape)
+                                    .background(rowBgColor)
+                                    .then(
+                                        if (isLiked) {
+                                            Modifier.likedPulseBorderAndTint(
+                                                enabled = true,
+                                                alphaState = sharedLikedPulse,
+                                                cornerRadius = 18.dp,
+                                                borderWidth = 1.2.dp,
+                                                tintAlphaFactor = 0.04f,
+                                            )
+                                        } else {
+                                            Modifier.border(0.8.dp, rowBorderColor, rowShape)
+                                        },
                                     ),
-                                shape = RoundedCornerShape(20.dp),
-                                color = Color.White.copy(alpha = if (deckColors.isDark) 0.08f else 0.46f),
-                                border = if (isLiked) {
-                                    null
-                                } else {
-                                    BorderStroke(0.8.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.55f))
-                                },
                             ) {
-                                Box(modifier = Modifier.fillMaxWidth()) {
-                                    val popularTrackIds = LocalPopularTrackIds.current
+                                val popularTrackIds = LocalPopularTrackIds.current
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    VinylTrackCover(
+                                        coverUrl = track.coverUrl(200),
+                                        size = 48.dp,
+                                        isPopular = track.isPopular || popularTrackIds.contains(track.id),
+                                        isPersonalTop = personalTopTrackIds.contains(track.id),
+                                        playCount = listeningStats.countFor(track.id, playStatsPeriod, 0),
+                                        playStatsPeriod = playStatsPeriod,
+                                        showCornerRibbon = false,
+                                        onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
+                                        onLongPressPlayStats = { onOpenTrackStats(track) },
+                                        audioEnergyProvider = audioEnergyProvider,
+                                        animateEffects = animationsActive,
+                                        modifier = Modifier.trackCoverDragToQueue(
+                                            track = track,
+                                            hapticsEnabled = hapticsEnabled,
+                                            onTap = {
+                                                hideKeyboard()
+                                                onPlayTrack(track, results.tracks)
+                                            },
+                                            onDragStart = onDragTracksToQueueStart?.let { cb -> { pos -> cb(listOf(track), pos) } },
+                                            onDragMove = onDragTracksToQueueMove,
+                                            onDragEnd = onDragTracksToQueueEnd?.let { cb -> { pos -> cb(listOf(track), pos) } },
+                                            onDragCancel = onDragTracksToQueueCancel,
+                                        ),
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        VinylTrackCover(
-                                            coverUrl = track.coverUrl(200),
-                                            size = 48.dp,
-                                            isPopular = track.isPopular || popularTrackIds.contains(track.id),
-                                            isPersonalTop = personalTopTrackIds.contains(track.id),
-                                            playCount = listeningStats.countFor(track.id, playStatsPeriod, 0),
-                                            playStatsPeriod = playStatsPeriod,
-                                            showCornerRibbon = false,
-                                            onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
-                                            onLongPressPlayStats = { onOpenTrackStats(track) },
-                                            audioEnergyProvider = audioEnergyProvider,
-                                            animateEffects = animationsActive && !isListScrolling,
-                                            modifier = Modifier.trackCoverDragToQueue(
-                                                track = track,
-                                                hapticsEnabled = hapticsEnabled,
-                                                onTap = {
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .desktopRightClick { onLongPressTrack(track) }
+                                            .combinedClickable(
+                                                onClick = {
                                                     hideKeyboard()
                                                     onPlayTrack(track, results.tracks)
                                                 },
-                                                onDragStart = onDragTracksToQueueStart?.let { cb -> { pos -> cb(listOf(track), pos) } },
-                                                onDragMove = onDragTracksToQueueMove,
-                                                onDragEnd = onDragTracksToQueueEnd?.let { cb -> { pos -> cb(listOf(track), pos) } },
-                                                onDragCancel = onDragTracksToQueueCancel,
+                                                onLongClick = {
+                                                    if (hapticsEnabled) {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    }
+                                                    onLongPressTrack(track)
+                                                },
                                             ),
-                                        )
-                                        Spacer(modifier = Modifier.width(12.dp))
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = track.title,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = "${track.artists} · ${formatDurationMs(track.durationMs)}",
+                                                fontSize = 12.sp,
+                                                color = colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(6.dp))
                                         Row(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .desktopRightClick { onLongPressTrack(track) }
-                                                .combinedClickable(
-                                                    onClick = {
-                                                        hideKeyboard()
-                                                        onPlayTrack(track, results.tracks)
-                                                    },
-                                                    onLongClick = {
-                                                        if (hapticsEnabled) {
-                                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                        }
-                                                        onLongPressTrack(track)
-                                                    },
-                                                ),
                                             verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = track.title,
-                                                    fontSize = 14.sp,
-                                                    fontWeight = FontWeight.Medium,
-                                                    color = colorScheme.onSurface,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                                Text(
-                                                    text = "${track.artists} · ${formatDurationMs(track.durationMs)}",
-                                                    fontSize = 12.sp,
-                                                    color = colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
+                                            if (LocalIsFckCensorTrack.current(track.id)) {
+                                                FckCensorBadge(compact = true)
                                             }
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            ) {
-                                                if (LocalIsFckCensorTrack.current(track.id)) {
-                                                    FckCensorBadge(compact = true)
-                                                }
-                                                GlassCircleButton(
-                                                    onClick = {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(34.dp)
+                                                    .clip(CircleShape)
+                                                    .background(iconBtnBg)
+                                                    .clickable {
                                                         hideKeyboard()
                                                         onStartWaveByTrack(track)
                                                     },
-                                                    size = 38.dp,
-                                                    tint = colorScheme.primary,
-                                                    useContentBackdrop = false,
-                                                ) {
-                                                    Icon(
-                                                        Icons.Rounded.GraphicEq,
-                                                        contentDescription = strings.waveByTrackDesc,
-                                                        tint = androidx.compose.ui.graphics.lerp(colorScheme.onSurface, colorScheme.primary, 0.45f),
-                                                        modifier = Modifier.size(18.dp),
-                                                    )
-                                                }
-                                                GlassCircleButton(
-                                                    onClick = { onToggleLikeTrack(track) },
-                                                    size = 38.dp,
-                                                    tint = if (isLiked) LikedPink else colorScheme.primary,
-                                                    useContentBackdrop = false,
-                                                ) {
-                                                    Icon(
-                                                        imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                                        contentDescription = if (isLiked) strings.unlikeDesc else strings.likeDesc,
-                                                        tint = if (isLiked) LikedPink else colorScheme.onSurfaceVariant,
-                                                        modifier = Modifier.size(18.dp),
-                                                    )
-                                                }
-                                                GlassCircleButton(
-                                                    onClick = {
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.GraphicEq,
+                                                    contentDescription = strings.waveByTrackDesc,
+                                                    tint = androidx.compose.ui.graphics.lerp(colorScheme.onSurface, colorScheme.primary, 0.45f),
+                                                    modifier = Modifier.size(17.dp),
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(34.dp)
+                                                    .clip(CircleShape)
+                                                    .background(if (isLiked) LikedPink.copy(alpha = 0.16f) else iconBtnBg)
+                                                    .clickable { onToggleLikeTrack(track) },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                                    contentDescription = if (isLiked) strings.unlikeDesc else strings.likeDesc,
+                                                    tint = if (isLiked) LikedPink else colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(17.dp),
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(34.dp)
+                                                    .clip(CircleShape)
+                                                    .background(iconBtnBg)
+                                                    .clickable {
                                                         hideKeyboard()
                                                         onLongPressTrack(track)
                                                     },
-                                                    size = 38.dp,
-                                                    tint = colorScheme.primary,
-                                                    useContentBackdrop = false,
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.MoreVert,
-                                                        contentDescription = null,
-                                                        tint = colorScheme.onSurfaceVariant,
-                                                        modifier = Modifier.size(18.dp),
-                                                    )
-                                                }
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.MoreVert,
+                                                    contentDescription = null,
+                                                    tint = colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(17.dp),
+                                                )
                                             }
                                         }
                                     }
@@ -450,7 +446,7 @@ fun SearchScreen(
                     }
 
                     if (results.albums.isNotEmpty()) {
-                        item(contentType = "albumsSection") {
+                        item(key = "albums_section", contentType = "albumsSection") {
                             Text(
                                 text = strings.albumsCaps,
                                 style = MaterialTheme.typography.labelSmall,
@@ -476,7 +472,7 @@ fun SearchScreen(
                     }
 
                     if (results.playlists.isNotEmpty()) {
-                        item(contentType = "playlistsSection") {
+                        item(key = "playlists_section", contentType = "playlistsSection") {
                             Text(
                                 text = strings.playlistsCaps,
                                 style = MaterialTheme.typography.labelSmall,
@@ -502,7 +498,7 @@ fun SearchScreen(
                     }
 
                     if (results.tracks.isEmpty() && results.albums.isEmpty() && results.playlists.isEmpty() && results.artists.isEmpty()) {
-                        item(contentType = "emptyState") {
+                        item(key = "empty_state", contentType = "emptyState") {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -516,9 +512,15 @@ fun SearchScreen(
                             }
                         }
                     }
-                        item(contentType = "bottomSpacer") { Spacer(modifier = Modifier.height(18.dp)) }
+                        item(key = "bottom_spacer", contentType = "bottomSpacer") { Spacer(modifier = Modifier.height(18.dp)) }
                     }
-                    }
+                    PlatformVerticalScrollbar(
+                        listState = searchListState,
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .fillMaxHeight()
+                            .padding(end = 2.dp, top = statusTop + 114.dp, bottom = navBottom + bottomContentPadding),
+                    )
                 }
             }
         }
@@ -545,9 +547,8 @@ fun SearchScreen(
                     },
                     size = 44.dp,
                     tint = colorScheme.primary,
-                    blurRadius = 12.dp,
-                    explicitBackdrop = searchScrollBackdrop,
-                    backdropMinIntervalMs = 50L,
+                    useContentBackdrop = false,
+                    blurRadius = 0.dp,
                 ) {
                     Icon(
                         Icons.AutoMirrored.Rounded.ArrowBack,
@@ -567,12 +568,11 @@ fun SearchScreen(
                             cornerRadius = 22.dp,
                             isDark = deckColors.isDark,
                             tint = colorScheme.primary,
-                            blurRadius = 12.dp,
+                            useContentBackdrop = false,
+                            blurRadius = 0.dp,
                             refractionThickness = 16.dp,
                             dispersion = 4.4f,
                             shapeOverride = CircleShape,
-                            explicitBackdrop = searchScrollBackdrop,
-                            backdropMinIntervalMs = 50L,
                         ),
                 ) {
                     Row(
@@ -668,12 +668,11 @@ fun SearchScreen(
                                 isDark = deckColors.isDark,
                                 tint = if (selected) colorScheme.primary else Color.Transparent,
                                 strong = selected,
-                                blurRadius = 10.dp,
+                                useContentBackdrop = false,
+                                blurRadius = 0.dp,
                                 refractionThickness = 12.dp,
                                 dispersion = 3.8f,
                                 shapeOverride = CircleShape,
-                                explicitBackdrop = searchScrollBackdrop,
-                                backdropMinIntervalMs = 60L,
                             )
                             .then(
                                 if (selected) {
