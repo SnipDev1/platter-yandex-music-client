@@ -1374,15 +1374,18 @@ actual fun PlatformEngravedRingText(
 
                 val lw = size.width.toInt().coerceAtLeast(1)
                 val lh = size.height.toInt().coerceAtLeast(1)
+                val outerR = (ringRadius + ringThicknessPx * 0.65f + fontPx).coerceAtMost(platterRadius)
+                val boxSide = kotlin.math.ceil(outerR * 2f + 8f).toInt().coerceAtLeast(4)
+                val half = boxSide * 0.5f
                 if (lw > 1 && lh > 1 && platterRadius > 1f) {
                     val debossDir = if (isDark) -1f else 1f
                     val debossX = fontPx * 0.032f * debossDir
                     val debossY = fontPx * 0.038f * debossDir
-                    engravingLayer.record(size = IntSize(lw, lh)) {
+                    engravingLayer.record(size = IntSize(boxSide, boxSide)) {
                         for ((layouts, thetaDeg) in placements) {
                             val thetaRad = Math.toRadians(thetaDeg.toDouble())
-                            val gx = platterCenter.x + kotlin.math.cos(thetaRad).toFloat() * ringRadius
-                            val gy = platterCenter.y + kotlin.math.sin(thetaRad).toFloat() * ringRadius
+                            val gx = half + kotlin.math.cos(thetaRad).toFloat() * ringRadius
+                            val gy = half + kotlin.math.sin(thetaRad).toFloat() * ringRadius
                             val glyphHalfW = layouts.fill.size.width * 0.5f
                             val glyphOffsetY = layouts.fill.firstBaseline + refTopFromBaseline
                             val rx = gx + debossX
@@ -1406,7 +1409,9 @@ actual fun PlatformEngravedRingText(
                 onDrawBehind {
                     if (lw > 1 && lh > 1 && platterRadius > 1f) {
                         rotate(degrees = platterAngleProvider(), pivot = platterCenter) {
-                            drawLayer(engravingLayer)
+                            translate(left = platterCenter.x - half, top = platterCenter.y - half) {
+                                drawLayer(engravingLayer)
+                            }
                         }
                     }
                 }

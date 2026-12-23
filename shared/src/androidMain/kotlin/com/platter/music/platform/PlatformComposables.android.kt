@@ -251,6 +251,7 @@ private class CachedAndroidGlassEffect(
     var desiredGen: Int = 0,
     var scheduledGen: Int = -1,
     var bakeJob: Job? = null,
+    var lastBakeCompletedNanos: Long = 0L,
     var disposed: Boolean = false,
     var lastStaticBitmap0: Any? = null,
     var staticBitmapShader0: BitmapShader? = null,
@@ -486,6 +487,7 @@ actual fun rememberPlatformLiquidGlassModifier(
             cachedEffect.bakedBitmap = null
             cachedEffect.bakedGen = -1
             cachedEffect.scheduledGen = -1
+            cachedEffect.lastBakeCompletedNanos = 0L
             panelLayerRef[0]?.let { layer ->
                 layer.renderEffect = null
                 graphicsContext.releaseGraphicsLayer(layer)
@@ -572,11 +574,19 @@ actual fun rememberPlatformLiquidGlassModifier(
                         layoutDirection = layoutDirection,
                         out = cachedEffect.liveCornerRadii,
                     )
+                    val staticScale = if (minOf(w, h) >= 96f * densityValue) 0.75f else 1f
+                    val sw = ceil(w * staticScale).toInt().coerceAtLeast(2)
+                    val sh = ceil(h * staticScale).toInt().coerceAtLeast(2)
+                    val psx = sw.toFloat() / w.toFloat()
+                    val psy = sh.toFloat() / h.toFloat()
+                    val effScale = (psx + psy) * 0.5f
+                    val scaleChanged = cachedEffect.lastPanelScale != staticScale
                     val radiiChanged = cachedEffect.cornerRadii[0] != cachedEffect.liveCornerRadii[0] ||
                         cachedEffect.cornerRadii[1] != cachedEffect.liveCornerRadii[1] ||
                         cachedEffect.cornerRadii[2] != cachedEffect.liveCornerRadii[2] ||
                         cachedEffect.cornerRadii[3] != cachedEffect.liveCornerRadii[3]
-                    val paramsChanged = cachedEffect.w != w ||
+                    val paramsChanged = scaleChanged ||
+                        cachedEffect.w != w ||
                         cachedEffect.h != h ||
                         radiiChanged ||
                         cachedEffect.densityValue != densityValue ||
@@ -589,14 +599,28 @@ actual fun rememberPlatformLiquidGlassModifier(
                         cachedEffect.fresnelFactor != fresnelFactor ||
                         cachedEffect.glareAngleRad != glareAngleRad ||
                         cachedEffect.darkEdgeFactor != darkEdgeFactor
-                    val staticDirty = !cachedEffect.lastWasStaticLayer ||
+                    val staticGeomDirty = !cachedEffect.lastWasStaticLayer ||
                         cachedEffect.lastBackdropRef !== activeBackdrop ||
-                        cachedEffect.lastSourceVersion != staticVer ||
+                        scaleChanged ||
                         cachedEffect.lastRecordedW != w ||
                         cachedEffect.lastRecordedH != h ||
-                        paramsChanged ||
-                        abs(dx - cachedEffect.lastDx) > 6f ||
-                        abs(dy - cachedEffect.lastDy) > 6f
+                        radiiChanged ||
+                        cachedEffect.densityValue != densityValue ||
+                        cachedEffect.thicknessPx != thicknessPx ||
+                        cachedEffect.refractionFactor != refractionFactor ||
+                        cachedEffect.dispersion != dispersion ||
+                        cachedEffect.glareFactor != glareFactor ||
+                        cachedEffect.fresnelFactor != fresnelFactor ||
+                        cachedEffect.glareAngleRad != glareAngleRad ||
+                        cachedEffect.darkEdgeFactor != darkEdgeFactor
+                    val staticColorOrPosDirty = cachedEffect.lastSourceVersion != staticVer ||
+                        cachedEffect.tintArgb != drawTintArgb ||
+                        abs(cachedEffect.darkMix - drawDarkMix) > 0.02f ||
+                        abs(dx - cachedEffect.lastDx) > 24f ||
+                        abs(dy - cachedEffect.lastDy) > 24f
+                    val nowNs = if (!staticGeomDirty && staticColorOrPosDirty) System.nanoTime() else 0L
+                    val staticDirty = staticGeomDirty ||
+                        (staticColorOrPosDirty && (cachedEffect.lastRecordNanos == 0L || (nowNs - cachedEffect.lastRecordNanos) >= 64_000_000L))
                     if (staticDirty) {
                         val bgShader = cachedEffect.resolveStaticBitmapShader(staticBmp)
                         cachedEffect.staticMatrix.setScale(
@@ -604,12 +628,21 @@ actual fun rememberPlatformLiquidGlassModifier(
                             activeBackdrop.staticSourceHeight / activeBackdrop.staticBitmapHeight.toFloat(),
                         )
                         cachedEffect.staticMatrix.postTranslate(-dx, -dy)
+                        if (sw != w || sh != h) {
+                            cachedEffect.staticMatrix.postScale(psx, psy)
+                        }
                         bgShader.setLocalMatrix(cachedEffect.staticMatrix)
                         if (paramsChanged) {
                             val radii = cachedEffect.liveCornerRadii
-                            runtimeShader.setFloatUniform("u_resolution", size.width, size.height)
-                            runtimeShader.setFloatUniform("u_cornerRadii", radii[0], radii[1], radii[2], radii[3])
-                            runtimeShader.setFloatUniform("u_density", densityValue)
+                            runtimeShader.setFloatUniform("u_resolution", sw.toFloat(), sh.toFloat())
+                            runtimeShader.setFloatUniform(
+                                "u_cornerRadii",
+                                radii[0] * effScale,
+                                radii[1] * effScale,
+                                radii[2] * effScale,
+                                radii[3] * effScale,
+                            )
+                            runtimeShader.setFloatUniform("u_density", densityValue * effScale)
                             runtimeShader.setFloatUniform(
                                 "u_tint",
                                 drawTint.red,
@@ -617,7 +650,7 @@ actual fun rememberPlatformLiquidGlassModifier(
                                 drawTint.blue,
                                 drawTint.alpha,
                             )
-                            runtimeShader.setFloatUniform("u_refThickness", thicknessPx)
+                            runtimeShader.setFloatUniform("u_refThickness", thicknessPx * effScale)
                             runtimeShader.setFloatUniform("u_refFactor", refractionFactor)
                             runtimeShader.setFloatUniform("u_refDispersion", dispersion)
                             runtimeShader.setFloatUniform("u_fresnelFactor", fresnelFactor)
@@ -625,6 +658,7 @@ actual fun rememberPlatformLiquidGlassModifier(
                             runtimeShader.setFloatUniform("u_glareAngle", glareAngleRad)
                             runtimeShader.setFloatUniform("u_darkEdgeFactor", darkEdgeFactor)
                             runtimeShader.setFloatUniform("u_isDark", drawDarkMix)
+                            cachedEffect.lastPanelScale = staticScale
                             cachedEffect.w = w
                             cachedEffect.h = h
                             cachedEffect.cornerRadii[0] = radii[0]
@@ -645,20 +679,28 @@ actual fun rememberPlatformLiquidGlassModifier(
                         runtimeShader.setInputShader("u_bg", bgShader)
                         cachedEffect.directPaint.shader = null
                         cachedEffect.directPaint.shader = runtimeShader
-                        panelLayer.record(size = IntSize(w, h)) {
+                        panelLayer.record(size = IntSize(sw, sh)) {
                             drawIntoCanvas { canvas ->
-                                canvas.nativeCanvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), cachedEffect.directPaint)
+                                canvas.nativeCanvas.drawRect(0f, 0f, sw.toFloat(), sh.toFloat(), cachedEffect.directPaint)
                             }
                         }
                         cachedEffect.lastWasStaticLayer = true
+                        cachedEffect.lastPanelScale = staticScale
                         cachedEffect.lastBackdropRef = activeBackdrop
                         cachedEffect.lastSourceVersion = staticVer
                         cachedEffect.lastRecordedW = w
                         cachedEffect.lastRecordedH = h
                         cachedEffect.lastDx = dx
                         cachedEffect.lastDy = dy
+                        cachedEffect.lastRecordNanos = if (nowNs != 0L) nowNs else System.nanoTime()
                     }
-                    drawLayer(panelLayer)
+                    if (sw != w || sh != h) {
+                        scale(scaleX = size.width / sw.toFloat(), scaleY = size.height / sh.toFloat(), pivot = Offset.Zero) {
+                            drawLayer(panelLayer)
+                        }
+                    } else {
+                        drawLayer(panelLayer)
+                    }
                     drawContent()
                     return@drawWithContent
                 }
@@ -825,10 +867,30 @@ actual fun rememberPlatformLiquidGlassModifier(
                         cachedEffect.bakedGen = -1
                     }
                 }
-                val baked = if (panelScale < 1f && cachedEffect.bakedGen == cachedEffect.desiredGen) {
-                    cachedEffect.bakedBitmap
-                } else {
-                    null
+                val baked = if (panelScale < 1f) cachedEffect.bakedBitmap else null
+                if (panelScale < 1f &&
+                    backdropMinIntervalMs >= 400L &&
+                    cachedEffect.scheduledGen != cachedEffect.desiredGen &&
+                    (cachedEffect.bakedBitmap == null ||
+                        (cachedEffect.bakedGen != cachedEffect.desiredGen &&
+                            (System.nanoTime() - cachedEffect.lastBakeCompletedNanos) >= 2_500_000_000L))
+                ) {
+                    val targetGen = cachedEffect.desiredGen
+                    cachedEffect.scheduledGen = targetGen
+                    cachedEffect.bakeJob?.cancel()
+                    // Flatten settled RenderEffect panelLayer into a flat Bitmap to stop per-frame blur+AGSL re-evaluation during scroll.
+                    cachedEffect.bakeJob = bakeScope.launch {
+                        delay(360L)
+                        if (cachedEffect.disposed || cachedEffect.desiredGen != targetGen) return@launch
+                        val layer = panelLayerRef[0] ?: return@launch
+                        if (layer.size.width <= 1 || layer.size.height <= 1) return@launch
+                        val snapshot = runCatching { layer.toImageBitmap() }.getOrNull() ?: return@launch
+                        if (cachedEffect.disposed || cachedEffect.desiredGen != targetGen || snapshot.width <= 1 || snapshot.height <= 1) return@launch
+                        cachedEffect.bakedBitmap = snapshot
+                        cachedEffect.bakedGen = targetGen
+                        cachedEffect.lastBakeCompletedNanos = System.nanoTime()
+                        bakedTick += 1
+                    }
                 }
                 if (baked != null) {
                     drawImage(
@@ -841,23 +903,6 @@ actual fun rememberPlatformLiquidGlassModifier(
                     if (panelScale < 1f) {
                         scale(scaleX = size.width / pw.toFloat(), scaleY = size.height / ph.toFloat(), pivot = Offset.Zero) {
                             drawLayer(panelLayer)
-                        }
-                        if (cachedEffect.scheduledGen != cachedEffect.desiredGen) {
-                            val targetGen = cachedEffect.desiredGen
-                            cachedEffect.scheduledGen = targetGen
-                            cachedEffect.bakeJob?.cancel()
-                            // Flatten settled RenderEffect panelLayer into a flat Bitmap to stop per-frame blur+AGSL re-evaluation during scroll.
-                            cachedEffect.bakeJob = bakeScope.launch {
-                                delay(120L)
-                                if (cachedEffect.disposed || cachedEffect.desiredGen != targetGen) return@launch
-                                val layer = panelLayerRef[0] ?: return@launch
-                                if (layer.size.width <= 1 || layer.size.height <= 1) return@launch
-                                val snapshot = runCatching { layer.toImageBitmap() }.getOrNull() ?: return@launch
-                                if (cachedEffect.disposed || cachedEffect.desiredGen != targetGen || snapshot.width <= 1 || snapshot.height <= 1) return@launch
-                                cachedEffect.bakedBitmap = snapshot
-                                cachedEffect.bakedGen = targetGen
-                                bakedTick += 1
-                            }
                         }
                     } else {
                         drawLayer(panelLayer)
@@ -1148,6 +1193,10 @@ actual fun PlatformEngravedRingText(
                 var fontPx = baseFontPx
                 val cycle = "$unitText ★ "
 
+                val outerR = (ringRadius + ringThicknessPx * 0.65f + fontPx).coerceAtMost(platterRadius)
+                val boxSide = ceil(outerR * 2f + 8f).toInt().coerceAtLeast(4)
+                val half = boxSide * 0.5f
+
                 if (lw > 1 && lh > 1 && platterRadius > 1f && cycle.isNotBlank()) {
                     val paint = Paint(
                         Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG,
@@ -1181,18 +1230,18 @@ actual fun PlatformEngravedRingText(
                     val debossY = fontPx * 0.038f * debossDir
 
                     val circlePath = AndroidPath().apply {
-                        addCircle(platterCenter.x, platterCenter.y, ringRadius, AndroidPath.Direction.CW)
+                        addCircle(half, half, ringRadius, AndroidPath.Direction.CW)
                     }
                     val reliefPath = AndroidPath().apply {
                         addCircle(
-                            platterCenter.x + debossX,
-                            platterCenter.y + debossY,
+                            half + debossX,
+                            half + debossY,
                             ringRadius,
                             AndroidPath.Direction.CW,
                         )
                     }
 
-                    engravingLayer.record(size = IntSize(lw, lh)) {
+                    engravingLayer.record(size = IntSize(boxSide, boxSide)) {
                         drawIntoCanvas { canvas ->
                             val nc = canvas.nativeCanvas
                             paint.color = reliefColor.toArgb()
@@ -1206,7 +1255,9 @@ actual fun PlatformEngravedRingText(
                 onDrawBehind {
                     if (lw > 1 && lh > 1 && platterRadius > 1f) {
                         rotate(degrees = platterAngleProvider(), pivot = platterCenter) {
-                            drawLayer(engravingLayer)
+                            translate(left = platterCenter.x - half, top = platterCenter.y - half) {
+                                drawLayer(engravingLayer)
+                            }
                         }
                     }
                 }
@@ -1286,7 +1337,13 @@ private fun AgslVinylDiscSurface(
     val discBackdrop = LocalGlassDiscBackdrop.current
     val bgBackdrop = LocalGlassBgBackdrop.current
     val density = LocalDensity.current
-    val discBlurPx = with(density) { 14.dp.toPx() }
+    val graphicsContext = LocalGraphicsContext.current
+    val discLayerRef = remember { arrayOfNulls<GraphicsLayer>(1) }
+    val lastAngleRef = remember { floatArrayOf(Float.NaN) }
+    val steadyCountRef = remember { intArrayOf(0) }
+    val staticKey = remember { IntArray(12) { Int.MIN_VALUE } }
+    val localRingClipPath = remember { Path().apply { fillType = PathFillType.EvenOdd } }
+    val localClipCache = remember { floatArrayOf(Float.NaN, Float.NaN) }
     var discBasePos by remember { mutableStateOf(Offset.Zero) }
     val ringClipPath = remember { Path().apply { fillType = PathFillType.EvenOdd } }
     val clipCache = remember { floatArrayOf(Float.NaN, Float.NaN, Float.NaN) }
@@ -1296,6 +1353,15 @@ private fun AgslVinylDiscSurface(
         Paint().apply {
             isAntiAlias = true
             isFilterBitmap = true
+        }
+    }
+    DisposableEffect(graphicsContext) {
+        onDispose {
+            discLayerRef[0]?.let { layer ->
+                graphicsContext.releaseGraphicsLayer(layer)
+                discLayerRef[0] = null
+            }
+            nativePaint.shader = null
         }
     }
     val ringMode = when (medalStyle) {
@@ -1321,8 +1387,16 @@ private fun AgslVinylDiscSurface(
         val rNorm = AndroidVinylTextureCache.shader(AndroidVinylTextureCache.ringNormalPath(medalStyle)) ?: return@Canvas
         val rAlb = medalStyle?.let { AndroidVinylTextureCache.shader(AndroidVinylTextureCache.ringPath(it)) } ?: vAlb
 
-        val angleRad = Math.toRadians(platterAngleProvider().toDouble()).toFloat()
+        val angleDeg = platterAngleProvider()
+        val angleRad = Math.toRadians(angleDeg.toDouble()).toFloat()
         val tilt = lightTiltProvider()
+        val isStationary = !lastAngleRef[0].isNaN() && abs(angleDeg - lastAngleRef[0]) < 0.02f
+        lastAngleRef[0] = angleDeg
+        if (isStationary) {
+            steadyCountRef[0] = (steadyCountRef[0] + 1).coerceAtMost(8)
+        } else {
+            steadyCountRef[0] = 0
+        }
 
         val activeBackdrop = if (!moderateGlass) {
             discBackdrop?.takeIf {
@@ -1333,11 +1407,86 @@ private fun AgslVinylDiscSurface(
         } else {
             null
         }
+        val dx = if (activeBackdrop != null) (discBasePos.x + latestTranslationX()) - activeBackdrop.rootPosition.x else 0f
+        val dy = if (activeBackdrop != null) discBasePos.y - activeBackdrop.rootPosition.y else 0f
+        val liveAccent = liveAccentProvider?.invoke()
+        val effectiveDarkMix = liveAccent?.darkMix ?: if (isDark) 1f else 0f
+        val boundR = platterRadius * 1.015f
+
+        if (steadyCountRef[0] >= 1) {
+            // Cache resting/paused vinyl + refracted backdrop into an Offscreen layer so idle snowflakes don't re-run AGSL.
+            val boxSide = ceil(boundR * 2f + 4f).toInt().coerceAtLeast(4)
+            val half = boxSide * 0.5f
+            val discLayer = discLayerRef[0] ?: graphicsContext.createGraphicsLayer().also {
+                it.compositingStrategy = CompositingStrategy.Offscreen
+                discLayerRef[0] = it
+            }
+            val k0 = boxSide
+            val k1 = (angleDeg * 20f).roundToInt()
+            val k2 = (tilt.x * 200f).roundToInt()
+            val k3 = (tilt.y * 200f).roundToInt()
+            val k4 = ringMode.toInt()
+            val k5 = (effectiveDarkMix * 100f).roundToInt()
+            val k6 = envColor.toArgb()
+            val k7 = envSecondaryColor.toArgb()
+            val k8 = (coverWhiteness * 100f).roundToInt()
+            val k9 = activeBackdrop?.frameVersion ?: -1
+            val k10 = dx.roundToInt()
+            val k11 = dy.roundToInt()
+            val dirty = staticKey[0] != k0 || staticKey[1] != k1 || staticKey[2] != k2 || staticKey[3] != k3 ||
+                staticKey[4] != k4 || staticKey[5] != k5 || staticKey[6] != k6 || staticKey[7] != k7 ||
+                staticKey[8] != k8 || staticKey[9] != k9 || staticKey[10] != k10 || staticKey[11] != k11
+            if (dirty) {
+                if (activeBackdrop != null && (localClipCache[0] != half || localClipCache[1] != platterRadius)) {
+                    localRingClipPath.reset()
+                    val outerR = platterRadius * 0.996f
+                    val innerR = platterRadius * 0.340f
+                    localRingClipPath.addOval(Rect(half - outerR, half - outerR, half + outerR, half + outerR))
+                    localRingClipPath.addOval(Rect(half - innerR, half - innerR, half + innerR, half + innerR))
+                    localClipCache[0] = half
+                    localClipCache[1] = platterRadius
+                }
+                shader.setInputShader("uVinylAlbedo", vAlb)
+                shader.setInputShader("uVinylNormal", vNorm)
+                shader.setInputShader("uRingAlbedo", rAlb)
+                shader.setInputShader("uRingNormal", rNorm)
+                shader.setFloatUniform("uCenter", half, half)
+                shader.setFloatUniform("uRadius", platterRadius)
+                shader.setFloatUniform("uTexSize", AndroidVinylTextureCache.TEX_SIZE)
+                shader.setFloatUniform("uAngleRad", angleRad)
+                shader.setFloatUniform("uLightTilt", tilt.x, tilt.y)
+                shader.setFloatUniform("uRingMode", ringMode)
+                shader.setFloatUniform("uIsDark", effectiveDarkMix)
+                shader.setFloatUniform("uEnvColor", envColor.red, envColor.green, envColor.blue)
+                shader.setFloatUniform("uEnvSecondary", envSecondaryColor.red, envSecondaryColor.green, envSecondaryColor.blue)
+                shader.setFloatUniform("uWhiteRainbow", coverWhiteness.coerceIn(0f, 1f))
+                nativePaint.shader = null
+                nativePaint.shader = shader
+                val shiftX = -(dx + platterCenter.x - half)
+                val shiftY = -(dy + platterCenter.y - half)
+                discLayer.record(size = IntSize(boxSide, boxSide)) {
+                    if (activeBackdrop != null) {
+                        clipPath(localRingClipPath) {
+                            translate(left = shiftX, top = shiftY) {
+                                drawLayer(activeBackdrop.layer)
+                            }
+                        }
+                    }
+                    drawIntoCanvas { canvas ->
+                        canvas.nativeCanvas.drawRect(0f, 0f, boxSide.toFloat(), boxSide.toFloat(), nativePaint)
+                    }
+                }
+                staticKey[0] = k0; staticKey[1] = k1; staticKey[2] = k2; staticKey[3] = k3
+                staticKey[4] = k4; staticKey[5] = k5; staticKey[6] = k6; staticKey[7] = k7
+                staticKey[8] = k8; staticKey[9] = k9; staticKey[10] = k10; staticKey[11] = k11
+            }
+            translate(left = platterCenter.x - half, top = platterCenter.y - half) {
+                drawLayer(discLayer)
+            }
+            return@Canvas
+        }
 
         if (activeBackdrop != null) {
-            val dx = (discBasePos.x + latestTranslationX()) - activeBackdrop.rootPosition.x
-            val dy = discBasePos.y - activeBackdrop.rootPosition.y
-
             if (clipCache[0] != platterCenter.x || clipCache[1] != platterCenter.y || clipCache[2] != platterRadius) {
                 ringClipPath.reset()
                 val outerR = platterRadius * 0.996f
@@ -1382,8 +1531,6 @@ private fun AgslVinylDiscSurface(
         shader.setFloatUniform("uTexSize", AndroidVinylTextureCache.TEX_SIZE)
         shader.setFloatUniform("uAngleRad", angleRad)
         shader.setFloatUniform("uLightTilt", tilt.x, tilt.y)
-        val liveAccent = liveAccentProvider?.invoke()
-        val effectiveDarkMix = liveAccent?.darkMix ?: if (isDark) 1f else 0f
         shader.setFloatUniform("uRingMode", ringMode)
         shader.setFloatUniform("uIsDark", effectiveDarkMix)
         shader.setFloatUniform("uEnvColor", envColor.red, envColor.green, envColor.blue)
@@ -1392,7 +1539,6 @@ private fun AgslVinylDiscSurface(
 
         nativePaint.shader = null
         nativePaint.shader = shader
-        val boundR = platterRadius * 1.015f
         drawIntoCanvas { canvas ->
             canvas.nativeCanvas.drawRect(
                 platterCenter.x - boundR,
@@ -2030,8 +2176,8 @@ actual fun PlatformHolidayFrostVignette(
             val priQ = quantizeColorRgb4(envPri)
             val secQ = quantizeColorRgb4(envSec)
             val timeQ = (tVal * 10f).roundToInt()
-            val layoutChanged = cacheKey[0] != bw || cacheKey[1] != bh || cacheKey[2] != darkQ || cacheKey[5] != timeQ
-            val colorChanged = cacheKey[3] != priQ || cacheKey[4] != secQ
+            val layoutChanged = cacheKey[0] != bw || cacheKey[1] != bh || cacheKey[5] != timeQ
+            val colorChanged = cacheKey[2] != darkQ || cacheKey[3] != priQ || cacheKey[4] != secQ
             val nowNs = if (!layoutChanged && colorChanged) System.nanoTime() else 0L
             if (layoutChanged || (colorChanged && (lastColorBakeNs[0] == 0L || (nowNs - lastColorBakeNs[0]) >= 120_000_000L))) {
                 val baseWarm = Color(0xFFE6F4FF)
@@ -2316,8 +2462,8 @@ actual fun Modifier.platformHolidayButtonFrost(
         clipPath(clipOutlinePath) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null) {
                 val bandPx = (if (isStrong) 8.0f else 6.6f).dp.toPx().coerceAtMost(minOf(shaderW, shaderH) * 0.36f)
-                // Bake frost shader into an Offscreen GraphicsLayer (0.5x on panels >=96dp, 1.0x on buttons) to avoid per-frame snoise().
-                val bakeScale = if (minOf(shaderW, shaderH) >= 96f * density) 0.5f else 1.0f
+                // Bake frost shader into an Offscreen GraphicsLayer (0.5x on panels >=96dp, 0.75x on buttons) to avoid per-frame snoise().
+                val bakeScale = if (minOf(shaderW, shaderH) >= 96f * density) 0.5f else 0.75f
                 val bw = ceil(shaderW * bakeScale).toInt().coerceAtLeast(2)
                 val bh = ceil(shaderH * bakeScale).toInt().coerceAtLeast(2)
                 val darkQ = (darkMix * 15f).roundToInt()
@@ -2329,8 +2475,8 @@ actual fun Modifier.platformHolidayButtonFrost(
                     it.compositingStrategy = CompositingStrategy.Offscreen
                     frostLayerRef[0] = it
                 }
-                val layoutChanged = frostCacheKey[0] != bw || frostCacheKey[1] != bh || frostCacheKey[2] != darkQ || frostCacheKey[5] != strongQ || frostCacheKey[6] != radiiHash
-                val colorChanged = frostCacheKey[3] != priQ || frostCacheKey[4] != secQ
+                val layoutChanged = frostCacheKey[0] != bw || frostCacheKey[1] != bh || frostCacheKey[5] != strongQ || frostCacheKey[6] != radiiHash
+                val colorChanged = frostCacheKey[2] != darkQ || frostCacheKey[3] != priQ || frostCacheKey[4] != secQ
                 val nowNs = if (!layoutChanged && colorChanged) System.nanoTime() else 0L
                 if (layoutChanged || (colorChanged && (lastFrostBakeNs[0] == 0L || (nowNs - lastFrostBakeNs[0]) >= 220_000_000L))) {
                     shader.setFloatUniform("u_resolution", bw.toFloat(), bh.toFloat())
@@ -2415,8 +2561,8 @@ actual fun PlatformHolidayDiscFrostOverlay(
             val darkQ = (darkMix * 15f).roundToInt()
             val priQ = quantizeColorRgb4(envPri)
             val secQ = quantizeColorRgb4(envSec)
-            val layoutChanged = cacheKey[0] != side || cacheKey[1] != darkQ
-            val colorChanged = cacheKey[2] != priQ || cacheKey[3] != secQ
+            val layoutChanged = cacheKey[0] != side
+            val colorChanged = cacheKey[1] != darkQ || cacheKey[2] != priQ || cacheKey[3] != secQ
             val nowNs = if (!layoutChanged && colorChanged) System.nanoTime() else 0L
             if (layoutChanged || (colorChanged && (lastColorBakeNs[0] == 0L || (nowNs - lastColorBakeNs[0]) >= 120_000_000L))) {
                 val half = side * 0.5f

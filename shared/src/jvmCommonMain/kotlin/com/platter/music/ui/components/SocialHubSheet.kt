@@ -470,7 +470,7 @@ fun SocialHubSheet(
                     shapeOverride = drawerShape,
                     translationOffsetProvider = { Offset(translationXProvider(), 0f) },
                     restingRootPositionProvider = { Offset.Zero },
-                    backdropMinIntervalMs = if (drawerSettled) 500L else 32L,
+                    backdropMinIntervalMs = if (drawerSettled) 2_000L else 32L,
                 )
                 .drawBehind {
                     val dragFraction = (-dragOffsetX / panelWidthPx.coerceAtLeast(1f)).coerceIn(0f, 1f)

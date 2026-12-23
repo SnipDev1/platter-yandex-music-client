@@ -371,6 +371,7 @@ fun ChatConversationSheet(
                     dispersion = 4.6f,
                     glareFactor = 0.42f,
                     shapeOverride = sheetShape,
+                    backdropMinIntervalMs = if (openAnim.value >= 0.999f && kotlin.math.abs(dragOffsetX.value) < 0.5f) 2_000L else 32L,
                 )
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },

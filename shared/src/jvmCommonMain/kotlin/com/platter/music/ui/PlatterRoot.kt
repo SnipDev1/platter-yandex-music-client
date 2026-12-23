@@ -2718,8 +2718,9 @@ fun PlatterRoot(
                     enabled = needsContentBackdrop,
                     minRecordIntervalMs = 48L,
                     minRecordIntervalMsProvider = {
+                        val isQueueSettled = showQueueSheet && queueOpenFractionState.floatValue >= 0.999f
                         when {
-                            isSocialSettled -> if (playerState.isPlaying) 2_000L else 60_000L
+                            isSocialSettled || isQueueSettled -> if (playerState.isPlaying) 2_000L else 60_000L
                             showListeningRoom -> if (playerState.isPlaying) 320L else 4_000L
                             showQueueSheet -> if (playerState.isPlaying) 220L else 4_000L
                             playerState.isPlaying ||
@@ -2733,7 +2734,9 @@ fun PlatterRoot(
                             else -> 4_000L
                         }
                     },
-                    serveCachedWhenThrottledProvider = { isSocialSettled },
+                    serveCachedWhenThrottledProvider = {
+                        isSocialSettled || (showQueueSheet && queueOpenFractionState.floatValue >= 0.999f)
+                    },
                 ),
         ) {
             val mainAreaOccluded = showSearch || openedArtistId != null || showSettings || showRecap || showHolidayRecap || activeRztTrack != null
