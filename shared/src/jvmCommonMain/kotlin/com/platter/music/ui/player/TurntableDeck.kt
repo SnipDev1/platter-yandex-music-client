@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.platter.music.domain.model.formatYandexCoverUrl
 import com.platter.music.playback.AudioRhythmSnapshot
+import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.PlatformEngravedRingText
 import com.platter.music.platform.PlatformHolidayDiscFrostOverlay
@@ -202,6 +203,8 @@ fun TurntableDeck(
     val latestHasPrevTrack by rememberUpdatedState(hasPrevTrack)
     val latestControlsLocked by rememberUpdatedState(controlsLocked)
     val latestSkipLocked by rememberUpdatedState(skipLocked)
+    val isDesktop = LocalPlatformUiActions.current.isDesktop
+    val latestIsDesktop by rememberUpdatedState(isDesktop)
     val latestOnCenterCoverClick by rememberUpdatedState(onCenterCoverClick)
     val latestOnCommitLiveSwipeNext by rememberUpdatedState(onCommitLiveSwipeNext)
     val latestOnCommitLiveSwipePrev by rememberUpdatedState(onCommitLiveSwipePrev)
@@ -555,6 +558,7 @@ fun TurntableDeck(
                                 val holdMs = if (onCenterLabel) 350L else 180L
                                 val holdSlopPx = if (onCenterLabel) touchSlopPx * 1.35f else touchSlopPx
                                 var quickFlickRelease: androidx.compose.ui.input.pointer.PointerInputChange? = null
+                                var handledDesktopClick = false
                                 val timedOut = withTimeoutOrNull(holdMs) {
                                     while (true) {
                                         val event = awaitPointerEvent()
@@ -568,6 +572,13 @@ fun TurntableDeck(
                                                 quickFlickRelease = change
                                                 enteredSwipe = true
                                                 change.consume()
+                                            } else if (latestIsDesktop &&
+                                                dist <= touchSlopPx &&
+                                                distToPlatter <= platterRadius * 1.02f &&
+                                                latestOnCenterCoverClick != null
+                                            ) {
+                                                change.consume()
+                                                handledDesktopClick = true
                                             }
                                             break
                                         }
@@ -583,6 +594,10 @@ fun TurntableDeck(
                                         }
                                     }
                                 } == null
+                                if (handledDesktopClick) {
+                                    latestOnCenterCoverClick?.invoke()
+                                    return@awaitEachGesture
+                                }
                                 if (timedOut) {
                                     if (onCenterLabel && !enteredSwipe && !enteredScrub) {
                                         down.consume()

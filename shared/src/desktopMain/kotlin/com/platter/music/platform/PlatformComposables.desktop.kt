@@ -226,7 +226,7 @@ fun updateDesktopSoftwareRenderFromWindow(window: AwtWindow?): Boolean {
 
 actual fun supportsAmbientImageBlur(): Boolean = !desktopSoftwareRenderDetected
 
-actual fun usesLiveAmbientCoverBlur(): Boolean = false
+actual fun usesLiveAmbientCoverBlur(): Boolean = supportsAmbientImageBlur()
 
 actual fun Modifier.platformAmbientBlur(radius: Dp): Modifier =
     if (desktopSoftwareRenderDetected) this else this.blur(radius)

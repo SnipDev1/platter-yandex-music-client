@@ -946,7 +946,7 @@ fun DesktopInlineQueueCard(
     val cardShape = remember { RoundedCornerShape(22.dp) }
     val moderateGlass = LocalModerateGlass.current
     val cardBg = modalGlassContainerColor(deckColors.isDark, moderateGlass = moderateGlass, tint = coverTint).copy(
-        alpha = if (deckColors.isDark) 0.88f else 0.90f,
+        alpha = if (deckColors.isDark) 0.24f else 0.34f,
     )
     val cardBorder = Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.56f)
 

@@ -29,8 +29,8 @@ android {
         applicationId = "com.platter.music"
         minSdk = 26
         targetSdk = 35
-        versionCode = 98
-        versionName = "1.24.6"
+        versionCode = 99
+        versionName = "1.24.7"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

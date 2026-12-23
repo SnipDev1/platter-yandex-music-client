@@ -204,10 +204,12 @@ fun DiscBackTrackMenu(
     // Guarantee a gentle lift or cancelled scroll can never leave the 3D panel stuck mid-flip.
     LaunchedEffect(scrollState, uiActions.isDesktop) {
         if (uiActions.isDesktop) return@LaunchedEffect
+        var wasScrolling = false
         snapshotFlow { scrollState.isScrollInProgress }.collect { scrolling ->
-            if (!scrolling && flipProgressProvider() < 0.999f) {
+            if (wasScrolling && !scrolling && flipProgressProvider() < 0.999f) {
                 onScrubFlipEnd?.invoke(0f)
             }
+            wasScrolling = scrolling
         }
     }
 

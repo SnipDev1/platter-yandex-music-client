@@ -1985,7 +1985,12 @@ fun PlatterRoot(
                 val isLandscape = maxWidth > maxHeight && maxWidth >= 520.dp
                 if (snowIsLandscape != isLandscape) snowIsLandscape = isLandscape
                 val isDesktopShell = uiActions.isDesktop && maxWidth >= 720.dp
-                val isDesktopSidebarExpanded = uiActions.isDesktop && maxWidth >= 980.dp
+                var desktopSidebarExpanded by rememberSaveable { mutableStateOf(false) }
+                LaunchedEffect(isDesktopShell) {
+                    if (!isDesktopShell && desktopSidebarExpanded) {
+                        desktopSidebarExpanded = false
+                    }
+                }
                 val isDesktopInlineQueue = uiActions.isDesktop && isLandscape
                 val showingModalQueueSheet = showingQueueSheet && !isDesktopInlineQueue
                 val activeModalSheetCrate = if (showingModalQueueSheet) playerState.activeCrate else null
@@ -2098,6 +2103,7 @@ fun PlatterRoot(
                     bottomNavBaseEligible,
                     showingModalQueueSheet,
                     openedCrate,
+                    desktopSidebarExpanded,
                 ) {
                     derivedStateOf {
                         !showSettings &&
@@ -2105,6 +2111,7 @@ fun PlatterRoot(
                             !showHolidayRecap &&
                             activeRztTrack == null &&
                             (openedCrate != null ||
+                                desktopSidebarExpanded ||
                                 showFloatingMiniPlayer ||
                                 showDragDropDock ||
                                 showingModalQueueSheet ||
@@ -2119,7 +2126,7 @@ fun PlatterRoot(
                 }
                 // Keep player clearance constant when Queue opens/closes so the disc and controls do not shift vertically.
                 val navBarClearance = if (bottomNavBaseEligible) 64.dp else 0.dp
-                val miniPlayerClearance = if (showFloatingMiniPlayer) (if (isDesktopShell) 76.dp else 86.dp) else 0.dp
+                val miniPlayerClearance = if (showFloatingMiniPlayer) 86.dp else 0.dp
                 val scrollBottomClearance = navBarClearance + miniPlayerClearance
                 val targetFloatingBottom = if (isBottomNavVisible) 66.dp else 10.dp
                 val floatingVisible = showFloatingMiniPlayer || showDragDropDock
@@ -2343,6 +2350,7 @@ fun PlatterRoot(
                                     onVolumeChange = app.playbackController::setVolume,
                                     onToggleMute = app.playbackController::toggleMute,
                                     onTakeOverRemotePlayback = app.playbackController::takeOverRemotePlayback,
+                                    hideTopBarNavDuplicates = isDesktopShell,
                                     hideTopQueueCapsule = showingModalQueueSheet,
                                     queueOpenFractionProvider = { queueOpenFractionState.floatValue },
                                     isMenuFlipping = activeMenuTrack != null && activeMenuFromDisc,
@@ -2458,6 +2466,9 @@ fun PlatterRoot(
                                                     discMenuFlipProgressState.floatValue = next
                                                 },
                                                 onScrubFlipEnd = { vyPxPerSec ->
+                                                    if (!discMenuScrubbing && discMenuFlipJob?.isActive == true) {
+                                                        return@DiscBackTrackMenu
+                                                    }
                                                     discMenuScrubbing = false
                                                     val target = resolveDiscFlipSettleTarget(discMenuFlipProgressState.floatValue, vyPxPerSec)
                                                     settleDiscFlipTo(
@@ -3689,55 +3700,55 @@ fun PlatterRoot(
                             }
                         }
                     }
-                    Row(modifier = Modifier.fillMaxSize()) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        mainPagerArea(
+                            Modifier
+                                .fillMaxSize()
+                                .padding(start = 58.dp),
+                        )
+                        if (desktopSidebarExpanded) {
+                            PlatformBackHandler(enabled = true) { desktopSidebarExpanded = false }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .zIndex(14f)
+                                    .background(Color.Black.copy(alpha = if (deckColors.isDark) 0.24f else 0.10f))
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = { desktopSidebarExpanded = false },
+                                    ),
+                            )
+                        }
                         DesktopSidebar(
-                            expanded = isDesktopSidebarExpanded,
+                            expanded = desktopSidebarExpanded,
                             selectedTabIndex = pagerState.currentPage,
                             isSearchActive = showSearch && isCollectionTabActive,
                             friendBadgeCount = friendsState.badgeCount,
                             glassTint = navGlassTint,
-                            showLyrics = showLyrics,
-                            repeatMode = playerState.repeatMode,
-                            isShuffleEnabled = playerState.isShuffleEnabled,
-                            isReverseOrderEnabled = playerState.isReverseOrderEnabled,
-                            hasCurrentTrack = playerState.currentTrack != null,
-                            controlsLocked = playbackLocked,
-                            hapticsEnabled = settings.hapticsEnabled,
-                            onSelectTab = handleSelectTab,
+                            onToggleExpanded = { desktopSidebarExpanded = !desktopSidebarExpanded },
+                            onSelectTab = { idx ->
+                                desktopSidebarExpanded = false
+                                handleSelectTab(idx)
+                            },
                             onOpenSearch = {
+                                desktopSidebarExpanded = false
                                 showSearch = true
                                 scope.launch { pagerState.animateScrollToPage(PlatterTab.COLLECTION.ordinal) }
                             },
                             onOpenSocial = {
+                                desktopSidebarExpanded = false
                                 socialHubInitialTab = if (roomState.isActive) 1 else 0
                                 socialInitialRoute = SocialDrawerRoute.Home
                                 showListeningRoom = true
                             },
-                            onOpenSettings = { showSettings = true },
-                            onOpenLikes = {
-                                crates.firstOrNull { it.type == CrateType.LIKES }?.let(::openCrate)
+                            onOpenSettings = {
+                                desktopSidebarExpanded = false
+                                showSettings = true
                             },
-                            onPlayMyWave = {
-                                if (playerState.activeCrate?.type == CrateType.MY_WAVE) {
-                                    app.playbackController.togglePlayPause()
-                                } else {
-                                    app.playbackController.playWave()
-                                }
-                            },
-                            onToggleLyrics = { showLyrics = !showLyrics },
-                            onLongPressLyrics = {
-                                playerState.currentTrack?.let { tr -> fullLyricsModalTrack = tr }
-                            },
-                            onOpenTrackMenu = { playerState.currentTrack?.let(::handleLongPressTrack) },
-                            onCycleRepeat = { app.playbackController.cycleRepeatMode() },
-                            onSetRepeatMode = { mode -> app.playbackController.setRepeatMode(mode) },
-                            onShuffleQueue = { app.playbackController.shuffleQueue() },
-                            onReverseQueue = { app.playbackController.reverseQueue() },
-                        )
-                        mainPagerArea(
-                            Modifier
-                                .weight(1f)
-                                .fillMaxHeight(),
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .zIndex(15f),
                         )
                     }
                 } else if (isLandscape) {
@@ -3971,15 +3982,9 @@ fun PlatterRoot(
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .then(
-                    if (isDesktopShell) {
-                        Modifier.fillMaxWidth()
-                    } else {
-                        Modifier
-                            .navigationBarsPadding()
-                            .offset { IntOffset(0, -floatingBottomOffsetAnim.value.roundToPx()) }
-                    },
-                )
+                .padding(start = if (isDesktopShell) 58.dp else 0.dp)
+                .navigationBarsPadding()
+                .offset { IntOffset(0, -floatingBottomOffsetAnim.value.roundToPx()) }
                 .onGloballyPositioned { coords ->
                     miniPlayerBoundsRef.value = if (showFloatingMiniPlayer || showDragDropDock) coords.boundsInRoot() else null
                 }
@@ -4035,32 +4040,6 @@ fun PlatterRoot(
                 enter = fadeIn(tween(180)) + slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it },
                 exit = fadeOut(tween(150)) + slideOutVertically(tween(190)) { it },
             ) {
-                if (isDesktopShell) {
-                    val desktopVol by app.playbackController.volumeFlow.collectAsStateWithLifecycle()
-                    DesktopBottomPlayerBar(
-                        playerState = playerState,
-                        positionMsFlow = app.playbackController.positionMsFlow,
-                        isLiked = playerState.currentTrack?.let { likedTrackIds.contains(it.id) || it.isLiked } == true,
-                        volume = desktopVol,
-                        controlsLocked = playbackLocked,
-                        skipLocked = skipLocked,
-                        glassTint = navGlassTint,
-                        onOpenPlayer = {
-                            scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
-                        },
-                        onPrev = { app.playbackController.skipPrevious() },
-                        onTogglePlayPause = { app.playbackController.togglePlayPause() },
-                        onNext = { app.playbackController.skipNext() },
-                        onToggleLike = { app.playbackController.toggleLikeCurrent() },
-                        onSeekToMs = { ms -> app.playbackController.seekToMs(ms) },
-                        onVolumeChange = app.playbackController::setVolume,
-                        onToggleMute = app.playbackController::toggleMute,
-                        onOpenQueue = {
-                            showQueueSheet = true
-                            scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
-                        },
-                    )
-                } else {
                 CollectionMiniPlayerBar(
                     playerState = playerState,
                     positionMsFlow = app.playbackController.positionMsFlow,
@@ -4103,7 +4082,6 @@ fun PlatterRoot(
                     onTogglePlayPause = { app.playbackController.togglePlayPause() },
                     onNext = { app.playbackController.skipNext() },
                 )
-                }
             }
         }
 

@@ -322,6 +322,7 @@ fun PlayerScreen(
     onVolumeChange: (Float) -> Unit = {},
     onToggleMute: () -> Unit = {},
     onTakeOverRemotePlayback: () -> Unit = {},
+    hideTopBarNavDuplicates: Boolean = false,
     hideTopQueueCapsule: Boolean = false,
     queueOpenFractionProvider: () -> Float = { 0f },
     isMenuFlipping: Boolean = false,
@@ -567,67 +568,17 @@ fun PlayerScreen(
 
         if (isLandscape) {
             val leftWeight = if (maxWidth >= 820.dp) 0.48f else 0.46f
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .displayCutoutPadding()
-                    .padding(
-                        horizontal = if (compactLandscape) 10.dp else 20.dp,
-                        vertical = if (compactLandscape) 4.dp else 12.dp,
-                    ),
-                horizontalArrangement = Arrangement.spacedBy(if (compactLandscape) 14.dp else 24.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                PlayerDeckStage(
-                    track = track,
-                    playerState = playerState,
-                    positionMsFlow = positionMsFlow,
-                    currentMedalStyle = currentMedalStyle,
-                    totalAllTimePlays = currentTrackAllTimePlays,
-                    tiltLightingEnabled = tiltLightingEnabled,
-                    bpmDiscSpeedEnabled = bpmDiscSpeedEnabled,
-                    playStatsPeriod = playStatsPeriod,
-                    listeningStats = listeningStats,
-                    audioEnergyProvider = audioEnergyProvider,
-                    beatPulseProvider = beatPulseProvider,
-                    rhythmProvider = rhythmProvider,
-                    lastAnimatedSwapEpoch = lastAnimatedSwapEpoch,
-                    onSwapEpochAnimated = onSwapEpochAnimated,
-                    hapticsEnabled = hapticsEnabled,
-                    showLyrics = showLyrics,
-                    isMenuFlipping = isMenuFlipping,
-                    controlsLocked = playbackLocked,
-                    skipLocked = skipLocked,
-                    onTogglePlayPause = onTogglePlayPause,
-                    onBeginScrub = onBeginScrub,
-                    onScrubPosition = onScrubPosition,
-                    onEndScrub = onEndScrub,
-                    onScrubVelocity = onScrubVelocity,
-                    onCommitLiveSwipeNext = onCommitLiveSwipeNext,
-                    onCommitLiveSwipePrev = onCommitLiveSwipePrev,
-                    onSeekToMs = onSeekToMs,
-                    onRecognizeLyrics = onRecognizeLyrics,
-                    onCancelRecognizeLyrics = onCancelRecognizeLyrics,
-                    onEditLyrics = onEditLyrics,
-                    onOpenCustomLyrics = onOpenCustomLyrics,
-                    onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
-                    onOpenTrackStats = onOpenTrackStats,
-                    onCenterCoverClick = { track?.let(onOpenTrackMenu) },
-                    onDeckCenterChanged = onDeckCenterChanged,
-                    menuFlipProgressProvider = menuFlipProgressProvider,
-                    discBackMenuContent = discBackMenuContent,
-                    swipeFractionState = swipeFractionState,
-                    buttonSwipeTrigger = buttonSwipeTrigger,
-                    holdSeekDirectionProvider = { holdSeekDirectionState.intValue },
-                    modifier = Modifier
-                        .weight(leftWeight)
-                        .fillMaxHeight()
-                        .zIndex(1f),
+            val desktopInlineMode = uiActions.isDesktop
+            val landscapePadding = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .displayCutoutPadding()
+                .padding(
+                    horizontal = if (compactLandscape) 10.dp else 20.dp,
+                    vertical = if (compactLandscape) 4.dp else 12.dp,
                 )
-
-                val desktopInlineMode = uiActions.isDesktop
+            val rightPaneContent: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
                 BoxWithConstraints(
                     modifier = Modifier
                         .weight(1f - leftWeight)
@@ -648,87 +599,47 @@ fun PlayerScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = if (needsScroll) Arrangement.spacedBy(6.dp) else Arrangement.SpaceBetween,
                     ) {
-                        TopQueueBar(
-                            crate = activeCrate,
-                            crateId = activeCrate?.id,
-                            sourceHeader = sourceHeader,
-                            currentIndex = playerState.currentIndex,
-                            totalCount = playerState.queue.size,
-                            upcoming = upcoming,
-                            personalTopTrackIds = personalTopTrackIds,
-                            playStatsPeriod = playStatsPeriod,
-                            listeningStats = listeningStats,
-                            isReverseOrderEnabled = playerState.isReverseOrderEnabled,
-                            isShuffleEnabled = playerState.isShuffleEnabled,
-                            hapticsEnabled = hapticsEnabled,
-                            audioEnergyProvider = audioEnergyProvider,
-                            onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
-                            onOpenTrackStats = onOpenTrackStats,
-                            onOpenRoom = onOpenRoom,
-                            roomState = roomState,
-                            friendBadgeCount = friendBadgeCount,
-                            upcomingLocked = skipLocked,
-                            queueEditLocked = queueEditLocked,
-                            onOpenSearch = onOpenSearch,
-                            onSelectUpcomingIndex = onSelectQueueIndex,
-                            onMoveQueueTrack = onMoveQueueTrack,
-                            onExpand = expandQueueOrWave,
-                            coverTint = colorScheme.primary,
-                            compact = compactLandscape,
-                            headerHorizontalPadding = 0.dp,
-                            edgeToEdgeStrip = false,
-                            hideCapsule = hideTopQueueCapsule && !desktopInlineMode,
-                            queueOpenFractionProvider = if (desktopInlineMode) { { 0f } } else queueOpenFractionProvider,
-                            onCapsuleBoundsChanged = onQueueCapsuleBoundsChanged,
-                            modifier = Modifier.zIndex(3f),
-                        )
+                        if (!desktopInlineMode) {
+                            TopQueueBar(
+                                crate = activeCrate,
+                                crateId = activeCrate?.id,
+                                sourceHeader = sourceHeader,
+                                currentIndex = playerState.currentIndex,
+                                totalCount = playerState.queue.size,
+                                upcoming = upcoming,
+                                personalTopTrackIds = personalTopTrackIds,
+                                playStatsPeriod = playStatsPeriod,
+                                listeningStats = listeningStats,
+                                isReverseOrderEnabled = playerState.isReverseOrderEnabled,
+                                isShuffleEnabled = playerState.isShuffleEnabled,
+                                hapticsEnabled = hapticsEnabled,
+                                audioEnergyProvider = audioEnergyProvider,
+                                onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
+                                onOpenTrackStats = onOpenTrackStats,
+                                onOpenRoom = onOpenRoom,
+                                roomState = roomState,
+                                friendBadgeCount = friendBadgeCount,
+                                upcomingLocked = skipLocked,
+                                queueEditLocked = queueEditLocked,
+                                onOpenSearch = onOpenSearch,
+                                onSelectUpcomingIndex = onSelectQueueIndex,
+                                onMoveQueueTrack = onMoveQueueTrack,
+                                onExpand = expandQueueOrWave,
+                                coverTint = colorScheme.primary,
+                                compact = compactLandscape,
+                                headerHorizontalPadding = 0.dp,
+                                edgeToEdgeStrip = false,
+                                hideCapsule = hideTopQueueCapsule,
+                                queueOpenFractionProvider = queueOpenFractionProvider,
+                                showRoomButton = !hideTopBarNavDuplicates,
+                                showSearchButton = !hideTopBarNavDuplicates,
+                                onCapsuleBoundsChanged = onQueueCapsuleBoundsChanged,
+                                modifier = Modifier.zIndex(3f),
+                            )
+                        }
 
                         if (desktopInlineMode) {
-                            // Desktop right column: compact [Lyrics | Queue] switch above inline pane
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                val lyricsActive = !isQueueOpen && showLyrics
-                                val queueActive = isQueueOpen
-                                Surface(
-                                    onClick = {
-                                        if (isQueueOpen) onDismissQueue()
-                                        if (!showLyrics) onToggleLyrics()
-                                    },
-                                    shape = CircleShape,
-                                    color = if (lyricsActive) colorScheme.primary.copy(alpha = 0.22f) else colorScheme.onSurface.copy(alpha = 0.08f),
-                                    border = if (lyricsActive) BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.50f)) else null,
-                                ) {
-                                    Text(
-                                        text = strings.lyricsDesc,
-                                        fontSize = 12.sp,
-                                        fontWeight = if (lyricsActive) FontWeight.SemiBold else FontWeight.Medium,
-                                        color = if (lyricsActive) colorScheme.primary else colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp),
-                                    )
-                                }
-                                Surface(
-                                    onClick = {
-                                        if (isQueueOpen) onDismissQueue() else expandQueueOrWave()
-                                    },
-                                    shape = CircleShape,
-                                    color = if (queueActive) colorScheme.primary.copy(alpha = 0.22f) else colorScheme.onSurface.copy(alpha = 0.08f),
-                                    border = if (queueActive) BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.50f)) else null,
-                                ) {
-                                    Text(
-                                        text = strings.queueLabel,
-                                        fontSize = 12.sp,
-                                        fontWeight = if (queueActive) FontWeight.SemiBold else FontWeight.Medium,
-                                        color = if (queueActive) colorScheme.primary else colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp),
-                                    )
-                                }
-                            }
-                            // Desktop right column: inline Lyrics live between mini-albums and seekbar,
+                            // Desktop right column: inline Lyrics live between top strip and seekbar,
                             // and opening the Queue lays non-modally directly over that slot.
                             Box(
                                 modifier = Modifier
@@ -925,6 +836,7 @@ fun PlayerScreen(
                                     controlsLocked = queueEditLocked,
                                     hapticsEnabled = hapticsEnabled,
                                     compact = compactLandscape,
+                                    showActionsButton = !uiActions.isDesktop,
                                     onOpenActions = { track?.let(onOpenTrackMenu) },
                                     onToggleLyrics = onToggleLyrics,
                                     onLongPressLyrics = onLongPressLyrics,
@@ -937,6 +849,118 @@ fun PlayerScreen(
                             HolidaySnowDepthSlot(plane = 2, zIndex = 1f, ownerPage = 0)
                         }
                     }
+                }
+            }
+            val deckStageContent: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
+                PlayerDeckStage(
+                    track = track,
+                    playerState = playerState,
+                    positionMsFlow = positionMsFlow,
+                    currentMedalStyle = currentMedalStyle,
+                    totalAllTimePlays = currentTrackAllTimePlays,
+                    tiltLightingEnabled = tiltLightingEnabled,
+                    bpmDiscSpeedEnabled = bpmDiscSpeedEnabled,
+                    playStatsPeriod = playStatsPeriod,
+                    listeningStats = listeningStats,
+                    audioEnergyProvider = audioEnergyProvider,
+                    beatPulseProvider = beatPulseProvider,
+                    rhythmProvider = rhythmProvider,
+                    lastAnimatedSwapEpoch = lastAnimatedSwapEpoch,
+                    onSwapEpochAnimated = onSwapEpochAnimated,
+                    hapticsEnabled = hapticsEnabled,
+                    showLyrics = showLyrics,
+                    isMenuFlipping = isMenuFlipping,
+                    controlsLocked = playbackLocked,
+                    skipLocked = skipLocked,
+                    onTogglePlayPause = onTogglePlayPause,
+                    onBeginScrub = onBeginScrub,
+                    onScrubPosition = onScrubPosition,
+                    onEndScrub = onEndScrub,
+                    onScrubVelocity = onScrubVelocity,
+                    onCommitLiveSwipeNext = onCommitLiveSwipeNext,
+                    onCommitLiveSwipePrev = onCommitLiveSwipePrev,
+                    onSeekToMs = onSeekToMs,
+                    onRecognizeLyrics = onRecognizeLyrics,
+                    onCancelRecognizeLyrics = onCancelRecognizeLyrics,
+                    onEditLyrics = onEditLyrics,
+                    onOpenCustomLyrics = onOpenCustomLyrics,
+                    onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
+                    onOpenTrackStats = onOpenTrackStats,
+                    onCenterCoverClick = { track?.let(onOpenTrackMenu) },
+                    onDeckCenterChanged = onDeckCenterChanged,
+                    menuFlipProgressProvider = menuFlipProgressProvider,
+                    discBackMenuContent = discBackMenuContent,
+                    swipeFractionState = swipeFractionState,
+                    buttonSwipeTrigger = buttonSwipeTrigger,
+                    holdSeekDirectionProvider = { holdSeekDirectionState.intValue },
+                    modifier = Modifier
+                        .weight(leftWeight)
+                        .fillMaxHeight()
+                        .zIndex(1f),
+                )
+            }
+            if (desktopInlineMode) {
+                Column(
+                    modifier = landscapePadding,
+                    verticalArrangement = Arrangement.spacedBy(if (compactLandscape) 6.dp else 10.dp),
+                ) {
+                    TopQueueBar(
+                        crate = activeCrate,
+                        crateId = activeCrate?.id,
+                        sourceHeader = sourceHeader,
+                        currentIndex = playerState.currentIndex,
+                        totalCount = playerState.queue.size,
+                        upcoming = upcoming,
+                        personalTopTrackIds = personalTopTrackIds,
+                        playStatsPeriod = playStatsPeriod,
+                        listeningStats = listeningStats,
+                        isReverseOrderEnabled = playerState.isReverseOrderEnabled,
+                        isShuffleEnabled = playerState.isShuffleEnabled,
+                        hapticsEnabled = hapticsEnabled,
+                        audioEnergyProvider = audioEnergyProvider,
+                        onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
+                        onOpenTrackStats = onOpenTrackStats,
+                        onOpenRoom = onOpenRoom,
+                        roomState = roomState,
+                        friendBadgeCount = friendBadgeCount,
+                        upcomingLocked = skipLocked,
+                        queueEditLocked = queueEditLocked,
+                        onOpenSearch = onOpenSearch,
+                        onSelectUpcomingIndex = onSelectQueueIndex,
+                        onMoveQueueTrack = onMoveQueueTrack,
+                        onExpand = expandQueueOrWave,
+                        coverTint = colorScheme.primary,
+                        compact = compactLandscape,
+                        headerHorizontalPadding = 0.dp,
+                        edgeToEdgeStrip = false,
+                        hideCapsule = false,
+                        queueOpenFractionProvider = { 0f },
+                        showRoomButton = !hideTopBarNavDuplicates,
+                        showSearchButton = !hideTopBarNavDuplicates,
+                        onCapsuleBoundsChanged = onQueueCapsuleBoundsChanged,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .zIndex(3f),
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(if (compactLandscape) 14.dp else 24.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        deckStageContent()
+                        rightPaneContent()
+                    }
+                }
+            } else {
+                Row(
+                    modifier = landscapePadding,
+                    horizontalArrangement = Arrangement.spacedBy(if (compactLandscape) 14.dp else 24.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    deckStageContent()
+                    rightPaneContent()
                 }
             }
         } else {
@@ -980,6 +1004,8 @@ fun PlayerScreen(
                     reserveEmptyStripSpace = true,
                     hideCapsule = hideTopQueueCapsule,
                     queueOpenFractionProvider = queueOpenFractionProvider,
+                    showRoomButton = !hideTopBarNavDuplicates,
+                    showSearchButton = !hideTopBarNavDuplicates,
                     onCapsuleBoundsChanged = onQueueCapsuleBoundsChanged,
                     modifier = Modifier.zIndex(3f),
                 )
@@ -2303,6 +2329,7 @@ private fun LandscapeUtilityRow(
     controlsLocked: Boolean,
     hapticsEnabled: Boolean,
     compact: Boolean,
+    showActionsButton: Boolean = true,
     onOpenActions: () -> Unit,
     onToggleLyrics: () -> Unit,
     onLongPressLyrics: () -> Unit,
@@ -2344,18 +2371,20 @@ private fun LandscapeUtilityRow(
                 )
             }
         }
-        GlassCircleButton(
-            onClick = onOpenActions,
-            enabled = track != null,
-            size = btnSize,
-            useContentBackdrop = false,
-        ) {
-            LiveTintedIcon(
-                imageVector = Icons.Rounded.MoreHoriz,
-                contentDescription = strings.trackActionsDesc,
-                tintProvider = { liveAccentProvider?.invoke()?.onSurfaceVariant ?: colorScheme.onSurfaceVariant },
-                modifier = Modifier.size(iconSize),
-            )
+        if (showActionsButton) {
+            GlassCircleButton(
+                onClick = onOpenActions,
+                enabled = track != null,
+                size = btnSize,
+                useContentBackdrop = false,
+            ) {
+                LiveTintedIcon(
+                    imageVector = Icons.Rounded.MoreHoriz,
+                    contentDescription = strings.trackActionsDesc,
+                    tintProvider = { liveAccentProvider?.invoke()?.onSurfaceVariant ?: colorScheme.onSurfaceVariant },
+                    modifier = Modifier.size(iconSize),
+                )
+            }
         }
         RepeatHoldContainer(
             repeatMode = repeatMode,
@@ -2436,6 +2465,8 @@ private fun TopQueueBar(
     reserveEmptyStripSpace: Boolean = false,
     hideCapsule: Boolean = false,
     queueOpenFractionProvider: () -> Float = { 0f },
+    showRoomButton: Boolean = true,
+    showSearchButton: Boolean = true,
     onCapsuleBoundsChanged: ((Rect) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -2468,36 +2499,38 @@ private fun TopQueueBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            GlassCircleButton(
-                onClick = onOpenRoom,
-                size = barHeight,
-                tint = if (roomState.isActive) colorScheme.primary else coverTint,
-                useContentBackdrop = false,
-                modifier = Modifier.graphicsLayer {
-                    alpha = (1f - queueOpenFractionProvider() * 4.5f).coerceIn(0f, 1f)
-                },
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    LiveTintedIcon(
-                        imageVector = Icons.Rounded.Groups,
-                        contentDescription = strings.roomTitle,
-                        tintProvider = {
-                            val live = liveAccentProvider?.invoke()
-                            val pri = live?.primary ?: colorScheme.primary
-                            val onBg = live?.onSurface ?: colorScheme.onBackground
-                            if (roomState.isActive) pri else androidx.compose.ui.graphics.lerp(onBg, pri, 0.28f)
-                        },
-                        modifier = Modifier.size(if (compact) 19.dp else 21.dp),
-                    )
-                    if ((roomState.isActive && roomState.onlineCount > 1) || friendBadgeCount > 0) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(1.dp)
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(colorScheme.primary),
+            if (showRoomButton) {
+                GlassCircleButton(
+                    onClick = onOpenRoom,
+                    size = barHeight,
+                    tint = if (roomState.isActive) colorScheme.primary else coverTint,
+                    useContentBackdrop = false,
+                    modifier = Modifier.graphicsLayer {
+                        alpha = (1f - queueOpenFractionProvider() * 4.5f).coerceIn(0f, 1f)
+                    },
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        LiveTintedIcon(
+                            imageVector = Icons.Rounded.Groups,
+                            contentDescription = strings.roomTitle,
+                            tintProvider = {
+                                val live = liveAccentProvider?.invoke()
+                                val pri = live?.primary ?: colorScheme.primary
+                                val onBg = live?.onSurface ?: colorScheme.onBackground
+                                if (roomState.isActive) pri else androidx.compose.ui.graphics.lerp(onBg, pri, 0.28f)
+                            },
+                            modifier = Modifier.size(if (compact) 19.dp else 21.dp),
                         )
+                        if ((roomState.isActive && roomState.onlineCount > 1) || friendBadgeCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(1.dp)
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(colorScheme.primary),
+                            )
+                        }
                     }
                 }
             }
@@ -2594,26 +2627,28 @@ private fun TopQueueBar(
                 }
             }
 
-            GlassCircleButton(
-                onClick = onOpenSearch,
-                size = barHeight,
-                tint = coverTint,
-                useContentBackdrop = false,
-                modifier = Modifier.graphicsLayer {
-                    alpha = (1f - queueOpenFractionProvider() * 4.5f).coerceIn(0f, 1f)
-                },
-            ) {
-                LiveTintedIcon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = strings.searchDesc,
-                    tintProvider = {
-                        val live = liveAccentProvider?.invoke()
-                        val onBg = live?.onSurface ?: colorScheme.onBackground
-                        val pri = live?.primary ?: colorScheme.primary
-                        androidx.compose.ui.graphics.lerp(onBg, pri, 0.28f)
+            if (showSearchButton) {
+                GlassCircleButton(
+                    onClick = onOpenSearch,
+                    size = barHeight,
+                    tint = coverTint,
+                    useContentBackdrop = false,
+                    modifier = Modifier.graphicsLayer {
+                        alpha = (1f - queueOpenFractionProvider() * 4.5f).coerceIn(0f, 1f)
                     },
-                    modifier = Modifier.size(if (compact) 19.dp else 21.dp),
-                )
+                ) {
+                    LiveTintedIcon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = strings.searchDesc,
+                        tintProvider = {
+                            val live = liveAccentProvider?.invoke()
+                            val onBg = live?.onSurface ?: colorScheme.onBackground
+                            val pri = live?.primary ?: colorScheme.primary
+                            androidx.compose.ui.graphics.lerp(onBg, pri, 0.28f)
+                        },
+                        modifier = Modifier.size(if (compact) 19.dp else 21.dp),
+                    )
+                }
             }
         }
 
@@ -3100,9 +3135,7 @@ private fun DesktopVolumeBar(
     onToggleMute: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
-    val uiActions = LocalPlatformUiActions.current
     val clamped = volume.coerceIn(0f, 1f)
     val latestVol by rememberUpdatedState(clamped)
     val latestOnChange by rememberUpdatedState(onVolumeChange)
@@ -3111,20 +3144,9 @@ private fun DesktopVolumeBar(
         clamped < 0.5f -> Icons.AutoMirrored.Rounded.VolumeDown
         else -> Icons.AutoMirrored.Rounded.VolumeUp
     }
-    Surface(
-        shape = CircleShape,
-        color = Color.Transparent,
-        shadowElevation = 0.dp,
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .liquidGlass(
-                cornerRadius = 50.dp,
-                isDark = deckColors.isDark,
-                useContentBackdrop = false,
-                blurRadius = 0.dp,
-                refractionThickness = 12.dp,
-                shapeOverride = CircleShape,
-            )
             .pointerInput(Unit) {
                 awaitPointerEventScope {
                     while (true) {
@@ -3138,46 +3160,47 @@ private fun DesktopVolumeBar(
                         }
                     }
                 }
-            },
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = if (compact) 2.dp else 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            IconButton(
-                onClick = onToggleMute,
-                modifier = Modifier.size(if (compact) 28.dp else 32.dp),
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = if (clamped <= 0.005f) strings.unmuteLabel else strings.muteLabel,
-                    tint = if (clamped <= 0.005f) colorScheme.onSurfaceVariant else colorScheme.primary,
-                    modifier = Modifier.size(if (compact) 18.dp else 20.dp),
-                )
             }
-            Slider(
-                value = clamped,
-                onValueChange = { onVolumeChange(it.coerceIn(0f, 1f)) },
-                valueRange = 0f..1f,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(if (compact) 22.dp else 26.dp),
-                colors = SliderDefaults.colors(
-                    thumbColor = colorScheme.primary,
-                    activeTrackColor = colorScheme.primary,
-                    inactiveTrackColor = colorScheme.onSurfaceVariant.copy(alpha = 0.25f),
-                ),
+            .padding(horizontal = 4.dp, vertical = if (compact) 2.dp else 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        IconButton(
+            onClick = onToggleMute,
+            modifier = Modifier.size(if (compact) 28.dp else 32.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = if (clamped <= 0.005f) strings.unmuteLabel else strings.muteLabel,
+                tint = if (clamped <= 0.005f) colorScheme.onSurfaceVariant else colorScheme.primary,
+                modifier = Modifier.size(if (compact) 18.dp else 20.dp),
             )
+        }
+        Slider(
+            value = clamped,
+            onValueChange = { onVolumeChange(it.coerceIn(0f, 1f)) },
+            valueRange = 0f..1f,
+            modifier = Modifier
+                .weight(1f)
+                .height(if (compact) 22.dp else 26.dp),
+            colors = SliderDefaults.colors(
+                thumbColor = colorScheme.primary,
+                activeTrackColor = colorScheme.primary,
+                inactiveTrackColor = colorScheme.onSurfaceVariant.copy(alpha = 0.25f),
+            ),
+        )
+        Box(
+            modifier = Modifier.width(if (compact) 38.dp else 42.dp),
+            contentAlignment = Alignment.Center,
+        ) {
             Text(
                 text = "${(clamped * 100f).roundToInt()}%",
                 fontSize = if (compact) 10.5.sp else 11.5.sp,
                 fontWeight = FontWeight.Medium,
                 color = colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.End,
-                modifier = Modifier.width(if (compact) 34.dp else 38.dp),
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
             )
         }
     }
