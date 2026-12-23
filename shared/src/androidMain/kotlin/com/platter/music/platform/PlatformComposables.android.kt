@@ -245,6 +245,7 @@ private class CachedAndroidGlassEffect(
     var darkEdgeFactor: Float = -1f,
     var effect: androidx.compose.ui.graphics.RenderEffect? = null,
     var lastRecordNanos: Long = 0L,
+    var lastWasStaticLayer: Boolean = false,
     var bakedBitmap: ImageBitmap? = null,
     var bakedGen: Int = -1,
     var desiredGen: Int = 0,
@@ -550,21 +551,18 @@ actual fun rememberPlatformLiquidGlassModifier(
                     activeBackdrop.staticSourceWidth > 1f &&
                     activeBackdrop.staticSourceHeight > 1f
                 ) {
-                    @Suppress("UNUSED_VARIABLE")
-                    val _ver = activeBackdrop.staticBitmapVersion
-                    panelLayerRef[0]?.let { existingLayer ->
-                        if (existingLayer.renderEffect != null) {
-                            existingLayer.renderEffect = null
-                            cachedEffect.effect = null
-                        }
+                    val staticVer = activeBackdrop.staticBitmapVersion
+                    val panelLayer = panelLayerRef[0] ?: graphicsContext.createGraphicsLayer().also {
+                        it.compositingStrategy = CompositingStrategy.Offscreen
+                        panelLayerRef[0] = it
                     }
-                    val bgShader = cachedEffect.resolveStaticBitmapShader(staticBmp)
-                    cachedEffect.staticMatrix.setScale(
-                        activeBackdrop.staticSourceWidth / activeBackdrop.staticBitmapWidth.toFloat(),
-                        activeBackdrop.staticSourceHeight / activeBackdrop.staticBitmapHeight.toFloat(),
-                    )
-                    cachedEffect.staticMatrix.postTranslate(-dx, -dy)
-                    bgShader.setLocalMatrix(cachedEffect.staticMatrix)
+                    if (panelLayer.renderEffect != null) {
+                        panelLayer.renderEffect = null
+                        cachedEffect.effect = null
+                    }
+                    if (panelLayer.compositingStrategy != CompositingStrategy.Offscreen) {
+                        panelLayer.compositingStrategy = CompositingStrategy.Offscreen
+                    }
 
                     resolveLiquidGlassCornerRadii(
                         shape = shape,
@@ -591,49 +589,76 @@ actual fun rememberPlatformLiquidGlassModifier(
                         cachedEffect.fresnelFactor != fresnelFactor ||
                         cachedEffect.glareAngleRad != glareAngleRad ||
                         cachedEffect.darkEdgeFactor != darkEdgeFactor
-                    if (paramsChanged) {
-                        val radii = cachedEffect.liveCornerRadii
-                        runtimeShader.setFloatUniform("u_resolution", size.width, size.height)
-                        runtimeShader.setFloatUniform("u_cornerRadii", radii[0], radii[1], radii[2], radii[3])
-                        runtimeShader.setFloatUniform("u_density", densityValue)
-                        runtimeShader.setFloatUniform(
-                            "u_tint",
-                            drawTint.red,
-                            drawTint.green,
-                            drawTint.blue,
-                            drawTint.alpha,
+                    val staticDirty = !cachedEffect.lastWasStaticLayer ||
+                        cachedEffect.lastBackdropRef !== activeBackdrop ||
+                        cachedEffect.lastSourceVersion != staticVer ||
+                        cachedEffect.lastRecordedW != w ||
+                        cachedEffect.lastRecordedH != h ||
+                        paramsChanged ||
+                        abs(dx - cachedEffect.lastDx) > 6f ||
+                        abs(dy - cachedEffect.lastDy) > 6f
+                    if (staticDirty) {
+                        val bgShader = cachedEffect.resolveStaticBitmapShader(staticBmp)
+                        cachedEffect.staticMatrix.setScale(
+                            activeBackdrop.staticSourceWidth / activeBackdrop.staticBitmapWidth.toFloat(),
+                            activeBackdrop.staticSourceHeight / activeBackdrop.staticBitmapHeight.toFloat(),
                         )
-                        runtimeShader.setFloatUniform("u_refThickness", thicknessPx)
-                        runtimeShader.setFloatUniform("u_refFactor", refractionFactor)
-                        runtimeShader.setFloatUniform("u_refDispersion", dispersion)
-                        runtimeShader.setFloatUniform("u_fresnelFactor", fresnelFactor)
-                        runtimeShader.setFloatUniform("u_glareFactor", glareFactor)
-                        runtimeShader.setFloatUniform("u_glareAngle", glareAngleRad)
-                        runtimeShader.setFloatUniform("u_darkEdgeFactor", darkEdgeFactor)
-                        runtimeShader.setFloatUniform("u_isDark", drawDarkMix)
-                        cachedEffect.w = w
-                        cachedEffect.h = h
-                        cachedEffect.cornerRadii[0] = radii[0]
-                        cachedEffect.cornerRadii[1] = radii[1]
-                        cachedEffect.cornerRadii[2] = radii[2]
-                        cachedEffect.cornerRadii[3] = radii[3]
-                        cachedEffect.densityValue = densityValue
-                        cachedEffect.tintArgb = drawTintArgb
-                        cachedEffect.thicknessPx = thicknessPx
-                        cachedEffect.darkMix = drawDarkMix
-                        cachedEffect.refractionFactor = refractionFactor
-                        cachedEffect.dispersion = dispersion
-                        cachedEffect.glareFactor = glareFactor
-                        cachedEffect.fresnelFactor = fresnelFactor
-                        cachedEffect.glareAngleRad = glareAngleRad
-                        cachedEffect.darkEdgeFactor = darkEdgeFactor
+                        cachedEffect.staticMatrix.postTranslate(-dx, -dy)
+                        bgShader.setLocalMatrix(cachedEffect.staticMatrix)
+                        if (paramsChanged) {
+                            val radii = cachedEffect.liveCornerRadii
+                            runtimeShader.setFloatUniform("u_resolution", size.width, size.height)
+                            runtimeShader.setFloatUniform("u_cornerRadii", radii[0], radii[1], radii[2], radii[3])
+                            runtimeShader.setFloatUniform("u_density", densityValue)
+                            runtimeShader.setFloatUniform(
+                                "u_tint",
+                                drawTint.red,
+                                drawTint.green,
+                                drawTint.blue,
+                                drawTint.alpha,
+                            )
+                            runtimeShader.setFloatUniform("u_refThickness", thicknessPx)
+                            runtimeShader.setFloatUniform("u_refFactor", refractionFactor)
+                            runtimeShader.setFloatUniform("u_refDispersion", dispersion)
+                            runtimeShader.setFloatUniform("u_fresnelFactor", fresnelFactor)
+                            runtimeShader.setFloatUniform("u_glareFactor", glareFactor)
+                            runtimeShader.setFloatUniform("u_glareAngle", glareAngleRad)
+                            runtimeShader.setFloatUniform("u_darkEdgeFactor", darkEdgeFactor)
+                            runtimeShader.setFloatUniform("u_isDark", drawDarkMix)
+                            cachedEffect.w = w
+                            cachedEffect.h = h
+                            cachedEffect.cornerRadii[0] = radii[0]
+                            cachedEffect.cornerRadii[1] = radii[1]
+                            cachedEffect.cornerRadii[2] = radii[2]
+                            cachedEffect.cornerRadii[3] = radii[3]
+                            cachedEffect.densityValue = densityValue
+                            cachedEffect.tintArgb = drawTintArgb
+                            cachedEffect.thicknessPx = thicknessPx
+                            cachedEffect.darkMix = drawDarkMix
+                            cachedEffect.refractionFactor = refractionFactor
+                            cachedEffect.dispersion = dispersion
+                            cachedEffect.glareFactor = glareFactor
+                            cachedEffect.fresnelFactor = fresnelFactor
+                            cachedEffect.glareAngleRad = glareAngleRad
+                            cachedEffect.darkEdgeFactor = darkEdgeFactor
+                        }
+                        runtimeShader.setInputShader("u_bg", bgShader)
+                        cachedEffect.directPaint.shader = null
+                        cachedEffect.directPaint.shader = runtimeShader
+                        panelLayer.record(size = IntSize(w, h)) {
+                            drawIntoCanvas { canvas ->
+                                canvas.nativeCanvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), cachedEffect.directPaint)
+                            }
+                        }
+                        cachedEffect.lastWasStaticLayer = true
+                        cachedEffect.lastBackdropRef = activeBackdrop
+                        cachedEffect.lastSourceVersion = staticVer
+                        cachedEffect.lastRecordedW = w
+                        cachedEffect.lastRecordedH = h
+                        cachedEffect.lastDx = dx
+                        cachedEffect.lastDy = dy
                     }
-                    runtimeShader.setInputShader("u_bg", bgShader)
-                    cachedEffect.directPaint.shader = null
-                    cachedEffect.directPaint.shader = runtimeShader
-                    drawIntoCanvas { canvas ->
-                        canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, cachedEffect.directPaint)
-                    }
+                    drawLayer(panelLayer)
                     drawContent()
                     return@drawWithContent
                 }
@@ -662,7 +687,8 @@ actual fun rememberPlatformLiquidGlassModifier(
                 @Suppress("UNUSED_VARIABLE")
                 val sourceVersion = if (usedSharedBlur) activeBackdrop.blurredVersion else activeBackdrop.frameVersion
                 val nowNs = if (!usedSharedBlur && backdropMinIntervalMs > 0L) System.nanoTime() else 0L
-                val geometryOrSourceChanged = cachedEffect.lastBackdropRef !== activeBackdrop ||
+                val geometryOrSourceChanged = cachedEffect.lastWasStaticLayer ||
+                    cachedEffect.lastBackdropRef !== activeBackdrop ||
                     cachedEffect.lastUsedSharedBlur != usedSharedBlur ||
                     scaleChanged ||
                     cachedEffect.lastRecordedW != w ||
@@ -699,6 +725,7 @@ actual fun rememberPlatformLiquidGlassModifier(
                             }
                         }
                     }
+                    cachedEffect.lastWasStaticLayer = false
                     cachedEffect.lastBackdropRef = activeBackdrop
                     cachedEffect.lastSourceVersion = sourceVersion
                     cachedEffect.lastUsedSharedBlur = usedSharedBlur
@@ -1000,20 +1027,24 @@ actual fun rememberPlatformTiltLightOffset(enabled: Boolean): State<Offset> {
         val listener = object : SensorEventListener {
             var curX = 0f
             var curY = 0f
+            var lastEmitNs = 0L
             override fun onSensorChanged(event: SensorEvent) {
+                val nowNs = System.nanoTime()
+                if (lastEmitNs != 0L && (nowNs - lastEmitNs) < 55_000_000L) return
                 val tx = (-event.values[0] / 9.81f).coerceIn(-0.42f, 0.42f)
                 val ty = ((event.values[1] - 4.5f) / 9.81f).coerceIn(-0.42f, 0.42f)
                 curX += (tx - curX) * 0.16f
                 curY += (ty - curY) * 0.16f
                 val prev = tiltState.value
-                if (abs(curX - prev.x) > 0.006f || abs(curY - prev.y) > 0.006f) {
+                if (abs(curX - prev.x) > 0.015f || abs(curY - prev.y) > 0.015f) {
+                    lastEmitNs = nowNs
                     tiltState.value = Offset(curX, curY)
                 }
             }
 
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
         }
-        manager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_UI)
+        manager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_UI, 60_000)
         onDispose {
             manager.unregisterListener(listener)
         }
@@ -1098,6 +1129,9 @@ actual fun PlatformEngravedRingText(
     modifier: Modifier,
 ) {
     val engravingLayer = rememberGraphicsLayer()
+    remember(engravingLayer) {
+        engravingLayer.compositingStrategy = CompositingStrategy.Offscreen
+    }
     val density = LocalDensity.current
 
     key(unitText, inkColor.toArgb(), reliefColor.toArgb(), isDark, isDiamond) {
@@ -1562,6 +1596,9 @@ private fun AgslLivingLightAuroraCanvas(
 ) {
     val auroraShader = remember { RuntimeShader(LIVING_LIGHT_AURORA_AGSL_SHADER) }
     val auroraLayer = rememberGraphicsLayer()
+    remember(auroraLayer) {
+        auroraLayer.compositingStrategy = CompositingStrategy.Offscreen
+    }
     val nativePaint = remember { Paint() }
     val liveAccentProvider = LocalPlatterLiveAccentProvider.current
     DisposableEffect(auroraLayer) {
@@ -1961,6 +1998,9 @@ actual fun PlatformHolidayFrostVignette(
     } else {
         null
     }
+    remember(vignetteLayer) {
+        vignetteLayer?.compositingStrategy = CompositingStrategy.Offscreen
+    }
     // Cache key: bw, bh, darkQ, priQ, secQ, timeQ
     val cacheKey = remember { IntArray(6) { -1 } }
     val lastColorBakeNs = remember { longArrayOf(0L) }
@@ -2207,7 +2247,7 @@ actual fun Modifier.platformHolidayButtonFrost(
     val fallbackScheme = MaterialTheme.colorScheme
     val graphicsContext = LocalGraphicsContext.current
     val frostLayerRef = remember { arrayOfNulls<GraphicsLayer>(1) }
-    val frostCacheKey = remember { IntArray(6) { -1 } } // bw, bh, darkQ, priQ, secQ, strongFlag
+    val frostCacheKey = remember { IntArray(7) { -1 } } // bw, bh, darkQ, priQ, secQ, strongFlag, radiiHash
     val lastFrostBakeNs = remember { longArrayOf(0L) }
     DisposableEffect(graphicsContext) {
         onDispose {
@@ -2276,51 +2316,28 @@ actual fun Modifier.platformHolidayButtonFrost(
         clipPath(clipOutlinePath) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null) {
                 val bandPx = (if (isStrong) 8.0f else 6.6f).dp.toPx().coerceAtMost(minOf(shaderW, shaderH) * 0.36f)
-                // Bake frost shader at 0.5x into a cached GraphicsLayer on panels (>=96dp) to avoid per-frame snoise() during scroll.
-                if (minOf(shaderW, shaderH) >= 96f * density) {
-                    val bakeScale = 0.5f
-                    val bw = (shaderW * bakeScale).roundToInt().coerceAtLeast(2)
-                    val bh = (shaderH * bakeScale).roundToInt().coerceAtLeast(2)
-                    val darkQ = (darkMix * 15f).roundToInt()
-                    val priQ = quantizeColorRgb4(envPri)
-                    val secQ = quantizeColorRgb4(envSec)
-                    val strongQ = if (isStrong) 1 else 0
-                    val layer = frostLayerRef[0] ?: graphicsContext.createGraphicsLayer().also { frostLayerRef[0] = it }
-                    val layoutChanged = frostCacheKey[0] != bw || frostCacheKey[1] != bh || frostCacheKey[2] != darkQ || frostCacheKey[5] != strongQ
-                    val colorChanged = frostCacheKey[3] != priQ || frostCacheKey[4] != secQ
-                    val nowNs = if (!layoutChanged && colorChanged) System.nanoTime() else 0L
-                    if (layoutChanged || (colorChanged && (lastFrostBakeNs[0] == 0L || (nowNs - lastFrostBakeNs[0]) >= 220_000_000L))) {
-                        shader.setFloatUniform("u_resolution", bw.toFloat(), bh.toFloat())
-                        shader.setFloatUniform("u_cornerRadii", tr * bakeScale, br * bakeScale, tl * bakeScale, bl * bakeScale)
-                        shader.setFloatUniform("u_isDark", darkMix)
-                        shader.setFloatUniform("u_density", density * bakeScale)
-                        shader.setFloatUniform("u_iceBandPx", bandPx * bakeScale)
-                        shader.setFloatUniform("u_frostStrength", 0.92f)
-                        shader.setFloatUniform("u_warmGlow", 0.36f)
-                        shader.setFloatUniform("u_glacierMix", 0.62f)
-                        shader.setFloatUniform("u_seed", stableSeed)
-                        shader.setFloatUniform("u_envPrimary", envPri.red, envPri.green, envPri.blue)
-                        shader.setFloatUniform("u_envSecondary", envSec.red, envSec.green, envSec.blue)
-                        nativePaint.shader = null
-                        nativePaint.shader = shader
-                        layer.record(size = IntSize(bw, bh)) {
-                            drawIntoCanvas { canvas ->
-                                canvas.nativeCanvas.drawRect(0f, 0f, bw.toFloat(), bh.toFloat(), nativePaint)
-                            }
-                        }
-                        frostCacheKey[0] = bw; frostCacheKey[1] = bh; frostCacheKey[2] = darkQ
-                        frostCacheKey[3] = priQ; frostCacheKey[4] = secQ; frostCacheKey[5] = strongQ
-                        lastFrostBakeNs[0] = if (nowNs != 0L) nowNs else System.nanoTime()
-                    }
-                    scale(scaleX = w / bw.toFloat(), scaleY = h / bh.toFloat(), pivot = Offset.Zero) {
-                        drawLayer(layer)
-                    }
-                } else {
-                    shader.setFloatUniform("u_resolution", shaderW, shaderH)
-                    shader.setFloatUniform("u_cornerRadii", tr, br, tl, bl)
+                // Bake frost shader into an Offscreen GraphicsLayer (0.5x on panels >=96dp, 1.0x on buttons) to avoid per-frame snoise().
+                val bakeScale = if (minOf(shaderW, shaderH) >= 96f * density) 0.5f else 1.0f
+                val bw = ceil(shaderW * bakeScale).toInt().coerceAtLeast(2)
+                val bh = ceil(shaderH * bakeScale).toInt().coerceAtLeast(2)
+                val darkQ = (darkMix * 15f).roundToInt()
+                val priQ = quantizeColorRgb4(envPri)
+                val secQ = quantizeColorRgb4(envSec)
+                val strongQ = if (isStrong) 1 else 0
+                val radiiHash = ((tr.roundToInt() * 31 + br.roundToInt()) * 31 + tl.roundToInt()) * 31 + bl.roundToInt()
+                val layer = frostLayerRef[0] ?: graphicsContext.createGraphicsLayer().also {
+                    it.compositingStrategy = CompositingStrategy.Offscreen
+                    frostLayerRef[0] = it
+                }
+                val layoutChanged = frostCacheKey[0] != bw || frostCacheKey[1] != bh || frostCacheKey[2] != darkQ || frostCacheKey[5] != strongQ || frostCacheKey[6] != radiiHash
+                val colorChanged = frostCacheKey[3] != priQ || frostCacheKey[4] != secQ
+                val nowNs = if (!layoutChanged && colorChanged) System.nanoTime() else 0L
+                if (layoutChanged || (colorChanged && (lastFrostBakeNs[0] == 0L || (nowNs - lastFrostBakeNs[0]) >= 220_000_000L))) {
+                    shader.setFloatUniform("u_resolution", bw.toFloat(), bh.toFloat())
+                    shader.setFloatUniform("u_cornerRadii", tr * bakeScale, br * bakeScale, tl * bakeScale, bl * bakeScale)
                     shader.setFloatUniform("u_isDark", darkMix)
-                    shader.setFloatUniform("u_density", density)
-                    shader.setFloatUniform("u_iceBandPx", bandPx)
+                    shader.setFloatUniform("u_density", density * bakeScale)
+                    shader.setFloatUniform("u_iceBandPx", bandPx * bakeScale)
                     shader.setFloatUniform("u_frostStrength", 0.92f)
                     shader.setFloatUniform("u_warmGlow", 0.36f)
                     shader.setFloatUniform("u_glacierMix", 0.62f)
@@ -2329,17 +2346,17 @@ actual fun Modifier.platformHolidayButtonFrost(
                     shader.setFloatUniform("u_envSecondary", envSec.red, envSec.green, envSec.blue)
                     nativePaint.shader = null
                     nativePaint.shader = shader
-                    drawIntoCanvas { canvas ->
-                        if (needScale) {
-                            val nc = canvas.nativeCanvas
-                            nc.save()
-                            nc.scale(sx, sy)
-                            nc.drawRect(0f, 0f, shaderW, shaderH, nativePaint)
-                            nc.restore()
-                        } else {
-                            canvas.nativeCanvas.drawRect(0f, 0f, w, h, nativePaint)
+                    layer.record(size = IntSize(bw, bh)) {
+                        drawIntoCanvas { canvas ->
+                            canvas.nativeCanvas.drawRect(0f, 0f, bw.toFloat(), bh.toFloat(), nativePaint)
                         }
                     }
+                    frostCacheKey[0] = bw; frostCacheKey[1] = bh; frostCacheKey[2] = darkQ
+                    frostCacheKey[3] = priQ; frostCacheKey[4] = secQ; frostCacheKey[5] = strongQ; frostCacheKey[6] = radiiHash
+                    lastFrostBakeNs[0] = if (nowNs != 0L) nowNs else System.nanoTime()
+                }
+                scale(scaleX = w / bw.toFloat(), scaleY = h / bh.toFloat(), pivot = Offset.Zero) {
+                    drawLayer(layer)
                 }
             } else {
                 drawRect(
@@ -2375,6 +2392,9 @@ actual fun PlatformHolidayDiscFrostOverlay(
         rememberGraphicsLayer()
     } else {
         null
+    }
+    remember(frostLayer) {
+        frostLayer?.compositingStrategy = CompositingStrategy.Offscreen
     }
     // Cache key: sidePx, darkQ, priQ, secQ
     val cacheKey = remember { IntArray(4) { -1 } }

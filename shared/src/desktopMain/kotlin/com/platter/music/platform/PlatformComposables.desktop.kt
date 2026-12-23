@@ -1195,6 +1195,9 @@ actual fun PlatformLivingLightAuroraCanvas(
 
     val auroraBuilder = remember(auroraEffect) { RuntimeShaderBuilder(auroraEffect) }
     val auroraLayer = rememberGraphicsLayer()
+    remember(auroraLayer) {
+        auroraLayer.compositingStrategy = CompositingStrategy.Offscreen
+    }
     val skiaPaint = remember { SkiaPaint().apply { isAntiAlias = true } }
     val liveAccentProvider = LocalPlatterLiveAccentProvider.current
 
@@ -1288,6 +1291,9 @@ actual fun PlatformEngravedRingText(
 ) {
     val textMeasurer = rememberTextMeasurer(cacheSize = 128)
     val engravingLayer = rememberGraphicsLayer()
+    remember(engravingLayer) {
+        engravingLayer.compositingStrategy = CompositingStrategy.Offscreen
+    }
 
     androidx.compose.runtime.key(unitText, inkColor.toArgb(), reliefColor.toArgb(), isDark, isDiamond) {
         Spacer(
@@ -1697,6 +1703,9 @@ actual fun PlatformHolidayFrostVignette(
     val builder = remember(effect) { effect?.let(::RuntimeShaderBuilder) }
     val skiaPaint = remember { SkiaPaint().apply { isAntiAlias = true } }
     val vignetteLayer = if (builder != null && !desktopSoftwareRenderDetected) rememberGraphicsLayer() else null
+    remember(vignetteLayer) {
+        vignetteLayer?.compositingStrategy = CompositingStrategy.Offscreen
+    }
     val cacheKey = remember { IntArray(6) { -1 } }
     val lastColorBakeNs = remember { longArrayOf(0L) }
     val liveAccentProvider = LocalPlatterLiveAccentProvider.current
@@ -2044,6 +2053,9 @@ actual fun PlatformHolidayDiscFrostOverlay(
     val builder = remember(effect) { effect?.let(::RuntimeShaderBuilder) }
     val skiaPaint = remember { SkiaPaint().apply { isAntiAlias = true } }
     val frostLayer = if (builder != null && !desktopSoftwareRenderDetected) rememberGraphicsLayer() else null
+    remember(frostLayer) {
+        frostLayer?.compositingStrategy = CompositingStrategy.Offscreen
+    }
     val cacheKey = remember { IntArray(4) { -1 } }
     val lastColorBakeNs = remember { longArrayOf(0L) }
     val liveAccentProvider = LocalPlatterLiveAccentProvider.current

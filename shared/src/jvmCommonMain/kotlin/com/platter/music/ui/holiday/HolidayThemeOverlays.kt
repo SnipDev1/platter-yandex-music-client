@@ -673,8 +673,8 @@ fun rememberHolidaySnowfallState(
                 if (lastNs != 0L) {
                     val elapsedNs = ns - lastNs
                     val playingNow = latestIsPlaying
-                    // Cap snowfall to ~60 Hz while playing/storming and ~31 Hz when calm & paused.
-                    val minStepNs = if (playingNow || sim.stormLevel >= 0.02f) 16_000_000L else 32_000_000L
+                    // Cap snowfall to ~50 Hz while playing/storming and ~25 Hz when calm & paused.
+                    val minStepNs = if (playingNow || sim.stormLevel >= 0.02f) 20_000_000L else 40_000_000L
                     if (elapsedNs < minStepNs) return@withFrameNanos
                     val dt = (elapsedNs / 1_000_000_000f).coerceIn(0f, 0.05f)
                     val rhythm = if (playingNow) latestRhythmProvider() else AudioRhythmSnapshot.ZERO
@@ -806,8 +806,8 @@ fun HolidaySnowfallBackdropLayer(
                 if (lastNs != 0L) {
                     val elapsedNs = ns - lastNs
                     val playingNow = latestIsPlaying
-                    // Cap snowfall to ~60 Hz while playing/storming and ~31 Hz when calm & paused.
-                    val minStepNs = if (playingNow || sim.stormLevel >= 0.02f) 16_000_000L else 32_000_000L
+                    // Cap snowfall to ~50 Hz while playing/storming and ~25 Hz when calm & paused.
+                    val minStepNs = if (playingNow || sim.stormLevel >= 0.02f) 20_000_000L else 40_000_000L
                     if (elapsedNs < minStepNs) return@withFrameNanos
                     val dt = (elapsedNs / 1_000_000_000f).coerceIn(0f, 0.05f)
                     val rhythm = if (playingNow) latestRhythmProvider() else AudioRhythmSnapshot.ZERO
@@ -1071,16 +1071,18 @@ fun HolidayTopGarlandOverlay(
     val fallbackScheme = MaterialTheme.colorScheme
     val latestIsPlaying by rememberUpdatedState(isPlaying)
     val latestRhythmProvider by rememberUpdatedState(rhythmProvider)
-    var timeSec by remember { mutableFloatStateOf(2.4f) }
-    var smoothEnergy by remember { mutableFloatStateOf(0f) }
-    var smoothBeat by remember { mutableFloatStateOf(0f) }
+    val sharedSnow = LocalHolidaySnowfallState.current
+    val syncToSnow = sharedSnow != null && sharedSnow.enabled
+    val garlandState = remember { floatArrayOf(2.4f, 0f, 0f) } // timeSec, smoothEnergy, smoothBeat
+    val lastGarlandNs = remember { longArrayOf(0L) }
+    var fallbackTick by remember { mutableIntStateOf(0) }
 
     val overlayHeight = statusTopDp + 52.dp
     val density = LocalDensity.current
     val offscreenCutoffPx = with(density) { (overlayHeight + 8.dp).toPx() }
     val latestScrollOffsetProvider by rememberUpdatedState(scrollOffsetPxProvider)
-    LaunchedEffect(animationsActive, offscreenCutoffPx) {
-        if (!animationsActive) return@LaunchedEffect
+    LaunchedEffect(animationsActive, offscreenCutoffPx, syncToSnow) {
+        if (!animationsActive || syncToSnow) return@LaunchedEffect
         var lastNs = 0L
         while (true) {
             withFrameNanos { ns ->
@@ -1090,17 +1092,17 @@ fun HolidayTopGarlandOverlay(
                     return@withFrameNanos
                 }
                 val playingNow = latestIsPlaying
-                // Cap garland twinkle/beat reaction at ~31 Hz so swipes and playback never thrash main/GPU threads.
-                val minStepNs = 32_000_000L
+                val minStepNs = if (playingNow) 25_000_000L else 40_000_000L
                 if (lastNs != 0L && (ns - lastNs) < minStepNs) return@withFrameNanos
                 if (lastNs != 0L) {
                     val dt = ((ns - lastNs) / 1_000_000_000f).coerceIn(0f, 0.08f)
-                    timeSec += dt
+                    garlandState[0] += dt
                     val targetRhythm = if (playingNow) latestRhythmProvider() else AudioRhythmSnapshot.ZERO
                     val targetEnergy = if (playingNow) targetRhythm.energy.coerceIn(0f, 1f) else 0f
                     val targetBeat = if (playingNow) maxOf(targetRhythm.bassPulse, targetRhythm.midPulse * 0.72f).coerceIn(0f, 1f) else 0f
-                    smoothEnergy = smoothExp(smoothEnergy, targetEnergy, ratePerSec = 9f, dtSec = dt)
-                    smoothBeat = smoothExp(smoothBeat, targetBeat, ratePerSec = 14f, dtSec = dt)
+                    garlandState[1] = smoothExp(garlandState[1], targetEnergy, ratePerSec = 9f, dtSec = dt)
+                    garlandState[2] = smoothExp(garlandState[2], targetBeat, ratePerSec = 14f, dtSec = dt)
+                    fallbackTick++
                 }
                 lastNs = ns
             }
@@ -1125,6 +1127,29 @@ fun HolidayTopGarlandOverlay(
         val dy = scrollOffsetPxProvider().coerceAtLeast(0f)
         if (dy >= h + 8.dp.toPx()) return@Canvas
 
+        if (syncToSnow) {
+            if (animationsActive) {
+                @Suppress("UNUSED_EXPRESSION")
+                sharedSnow!!.frameTickProvider()
+                val nowNs = System.nanoTime()
+                val prevNs = lastGarlandNs[0]
+                if (prevNs != 0L) {
+                    val dt = ((nowNs - prevNs) / 1_000_000_000f).coerceIn(0f, 0.08f)
+                    val playingNow = latestIsPlaying
+                    garlandState[0] += dt
+                    val targetRhythm = if (playingNow) latestRhythmProvider() else AudioRhythmSnapshot.ZERO
+                    val targetEnergy = if (playingNow) targetRhythm.energy.coerceIn(0f, 1f) else 0f
+                    val targetBeat = if (playingNow) maxOf(targetRhythm.bassPulse, targetRhythm.midPulse * 0.72f).coerceIn(0f, 1f) else 0f
+                    garlandState[1] = smoothExp(garlandState[1], targetEnergy, ratePerSec = 9f, dtSec = dt)
+                    garlandState[2] = smoothExp(garlandState[2], targetBeat, ratePerSec = 14f, dtSec = dt)
+                }
+                lastGarlandNs[0] = nowNs
+            }
+        } else {
+            @Suppress("UNUSED_EXPRESSION")
+            fallbackTick
+        }
+
         val live = liveAccentProvider?.invoke()
         val effectiveDark = live?.let { it.darkMix >= 0.5f } ?: isDark
         val pri = live?.primary ?: fallbackScheme.primary
@@ -1132,14 +1157,14 @@ fun HolidayTopGarlandOverlay(
         val baseY = (statusTopDp - 8.dp).coerceAtLeast(2.dp).toPx()
         drawPineBoughGarland(
             isDark = effectiveDark,
-            timeSec = timeSec,
+            timeSec = garlandState[0],
             width = w,
             baseY = baseY,
             isLandscape = isLandscape,
             primaryColor = pri,
             secondaryColor = sec,
-            audioEnergy = smoothEnergy,
-            beatPulse = smoothBeat,
+            audioEnergy = garlandState[1],
+            beatPulse = garlandState[2],
             cache = garlandCache,
         )
     }

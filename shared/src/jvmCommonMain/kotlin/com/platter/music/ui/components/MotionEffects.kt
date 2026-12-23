@@ -609,6 +609,7 @@ fun LivingLightAuroraBackground(
                 break
             }
             withFrameNanos { now ->
+                if (lastNanos != 0L && (now - lastNanos) < 30_000_000L) return@withFrameNanos
                 val dt = if (lastNanos == 0L) 0.016f else ((now - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
                 lastNanos = now
 

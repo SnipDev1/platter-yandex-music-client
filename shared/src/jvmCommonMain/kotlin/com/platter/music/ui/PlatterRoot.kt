@@ -310,6 +310,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -625,12 +626,17 @@ fun PlatterRoot(
         if (isAuthenticated) {
             app.friendsController.registerCurrentPushToken()
             app.friendsController.refreshAll(silent = true)
-            while (isAuthenticated) {
-                delay(60_000L)
-                if (lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
-                    app.friendsController.refreshAll(silent = true)
+            lifecycleOwner.lifecycle.currentStateFlow
+                .map { it.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) }
+                .distinctUntilChanged()
+                .collectLatest { started ->
+                    if (started) {
+                        while (true) {
+                            delay(60_000L)
+                            app.friendsController.refreshAll(silent = true)
+                        }
+                    }
                 }
-            }
         }
     }
 
@@ -1841,6 +1847,7 @@ fun PlatterRoot(
     val likedPulseNeeded = !showSettings &&
         !showRecap &&
         !showHolidayRecap &&
+        !isSocialSettled &&
         activeRztTrack == null &&
         activeSheetCrate == null &&
         !pagerState.isScrollInProgress &&
@@ -2064,6 +2071,7 @@ fun PlatterRoot(
                 val pagerContent: @Composable PagerScope.(Int) -> Unit = { page ->
                     // Keep Player spinning seamlessly across tab drags; start Collection animations once pager settles.
                     val overlaysClear = !showSearch &&
+                        !isSocialSettled &&
                         openedArtistId == null &&
                         openedCrate == null &&
                         !showSettings &&
@@ -3048,6 +3056,7 @@ fun PlatterRoot(
             val needsDiscBackdrop by remember(
                 settings.moderateGlassEnabled,
                 mainAreaOccluded,
+                isSocialSettled,
                 openedCrate,
                 isPlayerVisibleInPager,
                 discLyricsOccluded,
@@ -3055,6 +3064,7 @@ fun PlatterRoot(
                 derivedStateOf {
                     !settings.moderateGlassEnabled &&
                         !mainAreaOccluded &&
+                        !isSocialSettled &&
                         openedCrate == null &&
                         isPlayerVisibleInPager &&
                         !discLyricsOccluded
@@ -3073,8 +3083,16 @@ fun PlatterRoot(
                     !showRecap &&
                     activeRztTrack == null
                 )
-            LaunchedEffect(needsFullRhythm) {
+            val needsRhythmAnalysis = showHolidayRecap || (
+                LocalPlatterAnimationsActive.current &&
+                    !mainAreaOccluded &&
+                    !isSocialSettled &&
+                    !showRecap &&
+                    activeRztTrack == null
+                )
+            LaunchedEffect(needsFullRhythm, needsRhythmAnalysis) {
                 app.scrubAudioBuffer.fullRhythmEnabled = needsFullRhythm
+                app.scrubAudioBuffer.rhythmAnalysisEnabled = needsRhythmAnalysis
             }
             Box(
                 modifier = Modifier
@@ -3152,7 +3170,6 @@ fun PlatterRoot(
                         coverWhiteness = playerState.coverWhiteness,
                         intensityMultiplier = if (discLyricsOccluded && isPlayerVisibleInPager) 0.45f else 1f,
                         onFrameTick = {
-                            lastDiscEffectNanos[0] = System.nanoTime()
                             if (needsDiscBackdrop) discEffectFrameTick++
                         },
                         modifier = Modifier.fillMaxSize(),

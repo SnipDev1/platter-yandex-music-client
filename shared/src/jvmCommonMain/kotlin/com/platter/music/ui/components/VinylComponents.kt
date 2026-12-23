@@ -182,7 +182,7 @@ fun rememberSharedLikedPulseAlphaState(enabled: Boolean = true): State<Float> {
     )
     // Quantize to ~2/255 alpha steps so 8-bit framebuffers stay visually identical while slashing 120Hz backdrop churn.
     return remember(rawAlpha) {
-        derivedStateOf { (rawAlpha.value * 128f).roundToInt() / 128f }
+        derivedStateOf { (rawAlpha.value * 32f).roundToInt() / 32f }
     }
 }
 
@@ -306,6 +306,7 @@ fun FloatingHeartsOverlay(
         var lastNanos = 0L
         while (true) {
             withFrameNanos { nanos ->
+                if (lastNanos != 0L && (nanos - lastNanos) < 30_000_000L) return@withFrameNanos
                 val dt = if (lastNanos == 0L) 0.016f else ((nanos - lastNanos) / 1_000_000_000.0f).coerceIn(0f, 0.05f)
                 lastNanos = nanos
                 timeSec = ((nanos - startNanos) / 1_000_000_000.0).toFloat()

@@ -930,7 +930,14 @@ class PlaybackController(
                                 }
                             }
                         }
-                        if (active) delay(if (_positionMs.subscriptionCount.value > 0) 100L else 1000L)
+                        if (active) {
+                            val tickMs = when {
+                                !appInForeground -> if (isRoomParticipant) 750L else 2_000L
+                                _positionMs.subscriptionCount.value > 0 -> 150L
+                                else -> 1_000L
+                            }
+                            delay(tickMs)
+                        }
                     } while (isActive && active)
                 }
         }

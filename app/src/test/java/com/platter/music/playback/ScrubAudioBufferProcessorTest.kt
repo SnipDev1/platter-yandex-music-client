@@ -79,4 +79,30 @@ class ScrubAudioBufferProcessorTest {
             assertTrue("Expected active spectrum bins for encoding=$encoding", scrubBuffer.liveRhythm.spectrum.any { it > 0.02f })
         }
     }
+
+    @Test
+    fun `rhythmAnalysisEnabled false skips rhythm DSP while passing PCM through untouched`() {
+        val scrubBuffer = ScrubAudioBuffer()
+        scrubBuffer.reset("track_skip", 44_100)
+        scrubBuffer.rhythmAnalysisEnabled = false
+        val processor = ScrubAudioBufferProcessor(scrubBuffer)
+        processor.configure(AudioProcessor.AudioFormat(44_100, 2, C.ENCODING_PCM_16BIT))
+        processor.flush()
+
+        val frameCount = 1024
+        val pcm = ByteBuffer.allocateDirect(frameCount * 4).order(ByteOrder.LITTLE_ENDIAN)
+        for (i in 0 until frameCount) {
+            val sample = if (i % 32 < 16) 20_000 else -20_000
+            pcm.putShort(sample.toShort())
+            pcm.putShort(sample.toShort())
+        }
+        pcm.flip()
+        val expectedBytes = pcm.remaining()
+
+        processor.queueInput(pcm)
+        val out = processor.output
+        assertEquals(expectedBytes, out.remaining())
+        assertEquals(0f, scrubBuffer.liveAudioEnergy, 0.0001f)
+        assertEquals(0f, scrubBuffer.liveBeatPulse, 0.0001f)
+    }
 }
