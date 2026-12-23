@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -113,14 +114,11 @@ import com.platter.music.ui.collection.SharedPullToOpenAlbumsSection
 import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.player.QueueTrackRowCard
 import com.platter.music.ui.theme.GlassCircleButton
-import com.platter.music.ui.theme.LocalGlassBgBackdrop
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.glassSheetScrimColor
 import com.platter.music.ui.theme.liquidGlass
-import com.platter.music.ui.theme.liquidGlassBackdropSource
 import com.platter.music.ui.theme.liquidGlassSurface
-import com.platter.music.ui.theme.rememberLiquidGlassBackdrop
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -170,8 +168,9 @@ fun ArtistScreen(
     onDragTracksToQueueEnd: ((List<Track>, Offset) -> Unit)? = null,
     onDragTracksToQueueCancel: (() -> Unit)? = null,
     bottomContentPadding: Dp = 0.dp,
+    backEnabled: Boolean = true,
 ) {
-    PlatformBackHandler(onBack = onBack)
+    PlatformBackHandler(enabled = backEnabled, onBack = onBack)
 
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
@@ -180,7 +179,7 @@ fun ArtistScreen(
     val density = LocalDensity.current
     var showAllAlbumsSheet by remember { mutableStateOf(false) }
     var showSimilarRoulette by remember(pageData?.artistId) { mutableStateOf(false) }
-    var heroAvatarBounds by remember { mutableStateOf<Rect?>(null) }
+    val heroAvatarBoundsRef = remember { arrayOfNulls<Rect>(1) }
     var artistHostOrigin by remember { mutableStateOf(Offset.Zero) }
     val displayTitle = pageData?.name ?: artistName
     val similar = pageData?.similarArtists.orEmpty()
@@ -191,26 +190,24 @@ fun ArtistScreen(
     }
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val bgBackdrop = LocalGlassBgBackdrop.current
-    val artistScrollBackdrop = rememberLiquidGlassBackdrop()
     val listState = rememberLazyListState()
-    var heroNameBottomInItemPx by remember { mutableFloatStateOf(0f) }
-    val isListScrolling by remember { derivedStateOf { listState.isScrollInProgress } }
+    val heroNameBottomInItemPxRef = remember { floatArrayOf(0f) }
     val headerCutoffPx = with(density) { (-8).dp.toPx() }
-    val showFloatingTitle by remember(isLoading, pageData, tracks.size) {
-        derivedStateOf {
-            if (isLoading && pageData == null && tracks.isEmpty()) {
-                false
-            } else {
-                val first = listState.layoutInfo.visibleItemsInfo.firstOrNull()
-                when {
-                    first == null -> false
-                    first.index > 0 -> true
-                    heroNameBottomInItemPx <= 0f -> false
-                    else -> (first.offset + heroNameBottomInItemPx) <= headerCutoffPx
-                }
-            }
-        }
+    val singleRowShape = remember { RoundedCornerShape(22.dp) }
+    val topRowShape = remember { RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp) }
+    val bottomRowShape = remember { RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp) }
+    val latestTracks by androidx.compose.runtime.rememberUpdatedState(tracks)
+    val stableOnSelect: (Int, Track) -> Unit = remember(onPlayTrack) {
+        { i, _ -> onPlayTrack(i, latestTracks) }
+    }
+    val stableOnLongPress: (Int, Track) -> Unit = remember(onLongPressTrack) {
+        { _, t -> onLongPressTrack(t) }
+    }
+    val stableOnDragStart: ((Track, Offset) -> Unit)? = remember(onDragTracksToQueueStart) {
+        onDragTracksToQueueStart?.let { cb -> { tr, pos -> cb(listOf(tr), pos) } }
+    }
+    val stableOnDragEnd: ((Track, Offset) -> Unit)? = remember(onDragTracksToQueueEnd) {
+        onDragTracksToQueueEnd?.let { cb -> { tr, pos -> cb(listOf(tr), pos) } }
     }
 
     Box(
@@ -222,22 +219,10 @@ fun ArtistScreen(
             },
         contentAlignment = Alignment.TopCenter,
     ) {
-        // Scrollable artist page content recorded into artistScrollBackdrop so header islands refract & blur live UI
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .liquidGlassBackdropSource(artistScrollBackdrop),
+            modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.TopCenter,
         ) {
-            Spacer(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .drawBehind {
-                        if (bgBackdrop?.isReady == true) {
-                            drawLayer(bgBackdrop.layer)
-                        }
-                    },
-            )
             if (isLoading && pageData == null && tracks.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = colorScheme.primary)
@@ -291,8 +276,9 @@ fun ArtistScreen(
                         similarArtists = similar,
                         orbitPhaseDegState = orbitPhaseDegState,
                         animationsActive = animationsActive && !showSimilarRoulette && isHeroVisible,
+                        isScrollingProvider = { listState.isScrollInProgress },
                         hideHeroAvatar = showSimilarRoulette,
-                        onAvatarBoundsChanged = { heroAvatarBounds = it },
+                        onAvatarBoundsChanged = { heroAvatarBoundsRef[0] = it },
                         onOpenRoulette = {
                             if (similar.isNotEmpty()) {
                                 capturedOrbitPhaseDeg = orbitPhaseDegState.floatValue
@@ -315,7 +301,7 @@ fun ArtistScreen(
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp)
                             .onGloballyPositioned { coords ->
-                                heroNameBottomInItemPx = coords.positionInParent().y + coords.size.height
+                                heroNameBottomInItemPxRef[0] = coords.positionInParent().y + coords.size.height
                             },
                     )
 
@@ -363,7 +349,7 @@ fun ArtistScreen(
             // Albums & Singles (unified pull-from-left shelf, no List button)
             val albums = pageData?.albums.orEmpty()
             if (albums.isNotEmpty()) {
-                item(contentType = "artistAlbumsRow") {
+                item(key = "artistAlbumsRow", contentType = "artistAlbumsRow") {
                     val openAllAlbums = LocalOpenAllAlbumsSheet.current
                     SharedPullToOpenAlbumsSection(
                         title = strings.albumsAndSinglesTitle,
@@ -394,7 +380,7 @@ fun ArtistScreen(
 
             // Tracks (architecturally unified with Playlist / RecordCrateSheet track rows & glass container)
             if (tracks.isNotEmpty()) {
-                item(contentType = "tracksHeader") {
+                item(key = "tracksHeader", contentType = "tracksHeader") {
                     Text(
                         text = strings.tracksTitle,
                         fontSize = 16.sp,
@@ -407,67 +393,68 @@ fun ArtistScreen(
                     )
                 }
 
+                val cardFill = if (deckColors.isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.42f)
+                val dividerColor = colorScheme.outlineVariant.copy(alpha = 0.22f)
                 itemsIndexed(tracks, key = { idx, t -> "${t.id}_$idx" }, contentType = { _, _ -> "artistTrackRow" }) { idx, track ->
                     val isCurrent = track.id == activeTrackId
                     val isLiked = likedTrackIds.contains(track.id)
                     val isOffline = offlineTrackIds.contains(track.id)
                     val isPersonalTop = personalTopTrackIds.contains(track.id)
                     val allTimePlays = listeningStats.countFor(track.id, PlayStatsPeriod.ALL_TIME, 0)
-                    val marqueeActive = animationsActive && !isListScrolling
                     val rowShape = when {
-                        tracks.size == 1 -> RoundedCornerShape(22.dp)
-                        idx == 0 -> RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
-                        idx == tracks.lastIndex -> RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp)
-                        else -> RoundedCornerShape(0.dp)
+                        tracks.size == 1 -> singleRowShape
+                        idx == 0 -> topRowShape
+                        idx == tracks.lastIndex -> bottomRowShape
+                        else -> androidx.compose.ui.graphics.RectangleShape
                     }
-                    val cardFill = if (deckColors.isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.38f)
-                    val glassRim = Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.50f)
-                    Surface(
-                        shape = rowShape,
-                        color = cardFill,
-                        border = BorderStroke(0.6.dp, glassRim),
-                        shadowElevation = 0.dp,
-                        modifier = Modifier.fillMaxWidth(),
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (rowShape === androidx.compose.ui.graphics.RectangleShape) {
+                                    Modifier.background(cardFill)
+                                } else {
+                                    Modifier.clip(rowShape).background(cardFill)
+                                },
+                            ),
                     ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            QueueTrackRowCard(
-                                idx = idx,
-                                track = track,
-                                isCurrent = isCurrent,
-                                isLiked = isLiked,
-                                isSelected = false,
-                                isOffline = isOffline,
-                                isPersonalTop = isPersonalTop,
-                                isQueueMode = false,
-                                isDragging = false,
-                                allTimePlays = allTimePlays,
-                                hapticsEnabled = hapticsEnabled,
-                                showReorderHandle = false,
-                                dragInteractionActive = false,
-                                marqueeActive = marqueeActive,
-                                onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
-                                onOpenTrackStats = onOpenTrackStats,
-                                onSelect = { i, _ -> onPlayTrack(i, tracks) },
-                                onLongPress = { _, t -> onLongPressTrack(t) },
-                                onToggleLike = onToggleLikeTrack,
-                                onDragToQueueStart = onDragTracksToQueueStart?.let { cb -> { tr, pos -> cb(listOf(tr), pos) } },
-                                onDragToQueueMove = onDragTracksToQueueMove,
-                                onDragToQueueEnd = onDragTracksToQueueEnd?.let { cb -> { tr, pos -> cb(listOf(tr), pos) } },
-                                onDragToQueueCancel = onDragTracksToQueueCancel,
+                        QueueTrackRowCard(
+                            idx = idx,
+                            track = track,
+                            isCurrent = isCurrent,
+                            isLiked = isLiked,
+                            isSelected = false,
+                            isOffline = isOffline,
+                            isPersonalTop = isPersonalTop,
+                            isQueueMode = false,
+                            isDragging = false,
+                            allTimePlays = allTimePlays,
+                            hapticsEnabled = hapticsEnabled,
+                            showReorderHandle = false,
+                            dragInteractionActive = false,
+                            marqueeActive = isCurrent && animationsActive,
+                            onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
+                            onOpenTrackStats = onOpenTrackStats,
+                            onSelect = stableOnSelect,
+                            onLongPress = stableOnLongPress,
+                            onToggleLike = onToggleLikeTrack,
+                            onDragToQueueStart = stableOnDragStart,
+                            onDragToQueueMove = onDragTracksToQueueMove,
+                            onDragToQueueEnd = stableOnDragEnd,
+                            onDragToQueueCancel = onDragTracksToQueueCancel,
+                        )
+                        if (idx < tracks.lastIndex) {
+                            HorizontalDivider(
+                                thickness = 0.5.dp,
+                                color = dividerColor,
+                                modifier = Modifier.padding(horizontal = 16.dp),
                             )
-                            if (idx < tracks.lastIndex) {
-                                HorizontalDivider(
-                                    thickness = 0.5.dp,
-                                    color = colorScheme.outlineVariant.copy(alpha = 0.22f),
-                                    modifier = Modifier.padding(horizontal = 16.dp),
-                                )
-                            }
                         }
                     }
                 }
 
                 if (hasMoreTracks) {
-                    item(contentType = "loadMoreTracks") {
+                    item(key = "loadMoreTracks", contentType = "loadMoreTracks") {
                         Spacer(modifier = Modifier.height(12.dp))
                         OutlinedButton(
                             onClick = onLoadMoreTracks,
@@ -489,12 +476,19 @@ fun ArtistScreen(
                 }
             }
 
-            item(contentType = "bottomSpacer") { Spacer(modifier = Modifier.height(24.dp)) }
+            item(key = "bottomSpacer", contentType = "bottomSpacer") { Spacer(modifier = Modifier.height(24.dp)) }
         }
+            com.platter.music.platform.PlatformVerticalScrollbar(
+                listState = listState,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .padding(end = 2.dp, top = statusTop + 60.dp, bottom = navBottom + bottomContentPadding),
+            )
             }
         }
 
-        // Floating circular Back orb + centered Artist Name capsule island over scrolling page
+        // Floating circular Back orb + isolated Artist Name capsule so scroll threshold never recomposes LazyColumn
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -509,9 +503,8 @@ fun ArtistScreen(
                 onClick = onBack,
                 size = 44.dp,
                 tint = colorScheme.primary,
-                blurRadius = 12.dp,
-                explicitBackdrop = artistScrollBackdrop,
-                backdropMinIntervalMs = 50L,
+                blurRadius = 0.dp,
+                useContentBackdrop = false,
                 modifier = Modifier.align(Alignment.CenterStart),
             ) {
                 Icon(
@@ -522,41 +515,14 @@ fun ArtistScreen(
                 )
             }
 
-            AnimatedVisibility(
-                visible = showFloatingTitle,
-                enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.92f),
-                exit = fadeOut(tween(140)),
+            ArtistFloatingTitleBar(
+                listState = listState,
+                displayTitle = displayTitle,
+                hasContent = !(isLoading && pageData == null && tracks.isEmpty()),
+                heroNameBottomInItemPxRef = heroNameBottomInItemPxRef,
+                headerCutoffPx = headerCutoffPx,
                 modifier = Modifier.align(Alignment.Center),
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = Color.Transparent,
-                    shadowElevation = 0.dp,
-                    modifier = Modifier
-                        .padding(horizontal = 52.dp)
-                        .liquidGlass(
-                            cornerRadius = 24.dp,
-                            isDark = deckColors.isDark,
-                            tint = colorScheme.primary,
-                            blurRadius = 12.dp,
-                            refractionThickness = 16.dp,
-                            dispersion = 4.4f,
-                            shapeOverride = CircleShape,
-                            explicitBackdrop = artistScrollBackdrop,
-                            backdropMinIntervalMs = 50L,
-                        ),
-                ) {
-                    Text(
-                        text = displayTitle,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colorScheme.onBackground,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
-                    )
-                }
-            }
+            )
         }
     }
 
@@ -567,7 +533,7 @@ fun ArtistScreen(
             similarArtists = similar,
             hostOriginInRoot = artistHostOrigin,
             startOrbitPhaseDeg = capturedOrbitPhaseDeg,
-            startAvatarBounds = heroAvatarBounds,
+            startAvatarBounds = heroAvatarBoundsRef[0],
             onSelectArtist = { aid, name ->
                 showSimilarRoulette = false
                 onOpenArtist(aid, name)
@@ -593,12 +559,75 @@ fun ArtistScreen(
 }
 
 @Composable
+private fun ArtistFloatingTitleBar(
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    displayTitle: String,
+    hasContent: Boolean,
+    heroNameBottomInItemPxRef: FloatArray,
+    headerCutoffPx: Float,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
+    val showFloatingTitle by remember(listState, hasContent, headerCutoffPx) {
+        derivedStateOf {
+            if (!hasContent) {
+                false
+            } else {
+                val first = listState.layoutInfo.visibleItemsInfo.firstOrNull()
+                when {
+                    first == null -> false
+                    first.index > 0 -> true
+                    heroNameBottomInItemPxRef[0] <= 0f -> false
+                    else -> (first.offset + heroNameBottomInItemPxRef[0]) <= headerCutoffPx
+                }
+            }
+        }
+    }
+    AnimatedVisibility(
+        visible = showFloatingTitle,
+        enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.92f),
+        exit = fadeOut(tween(140)),
+        modifier = modifier,
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = Color.Transparent,
+            shadowElevation = 0.dp,
+            modifier = Modifier
+                .padding(horizontal = 52.dp)
+                .liquidGlass(
+                    cornerRadius = 24.dp,
+                    isDark = deckColors.isDark,
+                    tint = colorScheme.primary,
+                    blurRadius = 0.dp,
+                    useContentBackdrop = false,
+                    refractionThickness = 16.dp,
+                    dispersion = 4.4f,
+                    shapeOverride = CircleShape,
+                ),
+        ) {
+            Text(
+                text = displayTitle,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
+            )
+        }
+    }
+}
+
+@Composable
 private fun ArtistOrbitalHeroAvatar(
     avatarUrl: String?,
     displayTitle: String,
     similarArtists: List<Crate>,
     orbitPhaseDegState: MutableFloatState,
     animationsActive: Boolean,
+    isScrollingProvider: () -> Boolean = { false },
     hideHeroAvatar: Boolean = false,
     onAvatarBoundsChanged: (Rect) -> Unit = {},
     onOpenRoulette: () -> Unit,
@@ -613,6 +642,11 @@ private fun ArtistOrbitalHeroAvatar(
         var lastNs = 0L
         while (isActive) {
             withFrameNanos { frameNs ->
+                if (isScrollingProvider()) {
+                    lastNs = frameNs
+                    return@withFrameNanos
+                }
+                if (lastNs != 0L && (frameNs - lastNs) < 33_000_000L) return@withFrameNanos
                 if (lastNs != 0L) {
                     val dtSec = ((frameNs - lastNs).coerceIn(0L, 64_000_000L)) / 1_000_000_000f
                     orbitPhaseDegState.floatValue = (orbitPhaseDegState.floatValue + 18f * dtSec) % 360f
@@ -635,19 +669,18 @@ private fun ArtistOrbitalHeroAvatar(
         val count = orbiting.size
         orbiting.forEachIndexed { idx, art ->
             key(art.id) {
-                val planetUrl = remember(art.coverUri) { art.coverUrl(120) }
+                val planetUrl = remember(art.coverUri) { art.coverUrl(100) }
                 val angleOffsetDeg = idx * (360f / count)
                 val borderColor = Color.White.copy(alpha = if (deckColors.isDark) 0.28f else 0.74f)
+                val isFront by remember(angleOffsetDeg) {
+                    derivedStateOf {
+                        sin((orbitPhaseDegState.floatValue + angleOffsetDeg) * PI.toFloat() / 180f) > 0f
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .size(26.dp)
-                        .layout { measurable, constraints ->
-                            val placeable = measurable.measure(constraints)
-                            layout(placeable.width, placeable.height) {
-                                val rad = (orbitPhaseDegState.floatValue + angleOffsetDeg) * PI.toFloat() / 180f
-                                placeable.placeRelative(0, 0, zIndex = if (sin(rad) > 0f) 1f else -1f)
-                            }
-                        }
+                        .zIndex(if (isFront) 1f else -1f)
                         .graphicsLayer {
                             val rad = (orbitPhaseDegState.floatValue + angleOffsetDeg) * PI.toFloat() / 180f
                             val sinA = sin(rad)
@@ -690,7 +723,7 @@ private fun ArtistOrbitalHeroAvatar(
             shape = CircleShape,
             color = colorScheme.surfaceVariant,
             border = BorderStroke(1.3.dp, colorScheme.primary.copy(alpha = if (orbiting.isNotEmpty()) 0.62f else 0.45f)),
-            shadowElevation = if (hideHeroAvatar) 0.dp else 6.dp,
+            shadowElevation = 0.dp,
             modifier = Modifier
                 .zIndex(0f)
                 .size(112.dp)
@@ -798,6 +831,7 @@ private fun ArtistSimilarRouletteOverlay(
         var lastNs = 0L
         while (isActive && !isExiting) {
             withFrameNanos { frameNs ->
+                if (lastNs != 0L && (frameNs - lastNs) < 16_000_000L) return@withFrameNanos
                 if (lastNs != 0L && !isUserDragging && expandAnim.value > 0.05f) {
                     val dtSec = ((frameNs - lastNs).coerceIn(0L, 64_000_000L)) / 1_000_000_000f
                     val vel = wheelVelocityDegPerSec

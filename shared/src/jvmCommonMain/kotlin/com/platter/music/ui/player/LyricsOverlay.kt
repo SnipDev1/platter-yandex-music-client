@@ -30,9 +30,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.selection.DisableSelection
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -278,29 +283,36 @@ fun LyricsOverlay(
                         }
                     }
 
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .nestedScroll(manualScrollDetector)
-                            .then(fadeMaskModifier),
-                        contentPadding = PaddingValues(horizontal = hPad, vertical = vPad),
-                        verticalArrangement = Arrangement.spacedBy(if (circular) 10.dp else 12.dp),
-                    ) {
-                        itemsIndexed(
-                            items = lyricsResult.lines,
-                            key = { idx, line -> "${idx}_${line.timeMs}" },
-                            contentType = { _, _ -> "lyricLine" },
-                        ) { idx, line ->
-                            LyricLineRow(
-                                line = line,
-                                isActive = idx == activeIdx,
-                                circular = circular,
-                                distanceFromActive = if (activeIdx >= 0) abs(idx - activeIdx) else Int.MAX_VALUE,
-                                circularShadowStyle = circularShadowStyle,
-                                onSeekToMs = onSeekToMs,
-                            )
+                    val listContent: @Composable () -> Unit = {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .nestedScroll(manualScrollDetector)
+                                .then(fadeMaskModifier),
+                            contentPadding = PaddingValues(horizontal = hPad, vertical = vPad),
+                            verticalArrangement = Arrangement.spacedBy(if (circular) 10.dp else 12.dp),
+                        ) {
+                            itemsIndexed(
+                                items = lyricsResult.lines,
+                                key = { idx, line -> "${idx}_${line.timeMs}" },
+                                contentType = { _, _ -> "lyricLine" },
+                            ) { idx, line ->
+                                LyricLineRow(
+                                    line = line,
+                                    isActive = idx == activeIdx,
+                                    circular = circular,
+                                    distanceFromActive = if (activeIdx >= 0) abs(idx - activeIdx) else Int.MAX_VALUE,
+                                    circularShadowStyle = circularShadowStyle,
+                                    onSeekToMs = onSeekToMs,
+                                )
+                            }
                         }
+                    }
+                    if (!circular) {
+                        SelectionContainer { listContent() }
+                    } else {
+                        listContent()
                     }
                 }
                 lyricsResult is LyricsResult.Plain -> {
@@ -459,7 +471,8 @@ fun LyricsOverlay(
                 }
                 LyricsResult.Unavailable -> null
             }
-            if ((lyricsResult is LyricsResult.Synced || lyricsResult is LyricsResult.Plain) && (onEditLyrics != null || onOpenCustomLyrics != null || sourceCaption != null)) {
+            if ((lyricsResult is LyricsResult.Synced || lyricsResult is LyricsResult.Plain) && (onEditLyrics != null || onOpenCustomLyrics != null || sourceCaption != null || !circular)) {
+                val clipboard = LocalClipboardManager.current
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -473,6 +486,22 @@ fun LyricsOverlay(
                             fontSize = 10.5.sp,
                             color = colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                         )
+                    }
+                    if (!circular) {
+                        val copyText = remember(lyricsResult) { extractCopyableLyrics(lyricsResult) }
+                        if (copyText.isNotEmpty()) {
+                            IconButton(
+                                onClick = { clipboard.setText(AnnotatedString(copyText)) },
+                                modifier = Modifier.size(26.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ContentCopy,
+                                    contentDescription = strings.copyLyricsAction,
+                                    tint = colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        }
                     }
                     if (onEditLyrics != null) {
                         IconButton(
@@ -589,11 +618,13 @@ private fun LyricLineRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
-                text = timeLabel,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (isActive) colorScheme.primary else colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-            )
+            DisableSelection {
+                Text(
+                    text = timeLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (isActive) colorScheme.primary else colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                )
+            }
             // Fixed fontSize/fontWeight avoids TextLayout relayout jitter when active lyric line advances.
             Text(
                 text = line.text,

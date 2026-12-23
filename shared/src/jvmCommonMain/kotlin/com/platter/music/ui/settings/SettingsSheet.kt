@@ -386,12 +386,14 @@ fun SettingsScreen(
         }
 
         // Tactile & Sound toggles
-        SettingToggleRow(
-            title = strings.hapticsTitle,
-            subtitle = strings.hapticsSubtitle,
-            checked = settings.hapticsEnabled,
-            onCheckedChange = onToggleHaptics,
-        )
+        if (!uiActions.isDesktop) {
+            SettingToggleRow(
+                title = strings.hapticsTitle,
+                subtitle = strings.hapticsSubtitle,
+                checked = settings.hapticsEnabled,
+                onCheckedChange = onToggleHaptics,
+            )
+        }
         SettingToggleRow(
             title = strings.deckSoundsTitle,
             subtitle = strings.deckSoundsSubtitle,
@@ -756,12 +758,14 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    SettingToggleRow(
-                        title = strings.autoPreloadWifiOnlyLabel,
-                        subtitle = "",
-                        checked = settings.autoPreloadWifiOnly,
-                        onCheckedChange = onToggleAutoPreloadWifiOnly,
-                    )
+                    if (!uiActions.isDesktop) {
+                        SettingToggleRow(
+                            title = strings.autoPreloadWifiOnlyLabel,
+                            subtitle = "",
+                            checked = settings.autoPreloadWifiOnly,
+                            onCheckedChange = onToggleAutoPreloadWifiOnly,
+                        )
+                    }
                 }
             }
         }

@@ -168,7 +168,7 @@ data class TrackLyricsEntity(
 
 @Entity(
     tableName = "play_events",
-    indices = [Index("playedAtMs"), Index("trackId"), Index(value = ["syncedToCloud", "playedAtMs"])],
+    indices = [Index("playedAtMs"), Index("trackId"), Index("playId"), Index(value = ["syncedToCloud", "playedAtMs"])],
 )
 data class PlayEventEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,

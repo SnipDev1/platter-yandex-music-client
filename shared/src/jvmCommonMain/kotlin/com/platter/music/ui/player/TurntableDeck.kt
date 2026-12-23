@@ -1100,11 +1100,11 @@ private fun VinylDiscVisual(
 
     Box(modifier = Modifier.fillMaxSize()) {
         // Soft ambient elevation shadow calibrated to fade smoothly as the disc tilts in 3D
-        val shadowBaseAlpha = if (deckColors.isDark) 0.10f else 0.075f
+        val shadowBaseAlpha = if (deckColors.isDark) 0.10f else 0.22f
         val shadowCenter = remember(platterCenter, platterRadius) {
             platterCenter + Offset(0f, platterRadius * 0.016f)
         }
-        val shadowOuterRadius = platterRadius * 1.052f
+        val shadowOuterRadius = platterRadius * 1.065f
         val shadowBrush = remember(shadowBaseAlpha, shadowCenter, shadowOuterRadius) {
             if (shadowOuterRadius <= 1f) null else Brush.radialGradient(
                 0.78f to Color.Transparent,

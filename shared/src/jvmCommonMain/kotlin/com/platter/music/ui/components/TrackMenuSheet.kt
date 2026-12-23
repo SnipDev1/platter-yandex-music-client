@@ -1529,7 +1529,7 @@ private fun SleepTimerInlinePanel(
 }
 
 @Composable
-private fun TrackLyricsModal(
+internal fun TrackLyricsModal(
     track: Track,
     lyricsResult: LyricsResult,
     isLoading: Boolean,
@@ -2001,7 +2001,7 @@ fun AddToPlaylistDialog(
                                 onValueChange = { quickCreateTitle = it },
                                 label = { Text(strings.playlistNameLabel) },
                                 singleLine = true,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).trackTextInputFocus(),
                             )
                             TextButton(
                                 onClick = {

@@ -106,7 +106,7 @@ class ScrubAudioBufferProcessor(
         if (frameCount > 0) {
             val sr = activeSampleRate.get().coerceAtLeast(8_000)
             val endSamples = timelineSamples.addAndGet(frameCount.toLong())
-            if (isAppInForeground()) {
+            if (isAppInForeground() && scrubBuffer.rhythmAnalysisEnabled) {
                 if (monoScratch.size < frameCount) {
                     monoScratch = ShortArray(frameCount)
                 }

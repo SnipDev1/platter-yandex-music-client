@@ -284,11 +284,10 @@ internal object FckCensorParser {
             }
         }
 
-        val trackIdsByArtistId = LinkedHashMap<Long, MutableList<String>>()
+        val trackIdsByArtistId = LinkedHashMap<Long, MutableSet<String>>()
         fun addArtistTrack(artistId: Long, trackId: String) {
             if (artistId <= 0L || trackId.isBlank()) return
-            val list = trackIdsByArtistId.getOrPut(artistId) { mutableListOf() }
-            if (!list.contains(trackId)) list.add(trackId)
+            trackIdsByArtistId.getOrPut(artistId) { LinkedHashSet() }.add(trackId)
         }
         rawArtists.forEach { (aidStr, patch) ->
             val aid = aidStr.toLongOrNull() ?: return@forEach
@@ -302,11 +301,10 @@ internal object FckCensorParser {
             tr.artists.forEach { art -> addArtistTrack(art.id, tr.id) }
         }
 
-        val albumIdsByArtistId = LinkedHashMap<Long, MutableList<String>>()
+        val albumIdsByArtistId = LinkedHashMap<Long, MutableSet<String>>()
         fun addArtistAlbum(artistId: Long, albumId: String) {
             if (artistId <= 0L || albumId.isBlank()) return
-            val list = albumIdsByArtistId.getOrPut(artistId) { mutableListOf() }
-            if (!list.contains(albumId)) list.add(albumId)
+            albumIdsByArtistId.getOrPut(artistId) { LinkedHashSet() }.add(albumId)
         }
         rawInsertions.forEach { (aidStr, ins) ->
             val aid = aidStr.toLongOrNull() ?: return@forEach
@@ -322,8 +320,8 @@ internal object FckCensorParser {
             artistsById = rawArtists,
             artistInsertionsById = rawInsertions,
             audioByTrackId = audioMap,
-            trackIdsByArtistId = trackIdsByArtistId,
-            albumIdsByArtistId = albumIdsByArtistId,
+            trackIdsByArtistId = trackIdsByArtistId.mapValues { it.value.toList() },
+            albumIdsByArtistId = albumIdsByArtistId.mapValues { it.value.toList() },
         )
     }
 
@@ -464,12 +462,11 @@ class FckCensorRepository(
     val status: StateFlow<FckCensorStatus> = _status.asStateFlow()
 
     init {
-        loadFromDisk()
-        if (autoRefreshOnInit) {
-            scope.launch {
-                if (isEnabled()) {
-                    ensureFresh()
-                }
+        scope.launch {
+            if (!isEnabled()) return@launch
+            loadFromDisk()
+            if (autoRefreshOnInit) {
+                ensureFresh()
             }
         }
     }
@@ -614,7 +611,8 @@ class FckCensorRepository(
                 val raw = existingById[tid] ?: buildRestoredTrack(tid)
                 raw?.let(::patchTrack)
             }
-            val extras = baseTracks.filter { it.id.substringBefore(":") !in orderedIds }.map(::patchTrack)
+            val orderedIdSet = orderedIds.toHashSet()
+            val extras = baseTracks.filter { it.id.substringBefore(":") !in orderedIdSet }.map(::patchTrack)
             ordered + extras
         } else {
             patchTracks(baseTracks)
@@ -668,8 +666,9 @@ class FckCensorRepository(
         }
 
         val combinedTracks = patchTracks(data.popularTracks).toMutableList()
+        val combinedIdSet = combinedTracks.mapTo(HashSet()) { it.id.substringBefore(":") }
         for (ref in extraTrackRefs) {
-            if (combinedTracks.any { it.id.substringBefore(":") == ref.releaseId }) continue
+            if (!combinedIdSet.add(ref.releaseId)) continue
             val t = hydratedMap[ref.releaseId]?.let(::patchTrack) ?: buildRestoredTrack(ref.releaseId) ?: continue
             if (ref.index in 0..combinedTracks.size) {
                 combinedTracks.add(ref.index, t)

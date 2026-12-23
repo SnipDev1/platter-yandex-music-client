@@ -1,6 +1,9 @@
 package com.platter.music.platform
 
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.ColorScheme
+import kotlinx.coroutines.flow.Flow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
@@ -304,3 +307,30 @@ expect fun PlatformHolidayDiscFrostOverlay(
 )
 
 expect fun tracksKeyboardShortcutFocus(): Boolean
+
+enum class DesktopShortcutAction {
+    OPEN_SEARCH,
+    TAB_PLAYER,
+    TAB_COLLECTION,
+    OPEN_SETTINGS,
+    TOGGLE_QUEUE,
+    TOGGLE_LYRICS,
+    TOGGLE_SHUFFLE,
+    CYCLE_REPEAT,
+}
+
+val LocalDesktopShortcuts = staticCompositionLocalOf<Flow<DesktopShortcutAction>?> { null }
+
+@Composable
+expect fun PlatformVerticalScrollbar(
+    listState: LazyListState,
+    modifier: Modifier = Modifier,
+)
+
+@Composable
+expect fun PlatformVerticalScrollbar(
+    scrollState: ScrollState,
+    modifier: Modifier = Modifier,
+)
+
+expect fun Modifier.desktopRightClick(onRightClick: () -> Unit): Modifier

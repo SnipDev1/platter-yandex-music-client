@@ -587,9 +587,11 @@ object ListeningRecapCalculator {
                 albumCovers[ca.albumId] = ca.coverUri
             }
         }
-        val tracksByAlbumId = tracksById.values
-            .filter { !it.albumId.isNullOrBlank() }
-            .groupBy { it.albumId!! }
+        val tracksByAlbumId: Map<String, List<Track>> by lazy(LazyThreadSafetyMode.NONE) {
+            tracksById.values
+                .filter { !it.albumId.isNullOrBlank() }
+                .groupBy { it.albumId!! }
+        }
         val topAlbums = albumPlayCounts.entries
             .filter { it.value > 0 }
             .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
@@ -632,10 +634,17 @@ object ListeningRecapCalculator {
         }
 
         // Repeat champion: highest single-day play burst >= 2, else #1 track when >= 3 plays
-        val bestDayEntry = dayTrackCounts.entries.maxWithOrNull(
-            compareBy<Map.Entry<Pair<String, LocalDate>, Int>> { it.value }
-                .thenBy { snapshot.trackStats[it.key.first]?.countFor(period) ?: 0 },
-        )?.takeIf { it.value >= 2 }
+        var bestDayEntry: Map.Entry<Pair<String, LocalDate>, Int>? = null
+        var bestDayTotal = -1
+        for (entry in dayTrackCounts.entries) {
+            val total = snapshot.trackStats[entry.key.first]?.countFor(period) ?: 0
+            val best = bestDayEntry
+            if (best == null || entry.value > best.value || (entry.value == best.value && total > bestDayTotal)) {
+                bestDayEntry = entry
+                bestDayTotal = total
+            }
+        }
+        bestDayEntry = bestDayEntry?.takeIf { it.value >= 2 }
         val repeatChampion = if (bestDayEntry != null) {
             val tid = bestDayEntry.key.first
             val tr = tracksById[tid]
@@ -776,14 +785,22 @@ object ListeningRecapCalculator {
                         .filter { it.second > 0.0 }
                         .maxByOrNull { it.second }
                         ?.first
-                    topArtHighlight ?: periodTrackList
-                        .mapNotNull { (st, _) ->
-                            val tr = tracksById[st.trackId] ?: return@mapNotNull null
-                            val c = st.monthlyBuckets.filter { it.monthIndex in months }.sumOf { it.count }
-                            if (c > 0.0) tr.title to c else null
+                    topArtHighlight ?: run {
+                        var bestTitle: String? = null
+                        var bestCount = 0.0
+                        for ((st, _) in periodTrackList) {
+                            val tr = tracksById[st.trackId] ?: continue
+                            var c = 0.0
+                            for (b in st.monthlyBuckets) {
+                                if (b.monthIndex in months) c += b.count
+                            }
+                            if (c > bestCount) {
+                                bestCount = c
+                                bestTitle = tr.title
+                            }
                         }
-                        .maxByOrNull { it.second }
-                        ?.first
+                        bestTitle
+                    }
                 } else {
                     null
                 }
@@ -918,13 +935,15 @@ object ListeningRecapCalculator {
         }
 
         val peakDayEntry = dayCounts.entries.maxByOrNull { it.value }
-        val totalLibraryPlays = snapshot.trackStats.values.sumOf { maxOf(it.allTimeCount, 0) }
-        val rank = if (allTimeCount > 0 && snapshot.trackStats.isNotEmpty()) {
-            val higher = snapshot.trackStats.values.count { it.trackId != track.id && it.allTimeCount > allTimeCount }
-            higher + 1
-        } else {
-            null
+        var totalLibraryPlays = 0
+        var higherCount = 0
+        for (item in snapshot.trackStats.values) {
+            if (item.allTimeCount > 0) totalLibraryPlays += item.allTimeCount
+            if (allTimeCount > 0 && item.trackId != track.id && item.allTimeCount > allTimeCount) {
+                higherCount++
+            }
         }
+        val rank = if (allTimeCount > 0 && snapshot.trackStats.isNotEmpty()) higherCount + 1 else null
         val sharePercent = if (totalLibraryPlays > 0 && allTimeCount > 0) {
             ((allTimeCount * 1000.0) / maxOf(totalLibraryPlays, allTimeCount)).roundToInt() / 10.0
         } else {

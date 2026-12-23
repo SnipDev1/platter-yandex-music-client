@@ -71,11 +71,11 @@ half4 main(float2 fragCoord) {
               + smoothstep(0.14, 0.86, cornerDist + (mist - 0.45) * 0.18) * 0.58;
 
     float topWarm = smoothstep(0.40, 0.0, uv.y) * u_warmMix;
-    float3 crispWhite = mix(u_frostColor, float3(0.97, 0.99, 1.00), 0.72);
+    float3 crispWhite = mix(u_frostColor, float3(0.92, 0.96, 1.00), 0.62);
     float3 rgb = mix(u_frostColor, crispWhite, smoothstep(0.62, 0.95, mist) * 0.24);
     rgb = mix(rgb, u_warmTint, topWarm * 0.48 + (1.0 - n1) * 0.22);
 
-    float alpha = clamp(env * (0.14 + 0.16 * mist) * u_strength, 0.0, 0.25);
+    float alpha = clamp(env * (0.16 + 0.18 * mist) * u_strength, 0.0, 0.30);
     return half4(rgb * alpha, alpha);
 }
 """
@@ -159,7 +159,7 @@ half4 main(float2 fragCoord) {
     float3 envSec = mix(u_envSecondary * 0.78, mix(u_envSecondary, float3(0.80, 0.92, 1.00), 0.22), u_isDark);
     float3 turquoise = mix(mix(float3(0.14, 0.48, 0.74), float3(0.24, 0.68, 0.92), u_isDark), envPri, 0.66);
     float3 glacierDeep = mix(mix(float3(0.22, 0.58, 0.84), float3(0.36, 0.78, 0.98), u_isDark), envSec, 0.64);
-    float3 iceHighlight = mix(float3(0.74, 0.93, 1.00), float3(0.88, 0.97, 1.00), u_isDark);
+    float3 iceHighlight = mix(float3(0.58, 0.84, 0.98), float3(0.88, 0.97, 1.00), u_isDark);
     float3 brightVein = mix(iceHighlight, mix(envPri, envSec, 0.4), 0.36);
 
     float3 rgb = mix(turquoise, glacierDeep, clamp(u_glacierMix * 0.45 + topBias * 0.35 + nMacro * 0.16, 0.0, 1.0));
@@ -186,7 +186,7 @@ half4 main(float2 fragCoord) {
     float rSafe = max(u_radius, 1.0);
     float2 p = (fragCoord - u_center) / rSafe;
     float r = length(p);
-    if (r < 0.348 || r > 0.998) {
+    if (r < 0.58 || r > 0.998) {
         return half4(0.0);
     }
 
@@ -202,7 +202,7 @@ half4 main(float2 fragCoord) {
     // 1. Silky satin outer-groove frost patches rotating with the vinyl grooves
     float outerSoft = smoothstep(0.58, 0.94, r) * (1.0 - smoothstep(0.968, 0.994, r));
     float groovePatch = smoothstep(0.28, 0.78, nMacro * 0.65 + nDetail * 0.35);
-    float grooveAlpha = outerSoft * groovePatch * grooveCatch * mix(0.18, 0.22, u_isDark);
+    float grooveAlpha = outerSoft * groovePatch * grooveCatch * mix(0.25, 0.22, u_isDark);
 
     // 2. Organic satin frost along the vinyl disc's outer edges
     float edgeRimBand = smoothstep(0.90, 0.972, r) * (1.0 - smoothstep(0.988, 0.997, r));
@@ -211,18 +211,18 @@ half4 main(float2 fragCoord) {
     float2 tiltLight = normalize(float2(-0.55 + u_lightTilt.x, -0.65 + u_lightTilt.y));
     float tiltCatch = 0.70 + 0.30 * max(0.0, dot(safeP, tiltLight));
     float edgeMod = 0.45 + 0.55 * nEdge;
-    float edgeAlpha = (edgeRimBand * edgeMod * mix(0.22, 0.27, u_isDark) + edgeCrispCatch * tiltCatch * mix(0.16, 0.20, u_isDark));
+    float edgeAlpha = (edgeRimBand * edgeMod * mix(0.30, 0.27, u_isDark) + edgeCrispCatch * tiltCatch * mix(0.22, 0.20, u_isDark));
 
     float3 envBlend = mix(u_envPrimary, u_envSecondary, nEdge);
     float3 envAdapted = mix(envBlend * 0.82, mix(envBlend, float3(0.86, 0.95, 1.00), 0.24), u_isDark);
-    float3 baseIce = mix(float3(0.55, 0.76, 0.94), float3(0.88, 0.96, 1.00), u_isDark);
+    float3 baseIce = mix(float3(0.28, 0.54, 0.80), float3(0.88, 0.96, 1.00), u_isDark);
     float3 iceCol = mix(baseIce, envAdapted, 0.58);
-    float3 crispIce = mix(float3(0.92, 0.97, 1.00), float3(0.98, 0.995, 1.00), u_isDark);
+    float3 crispIce = mix(float3(0.84, 0.93, 1.00), float3(0.98, 0.995, 1.00), u_isDark);
     float3 brightIce = mix(crispIce, mix(u_envPrimary, u_envSecondary, 0.35), 0.30);
     float highlightMix = clamp(0.35 * nDetail + edgeCrispCatch * 0.65, 0.0, 1.0);
     float3 rgb = mix(iceCol, brightIce, highlightMix);
 
-    float maxEdgeA = mix(0.28, 0.34, u_isDark);
+    float maxEdgeA = mix(0.38, 0.34, u_isDark);
     float alpha = clamp(max(grooveAlpha, 0.0) + edgeAlpha, 0.0, maxEdgeA);
     return half4(rgb * alpha, alpha);
 }
@@ -399,11 +399,14 @@ half4 main(float2 fragCoord) {
     float3 rainbow = 0.5 + 0.5 * cos(phase + float3(0.0, 2.094, 4.188));
     float prismMask = specularFan * (0.45 + 0.55 * grooveLines) * (1.0 - trackGap * 0.6);
 
-    // Smooth satin Simplex rime along outer grooves
-    float nCV1 = snoise(dRot * 3.8 + float2(0.8, -1.2)) * 0.5 + 0.5;
-    float nCV2 = snoise(dRot * 10.5 + float2(nCV1 * 1.2, 0.6)) * 0.5 + 0.5;
-    float outerFrost = smoothstep(0.30, 0.80, nCV1 * 0.65 + nCV2 * 0.35)
-        * smoothstep(0.66, 0.95, r) * (1.0 - smoothstep(0.975, 1.0, r));
+    // Smooth satin Simplex rime along outer grooves (skip snoise on inner 44% where outerFrost == 0)
+    float outerFrost = 0.0;
+    if (r > 0.66 && r < 1.0) {
+        float nCV1 = snoise(dRot * 3.8 + float2(0.8, -1.2)) * 0.5 + 0.5;
+        float nCV2 = snoise(dRot * 10.5 + float2(nCV1 * 1.2, 0.6)) * 0.5 + 0.5;
+        outerFrost = smoothstep(0.30, 0.80, nCV1 * 0.65 + nCV2 * 0.35)
+            * smoothstep(0.66, 0.95, r) * (1.0 - smoothstep(0.975, 1.0, r));
+    }
 
     float fr = clamp(smoothstep(0.45, 1.0, r), 0.0001, 1.0);
     float fresnel = fr * fr * sqrt(fr);

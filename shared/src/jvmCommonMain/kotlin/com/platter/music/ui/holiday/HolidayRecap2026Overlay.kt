@@ -932,6 +932,7 @@ fun HolidayRecap2026Overlay(
         var lastNs = 0L
         while (true) {
             withFrameNanos { ns ->
+                if (lastNs != 0L && (ns - lastNs) < 16_000_000L) return@withFrameNanos
                 if (lastNs != 0L) {
                     val dt = ((ns - lastNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
                     liveTimeSecState.floatValue += dt
@@ -1594,7 +1595,13 @@ fun HolidayRecap2026Overlay(
         }
 
         // 3. Frosted pine-bough garland crowning top bezel
-        Canvas(modifier = Modifier.fillMaxSize()) {
+        val garlandCache = remember { HolidayGarlandCache() }
+        Canvas(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(statusTopDp + 52.dp),
+        ) {
             val w = size.width
             val h = size.height
             if (w <= 2f || h <= 2f) return@Canvas
@@ -1605,6 +1612,7 @@ fun HolidayRecap2026Overlay(
                 width = w,
                 baseY = baseY,
                 isLandscape = isLandscape,
+                cache = garlandCache,
             )
         }
     }

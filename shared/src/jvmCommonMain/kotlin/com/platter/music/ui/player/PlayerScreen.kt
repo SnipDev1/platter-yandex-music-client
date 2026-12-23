@@ -684,6 +684,50 @@ fun PlayerScreen(
                         )
 
                         if (desktopInlineMode) {
+                            // Desktop right column: compact [Lyrics | Queue] switch above inline pane
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                val lyricsActive = !isQueueOpen && showLyrics
+                                val queueActive = isQueueOpen
+                                Surface(
+                                    onClick = {
+                                        if (isQueueOpen) onDismissQueue()
+                                        if (!showLyrics) onToggleLyrics()
+                                    },
+                                    shape = CircleShape,
+                                    color = if (lyricsActive) colorScheme.primary.copy(alpha = 0.22f) else colorScheme.onSurface.copy(alpha = 0.08f),
+                                    border = if (lyricsActive) BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.50f)) else null,
+                                ) {
+                                    Text(
+                                        text = strings.lyricsDesc,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (lyricsActive) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (lyricsActive) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp),
+                                    )
+                                }
+                                Surface(
+                                    onClick = {
+                                        if (isQueueOpen) onDismissQueue() else expandQueueOrWave()
+                                    },
+                                    shape = CircleShape,
+                                    color = if (queueActive) colorScheme.primary.copy(alpha = 0.22f) else colorScheme.onSurface.copy(alpha = 0.08f),
+                                    border = if (queueActive) BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.50f)) else null,
+                                ) {
+                                    Text(
+                                        text = strings.queueLabel,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (queueActive) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (queueActive) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp),
+                                    )
+                                }
+                            }
                             // Desktop right column: inline Lyrics live between mini-albums and seekbar,
                             // and opening the Queue lays non-modally directly over that slot.
                             Box(
@@ -1146,11 +1190,11 @@ private fun PlayerDeckStage(
     val deckColors = LocalPlatterDeckColors.current
     val uiActions = LocalPlatformUiActions.current
     val density = LocalDensity.current
-    val showDiscLyrics = showLyrics && !uiActions.isDesktop && !isMenuFlipping
     BoxWithConstraints(
         modifier = modifier,
         contentAlignment = Alignment.Center,
     ) {
+        val showDiscLyrics = showLyrics && (!uiActions.isDesktop || maxWidth <= maxHeight) && !isMenuFlipping
         val deckSize = minOf(maxWidth, maxHeight)
         val primaryColor = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary
         val secondaryColor = playerState.coverSecondaryArgb?.let(::Color) ?: colorScheme.secondary
@@ -1183,7 +1227,7 @@ private fun PlayerDeckStage(
         ) {
             OrbitalSpectrumHalo(
                 isPlaying = playerState.isVisuallyPlaying,
-                visible = true,
+                visible = !isMenuFlipping,
                 rhythmProvider = rhythmProvider,
                 primaryColor = primaryColor,
                 secondaryColor = secondaryColor,
@@ -1197,16 +1241,13 @@ private fun PlayerDeckStage(
                         val p = menuFlipProgressProvider().coerceIn(0f, 1f)
                         if (p > 0.0005f) {
                             cameraDistance = 16f * this.density
-                            val discFrac = (p / 0.5f).coerceIn(0f, 1f)
-                            val theta = discFrac * (PI.toFloat() * 0.5f)
-                            val sinT = sin(theta)
-                            val s = 1f - 0.06f * sinT
-                            val discR = minOf(size.width, size.height) * (1f / 1.48f) * 0.475f * s
+                            val discR = minOf(size.width, size.height) * (1f / 1.48f) * 0.475f
                             val halfT = computeDiscFlipThicknessPx(discR, 7.5.dp.toPx(), 13.5.dp.toPx()) * 0.5f
-                            translationY = -halfT * sinT
-                            rotationX = discFrac * 90f
-                            scaleX = s
-                            scaleY = s
+                            val pose = computeDiscFlipFrontPose(p, halfT)
+                            translationY = pose.translationY
+                            rotationX = pose.rotationX
+                            scaleX = pose.scale
+                            scaleY = pose.scale
                             alpha = computeDiscFlipHaloAlpha(p)
                         }
                     },
@@ -1317,17 +1358,14 @@ private fun PlayerDeckStage(
                         val p = menuFlipProgressProvider().coerceIn(0f, 1f)
                         if (p > 0.0005f) {
                             cameraDistance = 16f * this.density
-                            val discFrac = (p / 0.5f).coerceIn(0f, 1f)
-                            val theta = discFrac * (PI.toFloat() * 0.5f)
-                            val sinT = sin(theta)
-                            val s = 1f - 0.06f * sinT
-                            val r = minOf(size.width, size.height) * 0.475f * s
+                            val r = minOf(size.width, size.height) * 0.475f
                             val halfT = computeDiscFlipThicknessPx(r, 7.5.dp.toPx(), 13.5.dp.toPx()) * 0.5f
-                            translationY = -halfT * sinT
-                            rotationX = discFrac * 90f
-                            scaleX = s
-                            scaleY = s
-                            alpha = if (p >= 0.5f) 0f else ((0.5f - p) / 0.05f).coerceIn(0f, 1f)
+                            val pose = computeDiscFlipFrontPose(p, halfT)
+                            translationY = pose.translationY
+                            rotationX = pose.rotationX
+                            scaleX = pose.scale
+                            scaleY = pose.scale
+                            alpha = pose.alpha
                         }
                     },
             ) {
@@ -2304,16 +2342,6 @@ private fun LandscapeUtilityRow(
                     },
                     modifier = Modifier.size(iconSize),
                 )
-                if (track != null && currentTrackHasComments) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(top = 6.dp, end = 6.dp)
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(colorScheme.primary),
-                    )
-                }
             }
         }
         GlassCircleButton(

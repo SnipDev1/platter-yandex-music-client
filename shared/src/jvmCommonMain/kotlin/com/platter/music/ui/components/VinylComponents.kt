@@ -182,7 +182,7 @@ fun rememberSharedLikedPulseAlphaState(enabled: Boolean = true): State<Float> {
     )
     // Quantize to ~2/255 alpha steps so 8-bit framebuffers stay visually identical while slashing 120Hz backdrop churn.
     return remember(rawAlpha) {
-        derivedStateOf { (rawAlpha.value * 128f).roundToInt() / 128f }
+        derivedStateOf { (rawAlpha.value * 32f).roundToInt() / 32f }
     }
 }
 
@@ -306,6 +306,7 @@ fun FloatingHeartsOverlay(
         var lastNanos = 0L
         while (true) {
             withFrameNanos { nanos ->
+                if (lastNanos != 0L && (nanos - lastNanos) < 30_000_000L) return@withFrameNanos
                 val dt = if (lastNanos == 0L) 0.016f else ((nanos - lastNanos) / 1_000_000_000.0f).coerceIn(0f, 0.05f)
                 lastNanos = nanos
                 timeSec = ((nanos - startNanos) / 1_000_000_000.0).toFloat()
@@ -539,6 +540,18 @@ fun VinylTrackCover(
                             end = Offset(c.x + rimOuterR, c.y + rimOuterR),
                         )
                     }
+                    val diamondRimBrush = if (medalStyle == DiscMedalStyle.DIAMOND) {
+                        Brush.sweepGradient(
+                            0.00f to Color(0x22FFFFFF),
+                            0.25f to Color(0x28C4B5FD),
+                            0.50f to Color(0x2299F6E4),
+                            0.75f to Color(0x28FBCFE8),
+                            1.00f to Color(0x22FFFFFF),
+                            center = c,
+                        )
+                    } else {
+                        null
+                    }
                     val sheenBrush = if (deckColors.isDark) {
                         Brush.sweepGradient(
                             0.00f to Color.Transparent,
@@ -644,16 +657,9 @@ fun VinylTrackCover(
                                 center = c,
                                 style = rimStroke,
                             )
-                            if (medalStyle == DiscMedalStyle.DIAMOND) {
+                            if (diamondRimBrush != null) {
                                 drawCircle(
-                                    brush = Brush.sweepGradient(
-                                        0.00f to Color(0x22FFFFFF),
-                                        0.25f to Color(0x28C4B5FD),
-                                        0.50f to Color(0x2299F6E4),
-                                        0.75f to Color(0x28FBCFE8),
-                                        1.00f to Color(0x22FFFFFF),
-                                        center = c,
-                                    ),
+                                    brush = diamondRimBrush,
                                     radius = rimMidR,
                                     center = c,
                                     style = rimStroke,

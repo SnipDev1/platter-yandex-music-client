@@ -187,11 +187,13 @@ class PlatterApp : Application() {
                 runCatching {
                     val loader = SingletonImageLoader.get(this@PlatterApp)
                     loader.memoryCache?.clear()
-                    loader.diskCache?.clear()
-                }
-                runCatching {
-                    mediaSimpleCache.keys.toList().forEach { key ->
-                        runCatching { mediaSimpleCache.removeResource(key) }
+                    pushScope.launch {
+                        runCatching { loader.diskCache?.clear() }
+                        runCatching {
+                            mediaSimpleCache.keys.toList().forEach { key ->
+                                runCatching { mediaSimpleCache.removeResource(key) }
+                            }
+                        }
                     }
                 }
             }
@@ -526,7 +528,7 @@ class PlatterApp : Application() {
                 }
                 .memoryCache {
                     MemoryCache.Builder()
-                        .maxSizePercent(context, 0.25)
+                        .maxSizePercent(context, 0.14)
                         .build()
                 }
                 .diskCache {

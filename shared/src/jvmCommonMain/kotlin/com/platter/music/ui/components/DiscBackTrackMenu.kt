@@ -48,6 +48,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,12 +57,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -70,6 +77,8 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -82,7 +91,9 @@ import com.platter.music.domain.model.Track
 import com.platter.music.playback.SleepTimerState
 import com.platter.music.platform.PlatformBackHandler
 import com.platter.music.platform.LocalPlatformUiActions
+import com.platter.music.ui.player.computeDiscFlipBackPose
 import com.platter.music.ui.player.computeDiscFlipThicknessPx
+import com.platter.music.ui.player.computeDiscToSquareCornerDp
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.liquidGlass
@@ -122,6 +133,7 @@ fun DiscBackTrackMenu(
     rztState: RztLookupState = RztLookupState.Idle,
     onOpenRzt: () -> Unit = {},
     onToggleLyrics: (() -> Unit)? = null,
+    onOpenFullLyrics: (() -> Unit)? = null,
     onOpenCustomLyrics: (() -> Unit)? = null,
     sleepTimerState: SleepTimerState = SleepTimerState(),
     onSetSleepTimerMinutes: ((Int) -> Unit)? = null,
@@ -144,10 +156,10 @@ fun DiscBackTrackMenu(
     var showSleepOptions by remember { mutableStateOf(false) }
     var showArtistPicker by remember(track.id) { mutableStateOf(false) }
     val scrollState = rememberScrollState()
-    val menuNestedScroll = remember(scrollState, onScrubFlipDelta, onScrubFlipEnd) {
+    val menuNestedScroll = remember(scrollState, onScrubFlipDelta, onScrubFlipEnd, uiActions.isDesktop) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && scrollState.value == 0 && available.y > 0f && onScrubFlipDelta != null) {
+                if (!uiActions.isDesktop && source == NestedScrollSource.UserInput && scrollState.value == 0 && available.y > 0f && onScrubFlipDelta != null) {
                     onScrubFlipDelta(available.y)
                     return Offset(0f, available.y)
                 }
@@ -155,7 +167,7 @@ fun DiscBackTrackMenu(
             }
 
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && scrollState.value == 0 && available.y > 0f && onScrubFlipDelta != null) {
+                if (!uiActions.isDesktop && source == NestedScrollSource.UserInput && scrollState.value == 0 && available.y > 0f && onScrubFlipDelta != null) {
                     onScrubFlipDelta(available.y)
                     return Offset(0f, available.y)
                 }
@@ -163,7 +175,7 @@ fun DiscBackTrackMenu(
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
-                if (scrollState.value == 0 && available.y > 0f && onScrubFlipEnd != null) {
+                if (!uiActions.isDesktop && scrollState.value == 0 && available.y > 0f && onScrubFlipEnd != null) {
                     onScrubFlipEnd()
                     return available
                 }
@@ -183,6 +195,21 @@ fun DiscBackTrackMenu(
     } else {
         lerp(Color(0xFFF3F7FC), tintColor, 0.08f)
     }
+    val morphShape = remember(flipProgressProvider) {
+        object : Shape {
+            override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+                val p = flipProgressProvider().coerceIn(0f, 1f)
+                val menuFrac = ((p - 0.5f) / 0.5f).coerceIn(0f, 1f)
+                val sideDp = minOf(size.width, size.height) / density.density
+                val cornerPx = with(density) {
+                    computeDiscToSquareCornerDp(menuFrac, sideDp, 26f).dp.toPx()
+                }.coerceIn(0f, minOf(size.width, size.height) * 0.5f)
+                return Outline.Rounded(
+                    RoundRect(0f, 0f, size.width, size.height, CornerRadius(cornerPx, cornerPx)),
+                )
+            }
+        }
+    }
     val rimColor = Color.White.copy(alpha = if (deckColors.isDark) 0.22f else 0.72f)
     val pillFill = Color.White.copy(alpha = if (deckColors.isDark) 0.09f else 0.56f)
     val pillBorder = BorderStroke(0.75.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.62f))
@@ -192,28 +219,20 @@ fun DiscBackTrackMenu(
             .graphicsLayer {
                 transformOrigin = TransformOrigin(0.5f, 0.5f)
                 val p = flipProgressProvider().coerceIn(0f, 1f)
-                if (p <= 0.5f) {
-                    alpha = 0f
-                    rotationX = -90f
-                    scaleX = 0.92f
-                    scaleY = 0.92f
-                } else {
-                    val menuFrac = ((p - 0.5f) / 0.5f).coerceIn(0f, 1f)
-                    cameraDistance = 16f * density
-                    rotationX = -90f * (1f - menuFrac)
-                    val s = 0.92f + 0.08f * menuFrac
-                    val discR = minOf(size.width, size.height) * 0.475f * s
-                    val halfT = computeDiscFlipThicknessPx(discR, 7.5.dp.toPx(), 13.5.dp.toPx()) * 0.5f
-                    val sinB = sin((1f - menuFrac) * (PI.toFloat() * 0.5f))
-                    translationY = halfT * sinB
-                    scaleX = s
-                    scaleY = s
-                    alpha = ((p - 0.5f) / 0.06f).coerceIn(0f, 1f)
-                }
+                cameraDistance = 16f * density
+                val discR = minOf(size.width, size.height) * 0.475f
+                val halfT = computeDiscFlipThicknessPx(discR, 7.5.dp.toPx(), 13.5.dp.toPx()) * 0.5f
+                val pose = computeDiscFlipBackPose(p, halfT)
+                rotationX = pose.rotationX
+                translationY = pose.translationY
+                scaleX = pose.scale
+                scaleY = pose.scale
+                alpha = pose.alpha
+                shape = morphShape
+                clip = true
             }
-            .clip(CircleShape)
             .liquidGlass(
-                cornerRadius = 999.dp,
+                cornerRadius = 26.dp,
                 isDark = deckColors.isDark,
                 tint = tintColor,
                 strong = false,
@@ -221,24 +240,15 @@ fun DiscBackTrackMenu(
                 blurRadius = 0.dp,
                 refractionThickness = 16.dp,
                 dispersion = 3.8f,
-                shapeOverride = CircleShape,
+                shapeOverride = morphShape,
                 backdropMinIntervalMs = 40L,
             )
             .drawBehind {
-                val r = size.minDimension * 0.5f
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        0.0f to discBase.copy(alpha = if (deckColors.isDark) 0.44f else 0.54f),
-                        0.72f to discBase.copy(alpha = if (deckColors.isDark) 0.34f else 0.44f),
-                        1.0f to discBase.copy(alpha = if (deckColors.isDark) 0.24f else 0.32f),
-                        center = center,
-                        radius = r.coerceAtLeast(1f),
-                    ),
-                    radius = r,
-                    center = center,
+                drawRect(
+                    color = discBase.copy(alpha = if (deckColors.isDark) 0.14f else 0.22f),
                 )
             }
-            .border(1.dp, rimColor, CircleShape)
+            .border(1.dp, rimColor, morphShape)
             .clickable(
                 indication = null,
                 interactionSource = remember { MutableInteractionSource() },
@@ -247,26 +257,34 @@ fun DiscBackTrackMenu(
         contentAlignment = Alignment.Center,
     ) {
         val diam = minOf(maxWidth, maxHeight)
-        val hPad = diam * 0.115f
-        val vPad = diam * 0.135f
+        val hPad = 14.dp
+        val vPad = 10.dp
         val compact = diam < 290.dp
+        val canScroll by remember { derivedStateOf { scrollState.maxValue > 0 } }
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                .drawWithContent {
-                    drawContent()
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            0.00f to Color.Transparent,
-                            0.12f to Color.Black,
-                            0.88f to Color.Black,
-                            1.00f to Color.Transparent,
-                        ),
-                        blendMode = BlendMode.DstIn,
-                    )
-                }
+                .then(
+                    if (canScroll) {
+                        Modifier
+                            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                            .drawWithCache {
+                                val maskBrush = Brush.verticalGradient(
+                                    0.00f to Color.Transparent,
+                                    0.12f to Color.Black,
+                                    0.88f to Color.Black,
+                                    1.00f to Color.Transparent,
+                                )
+                                onDrawWithContent {
+                                    drawContent()
+                                    drawRect(brush = maskBrush, blendMode = BlendMode.DstIn)
+                                }
+                            }
+                    } else {
+                        Modifier
+                    },
+                )
                 .nestedScroll(menuNestedScroll)
                 .verticalScroll(scrollState)
                 .padding(horizontal = hPad, vertical = vPad),
@@ -372,6 +390,16 @@ fun DiscBackTrackMenu(
                         onClick = onOpenComments,
                     )
                 }
+                DiscQuickIconBtn(
+                    icon = Icons.Rounded.Info,
+                    tint = colorScheme.onSurface,
+                    active = false,
+                    size = if (compact) 34.dp else 38.dp,
+                    onClick = {
+                        onDismiss()
+                        onOpenDetails()
+                    },
+                )
             }
 
             if (showArtistPicker && track.artistRefs.size > 1) {
@@ -521,6 +549,20 @@ fun DiscBackTrackMenu(
                         onClick = {
                             onDismiss()
                             onToggleLyrics()
+                        },
+                    )
+                }
+
+                if (onOpenFullLyrics != null) {
+                    DiscMenuPillRow(
+                        icon = Icons.Rounded.Lyrics,
+                        label = strings.lyricsDesc,
+                        fill = pillFill,
+                        border = pillBorder,
+                        compact = compact,
+                        onClick = {
+                            onDismiss()
+                            onOpenFullLyrics()
                         },
                     )
                 }

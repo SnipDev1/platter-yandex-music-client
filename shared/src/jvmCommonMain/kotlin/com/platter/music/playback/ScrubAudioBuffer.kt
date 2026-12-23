@@ -40,6 +40,10 @@ class ScrubAudioBuffer(
     @Volatile
     var fullRhythmEnabled: Boolean = true
 
+    /** Gates all PCM mono downmix + rhythm DSP when visualizers are occluded or settled behind overlays. */
+    @Volatile
+    var rhythmAnalysisEnabled: Boolean = true
+
     private var writeCursor: Int = 0
     private var validCount: Int = 0
     private var latestEndMs: Long = 0L

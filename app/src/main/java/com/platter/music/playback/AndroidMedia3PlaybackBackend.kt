@@ -31,7 +31,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 class AndroidMedia3PlaybackBackend(
     private val app: PlatterApp,
@@ -50,6 +53,9 @@ class AndroidMedia3PlaybackBackend(
     private var controllerReady = CompletableDeferred<MediaController>()
 
     private val isConnectingService = AtomicBoolean(false)
+
+    @Volatile
+    private var reconnectAttempts: Int = 0
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -106,7 +112,11 @@ class AndroidMedia3PlaybackBackend(
                                 it.onIsPlayingChanged(false)
                                 it.onPlaybackStateChanged(isBuffering = false, isReady = false, isEnded = false)
                             }
-                            mainHandler.postDelayed({ connectService() }, 600L)
+                            if (reconnectAttempts < 8) {
+                                val delayMs = minOf(600L shl minOf(reconnectAttempts, 5), 15_000L)
+                                reconnectAttempts++
+                                mainHandler.postDelayed({ connectService() }, delayMs)
+                            }
                         }
                     }
                 },
@@ -118,6 +128,7 @@ class AndroidMedia3PlaybackBackend(
                 runCatching {
                     val controller = future.get()
                     mediaController = controller
+                    reconnectAttempts = 0
                     cachedVolume = controller.volume.coerceIn(0f, 1f)
                     controller.addListener(playerListener)
                     if (!controllerReady.isCompleted) {
@@ -328,14 +339,25 @@ class AndroidMedia3PlaybackBackend(
                 .setKey(cleanKey)
                 .build()
             val writer = CacheWriter(cacheDataSource, dataSpec, ByteArray(64 * 1024), null)
-            try {
-                writer.cache()
-            } catch (ce: CancellationException) {
-                cancelFlag.set(true)
-                writer.cancel()
-                throw ce
-            } catch (_: Throwable) {
-                if (cancelFlag.get()) throw CancellationException()
+            suspendCancellableCoroutine<Unit> { cont ->
+                cont.invokeOnCancellation {
+                    cancelFlag.set(true)
+                    writer.cancel()
+                }
+                try {
+                    writer.cache()
+                    if (cont.isActive) cont.resume(Unit)
+                } catch (ce: CancellationException) {
+                    cancelFlag.set(true)
+                    writer.cancel()
+                    if (cont.isActive) cont.resumeWithException(ce)
+                } catch (t: Throwable) {
+                    if (cancelFlag.get()) {
+                        if (cont.isActive) cont.resumeWithException(CancellationException())
+                    } else {
+                        if (cont.isActive) cont.resume(Unit)
+                    }
+                }
             }
         }
     }

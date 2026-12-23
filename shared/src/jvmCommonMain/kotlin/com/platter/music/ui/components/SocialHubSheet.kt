@@ -122,6 +122,12 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -137,6 +143,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
 import com.platter.music.data.api.ChatAttachmentDto
 import com.platter.music.data.api.ChatImageUploadResponseDto
 import com.platter.music.data.api.ChatMemberDto
@@ -261,6 +269,7 @@ fun SocialHubSheet(
     onUpdateGuestPermissions: (permissions: RoomPermissions) -> Unit,
     onUpdateParticipantPermissions: (targetDeviceId: String, overrides: ParticipantPermissionOverrides) -> Unit,
     onUpdateNickname: (nickname: String) -> Unit,
+    onSettledChanged: (Boolean) -> Unit = {},
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -342,6 +351,15 @@ fun SocialHubSheet(
     var isDragging by remember { mutableStateOf(false) }
     var panelWidthPx by remember { mutableFloatStateOf(with(density) { 360.dp.toPx() }) }
     var isClosing by remember { mutableStateOf(false) }
+    val drawerSettled by remember {
+        derivedStateOf { !isDragging && !isClosing && openAnim.value >= 0.999f }
+    }
+    LaunchedEffect(drawerSettled) {
+        onSettledChanged(drawerSettled)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onSettledChanged(false) }
+    }
 
     LaunchedEffect(currentRoute) {
         if (currentRoute != SocialDrawerRoute.Home) {
@@ -458,11 +476,11 @@ fun SocialHubSheet(
                     shapeOverride = drawerShape,
                     translationOffsetProvider = { Offset(translationXProvider(), 0f) },
                     restingRootPositionProvider = { Offset.Zero },
-                    backdropMinIntervalMs = if (isDragging) 16L else 48L,
+                    backdropMinIntervalMs = if (drawerSettled) 64L else 32L,
                 )
                 .drawBehind {
                     val dragFraction = (-dragOffsetX / panelWidthPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
-                    val extraAlpha = openAnim.value.coerceIn(0f, 1f) * (1f - dragFraction) * 0.18f
+                    val extraAlpha = openAnim.value.coerceIn(0f, 1f) * (1f - dragFraction) * 0.13f
                     if (extraAlpha > 0.002f) {
                         drawRect(extraFrostColor.copy(alpha = extraAlpha))
                     }
@@ -1289,7 +1307,7 @@ private fun SocialThreeDotMenuCard(
                 isDark = deckColors.isDark,
                 tint = colorScheme.primary.copy(alpha = 0.22f),
                 strong = true,
-                useContentBackdrop = true,
+                useContentBackdrop = false,
                 blurRadius = 18.dp,
                 refractionThickness = 18.dp,
                 dispersion = 4.4f,
@@ -1481,7 +1499,7 @@ private fun UnifiedFriendsChatsTab(
                     modifier = Modifier.padding(top = 2.dp),
                 )
             }
-            items(friendsState.incoming, key = { "req_${it.uid}" }) { req ->
+            items(friendsState.incoming, key = { "req_${it.uid}" }, contentType = { "incomingRequest" }) { req ->
                 IncomingRequestCompactRow(
                     item = req,
                     cardBg = cardBg,
@@ -1532,7 +1550,7 @@ private fun UnifiedFriendsChatsTab(
                 }
             }
         } else {
-            items(entries, key = { it.key }) { entry ->
+            items(entries, key = { it.key }, contentType = { "chatListEntry" }) { entry ->
                 when (entry) {
                     is UnifiedSocialEntry.GroupChatEntry -> {
                         val chat = entry.chat
@@ -1670,7 +1688,7 @@ private fun UnifiedFriendsChatsTab(
                     }
                 }
             }
-            items(globalSearchHits, key = { "gsr_${it.uid}" }) { item ->
+            items(globalSearchHits, key = { "gsr_${it.uid}" }, contentType = { "globalSearchHit" }) { item ->
                 FriendSearchCompactRow(
                     item = item,
                     cardBg = cardBg,
@@ -2036,13 +2054,15 @@ private fun InPlaceChatScreen(
             }
         }
 
+        val opaqueBase = if (deckColors.isDark) Color(0xFF1A1F2B) else Color(0xFFFFFFFF)
+        val opaqueBorder = colorScheme.outlineVariant.copy(alpha = if (deckColors.isDark) 0.34f else 0.48f)
         // Active Group Room Banner
         val activeRoomCode = if (isGroup) summary?.activeRoomCode else null
         if (!activeRoomCode.isNullOrBlank()) {
             Spacer(Modifier.height(8.dp))
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.18f else 0.14f),
+                color = androidx.compose.ui.graphics.lerp(opaqueBase, colorScheme.primary, if (deckColors.isDark) 0.22f else 0.14f),
                 border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.42f)),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2091,6 +2111,9 @@ private fun InPlaceChatScreen(
                     modifier = Modifier.align(Alignment.Center).size(26.dp),
                 )
             } else {
+                val membersByUid = remember(page?.members) {
+                    page?.members?.associateBy { it.uid }.orEmpty()
+                }
                 LazyColumn(
                     state = listState,
                     reverseLayout = true,
@@ -2098,7 +2121,11 @@ private fun InPlaceChatScreen(
                     contentPadding = PaddingValues(vertical = 8.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    itemsIndexed(uniqueMsgs, key = { _, m -> m.id }) { idx, msg ->
+                    itemsIndexed(
+                        items = uniqueMsgs,
+                        key = { _, m -> m.id },
+                        contentType = { _, m -> m.attachment?.type ?: "text" },
+                    ) { idx, msg ->
                         val older = uniqueMsgs.getOrNull(idx + 1)
                         val newer = uniqueMsgs.getOrNull(idx - 1)
                         val msgDay = chatDayKey(msg.createdAtMs)
@@ -2113,9 +2140,9 @@ private fun InPlaceChatScreen(
                             abs(newer.createdAtMs - msg.createdAtMs) <= 180_000L
 
                         val isMine = msg.senderUid == myUid
-                        val canDelete = isMine || (isGroup && summary?.myRole in setOf("owner", "admin"))
+                        val canDelete = isMine || (isGroup && (summary?.myRole == "owner" || summary?.myRole == "admin"))
                         val memberAvatar = if (!isMine && isGroup && !isGroupedWithNewer) {
-                            msg.senderAvatarUrl ?: page?.members?.firstOrNull { it.uid == msg.senderUid }?.avatarUrl
+                            msg.senderAvatarUrl ?: membersByUid[msg.senderUid]?.avatarUrl
                         } else {
                             null
                         }
@@ -2136,8 +2163,8 @@ private fun InPlaceChatScreen(
                                     ) {
                                         Surface(
                                             shape = CircleShape,
-                                            color = cardBg,
-                                            border = BorderStroke(0.8.dp, cardBorder),
+                                            color = opaqueBase,
+                                            border = BorderStroke(0.8.dp, opaqueBorder),
                                         ) {
                                             Text(
                                                 text = dayLabel,
@@ -2246,8 +2273,8 @@ private fun InPlaceChatScreen(
             }
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = cardBg,
-                border = BorderStroke(1.dp, cardBorder),
+                color = opaqueBase,
+                border = BorderStroke(1.dp, opaqueBorder),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 4.dp),
@@ -2278,7 +2305,7 @@ private fun InPlaceChatScreen(
                                 )
                             }
                         }
-                        itemsIndexed(attachQueueTracks, key = { idx, tr -> "q_${idx}_${tr.id}" }) { _, tr ->
+                        itemsIndexed(attachQueueTracks, key = { idx, tr -> "q_${idx}_${tr.id}" }, contentType = { _, _ -> "attachTrack" }) { _, tr ->
                             AttachChip(
                                 icon = Icons.Rounded.MusicNote,
                                 label = tr.title,
@@ -2329,7 +2356,7 @@ private fun InPlaceChatScreen(
         replyTarget?.let { rep ->
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = colorScheme.primary.copy(alpha = 0.14f),
+                color = androidx.compose.ui.graphics.lerp(opaqueBase, colorScheme.primary, if (deckColors.isDark) 0.18f else 0.12f),
                 border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.35f)),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2377,8 +2404,8 @@ private fun InPlaceChatScreen(
         Spacer(Modifier.height(6.dp))
         Surface(
             shape = CircleShape,
-            color = cardBg,
-            border = BorderStroke(1.dp, cardBorder),
+            color = opaqueBase,
+            border = BorderStroke(1.dp, opaqueBorder),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Row(
@@ -2464,7 +2491,37 @@ private fun InPlaceChatScreen(
                         maxLines = 4,
                         textStyle = MaterialTheme.typography.bodyMedium.copy(color = colorScheme.onSurface),
                         cursorBrush = SolidColor(colorScheme.primary),
-                        modifier = Modifier.fillMaxWidth().trackTextInputFocus(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .trackTextInputFocus()
+                            .onPreviewKeyEvent { ev ->
+                                if (uiActions.isDesktop &&
+                                    ev.type == KeyEventType.KeyDown &&
+                                    (ev.key == Key.Enter || ev.key == Key.NumPadEnter) &&
+                                    !ev.isShiftPressed
+                                ) {
+                                    if (!isSending && draft.isNotBlank()) {
+                                        val txt = draft.trim()
+                                        val repId = replyTarget?.id
+                                        draft = ""
+                                        replyTarget = null
+                                        onSaveChatDraft(chatId, "")
+                                        isSending = true
+                                        scope.launch {
+                                            onSendMessage(txt, null, repId).onSuccess {
+                                                scrollToBottomNow()
+                                            }.onFailure {
+                                                draft = txt
+                                                onSaveChatDraft(chatId, txt)
+                                            }
+                                            isSending = false
+                                        }
+                                    }
+                                    true
+                                } else {
+                                    false
+                                }
+                            },
                     )
                 }
                 val canSend = !isSending && draft.isNotBlank()
@@ -2631,7 +2688,7 @@ private fun InPlaceChatScreen(
                     modifier = Modifier.heightIn(max = 300.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    items(forwardChats, key = { "fc_${it.id}" }) { ch ->
+                    items(forwardChats, key = { "fc_${it.id}" }, contentType = { "forwardChat" }) { ch ->
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = cardBg,
@@ -2665,7 +2722,7 @@ private fun InPlaceChatScreen(
                             }
                         }
                     }
-                    items(extraFriends, key = { "ff_${it.uid}" }) { fr ->
+                    items(extraFriends, key = { "ff_${it.uid}" }, contentType = { "forwardFriend" }) { fr ->
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = cardBg,
@@ -2728,8 +2785,12 @@ private fun InPlaceChatScreen(
                     }
                 },
         ) {
+            val viewerCtx = LocalPlatformContext.current
+            val viewerReq = remember(imgUrl, viewerCtx) {
+                ImageRequest.Builder(viewerCtx).data(imgUrl).size(1280).build()
+            }
             AsyncImage(
-                model = imgUrl,
+                model = viewerReq,
                 contentDescription = strings.chatPhotoLabel,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
@@ -2818,22 +2879,26 @@ private fun InPlaceChatMessageBubble(
     val swipeOffsetX = remember(msg.id) { Animatable(0f) }
     val replyThresholdPx = with(density) { 46.dp.toPx() }
     val maxSwipePx = with(density) { 68.dp.toPx() }
+    val opaqueBase = if (deckColors.isDark) Color(0xFF1A1F2B) else Color(0xFFFFFFFF)
+    val opaqueBorder = colorScheme.outlineVariant.copy(alpha = if (deckColors.isDark) 0.34f else 0.48f)
     val bubbleBg = when {
-        isHighlighted -> colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.42f else 0.30f)
-        isMine -> colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.24f else 0.16f)
-        else -> cardBg
+        isHighlighted -> androidx.compose.ui.graphics.lerp(opaqueBase, colorScheme.primary, if (deckColors.isDark) 0.46f else 0.30f)
+        isMine -> androidx.compose.ui.graphics.lerp(opaqueBase, colorScheme.primary, if (deckColors.isDark) 0.30f else 0.16f)
+        else -> opaqueBase
     }
     val bubbleBorder = when {
         isHighlighted -> colorScheme.primary
-        isMine -> colorScheme.primary.copy(alpha = 0.40f)
-        else -> cardBorder
+        isMine -> colorScheme.primary.copy(alpha = 0.46f)
+        else -> opaqueBorder
     }
-    val bubbleShape = RoundedCornerShape(
-        topStart = if (!isMine && !isFirstInGroup) 6.dp else 16.dp,
-        topEnd = if (isMine && !isFirstInGroup) 6.dp else 16.dp,
-        bottomStart = if (!isMine && isLastInGroup) 4.dp else if (!isMine) 6.dp else 16.dp,
-        bottomEnd = if (isMine && isLastInGroup) 4.dp else if (isMine) 6.dp else 16.dp,
-    )
+    val bubbleShape = remember(isMine, isFirstInGroup, isLastInGroup) {
+        RoundedCornerShape(
+            topStart = if (!isMine && !isFirstInGroup) 6.dp else 16.dp,
+            topEnd = if (isMine && !isFirstInGroup) 6.dp else 16.dp,
+            bottomStart = if (!isMine && isLastInGroup) 4.dp else if (!isMine) 6.dp else 16.dp,
+            bottomEnd = if (isMine && isLastInGroup) 4.dp else if (isMine) 6.dp else 16.dp,
+        )
+    }
 
     val swipeModifier = Modifier.pointerInput(msg.id) {
         var triggeredHaptic = false
@@ -2867,8 +2932,11 @@ private fun InPlaceChatMessageBubble(
             .padding(bottom = if (isLastInGroup) 6.dp else 0.dp)
             .then(swipeModifier),
     ) {
-        val swipeFraction = (abs(swipeOffsetX.value) / replyThresholdPx).coerceIn(0f, 1f)
-        if (swipeFraction > 0.05f) {
+        val showReplyIcon by remember(replyThresholdPx) {
+            derivedStateOf { abs(swipeOffsetX.value) > replyThresholdPx * 0.05f }
+        }
+        if (showReplyIcon) {
+            val swipeFraction = (abs(swipeOffsetX.value) / replyThresholdPx).coerceIn(0f, 1f)
             Surface(
                 shape = CircleShape,
                 color = colorScheme.primary.copy(alpha = 0.20f * swipeFraction),
@@ -2953,7 +3021,7 @@ private fun InPlaceChatMessageBubble(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(colorScheme.primary.copy(alpha = 0.12f))
+                                    .background(androidx.compose.ui.graphics.lerp(bubbleBg, colorScheme.primary, if (deckColors.isDark) 0.18f else 0.12f))
                                     .combinedClickable(
                                         onClick = { onTapReplyQuote(rep.id) },
                                         onDoubleClick = onDoubleTapHeart,
@@ -2991,8 +3059,12 @@ private fun InPlaceChatMessageBubble(
 
                         msg.attachment?.let { att ->
                             if (att.type == "image" && !att.imageUrl.isNullOrBlank()) {
+                                val thumbCtx = LocalPlatformContext.current
+                                val thumbReq = remember(att.imageUrl, thumbCtx) {
+                                    ImageRequest.Builder(thumbCtx).data(att.imageUrl).size(512).build()
+                                }
                                 AsyncImage(
-                                    model = att.imageUrl,
+                                    model = thumbReq,
                                     contentDescription = att.title,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
@@ -3010,8 +3082,12 @@ private fun InPlaceChatMessageBubble(
                                 val cov = formatYandexCoverUrl(att.coverUri, 150)
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
-                                    color = if (deckColors.isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.55f),
-                                    border = BorderStroke(0.8.dp, cardBorder),
+                                    color = androidx.compose.ui.graphics.lerp(
+                                        bubbleBg,
+                                        if (deckColors.isDark) Color(0xFF252B3A) else Color(0xFFF0F4FA),
+                                        0.78f,
+                                    ),
+                                    border = BorderStroke(0.8.dp, opaqueBorder),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(12.dp))
@@ -3132,10 +3208,14 @@ private fun InPlaceChatMessageBubble(
                         msg.reactions.forEach { r ->
                             Surface(
                                 shape = CircleShape,
-                                color = if (r.reactedByMe) colorScheme.primary.copy(alpha = 0.22f) else cardBg,
+                                color = if (r.reactedByMe) {
+                                    androidx.compose.ui.graphics.lerp(opaqueBase, colorScheme.primary, if (deckColors.isDark) 0.32f else 0.18f)
+                                } else {
+                                    if (deckColors.isDark) Color(0xFF202636) else Color(0xFFF3F6FB)
+                                },
                                 border = BorderStroke(
                                     1.dp,
-                                    if (r.reactedByMe) colorScheme.primary.copy(alpha = 0.50f) else cardBorder,
+                                    if (r.reactedByMe) colorScheme.primary.copy(alpha = 0.56f) else opaqueBorder,
                                 ),
                                 modifier = Modifier
                                     .clip(CircleShape)
@@ -3438,7 +3518,7 @@ private fun InPlaceGroupSettingsScreen(
                 }
             }
 
-            items(members, key = { "mem_${it.uid}" }) { member ->
+            items(members, key = { "mem_${it.uid}" }, contentType = { "chatMember" }) { member ->
                 val roleLabel = when (member.role) {
                     "owner" -> strings.groupRoleOwner
                     "admin" -> strings.groupRoleAdmin
@@ -3669,7 +3749,7 @@ private fun InPlaceCreateGroupScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(bottom = 14.dp),
         ) {
-            items(filteredFriends, key = { it.uid }) { friend ->
+            items(filteredFriends, key = { it.uid }, contentType = { "friendRow" }) { friend ->
                 val checked = selectedUids.contains(friend.uid)
                 Surface(
                     shape = RoundedCornerShape(16.dp),
@@ -3809,7 +3889,7 @@ private fun InPlaceAddFriendScreen(
                     }
                 }
             }
-            items(friendsState.searchResults, key = { "sr_${it.uid}" }) { item ->
+            items(friendsState.searchResults, key = { "sr_${it.uid}" }, contentType = { "searchResult" }) { item ->
                 FriendSearchCompactRow(
                     item = item,
                     cardBg = cardBg,
@@ -3827,7 +3907,7 @@ private fun InPlaceAddFriendScreen(
                         modifier = Modifier.padding(top = 6.dp),
                     )
                 }
-                items(friendsState.outgoing, key = { "out_${it.uid}" }) { req ->
+                items(friendsState.outgoing, key = { "out_${it.uid}" }, contentType = { "outgoingRequest" }) { req ->
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = cardBg,
@@ -4197,7 +4277,7 @@ private fun InPlaceFriendProfileScreen(
                             )
                         }
                     }
-                    items(commonTracks.take(15), key = { "fc_${it.first.id}" }) { (tr, meta) ->
+                    items(commonTracks.take(15), key = { "fc_${it.first.id}" }, contentType = { "commonTrack" }) { (tr, meta) ->
                         FriendProfileTrackRow(
                             track = tr,
                             playsBadge = if (meta.reason == "liked") 0 else maxOf(meta.myPlays, meta.friendPlays),
@@ -4249,7 +4329,7 @@ private fun InPlaceFriendProfileScreen(
                             }
                         }
                         val visibleTopTracks = if (showAllTopTracks) topTracks else topTracks.take(5)
-                        items(visibleTopTracks, key = { "ft_${it.id}" }) { tr ->
+                        items(visibleTopTracks, key = { "ft_${it.id}" }, contentType = { "friendTopTrack" }) { tr ->
                             val friendPlays = loaded?.friendTrackPlays?.get(tr.id) ?: 0
                             FriendProfileTrackRow(
                                 track = tr,
@@ -4296,7 +4376,7 @@ private fun InPlaceFriendProfileScreen(
                             }
                         }
                         val visibleTopAlbums = if (showAllTopAlbums) topAlbums else topAlbums.take(5)
-                        items(visibleTopAlbums, key = { "fa_${it.albumId}" }) { alb ->
+                        items(visibleTopAlbums, key = { "fa_${it.albumId}" }, contentType = { "friendTopAlbum" }) { alb ->
                             val albCover = formatYandexCoverUrl(alb.coverUri, 120)
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
@@ -4364,7 +4444,7 @@ private fun InPlaceFriendProfileScreen(
                             }.distinctBy { it.id }
                         }
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            items(cratesList, key = { it.id }) { pl ->
+                            items(cratesList, key = { it.id }, contentType = { "friendPlaylist" }) { pl ->
                                 val plCover = pl.coverUrl(200)
                                 Surface(
                                     shape = RoundedCornerShape(16.dp),
@@ -5070,7 +5150,7 @@ private fun InPlaceNotificationsScreen(
                         color = colorScheme.primary,
                     )
                 }
-                items(friendsState.incoming, key = { "notif_req_${it.uid}" }) { req ->
+                items(friendsState.incoming, key = { "notif_req_${it.uid}" }, contentType = { "notifRequest" }) { req ->
                     IncomingRequestCompactRow(
                         item = req,
                         cardBg = cardBg,
@@ -5109,7 +5189,7 @@ private fun InPlaceNotificationsScreen(
                     }
                 }
             } else {
-                items(grouped, key = { it.key }) { entry ->
+                items(grouped, key = { it.key }, contentType = { "notifItem" }) { entry ->
                     val item = entry.primaryItem
                     val subtitle = when (item.kind) {
                         "reaction" -> {

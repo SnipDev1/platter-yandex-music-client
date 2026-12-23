@@ -448,8 +448,32 @@ class DesktopMprisController(
             if (interfaceName != IFACE_PLAYER) return
             val raw = if (value is Variant<*>) value.value else value
             when (propertyName) {
-                "Volume" -> (raw as? Number)?.let { backend.volume = it.toFloat().coerceIn(0f, 1.5f) }
+                "Volume" -> (raw as? Number)?.let { num ->
+                    val vol = num.toFloat().coerceIn(0f, 1f)
+                    val ctrl = controllerProvider()
+                    if (ctrl != null) {
+                        ctrl.setVolume(vol)
+                    } else {
+                        backend.volume = vol
+                    }
+                }
                 "Rate" -> (raw as? Number)?.let { backend.playbackSpeed = it.toFloat().coerceIn(0.5f, 2.0f) }
+                "LoopStatus" -> (raw as? String)?.let { loop ->
+                    val mode = when (loop) {
+                        "Track" -> com.platter.music.domain.model.RepeatMode.ONE
+                        "Playlist" -> com.platter.music.domain.model.RepeatMode.ALL
+                        else -> com.platter.music.domain.model.RepeatMode.OFF
+                    }
+                    scope.launch { controllerProvider()?.setRepeatMode(mode) }
+                }
+                "Shuffle" -> (raw as? Boolean)?.let { enabled ->
+                    scope.launch {
+                        val ctrl = controllerProvider() ?: return@launch
+                        if (ctrl.state.value.isShuffleEnabled != enabled) {
+                            ctrl.toggleShuffle()
+                        }
+                    }
+                }
             }
         }
 
@@ -499,11 +523,17 @@ class DesktopMprisController(
                 meta != null -> "Paused"
                 else -> "Stopped"
             }
+            val ctrlState = controllerProvider()?.state?.value
+            val loopStatus = when (ctrlState?.repeatMode) {
+                com.platter.music.domain.model.RepeatMode.ONE -> "Track"
+                com.platter.music.domain.model.RepeatMode.ALL -> "Playlist"
+                else -> "None"
+            }
             return mapOf(
                 "PlaybackStatus" to Variant(status),
-                "LoopStatus" to Variant("None"),
+                "LoopStatus" to Variant(loopStatus),
                 "Rate" to Variant(backend.playbackSpeed.toDouble()),
-                "Shuffle" to Variant(false),
+                "Shuffle" to Variant(ctrlState?.isShuffleEnabled == true),
                 "Metadata" to Variant(buildMetadataMap(meta), "a{sv}"),
                 "Volume" to Variant(backend.volume.toDouble()),
                 "Position" to Variant(backend.currentPositionMs.coerceAtLeast(0L) * 1000L),

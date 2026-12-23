@@ -15,6 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import com.platter.music.platform.desktopRightClick
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -205,6 +206,7 @@ fun RecordCrateSheet(
     fromTop: Boolean = false,
     headerLabel: String? = null,
     isShuffleEnabled: Boolean = false,
+    backEnabled: Boolean = true,
     onCyclePlayStatsPeriod: () -> Unit = {},
     onOpenTrackStats: (Track) -> Unit = {},
     onSelectTrack: (Int, List<Track>) -> Unit,
@@ -273,7 +275,7 @@ fun RecordCrateSheet(
             }
         }
     }
-    PlatformBackHandler(onBack = {
+    PlatformBackHandler(enabled = backEnabled, onBack = {
         when {
             selectedTrackIds.isNotEmpty() || selectionModeActive -> {
                 selectedTrackIds = emptyList()
@@ -1626,6 +1628,7 @@ internal fun QueueTrackRowCard(
             color = if (isCurrent) colorScheme.primary else colorScheme.onSurfaceVariant,
             modifier = Modifier
                 .height(48.dp)
+                .desktopRightClick { onLongPress(idx, track) }
                 .combinedClickable(
                     enabled = !dragInteractionActive,
                     onClick = { onSelect(idx, track) },
@@ -1688,6 +1691,7 @@ internal fun QueueTrackRowCard(
         Row(
             modifier = Modifier
                 .weight(1f)
+                .desktopRightClick { onLongPress(idx, track) }
                 .combinedClickable(
                     enabled = !dragInteractionActive,
                     onClick = { onSelect(idx, track) },

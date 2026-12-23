@@ -410,6 +410,7 @@ class PlaybackController(
                     )
                 }
                 updateCracklePlayback()
+                if (!isPlaying) maybeStopSyncsForBackground()
             }
         }
 
@@ -582,16 +583,21 @@ class PlaybackController(
         }
     }
 
+    private fun maybeStopSyncsForBackground() {
+        if (appInForeground) return
+        val s = _state.value
+        if (!_roomState.value.isActive && !s.isPlaying && !s.isBuffering) {
+            pausedSyncsForBackground = true
+            ynisonClient.stop()
+            cloudSyncClient?.stop()
+        }
+    }
+
     fun setAppInForeground(inForeground: Boolean) {
         if (appInForeground == inForeground) return
         appInForeground = inForeground
         if (!inForeground) {
-            val s = _state.value
-            if (!_roomState.value.isActive && !s.isPlaying && !s.isBuffering) {
-                pausedSyncsForBackground = true
-                ynisonClient.stop()
-                cloudSyncClient?.stop()
-            }
+            maybeStopSyncsForBackground()
         } else if (pausedSyncsForBackground) {
             pausedSyncsForBackground = false
             if (prefs.settings.value.accountInfo != null) {
@@ -608,6 +614,13 @@ class PlaybackController(
         waveAdvanceJob?.cancel()
         prefetchJob?.cancel()
         prefetchNextJob?.cancel()
+        preloadUpcomingJob?.cancel()
+        neighborPaletteJob?.cancel()
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        recapFadeJob?.cancel()
+        grainBurstJob?.cancel()
+        volumePersistJob?.cancel()
         retryPlaybackJob?.cancel()
         lyricsJob?.cancel()
         paletteJob?.cancel()
@@ -626,6 +639,7 @@ class PlaybackController(
         }
         vinylSound.setCrackleActive(false)
         prefetchedSources.clear()
+        synchronized(coverPaletteCache) { coverPaletteCache.clear() }
         excludedWaveIds.clear()
         originalQueue = emptyList()
         pendingAutoWave = null
@@ -635,7 +649,11 @@ class PlaybackController(
         lastPlayingTickMs = 0L
         lastFlushedPlayedMs = 0L
         lastSyncedServiceTuple = null
+        latestKnownSnapshotAtMs = 0L
+        latestLikedIds = emptySet()
+        hasLoadedAuthoritativeLikes = false
         userPlaybackInitiated = false
+        _sleepTimer.value = SleepTimerState()
         _positionMs.value = 0L
         _state.value = PlayerState()
         _roomState.value = ListeningRoomState()
@@ -912,7 +930,14 @@ class PlaybackController(
                                 }
                             }
                         }
-                        if (active) delay(if (_positionMs.subscriptionCount.value > 0) 100L else 1000L)
+                        if (active) {
+                            val tickMs = when {
+                                !appInForeground -> if (isRoomParticipant) 750L else 2_000L
+                                _positionMs.subscriptionCount.value > 0 -> 150L
+                                else -> 1_000L
+                            }
+                            delay(tickMs)
+                        }
                     } while (isActive && active)
                 }
         }
@@ -1654,6 +1679,7 @@ class PlaybackController(
             _positionMs.value = livePos
             _state.update { it.copy(isTonearmOnRecord = false, isPlaying = false) }
             updateCracklePlayback()
+            maybeStopSyncsForBackground()
             persistPlaybackSnapshot(pushRemote = true, debounceMs = 600L)
             if (notifyYnison) {
                 broadcastHostRoomUpdate(positionMs = livePos, isPlaying = false, barrier = false)
@@ -1697,9 +1723,14 @@ class PlaybackController(
         _sleepTimer.value = SleepTimerState(remainingMs = totalMs, untilTrackEnd = false)
         if (wasTrackEnd) schedulePrefetchNextTrack()
         sleepTimerJob = scope.launch {
+            var lastEmittedSec = -1L
             while (true) {
                 val rem = (targetEndMs - monotonicMs()).coerceAtLeast(0L)
-                _sleepTimer.value = SleepTimerState(remainingMs = rem, untilTrackEnd = false)
+                val secBucket = (rem + 999L) / 1_000L
+                if (secBucket != lastEmittedSec || rem == 0L) {
+                    lastEmittedSec = secBucket
+                    _sleepTimer.value = SleepTimerState(remainingMs = rem, untilTrackEnd = false)
+                }
                 if (rem in 1L..3_000L && backend.isConnected && _state.value.isPlaying && !_state.value.isScrubbing) {
                     backend.volume = (_volume.value * (rem / 3_000f)).coerceIn(0f, 1f)
                 } else if (rem > 3_000L && backend.isConnected && !_state.value.isScrubbing) {
@@ -1709,7 +1740,7 @@ class PlaybackController(
                     finishSleepTimerPause()
                     break
                 }
-                delay(if (rem <= 3_500L) 80L else 250L)
+                delay(if (rem <= 3_500L) 80L else minOf(1_000L, (rem - 3_500L).coerceAtLeast(250L)))
             }
         }
     }
@@ -1730,15 +1761,18 @@ class PlaybackController(
             while (_sleepTimer.value.untilTrackEnd) {
                 val cur = _state.value
                 val dur = cur.durationMs.takeIf { it > 0L } ?: cur.currentTrack?.durationMs ?: 0L
+                var nextDelayMs = 1_000L
                 if (cur.isPlaying && dur > 0L && backend.isConnected && !cur.isScrubbing) {
                     val rem = (dur - livePositionMs()).coerceAtLeast(0L)
                     if (rem in 1L..3_000L) {
                         backend.volume = (_volume.value * (rem / 3_000f)).coerceIn(0f, 1f)
+                        nextDelayMs = 120L
                     } else if (rem > 3_000L) {
                         backend.volume = _volume.value
+                        nextDelayMs = minOf(1_000L, (rem - 3_500L).coerceAtLeast(120L))
                     }
                 }
-                delay(120L)
+                delay(nextDelayMs)
             }
         }
     }
@@ -2717,9 +2751,11 @@ class PlaybackController(
             )
             // Warm auto-wave covers & palettes and prebuffer first tracks into rolling stream cache.
             val wavePreload = pending.tracks.take(prefs.settings.value.autoPreloadTrackCount.coerceIn(1, 10))
-            for (t in wavePreload) {
-                repository.warmTrackCover(t)
-                getOrExtractCoverPalette(t.coverUrl(300))
+            withContext(Dispatchers.IO) {
+                for (t in wavePreload) {
+                    repository.warmTrackCover(t)
+                    getOrExtractCoverPalette(t.coverUrl(300))
+                }
             }
             if (prefs.settings.value.autoPreloadQueueEnabled &&
                 (!prefs.settings.value.autoPreloadWifiOnly || !backend.isMeteredConnection())

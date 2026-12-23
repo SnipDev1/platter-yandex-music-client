@@ -13,6 +13,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
@@ -48,9 +49,12 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.rounded.Computer
+import com.platter.music.platform.PlatformVerticalScrollbar
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -289,6 +293,7 @@ fun CollectionScreen(
     isRefreshing: Boolean = false,
     onRefresh: () -> Unit = {},
     bottomContentPadding: Dp = 0.dp,
+    listState: LazyListState = rememberLazyListState(),
     topScrollOverlay: (@Composable (scrollOffsetPxProvider: () -> Float) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -396,7 +401,14 @@ fun CollectionScreen(
                     QuickCollectionTile(
                         title = strings.onDeviceTitle,
                         subtitle = if (hasLocalPermission) strings.formatTrackCount(localDeviceCount) else strings.openFilesSubtitle,
-                        icon = { Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(19.dp)) },
+                        icon = {
+                            Icon(
+                                if (LocalPlatformUiActions.current.isDesktop) Icons.Rounded.Computer else Icons.Rounded.PhoneAndroid,
+                                contentDescription = null,
+                                tint = colorScheme.primary,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        },
                         onClick = onOpenLocalDevice,
                         modifier = Modifier.weight(1f),
                     )
@@ -406,7 +418,6 @@ fun CollectionScreen(
 
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val listState = rememberLazyListState()
     val smartRows = remember(smartPlaylists, playlistCols, isWide) {
         if (isWide) emptyList() else smartPlaylists.chunked(playlistCols)
     }
@@ -549,6 +560,22 @@ fun CollectionScreen(
                         }
                     }
                 }
+                if (LocalPlatformUiActions.current.isDesktop) {
+                    GlassCircleButton(
+                        onClick = onRefresh,
+                        enabled = !isRefreshing,
+                        size = 44.dp,
+                        tint = colorScheme.primary,
+                        useContentBackdrop = false,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = strings.retryAction,
+                            tint = androidx.compose.ui.graphics.lerp(colorScheme.onBackground, colorScheme.primary, 0.28f),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
                 GlassCircleButton(
                     onClick = onOpenSearch,
                     size = 44.dp,
@@ -655,7 +682,7 @@ fun CollectionScreen(
                     }
                 } else {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(sortedFriends, key = { "cf_${it.uid}" }) { fr ->
+                        items(sortedFriends, key = { "cf_${it.uid}" }, contentType = { "friendChip" }) { fr ->
                             Surface(
                                 onClick = { onOpenFriendProfile(fr) },
                                 shape = RoundedCornerShape(16.dp),
@@ -905,6 +932,13 @@ fun CollectionScreen(
 
         item(key = "bottom_spacer", contentType = "bottomSpacer") { Spacer(modifier = Modifier.height(24.dp)) }
     }
+    PlatformVerticalScrollbar(
+        listState = listState,
+        modifier = Modifier
+            .align(Alignment.CenterEnd)
+            .fillMaxHeight()
+            .padding(end = 2.dp, top = statusTop, bottom = navBottom + bottomContentPadding),
+    )
     }
     if (topScrollOverlay != null) {
         topScrollOverlay {
@@ -1526,16 +1560,18 @@ internal fun SharedPullToOpenAlbumsSection(
         }
     }
 
-    LaunchedEffect(rowState.isScrollInProgress) {
-        if (!rowState.isScrollInProgress && pullPx.value > 0f) {
-            val shouldOpen = pullPx.value >= triggerPx
-            if (shouldOpen && !triggeredOpen) {
-                triggeredOpen = true
-                latestOnOpenAll()
+    LaunchedEffect(rowState) {
+        snapshotFlow { rowState.isScrollInProgress }.collect { scrolling ->
+            if (!scrolling && pullPx.value > 0f) {
+                val shouldOpen = pullPx.value >= triggerPx
+                if (shouldOpen && !triggeredOpen) {
+                    triggeredOpen = true
+                    latestOnOpenAll()
+                }
+                didTickThreshold = false
+                pullPx.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium))
+                triggeredOpen = false
             }
-            didTickThreshold = false
-            pullPx.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium))
-            triggeredOpen = false
         }
     }
 
@@ -1551,8 +1587,37 @@ internal fun SharedPullToOpenAlbumsSection(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth(),
             )
+            if (albums.size > 3) {
+                TextButton(
+                    onClick = onOpenAllAlbums,
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                ) {
+                    Text(
+                        text = "${strings.filterAll} (${albums.size}) →",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colorScheme.primary,
+                    )
+                }
+            }
         } else {
-            SectionTitle(title = title)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                SectionTitle(title = title)
+                if (albums.size > 3) {
+                    TextButton(onClick = onOpenAllAlbums) {
+                        Text(
+                            text = "${strings.filterAll} (${albums.size}) →",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colorScheme.primary,
+                        )
+                    }
+                }
+            }
         }
         Spacer(modifier = Modifier.height(10.dp))
         Box(
@@ -1561,9 +1626,9 @@ internal fun SharedPullToOpenAlbumsSection(
                 .clipToBounds()
                 .nestedScroll(pullNestedScroll),
         ) {
-            val frac = (pullPx.value / triggerPx).coerceIn(0f, 1.3f)
-            if (frac > 0.03f) {
-                val ready = frac >= 1f
+            val showPullBadge by remember(triggerPx) { derivedStateOf { pullPx.value > triggerPx * 0.03f } }
+            val ready by remember(triggerPx) { derivedStateOf { pullPx.value >= triggerPx } }
+            if (showPullBadge) {
                 Surface(
                     shape = RoundedCornerShape(topEnd = 22.dp, bottomEnd = 22.dp, topStart = 8.dp, bottomStart = 8.dp),
                     color = if (ready) {
@@ -1578,7 +1643,7 @@ internal fun SharedPullToOpenAlbumsSection(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
                         .graphicsLayer {
-                            val clamped = frac.coerceIn(0f, 1f)
+                            val clamped = (pullPx.value / triggerPx).coerceIn(0f, 1f)
                             alpha = clamped
                             scaleX = 0.72f + 0.28f * clamped
                             scaleY = 0.72f + 0.28f * clamped
@@ -1636,6 +1701,7 @@ internal fun AllAlbumsSheet(
     audioEnergyProvider: () -> Float = { 0f },
     onSelectAlbum: (Crate) -> Unit,
     onDismiss: () -> Unit,
+    backEnabled: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -1678,7 +1744,7 @@ internal fun AllAlbumsSheet(
             }
         }
     }
-    PlatformBackHandler {
+    PlatformBackHandler(enabled = backEnabled) {
         if (isSearchOpen) {
             query = ""
             isSearchOpen = false
