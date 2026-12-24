@@ -1,5 +1,6 @@
 package com.platter.music.ui.player
 
+import androidx.compose.ui.graphics.Color
 import com.platter.music.ui.components.advanceFloatingHeartClockSec
 import com.platter.music.ui.components.computeOrbitalTransitionAlpha
 import org.junit.Assert.assertEquals
@@ -123,5 +124,75 @@ class DiscTransitionAndEffectsTest {
                 previousCoverUrl = "https://cdn/prev.jpg",
             ),
         )
+    }
+
+    @Test
+    fun resolveLiveSwipeOutgoingSnap_handlesNormalConsecutiveAndRapidDoubleSwipes() {
+        fun snap(url: String?, angle: Float = 0f) = SettlingDiscSnapshot(
+            coverUrl = url,
+            accentColor = Color.White,
+            secondaryAccentColor = Color.Gray,
+            coverWhiteness = 0f,
+            medalStyle = null,
+            engravingArtist = "",
+            engravingTitle = "",
+            engravingPlayCount = 0,
+            angleDeg = angle,
+        )
+
+        val t1 = snap("https://cdn/1.jpg")
+        val t2 = snap("https://cdn/2.jpg")
+        val t0 = snap("https://cdn/0.jpg")
+
+        // Normal swipe from t1 uses t1 with live platter angle
+        val normal = resolveLiveSwipeOutgoingSnap(
+            currentSnap = t1,
+            currentAngleDeg = 42f,
+            currentTrackKey = "0:t1",
+            nextSnap = t2,
+            prevSnap = t0,
+            lastCommittedFromTrackKey = null,
+            lastCommitDirection = 0,
+        )
+        assertEquals("https://cdn/1.jpg", normal.coverUrl)
+        assertEquals(42f, normal.angleDeg, 1e-4f)
+
+        // Rapid second swipe before Compose recomposes (trackKey still "0:t1") uses neighbor cover
+        val rapidNext = resolveLiveSwipeOutgoingSnap(
+            currentSnap = t1,
+            currentAngleDeg = 42f,
+            currentTrackKey = "0:t1",
+            nextSnap = t2,
+            prevSnap = t0,
+            lastCommittedFromTrackKey = "0:t1",
+            lastCommitDirection = 1,
+        )
+        assertEquals("https://cdn/2.jpg", rapidNext.coverUrl)
+        assertEquals(0f, rapidNext.angleDeg, 1e-4f)
+
+        val rapidPrev = resolveLiveSwipeOutgoingSnap(
+            currentSnap = t1,
+            currentAngleDeg = 42f,
+            currentTrackKey = "0:t1",
+            nextSnap = t2,
+            prevSnap = t0,
+            lastCommittedFromTrackKey = "0:t1",
+            lastCommitDirection = -1,
+        )
+        assertEquals("https://cdn/0.jpg", rapidPrev.coverUrl)
+        assertEquals(0f, rapidPrev.angleDeg, 1e-4f)
+
+        // After recompose updates trackKey to "1:t2", normal capture resumes
+        val afterRecompose = resolveLiveSwipeOutgoingSnap(
+            currentSnap = t2,
+            currentAngleDeg = 12f,
+            currentTrackKey = "1:t2",
+            nextSnap = snap("https://cdn/3.jpg"),
+            prevSnap = t1,
+            lastCommittedFromTrackKey = "0:t1",
+            lastCommitDirection = 1,
+        )
+        assertEquals("https://cdn/2.jpg", afterRecompose.coverUrl)
+        assertEquals(12f, afterRecompose.angleDeg, 1e-4f)
     }
 }

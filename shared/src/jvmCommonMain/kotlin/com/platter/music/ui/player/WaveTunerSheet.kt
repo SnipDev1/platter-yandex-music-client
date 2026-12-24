@@ -360,45 +360,18 @@ fun WaveTunerSheet(
                                 }
                                 .clickable(enabled = !isDismissing, onClick = triggerDismiss),
                         ) {
-                            Row(
+                            Text(
+                                text = strings.waveTunerRecSettings,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
                                 modifier = Modifier
                                     .align(Alignment.Center)
                                     .padding(horizontal = 46.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.GraphicEq,
-                                    contentDescription = null,
-                                    tint = colorScheme.primary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(modifier = Modifier.width(7.dp))
-                                Column(
-                                    verticalArrangement = Arrangement.Center,
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                ) {
-                                    Text(
-                                        text = strings.myWaveTitle,
-                                        fontSize = 13.5.sp,
-                                        lineHeight = 15.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        textAlign = TextAlign.Center,
-                                    )
-                                    Text(
-                                        text = strings.waveTunerRecSettings,
-                                        fontSize = 10.sp,
-                                        lineHeight = 12.sp,
-                                        color = colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        textAlign = TextAlign.Center,
-                                    )
-                                }
-                            }
+                            )
                             IconButton(
                                 onClick = triggerDismiss,
                                 modifier = Modifier
@@ -588,12 +561,6 @@ fun WaveTunerSheet(
                                     .background(colorScheme.outline.copy(alpha = 0.7f)),
                             )
                             Spacer(modifier = Modifier.height(10.dp))
-                            Text(
-                                text = strings.crateTypeLabel(CrateType.MY_WAVE),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colorScheme.primary,
-                                textAlign = TextAlign.Center,
-                            )
                             Text(
                                 text = strings.waveTunerRecSettings,
                                 fontSize = 17.sp,

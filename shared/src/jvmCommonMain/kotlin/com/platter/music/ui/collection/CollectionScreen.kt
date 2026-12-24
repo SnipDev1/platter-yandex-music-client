@@ -515,10 +515,14 @@ fun CollectionScreen(
                                 )
                                 Text(
                                     text = strings.myWaveTitle,
-                                    fontSize = 11.sp,
-                                    lineHeight = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (isWaveActive) colorScheme.primary else colorScheme.onSurface,
+                                    fontSize = 9.5.sp,
+                                    lineHeight = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (isWaveActive) {
+                                        colorScheme.primary.copy(alpha = 0.78f)
+                                    } else {
+                                        colorScheme.onSurfaceVariant.copy(alpha = 0.64f)
+                                    },
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     textAlign = TextAlign.Center,

@@ -426,12 +426,12 @@ internal class HolidaySnowfallSimulation(val isLandscape: Boolean) {
                 else -> 3          // foreground chrome: over top/bottom buttons, garlands & queue island
             }
             plane[i] = p
-            isCrystal[i] = p == 3 || (p == 2 && i % 3 == 0)
+            isCrystal[i] = true
             sizeDp[i] = when (p) {
-                0 -> 2.0f + holidayHash01(i * 37 + 9) * 1.6f
-                1 -> 1.5f + holidayHash01(i * 37 + 9) * 1.1f
-                2 -> 2.6f + holidayHash01(i * 37 + 9) * 1.5f
-                else -> 3.8f + holidayHash01(i * 37 + 9) * 1.7f
+                0 -> 2.6f + holidayHash01(i * 37 + 9) * 1.4f
+                1 -> 2.8f + holidayHash01(i * 37 + 9) * 1.4f
+                2 -> 3.2f + holidayHash01(i * 37 + 9) * 1.6f
+                else -> 4.0f + holidayHash01(i * 37 + 9) * 1.8f
             }
             baseAlpha[i] = when (p) {
                 0 -> 0.12f + holidayHash01(i * 41 + 3) * 0.10f
@@ -452,7 +452,9 @@ internal class HolidaySnowfallSimulation(val isLandscape: Boolean) {
                 2 -> 0.023f
                 else -> 0.029f
             }
-            val rs = (0.28f + holidayHash01(i * 23 + 5) * 0.26f) * if (i % 2 == 0) 1f else -1f
+            val rs = (0.28f + holidayHash01(i * 23 + 5) * 0.26f) *
+                (if (i % 2 == 0) 1f else -1f) *
+                (if (p == 0) 0.55f else 1f)
             rotSpeed[i] = rs
             rotSpeedDeg[i] = rs * radToDeg
             speedJitter[i] = 0.78f + holidayHash01(i * 31 + 13) * 0.48f
@@ -913,24 +915,21 @@ internal fun DrawScope.drawHolidaySnowfallPlane(
                 val alpha = (sim.baseAlpha[i] * active * (1f + storm * 0.25f)).coerceAtMost(0.30f)
                 if (sprites != null) {
                     drawSpriteCentered(
-                        sprite = sprites.bokehSprite,
+                        sprite = sprites.crystalSprite,
                         cx = cx,
                         cy = cy,
-                        radiusPx = r * (16f / 15f),
+                        radiusPx = r * (32f / 21f),
                         alpha = alpha,
+                        rotationDeg = sim.rotDeg[i],
                     )
                 } else {
-                    val center = Offset(cx, cy)
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            0f to nearPrimary.copy(alpha = alpha),
-                            0.55f to softGlow.copy(alpha = alpha * 0.42f),
-                            1f to Color.Transparent,
-                            center = center,
-                            radius = r,
-                        ),
+                    drawDendriticSnowflake(
+                        center = Offset(cx, cy),
                         radius = r,
-                        center = center,
+                        rotationRad = sim.rot[i],
+                        color = nearPrimary.copy(alpha = alpha),
+                        haloColor = softGlow.copy(alpha = alpha * 0.24f),
+                        strokePx = 0.62.dp.toPx(),
                     )
                 }
             }
@@ -938,69 +937,43 @@ internal fun DrawScope.drawHolidaySnowfallPlane(
                 val alpha = (sim.baseAlpha[i] * active * (1f + storm * 0.25f)).coerceAtMost(0.62f)
                 if (sprites != null) {
                     drawSpriteCentered(
-                        sprite = sprites.featheredSprite,
+                        sprite = sprites.crystalSprite,
                         cx = cx,
                         cy = cy,
-                        radiusPx = r * 1.45f * (16f / 15f),
+                        radiusPx = r * (32f / 21f),
                         alpha = alpha,
+                        rotationDeg = sim.rotDeg[i],
                     )
                 } else {
-                    val center = Offset(cx, cy)
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            0f to nearPrimary.copy(alpha = alpha),
-                            0.52f to softGlow.copy(alpha = alpha * 0.52f),
-                            1f to Color.Transparent,
-                            center = center,
-                            radius = r * 1.45f,
-                        ),
-                        radius = r * 1.45f,
-                        center = center,
+                    drawDendriticSnowflake(
+                        center = Offset(cx, cy),
+                        radius = r,
+                        rotationRad = sim.rot[i],
+                        color = nearPrimary.copy(alpha = alpha),
+                        haloColor = softGlow.copy(alpha = alpha * 0.26f),
+                        strokePx = 0.65.dp.toPx(),
                     )
                 }
             }
             2 -> {
                 val alpha = (sim.baseAlpha[i] * active * (1f + storm * 0.25f)).coerceAtMost(0.66f)
-                if (sim.isCrystal[i]) {
-                    if (sprites != null) {
-                        drawSpriteCentered(
-                            sprite = sprites.crystalSprite,
-                            cx = cx,
-                            cy = cy,
-                            radiusPx = r * (32f / 21f),
-                            alpha = alpha,
-                            rotationDeg = sim.rotDeg[i],
-                        )
-                    } else {
-                        drawDendriticSnowflake(
-                            center = Offset(cx, cy),
-                            radius = r,
-                            rotationRad = sim.rot[i],
-                            color = nearPrimary.copy(alpha = alpha),
-                            haloColor = softGlow.copy(alpha = alpha * 0.26f),
-                            strokePx = 0.68.dp.toPx(),
-                        )
-                    }
-                } else if (sprites != null) {
+                if (sprites != null) {
                     drawSpriteCentered(
-                        sprite = sprites.featheredSprite,
+                        sprite = sprites.crystalSprite,
                         cx = cx,
                         cy = cy,
-                        radiusPx = r * 1.35f * (16f / 15f),
+                        radiusPx = r * (32f / 21f),
                         alpha = alpha,
+                        rotationDeg = sim.rotDeg[i],
                     )
                 } else {
-                    val center = Offset(cx, cy)
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            0f to nearPrimary.copy(alpha = alpha),
-                            0.52f to softGlow.copy(alpha = alpha * 0.52f),
-                            1f to Color.Transparent,
-                            center = center,
-                            radius = r * 1.35f,
-                        ),
-                        radius = r * 1.35f,
-                        center = center,
+                    drawDendriticSnowflake(
+                        center = Offset(cx, cy),
+                        radius = r,
+                        rotationRad = sim.rot[i],
+                        color = nearPrimary.copy(alpha = alpha),
+                        haloColor = softGlow.copy(alpha = alpha * 0.26f),
+                        strokePx = 0.68.dp.toPx(),
                     )
                 }
             }
@@ -2110,52 +2083,48 @@ internal fun DrawScope.drawHolidaySnowfall(
             0 -> {
                 val r = (2.6f + holidayHash01(i * 37 + 9) * 1.8f).dp.toPx()
                 val alpha = ((0.11f + holidayHash01(i * 41 + 3) * 0.10f) * stormAlphaScale).coerceAtMost(0.32f)
+                val rot = fallPhaseSec * (0.16f + holidayHash01(i * 19) * 0.14f) + i
                 if (sprites != null) {
                     drawSpriteCentered(
-                        sprite = sprites.bokehSprite,
+                        sprite = sprites.crystalSprite,
                         cx = cx,
                         cy = cy,
-                        radiusPx = r * (16f / 15f),
+                        radiusPx = r * (32f / 21f),
                         alpha = alpha,
+                        rotationDeg = rot * (180f / PI.toFloat()),
                     )
                 } else {
-                    val center = Offset(cx, cy)
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            0f to nearPrimary.copy(alpha = alpha),
-                            0.55f to softGlow.copy(alpha = alpha * 0.42f),
-                            1f to Color.Transparent,
-                            center = center,
-                            radius = r,
-                        ),
+                    drawDendriticSnowflake(
+                        center = Offset(cx, cy),
                         radius = r,
-                        center = center,
+                        rotationRad = rot,
+                        color = nearPrimary.copy(alpha = alpha),
+                        haloColor = softGlow.copy(alpha = alpha * 0.24f),
+                        strokePx = 0.62.dp.toPx(),
                     )
                 }
             }
             1 -> {
-                val r = (1.6f + holidayHash01(i * 37 + 9) * 1.15f).dp.toPx()
+                val r = (2.8f + holidayHash01(i * 37 + 9) * 1.3f).dp.toPx()
                 val alpha = ((0.28f + holidayHash01(i * 41 + 3) * 0.22f) * stormAlphaScale).coerceAtMost(0.68f)
+                val rot = fallPhaseSec * (0.24f + holidayHash01(i * 19) * 0.20f) + i
                 if (sprites != null) {
                     drawSpriteCentered(
-                        sprite = sprites.featheredSprite,
+                        sprite = sprites.crystalSprite,
                         cx = cx,
                         cy = cy,
-                        radiusPx = r * 1.45f * (16f / 15f),
+                        radiusPx = r * (32f / 21f),
                         alpha = alpha,
+                        rotationDeg = rot * (180f / PI.toFloat()),
                     )
                 } else {
-                    val center = Offset(cx, cy)
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            0f to nearPrimary.copy(alpha = alpha),
-                            0.52f to softGlow.copy(alpha = alpha * 0.52f),
-                            1f to Color.Transparent,
-                            center = center,
-                            radius = r * 1.45f,
-                        ),
-                        radius = r * 1.45f,
-                        center = center,
+                    drawDendriticSnowflake(
+                        center = Offset(cx, cy),
+                        radius = r,
+                        rotationRad = rot,
+                        color = nearPrimary.copy(alpha = alpha),
+                        haloColor = softGlow.copy(alpha = alpha * 0.26f),
+                        strokePx = 0.66.dp.toPx(),
                     )
                 }
             }

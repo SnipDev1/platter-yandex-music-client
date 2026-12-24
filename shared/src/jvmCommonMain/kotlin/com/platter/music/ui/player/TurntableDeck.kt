@@ -107,7 +107,7 @@ private enum class DragMode {
     TRACK_SWIPE,
 }
 
-private data class SettlingDiscSnapshot(
+internal data class SettlingDiscSnapshot(
     val coverUrl: String?,
     val accentColor: Color,
     val secondaryAccentColor: Color,
@@ -118,6 +118,26 @@ private data class SettlingDiscSnapshot(
     val engravingPlayCount: Int,
     val angleDeg: Float,
 )
+
+internal fun resolveLiveSwipeOutgoingSnap(
+    currentSnap: SettlingDiscSnapshot,
+    currentAngleDeg: Float,
+    currentTrackKey: Any?,
+    nextSnap: SettlingDiscSnapshot,
+    prevSnap: SettlingDiscSnapshot,
+    lastCommittedFromTrackKey: Any?,
+    lastCommitDirection: Int,
+): SettlingDiscSnapshot {
+    if (lastCommittedFromTrackKey != null && lastCommittedFromTrackKey == currentTrackKey) {
+        if (lastCommitDirection > 0 && nextSnap.coverUrl != null) {
+            return nextSnap.copy(angleDeg = 0f)
+        }
+        if (lastCommitDirection < 0 && prevSnap.coverUrl != null) {
+            return prevSnap.copy(angleDeg = 0f)
+        }
+    }
+    return currentSnap.copy(angleDeg = currentAngleDeg)
+}
 
 private val COVER_SIZE_SUFFIX_REGEX = Regex("/(?:%%|orig|m?\\d+x\\d+)$", RegexOption.IGNORE_CASE)
 
@@ -269,6 +289,35 @@ fun TurntableDeck(
         engravingPlayCount = engravingPlayCount,
         angleDeg = 0f,
     )
+    val latestCurrentSnapState by rememberUpdatedState(latestCurrentSnap)
+    val latestTrackKey by rememberUpdatedState(trackKey)
+    val latestNextSnap by rememberUpdatedState(
+        SettlingDiscSnapshot(
+            coverUrl = nextCoverUrl,
+            accentColor = nextAccentColor,
+            secondaryAccentColor = nextSecondaryAccentColor,
+            coverWhiteness = nextCoverWhiteness,
+            medalStyle = nextMedalStyle,
+            engravingArtist = nextEngravingArtist,
+            engravingTitle = nextEngravingTitle,
+            engravingPlayCount = nextEngravingPlayCount,
+            angleDeg = 0f,
+        ),
+    )
+    val latestPrevSnap by rememberUpdatedState(
+        SettlingDiscSnapshot(
+            coverUrl = prevQueueCoverUrl,
+            accentColor = prevQueueAccentColor,
+            secondaryAccentColor = prevQueueSecondaryAccentColor,
+            coverWhiteness = prevQueueCoverWhiteness,
+            medalStyle = prevQueueMedalStyle,
+            engravingArtist = prevQueueEngravingArtist,
+            engravingTitle = prevQueueEngravingTitle,
+            engravingPlayCount = prevQueueEngravingPlayCount,
+            angleDeg = 0f,
+        ),
+    )
+    val lastSwipeCommitRef = remember { arrayOfNulls<Any>(2) }
     val prevTrackedKeyRef = remember { arrayOf<Any?>(trackKey) }
     val prevSwapEpochRef = remember { intArrayOf(recordSwapEpoch) }
     val lastKnownSnapRef = remember { arrayOf(latestCurrentSnap) }
@@ -285,6 +334,9 @@ fun TurntableDeck(
             latestCurrentSnap.copy(angleDeg = platterAngleState.floatValue)
         }
         lastKnownSnapRef[0] = snapWithAngle
+        if (lastSwipeCommitRef[0] != null && trackKey != lastSwipeCommitRef[0]) {
+            lastSwipeCommitRef[0] = null
+        }
         if (!hasPendingSwap && swapProgress.value >= 0.999f) {
             swapOutgoingSnapRef[0] = null
         }
@@ -326,7 +378,18 @@ fun TurntableDeck(
         settleStepPxState.floatValue = slideStepPx
         val isCommit = commitDirection != 0
         if (isCommit) {
-            settlingOutgoingSnap = latestCurrentSnap
+            val prevCommitDir = (lastSwipeCommitRef[1] as? Int) ?: 0
+            settlingOutgoingSnap = resolveLiveSwipeOutgoingSnap(
+                currentSnap = latestCurrentSnapState,
+                currentAngleDeg = platterAngleState.floatValue,
+                currentTrackKey = latestTrackKey,
+                nextSnap = latestNextSnap,
+                prevSnap = latestPrevSnap,
+                lastCommittedFromTrackKey = lastSwipeCommitRef[0],
+                lastCommitDirection = prevCommitDir,
+            )
+            lastSwipeCommitRef[0] = latestTrackKey
+            lastSwipeCommitRef[1] = commitDirection
             settleUsesPreviousCover = true
             settleDirection = commitDirection
             if (commitDirection > 0) latestOnCommitLiveSwipeNext() else latestOnCommitLiveSwipePrev()
@@ -362,6 +425,8 @@ fun TurntableDeck(
             }
         }
     }
+
+    val latestLaunchSwipeSettle by rememberUpdatedState(::launchSwipeSettle)
 
     LaunchedEffect(recordSwapEpoch, animationsActive) {
         if (!animationsActive) {
@@ -705,21 +770,21 @@ fun TurntableDeck(
                                     val commitPrev = (clamped > slideStepPx * 0.22f || vx > swipeVelThresholdPx) && canSwipePrev
                                     dragMode = DragMode.NONE
                                     when {
-                                        commitNext -> launchSwipeSettle(
-                                            startPos = (clamped + slideStepPx).coerceIn(0f, slideStepPx),
-                                            initialVelocityPxPerSec = vx.coerceAtMost(-snapInitVelPx),
-                                            slideStepPx = slideStepPx,
-                                            commitDirection = 1,
-                                            stiffness = 240f,
-                                            dampingRatio = 0.94f,
+                                        commitNext -> latestLaunchSwipeSettle(
+                                            (clamped + slideStepPx).coerceIn(0f, slideStepPx),
+                                            vx.coerceAtMost(-snapInitVelPx),
+                                            slideStepPx,
+                                            1,
+                                            240f,
+                                            0.94f,
                                         )
-                                        commitPrev -> launchSwipeSettle(
-                                            startPos = (clamped - slideStepPx).coerceIn(-slideStepPx, 0f),
-                                            initialVelocityPxPerSec = vx.coerceAtLeast(snapInitVelPx),
-                                            slideStepPx = slideStepPx,
-                                            commitDirection = -1,
-                                            stiffness = 240f,
-                                            dampingRatio = 0.94f,
+                                        commitPrev -> latestLaunchSwipeSettle(
+                                            (clamped - slideStepPx).coerceIn(-slideStepPx, 0f),
+                                            vx.coerceAtLeast(snapInitVelPx),
+                                            slideStepPx,
+                                            -1,
+                                            240f,
+                                            0.94f,
                                         )
                                         else -> swipeSnapJob?.cancel()
                                     }
@@ -764,29 +829,29 @@ fun TurntableDeck(
 
                                         dragMode = DragMode.NONE
                                         when {
-                                            commitNext -> launchSwipeSettle(
-                                                startPos = (currentOffset + slideStepPx).coerceIn(0f, slideStepPx),
-                                                initialVelocityPxPerSec = vxPxPerSec.coerceAtMost(-snapInitVelPx),
-                                                slideStepPx = slideStepPx,
-                                                commitDirection = 1,
-                                                stiffness = 280f,
-                                                dampingRatio = 0.94f,
+                                            commitNext -> latestLaunchSwipeSettle(
+                                                (currentOffset + slideStepPx).coerceIn(0f, slideStepPx),
+                                                vxPxPerSec.coerceAtMost(-snapInitVelPx),
+                                                slideStepPx,
+                                                1,
+                                                280f,
+                                                0.94f,
                                             )
-                                            commitPrev -> launchSwipeSettle(
-                                                startPos = (currentOffset - slideStepPx).coerceIn(-slideStepPx, 0f),
-                                                initialVelocityPxPerSec = vxPxPerSec.coerceAtLeast(snapInitVelPx),
-                                                slideStepPx = slideStepPx,
-                                                commitDirection = -1,
-                                                stiffness = 280f,
-                                                dampingRatio = 0.94f,
+                                            commitPrev -> latestLaunchSwipeSettle(
+                                                (currentOffset - slideStepPx).coerceIn(-slideStepPx, 0f),
+                                                vxPxPerSec.coerceAtLeast(snapInitVelPx),
+                                                slideStepPx,
+                                                -1,
+                                                280f,
+                                                0.94f,
                                             )
-                                            else -> launchSwipeSettle(
-                                                startPos = currentOffset,
-                                                initialVelocityPxPerSec = vxPxPerSec,
-                                                slideStepPx = slideStepPx,
-                                                commitDirection = 0,
-                                                stiffness = 300f,
-                                                dampingRatio = 0.92f,
+                                            else -> latestLaunchSwipeSettle(
+                                                currentOffset,
+                                                vxPxPerSec,
+                                                slideStepPx,
+                                                0,
+                                                300f,
+                                                0.92f,
                                             )
                                         }
                                         break
