@@ -210,9 +210,9 @@ internal fun DrawScope.drawFallbackVinylDisc(
             Brush.radialGradient(
                 0.00f to Color.Transparent,
                 0.35f to Color.Transparent,
-                0.36f to Color(0xFF0A0D12).copy(alpha = 0.54f),
-                0.86f to Color(0xFF0A0D12).copy(alpha = 0.62f),
-                0.97f to Color.Black.copy(alpha = 0.68f),
+                0.36f to Color(0xFF07080B).copy(alpha = 0.72f),
+                0.86f to Color(0xFF07080B).copy(alpha = 0.78f),
+                0.97f to Color.Black.copy(alpha = 0.82f),
                 1.00f to Color.Transparent,
                 center = platterCenter,
                 radius = platterRadius,
@@ -229,11 +229,11 @@ internal fun DrawScope.drawFallbackVinylDisc(
                 dstOffset = dstOffset,
                 dstSize = dstSize,
                 filterQuality = FilterQuality.High,
-                alpha = if (isDark) 0.72f else 0.26f,
+                alpha = if (isDark) 0.72f else 0.18f,
             )
         } else {
             drawCircle(
-                color = if (isDark) envColor.copy(alpha = 0.16f) else Color(0xFF0A0D12).copy(alpha = 0.52f),
+                color = if (isDark) envColor.copy(alpha = 0.16f) else Color(0xFF07080B).copy(alpha = 0.72f),
                 radius = platterRadius,
                 center = platterCenter,
             )
@@ -242,9 +242,9 @@ internal fun DrawScope.drawFallbackVinylDisc(
 
     // Screen-space multi-light anisotropic groove sheen picking up environment primary/secondary colors
     val shift = ((lightTilt.x - lightTilt.y) * 0.08f).coerceIn(-0.08f, 0.08f)
-    val keyHighlight = Color.White.copy(alpha = if (isDark) 0.14f else 0.24f)
-    val primHighlight = envColor.copy(alpha = if (isDark) 0.18f else 0.26f)
-    val secHighlight = envSecondaryColor.copy(alpha = if (isDark) 0.15f else 0.22f)
+    val keyHighlight = Color.White.copy(alpha = if (isDark) 0.14f else 0.18f)
+    val primHighlight = envColor.copy(alpha = if (isDark) 0.18f else 0.34f)
+    val secHighlight = envSecondaryColor.copy(alpha = if (isDark) 0.15f else 0.28f)
     drawCircle(
         brush = Brush.sweepGradient(
             0.00f to Color.Transparent,
@@ -466,18 +466,18 @@ half4 main(float2 fragCoord) {
     float3 envWash = colEnv1 * (0.28 + 0.42 * max(0.0, dot(safeP, L2dir)))
         + colEnv2 * (0.24 + 0.38 * max(0.0, dot(safeP, L3dir)));
     float3 darkClearTint = mix(envWash * 0.58, vRgb * diff, clamp(vAlpha * 1.4, 0.15, 0.72));
-    float3 obsidianTint = float3(0.04, 0.05, 0.07) + envWash * 0.24;
-    float3 lightClearTint = mix(obsidianTint, vRgb * diff * 0.28, clamp(vAlpha * 0.9, 0.08, 0.32));
+    float3 obsidianTint = float3(0.012, 0.014, 0.018) + envWash * 0.16;
+    float3 lightClearTint = mix(obsidianTint, vRgb * diff * 0.14, clamp(vAlpha * 0.65, 0.04, 0.16));
     float3 clearTint = mix(lightClearTint, darkClearTint, uIsDark);
-    float3 lightSum = colKey * (spec1 + anisoKey * 0.20 + rimKey * 0.18 + labelEdge * 0.18)
-        + colEnv1 * (spec2 + anisoEnv1 * 0.24 + rimEnv1 * 0.22)
-        + colEnv2 * (spec3 + anisoEnv2 * 0.20 + rimEnv2 * 0.18);
+    float3 lightSum = colKey * ((spec1 + anisoKey * 0.20 + rimKey * 0.18 + labelEdge * 0.18) * mix(0.58, 1.0, uIsDark))
+        + colEnv1 * ((spec2 + anisoEnv1 * 0.24 + rimEnv1 * 0.22) * mix(1.08, 1.0, uIsDark))
+        + colEnv2 * ((spec3 + anisoEnv2 * 0.20 + rimEnv2 * 0.18) * mix(1.08, 1.0, uIsDark));
 
     float3 darkVinylCol = mix(clearTint, envWash, clamp(rimFresnel * 0.48 + 0.14, 0.0, 0.68));
-    float3 lightVinylCol = mix(clearTint, obsidianTint + envWash * 0.16, clamp(rimFresnel * 0.42 + 0.12, 0.0, 0.54));
+    float3 lightVinylCol = mix(clearTint, obsidianTint + envWash * 0.14, clamp(rimFresnel * 0.40 + 0.10, 0.0, 0.50));
     float3 vinylCol = mix(lightVinylCol, darkVinylCol, uIsDark)
         + lightSum * mix(0.84, 0.92, uIsDark);
-    vinylCol *= (1.0 - darkEdge * mix(0.46, 0.32, uIsDark));
+    vinylCol *= (1.0 - darkEdge * mix(0.55, 0.32, uIsDark));
 
     float bodyMask = smoothstep(0.335, 0.350, r);
     float darkVinylAlpha = clamp(
@@ -486,9 +486,9 @@ half4 main(float2 fragCoord) {
         0.88
     );
     float lightVinylAlpha = clamp(
-        0.46 + vAlpha * 0.18 + rimFresnel * 0.20 + (rimKey + rimEnv1 + rimEnv2) * 0.12 + labelEdge * 0.16 + (spec1 + spec2 + spec3 + anisoKey * 0.32) * 0.28,
-        0.46,
-        0.84
+        0.62 + vAlpha * 0.14 + rimFresnel * 0.14 + (rimKey + rimEnv1 + rimEnv2) * 0.10 + labelEdge * 0.12 + (spec1 + spec2 + spec3 + anisoKey * 0.26) * 0.22,
+        0.62,
+        0.88
     ) * bodyMask;
     float vinylAlpha = mix(lightVinylAlpha, darkVinylAlpha, uIsDark);
     if (uWhiteRainbow > 0.001) {
@@ -751,19 +751,19 @@ half4 main(float2 fragCoord) {
     float3 darkGlassSurface = mix(darkCrystalBase, vRgb * diff, clamp(vAlpha * 0.16, 0.06, 0.24));
     darkGlassSurface *= (1.0 - darkEdge * 0.30);
 
-    float3 obsidianBase = float3(0.05, 0.06, 0.08) + mix(colEnv1, colEnv2, 0.5) * 0.04 * (0.4 + 0.6 * outerBand);
-    float3 lightCrystalBase = mix(obsidianBase, blurredBg * float3(0.28, 0.31, 0.36), 0.52);
-    float3 lightGlassSurface = mix(lightCrystalBase, vRgb * diff * 0.24, clamp(vAlpha * 0.18, 0.04, 0.16));
-    lightGlassSurface *= (1.0 - darkEdge * 0.48);
+    float3 obsidianBase = float3(0.012, 0.014, 0.018) + mix(colEnv1, colEnv2, 0.5) * 0.022 * (0.35 + 0.65 * outerBand);
+    float3 lightCrystalBase = mix(obsidianBase, blurredBg * float3(0.16, 0.16, 0.19), 0.22);
+    float3 lightGlassSurface = mix(lightCrystalBase, vRgb * diff * 0.14, clamp(vAlpha * 0.16, 0.03, 0.12));
+    lightGlassSurface *= (1.0 - darkEdge * 0.55);
 
     float3 glassSurface = mix(lightGlassSurface, darkGlassSurface, uIsDark);
 
-    float keyGain = mix(0.78, 0.82, uIsDark);
-    float envGain = mix(0.74, 0.88, uIsDark);
+    float keyGain = mix(0.58, 0.82, uIsDark);
+    float envGain = mix(1.05, 0.88, uIsDark);
     float3 glassCol = glassSurface
-        + colKey * ((spec1 + anisoKey * 0.18 + rimKey * 0.18 + labelEdge * 0.18) * keyGain)
-        + colEnv1 * ((spec2 + anisoEnv1 * 0.22 + rimEnv1 * 0.22) * envGain)
-        + colEnv2 * ((spec3 + anisoEnv2 * 0.18 + rimEnv2 * 0.18) * envGain);
+        + colKey * ((spec1 + anisoKey * mix(0.12, 0.18, uIsDark) + rimKey * mix(0.14, 0.18, uIsDark) + labelEdge * mix(0.14, 0.18, uIsDark)) * keyGain)
+        + colEnv1 * ((spec2 * mix(1.10, 1.0, uIsDark) + anisoEnv1 * mix(0.28, 0.22, uIsDark) + rimEnv1 * mix(0.28, 0.22, uIsDark)) * envGain)
+        + colEnv2 * ((spec3 * mix(1.10, 1.0, uIsDark) + anisoEnv2 * mix(0.24, 0.18, uIsDark) + rimEnv2 * mix(0.24, 0.18, uIsDark)) * envGain);
     if (uWhiteRainbow > 0.001) {
         float ang = atan(p.y, p.x);
         float phase = ang * 2.0 + r * 5.2 + uLightTilt.x * 2.4 - uLightTilt.y * 1.8;

@@ -5,6 +5,7 @@ import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.Track
 import com.platter.music.ui.collection.distinctAlbumsById
 import com.platter.music.ui.player.extractAlbumArtistDisplay
+import com.platter.music.ui.player.resolveCrateHeaderPrefix
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -109,6 +110,21 @@ class PlatterNavigationStateTest {
             ),
         )
         assertEquals("", extractAlbumArtistDisplay(albumCrate("")))
+    }
+
+    @Test
+    fun resolveCrateHeaderPrefix_usesArtistForAlbumsAndTrackCountOtherwise() {
+        val album = Crate(id = "alb_1", type = CrateType.ALBUM, title = "RAM", subtitle = "Daft Punk · 2013")
+        val albumNoArtist = Crate(id = "alb_2", type = CrateType.ALBUM, title = "Untitled", subtitle = "2024")
+        val playlist = Crate(id = "pl_1", type = CrateType.USER_PLAYLIST, title = "Chill", subtitle = "Custom")
+        val localPlaylist = Crate(id = "lpl_1", type = CrateType.LOCAL_PLAYLIST, title = "Local", subtitle = "Local")
+        val likes = Crate(id = "likes", type = CrateType.LIKES, title = "Likes")
+
+        assertEquals("Daft Punk", resolveCrateHeaderPrefix(album, emptyList(), "13 tracks"))
+        assertEquals("8 tracks", resolveCrateHeaderPrefix(albumNoArtist, emptyList(), "8 tracks"))
+        assertEquals("24 tracks", resolveCrateHeaderPrefix(playlist, emptyList(), "24 tracks"))
+        assertEquals("5 tracks", resolveCrateHeaderPrefix(localPlaylist, emptyList(), "5 tracks"))
+        assertEquals("142 tracks", resolveCrateHeaderPrefix(likes, emptyList(), "142 tracks"))
     }
 
     @Test

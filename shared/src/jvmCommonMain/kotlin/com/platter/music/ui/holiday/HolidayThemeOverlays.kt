@@ -5,8 +5,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -27,7 +25,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -39,13 +36,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ImageBitmapConfig
-import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TileMode
-import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -124,36 +118,13 @@ fun rememberProductionHolidayGlassDecorator(
     return remember {
         { shape: Shape, cornerRadius: Dp, elementIsDark: Boolean, isStrong: Boolean, frostReferenceSizeProvider: (() -> Size)? ->
             Modifier.composed {
-                val liveAccentProvider = LocalPlatterLiveAccentProvider.current
-                val fallbackScheme = MaterialTheme.colorScheme
-                val bevelPath = remember { Path() }
-                val bevelCache = remember { PineIceBevelCache() }
-                Modifier
-                    .platformHolidayButtonFrost(
-                        shape = shape,
-                        cornerRadius = cornerRadius,
-                        elementIsDark = elementIsDark,
-                        isStrong = isStrong,
-                        referenceSizeProvider = frostReferenceSizeProvider,
-                    )
-                    .drawWithContent {
-                        drawContent()
-                        val w = size.width
-                        val h = size.height
-                        if (w < 10.dp.toPx() || h < 10.dp.toPx()) return@drawWithContent
-                        val live = liveAccentProvider?.invoke()
-                        val effectiveDark = live?.let { it.darkMix >= 0.5f } ?: elementIsDark
-                        val envPrimary = live?.primary ?: fallbackScheme.primary
-                        val envSecondary = live?.secondary ?: fallbackScheme.secondary
-                        drawPineIceBevelOutline(
-                            shape = shape,
-                            cache = bevelCache,
-                            cachedPath = bevelPath,
-                            elementIsDark = effectiveDark,
-                            envPrimary = envPrimary,
-                            envSecondary = envSecondary,
-                        )
-                    }
+                Modifier.platformHolidayButtonFrost(
+                    shape = shape,
+                    cornerRadius = cornerRadius,
+                    elementIsDark = elementIsDark,
+                    isStrong = isStrong,
+                    referenceSizeProvider = frostReferenceSizeProvider,
+                )
             }
         }
     }
@@ -2212,98 +2183,6 @@ internal fun DrawScope.drawHolidaySnowfall(
                     )
                 }
             }
-        }
-    }
-}
-
-private class PineIceBevelCache {
-    var lastW: Float = -1f
-    var lastH: Float = -1f
-    var lastDensity: Float = -1f
-    var lastIsDark: Boolean? = null
-    var lastPriQ: Int = -1
-    var lastSecQ: Int = -1
-    var outline: Outline? = null
-    var brush: Brush? = null
-    var stroke: Stroke? = null
-}
-
-private fun DrawScope.drawPineIceBevelOutline(
-    shape: Shape,
-    cache: PineIceBevelCache,
-    cachedPath: Path,
-    elementIsDark: Boolean,
-    envPrimary: Color,
-    envSecondary: Color,
-) {
-    val isDynamicShape = shape !is CornerBasedShape && shape !== RectangleShape && shape !== CircleShape
-    val sizeChanged = isDynamicShape || cache.outline == null || cache.lastW != size.width || cache.lastH != size.height || cache.lastDensity != density
-    val outline = if (sizeChanged) {
-        val nextOutline = shape.createOutline(size, layoutDirection, this)
-        val outlineChanged = cache.outline != nextOutline || cache.lastW != size.width || cache.lastH != size.height || cache.lastDensity != density
-        if (outlineChanged) {
-            cache.outline = nextOutline
-            cache.lastW = size.width
-            cache.lastH = size.height
-            cache.lastDensity = density
-            cachedPath.reset()
-            if (nextOutline !is Outline.Rounded ||
-                nextOutline.roundRect.topLeftCornerRadius != nextOutline.roundRect.topRightCornerRadius ||
-                nextOutline.roundRect.topLeftCornerRadius != nextOutline.roundRect.bottomLeftCornerRadius ||
-                nextOutline.roundRect.topLeftCornerRadius != nextOutline.roundRect.bottomRightCornerRadius
-            ) {
-                cachedPath.addOutline(nextOutline)
-            }
-            cache.stroke = Stroke(width = 0.75.dp.toPx())
-        }
-        nextOutline
-    } else {
-        cache.outline!!
-    }
-    val priQ = quantizeRgb4(envPrimary)
-    val secQ = quantizeRgb4(envSecondary)
-    val brush = if (cache.brush == null || cache.lastIsDark != elementIsDark || cache.lastPriQ != priQ || cache.lastSecQ != secQ) {
-        val baseTop = if (elementIsDark) Color(0xFF7AD2FF) else Color(0xFF286AA4)
-        val baseBottom = if (elementIsDark) Color(0xFF3E9AD4) else Color(0xFFBCE6FF)
-        val adaptedTop = lerp(envPrimary, Color.White, if (elementIsDark) 0.42f else 0.12f)
-        val adaptedBottom = lerp(envSecondary, Color(0xFFB8E2FF), if (elementIsDark) 0.25f else 0.35f)
-        val topColor = lerp(baseTop, adaptedTop, 0.62f).copy(alpha = if (elementIsDark) 0.20f else 0.20f)
-        val bottomColor = lerp(baseBottom, adaptedBottom, 0.62f).copy(alpha = if (elementIsDark) 0.12f else 0.16f)
-        Brush.verticalGradient(0f to topColor, 0.65f to bottomColor, 1f to bottomColor).also {
-            cache.brush = it
-            cache.lastIsDark = elementIsDark
-            cache.lastPriQ = priQ
-            cache.lastSecQ = secQ
-        }
-    } else {
-        cache.brush!!
-    }
-    val stroke = cache.stroke ?: Stroke(width = 0.75.dp.toPx()).also { cache.stroke = it }
-    when (outline) {
-        is Outline.Rounded -> {
-            val rr = outline.roundRect
-            val uniformCorners =
-                rr.topLeftCornerRadius == rr.topRightCornerRadius &&
-                    rr.topLeftCornerRadius == rr.bottomLeftCornerRadius &&
-                    rr.topLeftCornerRadius == rr.bottomRightCornerRadius
-            if (uniformCorners) {
-                val inset = 0.5.dp.toPx()
-                drawRoundRect(
-                    brush = brush,
-                    topLeft = Offset(rr.left + inset, rr.top + inset),
-                    size = Size(
-                        (rr.width - inset * 2f).coerceAtLeast(1f),
-                        (rr.height - inset * 2f).coerceAtLeast(1f),
-                    ),
-                    cornerRadius = rr.topLeftCornerRadius,
-                    style = stroke,
-                )
-            } else {
-                drawPath(path = cachedPath, brush = brush, style = stroke)
-            }
-        }
-        else -> {
-            drawPath(path = cachedPath, brush = brush, style = stroke)
         }
     }
 }

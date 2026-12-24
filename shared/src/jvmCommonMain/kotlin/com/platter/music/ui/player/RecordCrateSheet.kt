@@ -194,6 +194,15 @@ internal fun extractAlbumArtistDisplay(
     }
 }
 
+internal fun resolveCrateHeaderPrefix(
+    crate: Crate,
+    tracks: List<Track>,
+    trackCountLabel: String,
+): String = when (crate.type) {
+    CrateType.ALBUM -> extractAlbumArtistDisplay(crate, tracks).ifBlank { trackCountLabel }
+    else -> trackCountLabel
+}
+
 private class CrateScrollFlags(
     var isAtTop: Boolean = true,
     var isScrolling: Boolean = false,
@@ -817,107 +826,69 @@ fun RecordCrateSheet(
                                     }
                                 }
 
-                                if (crate.type == CrateType.ALBUM) {
-                                    val artistDisplay = remember(crate.subtitle, tracks) {
-                                        extractAlbumArtistDisplay(crate, tracks)
-                                    }
-                                    val albumTitle = strings.crateTitle(crate)
-                                    val headerText = remember(
-                                        artistDisplay,
-                                        albumTitle,
-                                        colorScheme.primary,
-                                        colorScheme.onSurfaceVariant,
-                                        colorScheme.onBackground,
-                                    ) {
-                                        buildAnnotatedString {
-                                            if (artistDisplay.isNotBlank()) {
-                                                withStyle(
-                                                    SpanStyle(
-                                                        color = colorScheme.primary,
-                                                        fontWeight = FontWeight.Medium,
-                                                        fontSize = 17.5.sp,
-                                                    ),
-                                                ) {
-                                                    append(artistDisplay)
-                                                }
-                                                withStyle(
-                                                    SpanStyle(
-                                                        color = colorScheme.onSurfaceVariant,
-                                                        fontWeight = FontWeight.Medium,
-                                                        fontSize = 17.5.sp,
-                                                    ),
-                                                ) {
-                                                    append(" · ")
-                                                }
-                                            }
+                                val trackCountLabel = strings.formatTrackCount(filteredIndexedTracks.size)
+                                val prefixDisplay = remember(crate.type, crate.subtitle, tracks, trackCountLabel) {
+                                    resolveCrateHeaderPrefix(crate, tracks, trackCountLabel)
+                                }
+                                val crateTitleText = strings.crateTitle(crate)
+                                val headerText = remember(
+                                    prefixDisplay,
+                                    crateTitleText,
+                                    colorScheme.primary,
+                                    colorScheme.onSurfaceVariant,
+                                    colorScheme.onBackground,
+                                ) {
+                                    buildAnnotatedString {
+                                        if (prefixDisplay.isNotBlank()) {
                                             withStyle(
                                                 SpanStyle(
-                                                    color = colorScheme.onBackground,
-                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = colorScheme.primary,
+                                                    fontWeight = FontWeight.Medium,
                                                     fontSize = 17.5.sp,
                                                 ),
                                             ) {
-                                                append(albumTitle)
+                                                append(prefixDisplay)
+                                            }
+                                            withStyle(
+                                                SpanStyle(
+                                                    color = colorScheme.onSurfaceVariant,
+                                                    fontWeight = FontWeight.Medium,
+                                                    fontSize = 17.5.sp,
+                                                ),
+                                            ) {
+                                                append(" · ")
                                             }
                                         }
-                                    }
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 18.dp, vertical = 6.dp),
-                                    ) {
-                                        Text(
-                                            text = headerText,
-                                            maxLines = 1,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .platterSlowMarquee(LocalPlatterAnimationsActive.current),
-                                        )
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = if (actionCount < 5) Arrangement.SpaceEvenly else Arrangement.SpaceBetween,
-                                        ) {
-                                            actionButtons()
-                                        }
-                                    }
-                                } else {
-                                    val subMeta = strings.formatTrackCount(filteredIndexedTracks.size)
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 18.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = subMeta,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = colorScheme.primary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            Text(
-                                                text = strings.crateTitle(crate),
-                                                fontSize = 20.sp,
-                                                fontWeight = FontWeight.SemiBold,
+                                        withStyle(
+                                            SpanStyle(
                                                 color = colorScheme.onBackground,
-                                                maxLines = 1,
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .platterSlowMarquee(LocalPlatterAnimationsActive.current),
-                                            )
-                                        }
-
-                                        Spacer(modifier = Modifier.width(8.dp))
-
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 17.5.sp,
+                                            ),
                                         ) {
-                                            actionButtons()
+                                            append(crateTitleText)
                                         }
+                                    }
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 18.dp, vertical = 6.dp),
+                                ) {
+                                    Text(
+                                        text = headerText,
+                                        maxLines = 1,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .platterSlowMarquee(LocalPlatterAnimationsActive.current),
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = if (actionCount < 5) Arrangement.SpaceEvenly else Arrangement.SpaceBetween,
+                                    ) {
+                                        actionButtons()
                                     }
                                 }
                             }

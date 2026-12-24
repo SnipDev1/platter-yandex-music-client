@@ -494,6 +494,7 @@ fun PlatterRoot(
 
     var openedCrate by remember { mutableStateOf<Crate?>(null) }
     var openedCrateTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
+    var openedCrateHostPage by rememberSaveable { mutableIntStateOf(PlatterTab.COLLECTION.ordinal) }
     var isCrateLoading by remember { mutableStateOf(false) }
     fun launchCoverPicker(targetCrate: Crate) {
         uiActions.pickPlaylistCoverImage { result ->
@@ -1095,7 +1096,7 @@ fun PlatterRoot(
         }
     }
 
-    fun openCrate(crate: Crate) {
+    fun openCrate(crate: Crate, stayOnCurrentPage: Boolean = false) {
         if (crate.type == CrateType.MY_WAVE) {
             app.playbackController.playWave()
             showSearch = false
@@ -1107,9 +1108,10 @@ fun PlatterRoot(
             return
         }
         showQueueSheet = false
+        openedCrateHostPage = if (stayOnCurrentPage) pagerState.currentPage else PlatterTab.COLLECTION.ordinal
         openedCrate = crate
         openedCrateTracks = emptyList()
-        if (pagerState.currentPage != PlatterTab.COLLECTION.ordinal) {
+        if (!stayOnCurrentPage && pagerState.currentPage != PlatterTab.COLLECTION.ordinal) {
             scope.launch { pagerState.animateScrollToPage(PlatterTab.COLLECTION.ordinal) }
         }
         isCrateLoading = true
@@ -1211,6 +1213,7 @@ fun PlatterRoot(
             ownerUid = albId,
             isLiked = likedAlbumIds.contains("alb_$albId"),
         )
+        openedCrateHostPage = pagerState.currentPage
         openedCrate = placeholder
         openedCrateTracks = emptyList()
         isCrateLoading = true
@@ -1253,7 +1256,7 @@ fun PlatterRoot(
             ownerUid = albumId,
             isLiked = likedAlbumIds.contains("alb_$albumId"),
         )
-        openCrate(crate)
+        openCrate(crate, stayOnCurrentPage = pagerState.currentPage == PlatterTab.PLAYER.ordinal)
     }
 
     fun openLocalDeviceCrate() {
@@ -1862,7 +1865,7 @@ fun PlatterRoot(
         showSearch = showSearch,
         isCollectionTabActive = isCollectionTabActive,
         openedArtistId = openedArtistId,
-        openedCrate = openedCrate,
+        openedCrate = if (openedCrateHostPage == PlatterTab.COLLECTION.ordinal) openedCrate else null,
         activeAllAlbumsRequest = activeAllAlbumsRequest,
     )
     val activeSheetCrate = openedCrate ?: if (showQueueSheet) playerState.activeCrate else null
@@ -2206,6 +2209,181 @@ fun PlatterRoot(
             Box(
                 modifier = areaModifier.onGloballyPositioned { mainPagerSizeRef.value = it.size },
             ) {
+                val renderOpenedCrateSheet: @Composable (Int) -> Unit = { hostPage ->
+                    val sheetCrate = openedCrate
+                    if (sheetCrate != null) {
+                        val isOwnPlaylist = sheetCrate.ownerUid == null ||
+                            settings.accountInfo?.uid == null ||
+                            sheetCrate.ownerUid == settings.accountInfo?.uid
+                        val sheetBackEnabled = pagerState.currentPage == hostPage &&
+                            !showSettings &&
+                            !showRecap &&
+                            !showHolidayRecap &&
+                            activeRztTrack == null
+                        Box(modifier = Modifier.fillMaxSize().zIndex(18f)) {
+                            key(sheetCrate.id) {
+                                RecordCrateSheet(
+                                    crate = sheetCrate,
+                                    tracks = openedCrateTracks,
+                                    isLoading = isCrateLoading,
+                                    activeTrackId = playerState.currentTrack?.id,
+                                    activeQueueIndex = null,
+                                    likedTrackIds = likedTrackIds,
+                                    likedAlbumIds = likedAlbumIds,
+                                    personalTopTrackIds = personalTopTrackIds,
+                                    playScores = playScores,
+                                    playStatsPeriod = playStatsPeriod,
+                                    listeningStats = listeningStats,
+                                    offlineTrackIds = offlineIds,
+                                    hapticsEnabled = settings.hapticsEnabled,
+                                    audioEnergyProvider = energyProvider,
+                                    beatPulseProvider = beatProvider,
+                                    bottomContentPadding = if (hostPage == PlatterTab.PLAYER.ordinal) navBarClearance else scrollBottomClearance,
+                                    fromTop = false,
+                                    headerLabel = null,
+                                    backEnabled = sheetBackEnabled,
+                                    onCyclePlayStatsPeriod = cycleStatsPeriod,
+                                    onOpenTrackStats = { statsTrack = it },
+                                    onSelectTrack = { index, tracks ->
+                                        app.playbackController.playCrate(sheetCrate, tracks, index)
+                                    },
+                                    onDownloadCrate = { tracks ->
+                                        app.offlineManager.enqueueCrate(tracks)
+                                    },
+                                    onToggleLikeTrack = { track -> app.playbackController.toggleLikeTrack(track) },
+                                    onToggleLikeAlbum = ::toggleLikeAlbum,
+                                    onEnqueueTracks = if (!editQueueLocked) {
+                                        { tracksToAdd ->
+                                            if (tracksToAdd.isNotEmpty()) {
+                                                app.playbackController.addAllToQueue(tracksToAdd)
+                                            }
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                    onLongPressTrack = { index, track ->
+                                        activeMenuRemoveAction = when (sheetCrate.type) {
+                                            CrateType.HISTORY -> strings.removeFromHistoryAction to {
+                                                val updatedList = openedCrateTracks.filterNot { it.id == track.id }
+                                                openedCrateTracks = updatedList
+                                                openedCrate = openedCrate?.copy(trackCount = updatedList.size)
+                                                scope.launch { app.repository.removeFromHistory(track.id) }
+                                            }
+                                            CrateType.USER_PLAYLIST, CrateType.LOCAL_PLAYLIST -> if (isOwnPlaylist) {
+                                                strings.removeFromPlaylistAction to {
+                                                    val prevTracks = openedCrateTracks
+                                                    val prevCrate = openedCrate
+                                                    val nextTracks = prevTracks.toMutableList().also {
+                                                        if (index in it.indices) it.removeAt(index)
+                                                    }
+                                                    openedCrateTracks = nextTracks
+                                                    openedCrate = prevCrate?.copy(trackCount = nextTracks.size)
+                                                    scope.launch {
+                                                        runUiCatching { app.repository.removeTrackFromPlaylist(sheetCrate, index) }
+                                                            .onSuccess { updated -> openedCrate = updated }
+                                                            .onFailure { err ->
+                                                                openedCrateTracks = prevTracks
+                                                                openedCrate = prevCrate
+                                                                snackbarHostState.showSnackbar(err.localizedMessage ?: strings.removeTrackFailedMsg)
+                                                            }
+                                                    }
+                                                }
+                                            } else {
+                                                null
+                                            }
+                                            else -> null
+                                        }
+                                        activeMenuFromDisc = false
+                                        discMenuFlipProgressState.floatValue = 0f
+                                        activeMenuTrack = track
+                                    },
+                                    onRemoveTrack = when (sheetCrate.type) {
+                                        CrateType.HISTORY -> { _, track ->
+                                            val updatedList = openedCrateTracks.filterNot { it.id == track.id }
+                                            openedCrateTracks = updatedList
+                                            openedCrate = openedCrate?.copy(trackCount = updatedList.size)
+                                            scope.launch { app.repository.removeFromHistory(track.id) }
+                                        }
+                                        CrateType.USER_PLAYLIST, CrateType.LOCAL_PLAYLIST -> if (isOwnPlaylist) { index, _ ->
+                                            val prevTracks = openedCrateTracks
+                                            val prevCrate = openedCrate
+                                            val nextTracks = prevTracks.toMutableList().also {
+                                                if (index in it.indices) it.removeAt(index)
+                                            }
+                                            openedCrateTracks = nextTracks
+                                            openedCrate = prevCrate?.copy(trackCount = nextTracks.size)
+                                            scope.launch {
+                                                runUiCatching { app.repository.removeTrackFromPlaylist(sheetCrate, index) }
+                                                    .onSuccess { updated -> openedCrate = updated }
+                                                    .onFailure { err ->
+                                                        openedCrateTracks = prevTracks
+                                                        openedCrate = prevCrate
+                                                        snackbarHostState.showSnackbar(err.localizedMessage ?: strings.removeTrackFailedMsg)
+                                                    }
+                                            }
+                                        } else null
+                                        else -> null
+                                    },
+                                    onMoveTrack = when (sheetCrate.type) {
+                                        CrateType.USER_PLAYLIST, CrateType.LOCAL_PLAYLIST -> if (isOwnPlaylist) { from, to ->
+                                            val prevTracks = openedCrateTracks
+                                            val prevCrate = openedCrate
+                                            val movedTrack = prevTracks.getOrNull(from)
+                                            if (movedTrack != null && to in prevTracks.indices && from != to) {
+                                                val reordered = prevTracks.toMutableList().apply {
+                                                    val item = removeAt(from)
+                                                    add(to, item)
+                                                }
+                                                openedCrateTracks = reordered
+                                                scope.launch {
+                                                    runUiCatching {
+                                                        app.repository.moveTrackInPlaylist(sheetCrate, movedTrack, from, to)
+                                                    }.onSuccess { updated ->
+                                                        openedCrate = updated
+                                                    }.onFailure { err ->
+                                                        openedCrateTracks = prevTracks
+                                                        openedCrate = prevCrate
+                                                        snackbarHostState.showSnackbar(err.localizedMessage ?: strings.moveTrackFailedMsg)
+                                                    }
+                                                }
+                                            }
+                                        } else null
+                                        else -> null
+                                    },
+                                    onStartWaveFromCrate = { c -> startWaveFromCrate(c) },
+                                    onShareCrateToChat = { c ->
+                                        c.toChatAttachment()?.let { shareChatAttachment = it }
+                                    },
+                                    onRenamePlaylist = if ((sheetCrate.type == CrateType.USER_PLAYLIST || sheetCrate.type == CrateType.LOCAL_PLAYLIST) && isOwnPlaylist) {
+                                        ::handleRenamePlaylist
+                                    } else {
+                                        null
+                                    },
+                                    onChangePlaylistCover = if ((sheetCrate.type == CrateType.USER_PLAYLIST || sheetCrate.type == CrateType.LOCAL_PLAYLIST) && isOwnPlaylist) {
+                                        { target -> launchCoverPicker(target) }
+                                    } else {
+                                        null
+                                    },
+                                    onDeletePlaylist = if ((sheetCrate.type == CrateType.USER_PLAYLIST || sheetCrate.type == CrateType.LOCAL_PLAYLIST) && isOwnPlaylist) {
+                                        ::handleDeletePlaylist
+                                    } else {
+                                        null
+                                    },
+                                    playbackLocked = changeSourceLocked,
+                                    queueEditLocked = false,
+                                    isShuffleEnabled = playerState.isShuffleEnabled,
+                                    onShuffleQueue = null,
+                                    onDragTracksToQueueStart = if (!editQueueLocked) handleDragTracksToQueueStart else null,
+                                    onDragTracksToQueueMove = if (!editQueueLocked) handleDragTracksToQueueMove else null,
+                                    onDragTracksToQueueEnd = if (!editQueueLocked) handleDragTracksToQueueEnd else null,
+                                    onDragTracksToQueueCancel = handleDragTracksToQueueCancel,
+                                    onOpenProgressChanged = { _ -> },
+                                    onDismiss = { openedCrate = null },
+                                )
+                            }
+                        }
+                    }
+                }
                 val pagerContent: @Composable PagerScope.(Int) -> Unit = { page ->
                     // Keep Player spinning seamlessly across tab drags; start Collection animations once pager settles.
                     val overlaysClear = !showSettings &&
@@ -2537,6 +2715,9 @@ fun PlatterRoot(
                                     rhythmProvider = rhythmProvider,
                                     modifier = Modifier.align(Alignment.TopCenter).zIndex(10f),
                                 )
+                                if (openedCrate != null && openedCrateHostPage == PlatterTab.PLAYER.ordinal) {
+                                    renderOpenedCrateSheet(PlatterTab.PLAYER.ordinal)
+                                }
                             }
 
                             PlatterTab.COLLECTION -> {
@@ -2857,171 +3038,8 @@ fun PlatterRoot(
                                     }
                                 }
                             }
-                            if (openedCrate != null) {
-                                val sheetCrate = openedCrate!!
-                                val isOwnPlaylist = sheetCrate.ownerUid == null ||
-                                    settings.accountInfo?.uid == null ||
-                                    sheetCrate.ownerUid == settings.accountInfo?.uid
-                                key(sheetCrate.id) {
-                                    RecordCrateSheet(
-                                        crate = sheetCrate,
-                                        tracks = openedCrateTracks,
-                                        isLoading = isCrateLoading,
-                                        activeTrackId = playerState.currentTrack?.id,
-                                        activeQueueIndex = null,
-                                        likedTrackIds = likedTrackIds,
-                                        likedAlbumIds = likedAlbumIds,
-                                        personalTopTrackIds = personalTopTrackIds,
-                                        playScores = playScores,
-                                        playStatsPeriod = playStatsPeriod,
-                                        listeningStats = listeningStats,
-                                        offlineTrackIds = offlineIds,
-                                        hapticsEnabled = settings.hapticsEnabled,
-                                        audioEnergyProvider = energyProvider,
-                                        beatPulseProvider = beatProvider,
-                                        bottomContentPadding = scrollBottomClearance,
-                                        fromTop = false,
-                                        headerLabel = null,
-                                        backEnabled = isCollectionTabActive,
-                                        onCyclePlayStatsPeriod = cycleStatsPeriod,
-                                        onOpenTrackStats = { statsTrack = it },
-                                        onSelectTrack = { index, tracks ->
-                                            app.playbackController.playCrate(sheetCrate, tracks, index)
-                                        },
-                                        onDownloadCrate = { tracks ->
-                                            app.offlineManager.enqueueCrate(tracks)
-                                        },
-                                        onToggleLikeTrack = { track -> app.playbackController.toggleLikeTrack(track) },
-                                        onToggleLikeAlbum = ::toggleLikeAlbum,
-                                        onEnqueueTracks = if (!editQueueLocked) {
-                                            { tracksToAdd ->
-                                                if (tracksToAdd.isNotEmpty()) {
-                                                    app.playbackController.addAllToQueue(tracksToAdd)
-                                                }
-                                            }
-                                        } else {
-                                            null
-                                        },
-                                        onLongPressTrack = { index, track ->
-                                            activeMenuRemoveAction = when (sheetCrate.type) {
-                                                CrateType.HISTORY -> strings.removeFromHistoryAction to {
-                                                    val updatedList = openedCrateTracks.filterNot { it.id == track.id }
-                                                    openedCrateTracks = updatedList
-                                                    openedCrate = openedCrate?.copy(trackCount = updatedList.size)
-                                                    scope.launch { app.repository.removeFromHistory(track.id) }
-                                                }
-                                                CrateType.USER_PLAYLIST, CrateType.LOCAL_PLAYLIST -> if (isOwnPlaylist) {
-                                                    strings.removeFromPlaylistAction to {
-                                                        val prevTracks = openedCrateTracks
-                                                        val prevCrate = openedCrate
-                                                        val nextTracks = prevTracks.toMutableList().also {
-                                                            if (index in it.indices) it.removeAt(index)
-                                                        }
-                                                        openedCrateTracks = nextTracks
-                                                        openedCrate = prevCrate?.copy(trackCount = nextTracks.size)
-                                                        scope.launch {
-                                                            runUiCatching { app.repository.removeTrackFromPlaylist(sheetCrate, index) }
-                                                                .onSuccess { updated -> openedCrate = updated }
-                                                                .onFailure { err ->
-                                                                    openedCrateTracks = prevTracks
-                                                                    openedCrate = prevCrate
-                                                                    snackbarHostState.showSnackbar(err.localizedMessage ?: strings.removeTrackFailedMsg)
-                                                                }
-                                                        }
-                                                    }
-                                                } else {
-                                                    null
-                                                }
-                                                else -> null
-                                            }
-                                            activeMenuFromDisc = false
-                                            discMenuFlipProgressState.floatValue = 0f
-                                            activeMenuTrack = track
-                                        },
-                                        onRemoveTrack = when (sheetCrate.type) {
-                                            CrateType.HISTORY -> { _, track ->
-                                                val updatedList = openedCrateTracks.filterNot { it.id == track.id }
-                                                openedCrateTracks = updatedList
-                                                openedCrate = openedCrate?.copy(trackCount = updatedList.size)
-                                                scope.launch { app.repository.removeFromHistory(track.id) }
-                                            }
-                                            CrateType.USER_PLAYLIST, CrateType.LOCAL_PLAYLIST -> if (isOwnPlaylist) { index, _ ->
-                                                val prevTracks = openedCrateTracks
-                                                val prevCrate = openedCrate
-                                                val nextTracks = prevTracks.toMutableList().also {
-                                                    if (index in it.indices) it.removeAt(index)
-                                                }
-                                                openedCrateTracks = nextTracks
-                                                openedCrate = prevCrate?.copy(trackCount = nextTracks.size)
-                                                scope.launch {
-                                                    runUiCatching { app.repository.removeTrackFromPlaylist(sheetCrate, index) }
-                                                        .onSuccess { updated -> openedCrate = updated }
-                                                        .onFailure { err ->
-                                                            openedCrateTracks = prevTracks
-                                                            openedCrate = prevCrate
-                                                            snackbarHostState.showSnackbar(err.localizedMessage ?: strings.removeTrackFailedMsg)
-                                                        }
-                                                }
-                                            } else null
-                                            else -> null
-                                        },
-                                        onMoveTrack = when (sheetCrate.type) {
-                                            CrateType.USER_PLAYLIST, CrateType.LOCAL_PLAYLIST -> if (isOwnPlaylist) { from, to ->
-                                                val prevTracks = openedCrateTracks
-                                                val prevCrate = openedCrate
-                                                val movedTrack = prevTracks.getOrNull(from)
-                                                if (movedTrack != null && to in prevTracks.indices && from != to) {
-                                                    val reordered = prevTracks.toMutableList().apply {
-                                                        val item = removeAt(from)
-                                                        add(to, item)
-                                                    }
-                                                    openedCrateTracks = reordered
-                                                    scope.launch {
-                                                        runUiCatching {
-                                                            app.repository.moveTrackInPlaylist(sheetCrate, movedTrack, from, to)
-                                                        }.onSuccess { updated ->
-                                                            openedCrate = updated
-                                                        }.onFailure { err ->
-                                                            openedCrateTracks = prevTracks
-                                                            openedCrate = prevCrate
-                                                            snackbarHostState.showSnackbar(err.localizedMessage ?: strings.moveTrackFailedMsg)
-                                                        }
-                                                    }
-                                                }
-                                            } else null
-                                            else -> null
-                                        },
-                                        onStartWaveFromCrate = { c -> startWaveFromCrate(c) },
-                                        onShareCrateToChat = { c ->
-                                            c.toChatAttachment()?.let { shareChatAttachment = it }
-                                        },
-                                        onRenamePlaylist = if ((sheetCrate.type == CrateType.USER_PLAYLIST || sheetCrate.type == CrateType.LOCAL_PLAYLIST) && isOwnPlaylist) {
-                                            ::handleRenamePlaylist
-                                        } else {
-                                            null
-                                        },
-                                        onChangePlaylistCover = if ((sheetCrate.type == CrateType.USER_PLAYLIST || sheetCrate.type == CrateType.LOCAL_PLAYLIST) && isOwnPlaylist) {
-                                            { target -> launchCoverPicker(target) }
-                                        } else {
-                                            null
-                                        },
-                                        onDeletePlaylist = if ((sheetCrate.type == CrateType.USER_PLAYLIST || sheetCrate.type == CrateType.LOCAL_PLAYLIST) && isOwnPlaylist) {
-                                            ::handleDeletePlaylist
-                                        } else {
-                                            null
-                                        },
-                                        playbackLocked = changeSourceLocked,
-                                        queueEditLocked = false,
-                                        isShuffleEnabled = playerState.isShuffleEnabled,
-                                        onShuffleQueue = null,
-                                        onDragTracksToQueueStart = if (!editQueueLocked) handleDragTracksToQueueStart else null,
-                                        onDragTracksToQueueMove = if (!editQueueLocked) handleDragTracksToQueueMove else null,
-                                        onDragTracksToQueueEnd = if (!editQueueLocked) handleDragTracksToQueueEnd else null,
-                                        onDragTracksToQueueCancel = handleDragTracksToQueueCancel,
-                                        onOpenProgressChanged = { _ -> },
-                                        onDismiss = { openedCrate = null },
-                                    )
-                                }
+                            if (openedCrate != null && openedCrateHostPage == PlatterTab.COLLECTION.ordinal) {
+                                renderOpenedCrateSheet(PlatterTab.COLLECTION.ordinal)
                             }
                             }
                         }
@@ -3713,7 +3731,9 @@ fun PlatterRoot(
                             controlsLocked = playbackLocked,
                             hapticsEnabled = settings.hapticsEnabled,
                             onSelectTab = { index ->
-                                if (index == PlatterTab.COLLECTION.ordinal && pagerState.currentPage == PlatterTab.COLLECTION.ordinal) {
+                                if (index == PlatterTab.PLAYER.ordinal && pagerState.currentPage == PlatterTab.PLAYER.ordinal && openedCrate != null && openedCrateHostPage == PlatterTab.PLAYER.ordinal) {
+                                    openedCrate = null
+                                } else if (index == PlatterTab.COLLECTION.ordinal && pagerState.currentPage == PlatterTab.COLLECTION.ordinal) {
                                     when {
                                         activeAllAlbumsRequest != null -> activeAllAlbumsRequest = null
                                         openedCrate != null -> openedCrate = null
@@ -3795,7 +3815,9 @@ fun PlatterRoot(
 
         if (isDesktopShell && !showSettings && !showRecap && !showHolidayRecap && activeRztTrack == null) {
             val handleSelectTab: (Int) -> Unit = { index ->
-                if (index == PlatterTab.COLLECTION.ordinal && pagerState.currentPage == PlatterTab.COLLECTION.ordinal) {
+                if (index == PlatterTab.PLAYER.ordinal && pagerState.currentPage == PlatterTab.PLAYER.ordinal && openedCrate != null && openedCrateHostPage == PlatterTab.PLAYER.ordinal) {
+                    openedCrate = null
+                } else if (index == PlatterTab.COLLECTION.ordinal && pagerState.currentPage == PlatterTab.COLLECTION.ordinal) {
                     when {
                         activeAllAlbumsRequest != null -> activeAllAlbumsRequest = null
                         openedCrate != null -> openedCrate = null
@@ -3967,7 +3989,9 @@ fun PlatterRoot(
                     }
                 },
                 onSelectTab = { index ->
-                    if (index == PlatterTab.COLLECTION.ordinal && pagerState.currentPage == PlatterTab.COLLECTION.ordinal) {
+                    if (index == PlatterTab.PLAYER.ordinal && pagerState.currentPage == PlatterTab.PLAYER.ordinal && openedCrate != null && openedCrateHostPage == PlatterTab.PLAYER.ordinal) {
+                        openedCrate = null
+                    } else if (index == PlatterTab.COLLECTION.ordinal && pagerState.currentPage == PlatterTab.COLLECTION.ordinal) {
                         when {
                             activeAllAlbumsRequest != null -> activeAllAlbumsRequest = null
                             openedCrate != null -> openedCrate = null

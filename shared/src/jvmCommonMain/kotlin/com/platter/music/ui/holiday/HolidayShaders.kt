@@ -149,9 +149,8 @@ half4 main(float2 fragCoord) {
     float pRim = (1.0 - smoothstep(0.0, 11.0, insetDp + (1.0 - facet) * 2.5)) * (0.52 + 0.48 * vein);
     float pIce = clamp(max(max(cCorner * 0.90, topShelf * 0.80) * (0.56 + 0.44 * facet), pRim * 0.74) + vein * cCorner * 0.30, 0.0, 1.0);
 
-    float crispEdge = (1.0 - smoothstep(0.0, 1.15, insetDp)) * (0.65 + 0.35 * facet);
     float cov = mix(cMask, pIce, panelFactor);
-    float alpha = (cov * mix(0.22, 0.20, panelFactor) + crispEdge * mix(0.10, 0.08, panelFactor)) * u_frostStrength;
+    float alpha = (cov * mix(0.22, 0.20, panelFactor)) * u_frostStrength;
     alpha = clamp(alpha, 0.0, 0.26);
     if (alpha <= 0.004) return half4(0.0);
 
@@ -163,7 +162,7 @@ half4 main(float2 fragCoord) {
     float3 brightVein = mix(iceHighlight, mix(envPri, envSec, 0.4), 0.36);
 
     float3 rgb = mix(turquoise, glacierDeep, clamp(u_glacierMix * 0.45 + topBias * 0.35 + nMacro * 0.16, 0.0, 1.0));
-    rgb = mix(rgb, brightVein, clamp(vein * 0.72 + crispEdge * 0.38 + topBias * 0.16, 0.0, 0.90));
+    rgb = mix(rgb, brightVein, clamp(vein * 0.72 + topBias * 0.16, 0.0, 0.90));
 
     float warmMask = smoothstep(0.0, max(resDp.x, 24.0), coordDp.x) * topBias * u_warmGlow * (1.0 - panelFactor * 0.45);
     rgb = mix(rgb, mix(envSec, float3(0.95, 0.96, 1.00), 0.25), warmMask * 0.24);

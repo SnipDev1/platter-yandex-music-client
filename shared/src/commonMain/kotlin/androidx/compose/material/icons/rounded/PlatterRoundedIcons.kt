@@ -232,14 +232,15 @@ private var _lyrics: ImageVector? = null
 val Icons.Rounded.Lyrics: ImageVector
     get() = _lyrics ?: materialIcon(name = "Rounded.Lyrics") {
         addPath(
-            pathData = addPathNodes("M14.0,9.0 c0.0,-2.04,1.24,-3.79,3.0,-4.57 V4.0 c0.0,-1.1,-0.9,-2.0,-2.0,-2.0 H4.0 C2.9,2.0,2.01,2.9,2.01,4.0 L2.0,22.0 l4.0,-4.0 h9.0 c1.1,0.0,2.0,-0.9,2.0,-2.0 v-2.42 C15.24,12.8,14.0,11.05,14.0,9.0 Z M10.0,14.0 H6.0 v-2.0 h4.0 V14.0 Z M13.0,11.0 H6.0 V9.0 h7.0 V11.0 Z M13.0,8.0 H6.0 V6.0 h7.0 V8.0 Z"),
+            pathData = addPathNodes("M6.5,2.0 H17.5 C18.88,2.0,20.0,3.12,20.0,4.5 V19.5 C20.0,20.88,18.88,22.0,17.5,22.0 H6.5 C5.12,22.0,4.0,20.88,4.0,19.5 V4.5 C4.0,3.12,5.12,2.0,6.5,2.0 Z M7.0,4.0 H17.0 C17.55,4.0,18.0,4.45,18.0,5.0 V19.0 C18.0,19.55,17.55,20.0,17.0,20.0 H7.0 C6.45,20.0,6.0,19.55,6.0,19.0 V5.0 C6.0,4.45,6.45,4.0,7.0,4.0 Z"),
             fill = SolidColor(Color.Black),
+            pathFillType = PathFillType.EvenOdd,
             strokeLineCap = StrokeCap.Butt,
             strokeLineJoin = StrokeJoin.Bevel,
             strokeLineMiter = 1.0f,
         )
         addPath(
-            pathData = addPathNodes("M20.0,6.18 C19.69,6.07,19.35,6.0,19.0,6.0 c-1.66,0.0,-3.0,1.34,-3.0,3.0 c0.0,1.66,1.34,3.0,3.0,3.0 s3.0,-1.34,3.0,-3.0 V3.0 h2.0 V1.0 h-4.0 V6.18 Z"),
+            pathData = addPathNodes("M8.9,7.5 H15.1 C15.6,7.5,16.0,7.9,16.0,8.4 C16.0,8.9,15.6,9.3,15.1,9.3 H8.9 C8.4,9.3,8.0,8.9,8.0,8.4 C8.0,7.9,8.4,7.5,8.9,7.5 Z M8.9,11.1 H15.1 C15.6,11.1,16.0,11.5,16.0,12.0 C16.0,12.5,15.6,12.9,15.1,12.9 H8.9 C8.4,12.9,8.0,12.5,8.0,12.0 C8.0,11.5,8.4,11.1,8.9,11.1 Z M8.9,14.7 H12.6 C13.1,14.7,13.5,15.1,13.5,15.6 C13.5,16.1,13.1,16.5,12.6,16.5 H8.9 C8.4,16.5,8.0,16.1,8.0,15.6 C8.0,15.1,8.4,14.7,8.9,14.7 Z"),
             fill = SolidColor(Color.Black),
             strokeLineCap = StrokeCap.Butt,
             strokeLineJoin = StrokeJoin.Bevel,

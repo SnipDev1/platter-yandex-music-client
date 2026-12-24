@@ -463,23 +463,6 @@ fun CollectionScreen(
                         modifier = Modifier.size(21.dp),
                     )
                 }
-                val waveSubtitle = remember(isWaveActive, isWavePlaying, activeWaveTitle, waveTuning, strings) {
-                    val tuningSummary = formatWaveTuningSummary(waveTuning, strings)
-                    when {
-                        isWaveActive -> {
-                            val status = if (isWavePlaying) strings.wavePlayingNowLabel else strings.wavePausedLabel
-                            val customTitle = activeWaveTitle?.takeIf { it.isNotBlank() && it != strings.myWaveTitle }
-                            val hasCustom = waveTuning.moodEnergy != null || waveTuning.diversity != null || waveTuning.language != null
-                            when {
-                                customTitle != null -> "$status · $customTitle"
-                                hasCustom -> "$status · $tuningSummary"
-                                else -> status
-                            }
-                        }
-                        waveTuning.moodEnergy != null || waveTuning.diversity != null || waveTuning.language != null -> tuningSummary
-                        else -> strings.waveTunerRecSettings
-                    }
-                }
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -517,45 +500,29 @@ fun CollectionScreen(
                         Box(
                             modifier = Modifier.fillMaxSize(),
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .align(Alignment.Center)
                                     .padding(horizontal = 16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center,
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.GraphicEq,
-                                    contentDescription = strings.waveTunerRecSettings,
+                                    contentDescription = strings.myWaveTitle,
                                     tint = colorScheme.primary,
                                     modifier = Modifier.size(18.dp),
                                 )
-                                Spacer(modifier = Modifier.width(7.dp))
-                                Column(
-                                    verticalArrangement = Arrangement.Center,
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                ) {
-                                    Text(
-                                        text = strings.myWaveTitle,
-                                        fontSize = 13.5.sp,
-                                        lineHeight = 15.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        textAlign = TextAlign.Center,
-                                    )
-                                    Text(
-                                        text = waveSubtitle,
-                                        fontSize = 10.sp,
-                                        lineHeight = 12.sp,
-                                        color = if (isWaveActive) colorScheme.primary else colorScheme.onSurfaceVariant,
-                                        fontWeight = if (isWaveActive) FontWeight.SemiBold else FontWeight.Normal,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        textAlign = TextAlign.Center,
-                                    )
-                                }
+                                Text(
+                                    text = strings.myWaveTitle,
+                                    fontSize = 11.sp,
+                                    lineHeight = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isWaveActive) colorScheme.primary else colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                )
                             }
                         }
                     }
