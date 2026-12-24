@@ -258,6 +258,15 @@ private data class HeartParticleSpec(
     val peakAlpha: Float,
 )
 
+internal fun advanceFloatingHeartClockSec(
+    currentSec: Float,
+    deltaNanos: Long,
+): Float {
+    if (deltaNanos <= 0L) return currentSec
+    val dt = (deltaNanos / 1_000_000_000.0f).coerceIn(0f, 0.05f)
+    return currentSec + dt
+}
+
 /**
  * Calm floating pink hearts rising softly and gently pulsing with the live beat.
  */
@@ -302,14 +311,14 @@ fun FloatingHeartsOverlay(
     var smoothedBeat by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(animationsActive) {
         if (!animationsActive) return@LaunchedEffect
-        val startNanos = System.nanoTime()
         var lastNanos = 0L
         while (true) {
             withFrameNanos { nanos ->
                 if (lastNanos != 0L && (nanos - lastNanos) < 30_000_000L) return@withFrameNanos
-                val dt = if (lastNanos == 0L) 0.016f else ((nanos - lastNanos) / 1_000_000_000.0f).coerceIn(0f, 0.05f)
+                val deltaNanos = if (lastNanos == 0L) 16_000_000L else (nanos - lastNanos)
+                val dt = (deltaNanos / 1_000_000_000.0f).coerceIn(0f, 0.05f)
                 lastNanos = nanos
-                timeSec = ((nanos - startNanos) / 1_000_000_000.0).toFloat()
+                timeSec = advanceFloatingHeartClockSec(timeSec, deltaNanos)
                 val rawBeat = beatProvider().coerceIn(0f, 1f)
                 val rate = if (rawBeat > smoothedBeat) 32f else 6.5f
                 smoothedBeat = smoothExp(smoothedBeat, rawBeat, ratePerSec = rate, dtSec = dt)
@@ -379,21 +388,21 @@ val DownloadedTrayIconVector: ImageVector by lazy {
         val stroke = SolidColor(Color.Black)
         path(
             stroke = stroke,
-            strokeLineWidth = 2.4f,
+            strokeLineWidth = 2.0f,
             strokeLineCap = StrokeCap.Round,
             strokeLineJoin = StrokeJoin.Round,
         ) {
-            moveTo(12f, 4f)
-            lineTo(12f, 15f)
-            moveTo(7.2f, 10.6f)
-            lineTo(12f, 15.4f)
-            lineTo(16.8f, 10.6f)
-            moveTo(4f, 14.5f)
-            lineTo(4f, 18.2f)
-            quadTo(4f, 20f, 5.8f, 20f)
-            lineTo(18.2f, 20f)
-            quadTo(20f, 20f, 20f, 18.2f)
-            lineTo(20f, 14.5f)
+            moveTo(12f, 4.2f)
+            lineTo(12f, 14.8f)
+            moveTo(7.4f, 10.6f)
+            lineTo(12f, 15.2f)
+            lineTo(16.6f, 10.6f)
+            moveTo(4.5f, 14.6f)
+            lineTo(4.5f, 18.0f)
+            quadTo(4.5f, 19.6f, 6.1f, 19.6f)
+            lineTo(17.9f, 19.6f)
+            quadTo(19.5f, 19.6f, 19.5f, 18.0f)
+            lineTo(19.5f, 14.6f)
         }
     }.build()
 }
@@ -433,14 +442,14 @@ fun CrossedHeartIcon(
             )
         }
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val start = Offset(size.width * 0.16f, size.height * 0.16f)
-            val end = Offset(size.width * 0.84f, size.height * 0.84f)
+            val start = Offset(size.width * 0.17f, size.height * 0.17f)
+            val end = Offset(size.width * 0.83f, size.height * 0.83f)
             if (isDisliked) {
                 drawLine(
                     color = Color.Black,
                     start = start,
                     end = end,
-                    strokeWidth = 3.8.dp.toPx(),
+                    strokeWidth = 3.4.dp.toPx(),
                     cap = StrokeCap.Round,
                     blendMode = BlendMode.Clear,
                 )
@@ -449,7 +458,7 @@ fun CrossedHeartIcon(
                 color = tintProvider?.invoke() ?: tint,
                 start = start,
                 end = end,
-                strokeWidth = 2.1.dp.toPx(),
+                strokeWidth = 2.0.dp.toPx(),
                 cap = StrokeCap.Round,
             )
         }

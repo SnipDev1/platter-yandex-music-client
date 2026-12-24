@@ -54,6 +54,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -103,6 +104,7 @@ import com.platter.music.platform.PlatformBackHandler
 import com.platter.music.ui.player.computeDiscFlipBackPose
 import com.platter.music.ui.player.computeDiscFlipThicknessPx
 import com.platter.music.ui.player.computeDiscToSquareCornerDp
+import com.platter.music.ui.theme.LocalLiquidGlassDecorator
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.liquidGlass
@@ -239,15 +241,19 @@ fun DiscBackTrackMenu(
             }
         }
     }
-    val rimColor = Color.White.copy(alpha = if (deckColors.isDark) 0.22f else 0.72f)
+    val rimColor = if (deckColors.isDark) Color.White.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.10f)
     val tileFill = Color.White.copy(alpha = if (deckColors.isDark) 0.085f else 0.58f)
-    val tileBorder = BorderStroke(0.75.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.15f else 0.64f))
-    val cardFill = Color.White.copy(alpha = if (deckColors.isDark) 0.065f else 0.50f)
+    val tileBorder = BorderStroke(
+        0.75.dp,
+        if (deckColors.isDark) Color.White.copy(alpha = 0.15f) else Color.Black.copy(alpha = 0.08f),
+    )
+    val cardFill = Color.White.copy(alpha = if (deckColors.isDark) 0.065f else 0.52f)
     val cardShape = remember { RoundedCornerShape(16.dp) }
-    val hairlineColor = if (deckColors.isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.07f)
+    val hairlineColor = if (deckColors.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.10f)
 
-    BoxWithConstraints(
-        modifier = modifier
+    CompositionLocalProvider(LocalLiquidGlassDecorator provides null) {
+        BoxWithConstraints(
+            modifier = modifier
             .graphicsLayer {
                 transformOrigin = TransformOrigin(0.5f, 0.5f)
                 val p = flipProgressProvider().coerceIn(0f, 1f)
@@ -769,6 +775,7 @@ fun DiscBackTrackMenu(
 
             Spacer(modifier = Modifier.height(4.dp))
         }
+    }
     }
 }
 

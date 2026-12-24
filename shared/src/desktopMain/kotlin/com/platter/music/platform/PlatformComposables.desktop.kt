@@ -2060,7 +2060,7 @@ actual fun Modifier.platformHolidayButtonFrost(
 
         clipPath(clipOutlinePath) {
             if (builder != null && !desktopSoftwareRenderDetected) {
-                val bandPx = (if (isStrong) 8.0f else 6.6f).dp.toPx().coerceAtMost(minOf(shaderW, shaderH) * 0.36f)
+                val bandPx = (if (isStrong) 5.8f else 4.8f).dp.toPx().coerceAtMost(minOf(shaderW, shaderH) * 0.36f)
                 val darkQ = (darkMix * 16f).roundToInt().toFloat()
                 val priQ = com.platter.music.ui.holiday.quantizeRgb4(envPri).toFloat()
                 val secQ = com.platter.music.ui.holiday.quantizeRgb4(envSec).toFloat()
@@ -2082,7 +2082,7 @@ actual fun Modifier.platformHolidayButtonFrost(
                     builder.uniform("u_isDark", darkMix)
                     builder.uniform("u_density", density)
                     builder.uniform("u_iceBandPx", bandPx)
-                    builder.uniform("u_frostStrength", 0.92f)
+                    builder.uniform("u_frostStrength", 0.62f)
                     builder.uniform("u_warmGlow", 0.36f)
                     builder.uniform("u_glacierMix", 0.62f)
                     builder.uniform("u_seed", stableSeed)

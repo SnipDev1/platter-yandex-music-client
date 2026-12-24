@@ -825,6 +825,18 @@ internal fun sampleOrbitalRibbonDisplacement(
     return (smoothed * (0.82f + 0.38f * pulseBoost.coerceIn(0f, 1f)) * harmonic).coerceIn(0f, 1f)
 }
 
+internal fun computeOrbitalTransitionAlpha(
+    swipeFraction: Float,
+    swapProgress: Float,
+): Float {
+    val swipe = abs(swipeFraction).coerceIn(0f, 1f)
+    val swapAway = if (swapProgress < 0.999f) (1f - swapProgress.coerceIn(0f, 1f)) else 0f
+    val awayFactor = maxOf(swipe, swapAway).coerceIn(0f, 1f)
+    val t = (awayFactor / 0.55f).coerceIn(0f, 1f)
+    val smooth = t * t * (3f - 2f * t)
+    return (1f - smooth).coerceIn(0f, 1f)
+}
+
 /**
  * 3-ribbon Liquid Glass spectral halo orbiting outside the transparent vinyl disc edge at full 60–120 FPS.
  * Displaces strictly outward from `discR * 1.008f` so gold/silver/bronze medal rings remain crisp.
@@ -840,12 +852,14 @@ fun OrbitalSpectrumHalo(
     coverWhiteness: Float,
     discDiameterFraction: Float = 1f,
     menuFlipProgressProvider: () -> Float = { 0f },
+    transitionAlphaProvider: () -> Float = { 1f },
     modifier: Modifier = Modifier,
 ) {
     val animationsActive = LocalPlatterAnimationsActive.current
     val latestIsPlaying by rememberUpdatedState(isPlaying)
     val latestVisible by rememberUpdatedState(visible)
     val latestRhythmProvider by rememberUpdatedState(rhythmProvider)
+    val latestTransitionAlphaProvider by rememberUpdatedState(transitionAlphaProvider)
 
     val smoothedBands = remember { FloatArray(AudioRhythmSnapshot.SPECTRUM_BAND_COUNT) }
     val paths = remember { Array(3) { Path() } }
@@ -938,8 +952,9 @@ fun OrbitalSpectrumHalo(
                 highPulseRef[0] = smoothExp(highPulseRef[0], rhythm.highPulse, ratePerSec = 16f, dtSec = dt)
                 energyRef[0] = smoothExp(energyRef[0], rhythm.energy, ratePerSec = 9f, dtSec = dt)
 
-                val nextAlphaTarget = if (latestIsPlaying && latestVisible) 1f else 0f
-                val alphaRate = if (nextAlphaTarget > haloAlphaRef[0]) 8.5f else 5.2f
+                val nextAlphaTarget = (if (latestIsPlaying && latestVisible) 1f else 0f) *
+                    latestTransitionAlphaProvider().coerceIn(0f, 1f)
+                val alphaRate = if (nextAlphaTarget > haloAlphaRef[0]) 6.5f else 14f
                 haloAlphaRef[0] = smoothExp(haloAlphaRef[0], nextAlphaTarget, ratePerSec = alphaRate, dtSec = dt)
 
                 timeSecRef[0] += dt * (0.95f + 0.55f * energyRef[0])

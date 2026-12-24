@@ -59,6 +59,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Info
@@ -180,24 +181,24 @@ internal val SleepMoonIconVector: ImageVector by lazy {
         viewportHeight = 24f,
     ).apply {
         path(fill = SolidColor(Color.Black)) {
-            moveTo(13.5f, 3.0f)
+            moveTo(13.11f, 4.08f)
             arcTo(
-                horizontalEllipseRadius = 9.2f,
-                verticalEllipseRadius = 9.2f,
+                horizontalEllipseRadius = 8.0f,
+                verticalEllipseRadius = 8.0f,
                 theta = 0f,
                 isMoreThanHalf = true,
                 isPositiveArc = false,
-                x1 = 20.5f,
-                y1 = 15.5f,
+                x1 = 19.25f,
+                y1 = 15.38f,
             )
             arcTo(
-                horizontalEllipseRadius = 7.4f,
-                verticalEllipseRadius = 7.4f,
+                horizontalEllipseRadius = 6.8f,
+                verticalEllipseRadius = 6.8f,
                 theta = 0f,
                 isMoreThanHalf = false,
                 isPositiveArc = true,
-                x1 = 13.5f,
-                y1 = 3.0f,
+                x1 = 13.11f,
+                y1 = 4.08f,
             )
             close()
         }
@@ -484,9 +485,12 @@ fun TrackMenuSheet(
         }
     }
 
-    val cardFill = if (deckColors.isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.44f)
-    val cardBorder = BorderStroke(0.8.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.56f))
-    val hairlineColor = Color.White.copy(alpha = if (deckColors.isDark) 0.10f else 0.34f)
+    val cardFill = if (deckColors.isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.54f)
+    val cardBorder = BorderStroke(
+        0.8.dp,
+        if (deckColors.isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f),
+    )
+    val hairlineColor = if (deckColors.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.10f)
     val isLocalTrack = track.id.startsWith("local_")
     val lyricsHideAlpha by animateFloatAsState(
         targetValue = if (showLyricsModal) 0f else 1f,
@@ -655,7 +659,7 @@ fun TrackMenuSheet(
                                 .fillMaxWidth()
                                 .verticalScroll(scrollState)
                                 .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
 
@@ -887,14 +891,14 @@ fun TrackMenuSheet(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(18.dp),
                         color = Color.Transparent,
-                        border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.45f)),
+                        border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.32f)),
                         shadowElevation = 0.dp,
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .background(bannerBrush)
-                                .padding(horizontal = 16.dp, vertical = 11.dp),
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             Text(
@@ -991,7 +995,7 @@ fun TrackMenuSheet(
                         }
                     }
 
-                    // 4. Grouped glass actions list
+                    // 4. Grouped glass action cards: Playback/Queue, Track & Info, Destructive/Reaction
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(20.dp),
@@ -1055,7 +1059,20 @@ fun TrackMenuSheet(
                                     onAddToQueue()
                                 },
                             )
-                            HorizontalDivider(color = hairlineColor)
+                        }
+                    }
+
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp),
+                        color = cardFill,
+                        border = cardBorder,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                        ) {
                             MenuSheetRow(
                                 icon = Icons.Rounded.Lyrics,
                                 title = strings.showLyricsAction,
@@ -1065,7 +1082,7 @@ fun TrackMenuSheet(
                             if (onOpenCustomLyrics != null) {
                                 HorizontalDivider(color = hairlineColor)
                                 MenuSheetRow(
-                                    icon = Icons.Rounded.Lyrics,
+                                    icon = Icons.Rounded.Edit,
                                     title = if (isLocalTrack) strings.editLyricsAction() else strings.customLyricsTitle(),
                                     onClick = {
                                         onDismiss()
@@ -1138,8 +1155,21 @@ fun TrackMenuSheet(
                                     )
                                 }
                             }
+                        }
+                    }
+
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp),
+                        color = cardFill,
+                        border = cardBorder,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                        ) {
                             if (removeActionLabel != null && onRemoveAction != null) {
-                                HorizontalDivider(color = hairlineColor)
                                 MenuSheetRow(
                                     icon = Icons.Rounded.DeleteOutline,
                                     title = removeActionLabel,
@@ -1149,15 +1179,15 @@ fun TrackMenuSheet(
                                         onDismiss()
                                     },
                                 )
+                                HorizontalDivider(color = hairlineColor)
                             }
-                            HorizontalDivider(color = hairlineColor)
                             MenuSheetRow(
                                 icon = null,
                                 customLeading = {
                                     CrossedHeartIcon(
                                         isDisliked = isDisliked,
                                         tint = if (isDisliked) colorScheme.error else colorScheme.onSurface,
-                                        modifier = Modifier.size(21.dp),
+                                        modifier = Modifier.size(20.dp),
                                     )
                                 },
                                 title = if (isDisliked) strings.dislikedAction else strings.dislikeAction,
@@ -1168,12 +1198,12 @@ fun TrackMenuSheet(
                                     onDismiss()
                                 },
                             )
-                                }
-                            }
                         }
                     }
                 }
             }
+        }
+        }
         }
         }
         sheetContainerContent()
@@ -1280,7 +1310,7 @@ private fun QuickCircleAction(
         modifier = modifier,
     ) {
         Column(
-            modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+            modifier = Modifier.padding(vertical = 9.dp, horizontal = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Surface(
@@ -1334,24 +1364,29 @@ private fun MenuSheetRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 12.dp),
+            .padding(horizontal = 10.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (customLeading != null) {
-            customLeading()
-        } else if (icon != null) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = when {
-                    !enabled -> colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                    accent -> colorScheme.primary
-                    else -> titleColor
-                },
-                modifier = Modifier.size(20.dp),
-            )
+        Box(
+            modifier = Modifier.size(26.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (customLeading != null) {
+                customLeading()
+            } else if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = when {
+                        !enabled -> colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                        accent -> colorScheme.primary
+                        else -> titleColor
+                    },
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
-        Spacer(modifier = Modifier.width(14.dp))
+        Spacer(modifier = Modifier.width(12.dp))
         Text(
             text = title,
             fontSize = 14.5.sp,

@@ -2442,7 +2442,7 @@ actual fun Modifier.platformHolidayButtonFrost(
 
         clipPath(clipOutlinePath) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null) {
-                val bandPx = (if (isStrong) 8.0f else 6.6f).dp.toPx().coerceAtMost(minOf(shaderW, shaderH) * 0.36f)
+                val bandPx = (if (isStrong) 5.8f else 4.8f).dp.toPx().coerceAtMost(minOf(shaderW, shaderH) * 0.36f)
                 // Bake frost shader into an Offscreen GraphicsLayer (0.5x on panels >=96dp, 0.75x on buttons) to avoid per-frame snoise().
                 val bakeScale = if (minOf(shaderW, shaderH) >= 96f * density) 0.5f else 0.75f
                 val bw = ceil(shaderW * bakeScale).toInt().coerceAtLeast(2)
@@ -2465,7 +2465,7 @@ actual fun Modifier.platformHolidayButtonFrost(
                     shader.setFloatUniform("u_isDark", darkMix)
                     shader.setFloatUniform("u_density", density * bakeScale)
                     shader.setFloatUniform("u_iceBandPx", bandPx * bakeScale)
-                    shader.setFloatUniform("u_frostStrength", 0.92f)
+                    shader.setFloatUniform("u_frostStrength", 0.62f)
                     shader.setFloatUniform("u_warmGlow", 0.36f)
                     shader.setFloatUniform("u_glacierMix", 0.62f)
                     shader.setFloatUniform("u_seed", stableSeed)

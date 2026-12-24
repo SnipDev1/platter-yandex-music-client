@@ -554,6 +554,7 @@ fun ArtistScreen(
                 onOpenAlbum(album)
             },
             onDismiss = { showAllAlbumsSheet = false },
+            useContentBackdrop = false,
         )
     }
 }

@@ -1478,6 +1478,7 @@ fun CollectionScreen(
                 onOpenCrate(album)
             },
             onDismiss = { showAllAlbumsSheet = false },
+            useContentBackdrop = false,
         )
     }
 }
@@ -1693,6 +1694,8 @@ internal fun SharedPullToOpenAlbumsSection(
     }
 }
 
+internal fun distinctAlbumsById(albums: List<Crate>): List<Crate> = albums.distinctBy { it.id }
+
 @Composable
 internal fun AllAlbumsSheet(
     albums: List<Crate>,
@@ -1702,6 +1705,7 @@ internal fun AllAlbumsSheet(
     onSelectAlbum: (Crate) -> Unit,
     onDismiss: () -> Unit,
     backEnabled: Boolean = true,
+    useContentBackdrop: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -1715,10 +1719,11 @@ internal fun AllAlbumsSheet(
     var isSearchOpen by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     val searchFocusRequester = remember { FocusRequester() }
-    val filteredAlbums = remember(albums, query) {
+    val uniqueAlbums = remember(albums) { distinctAlbumsById(albums) }
+    val filteredAlbums = remember(uniqueAlbums, query) {
         val q = query.trim().lowercase()
-        if (q.isEmpty()) albums
-        else albums.filter {
+        if (q.isEmpty()) uniqueAlbums
+        else uniqueAlbums.filter {
             it.title.lowercase().contains(q) || it.subtitle.lowercase().contains(q)
         }
     }
@@ -1865,8 +1870,8 @@ internal fun AllAlbumsSheet(
                         isDark = deckColors.isDark,
                         tint = colorScheme.primary,
                         strong = false,
-                        useContentBackdrop = true,
-                        blurRadius = 12.dp,
+                        useContentBackdrop = useContentBackdrop,
+                        blurRadius = if (useContentBackdrop) 12.dp else 0.dp,
                         refractionThickness = 16.dp,
                         dispersion = 4.4f,
                         shapeOverride = sheetShape,

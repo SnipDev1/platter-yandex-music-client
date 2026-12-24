@@ -62,6 +62,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -392,7 +393,7 @@ internal fun LandscapeNavRail(
                                         val onVar = live?.onSurfaceVariant ?: colorScheme.onSurfaceVariant
                                         lerp(onVar, onPri, selectionWeight)
                                     },
-                                    modifier = Modifier.size(20.dp),
+                                    modifier = Modifier.size(21.dp),
                                 )
                                 LiveTintedText(
                                     text = tabTitle,
@@ -450,7 +451,7 @@ internal fun LandscapeNavRail(
                                 showLyrics -> colorScheme.primary
                                 else -> colorScheme.onSurfaceVariant
                             },
-                            modifier = Modifier.size(17.dp),
+                            modifier = Modifier.size(19.dp),
                         )
                     }
                     Box(
@@ -464,7 +465,7 @@ internal fun LandscapeNavRail(
                             imageVector = Icons.Rounded.MoreHoriz,
                             contentDescription = strings.trackActionsDesc,
                             tint = if (hasCurrentTrack) colorScheme.onSurfaceVariant else colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
-                            modifier = Modifier.size(17.dp),
+                            modifier = Modifier.size(19.dp),
                         )
                     }
                 }
@@ -494,7 +495,7 @@ internal fun LandscapeNavRail(
                                 repeatMode != RepeatMode.OFF -> colorScheme.primary
                                 else -> colorScheme.onSurfaceVariant
                             },
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(19.dp),
                         )
                     }
                 }
@@ -623,105 +624,102 @@ internal fun PortraitBottomNavIsland(
                                     else -> lerp(onSurf, pri, 0.25f)
                                 }
                             },
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(19.dp),
                         )
                     }
                 }
             }
 
-            Surface(
-                shape = CircleShape,
-                color = Color.Transparent,
-                shadowElevation = 0.dp,
-                modifier = Modifier
-                    .weight(1f)
-                    .liquidGlass(
-                        cornerRadius = 28.dp,
-                        isDark = deckColors.isDark,
-                        tint = glassTint,
-                        strong = true,
-                        useContentBackdrop = useLiveContentBackdrop,
-                        blurRadius = if (useLiveContentBackdrop) 12.dp else 0.dp,
-                        refractionThickness = 18.dp,
-                        dispersion = 4.4f,
-                        shapeOverride = CircleShape,
-                        backdropMinIntervalMs = 56L,
-                    ),
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.Center,
             ) {
-                BoxWithConstraints(modifier = Modifier.padding(3.dp)) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Transparent,
+                    shadowElevation = 0.dp,
+                    modifier = Modifier
+                        .height(44.dp)
+                        .wrapContentWidth()
+                        .liquidGlass(
+                            cornerRadius = 22.dp,
+                            isDark = deckColors.isDark,
+                            tint = glassTint,
+                            strong = true,
+                            useContentBackdrop = useLiveContentBackdrop,
+                            blurRadius = if (useLiveContentBackdrop) 12.dp else 0.dp,
+                            refractionThickness = 18.dp,
+                            dispersion = 4.4f,
+                            shapeOverride = CircleShape,
+                            backdropMinIntervalMs = 56L,
+                        ),
+                ) {
                     val tabCount = PlatterTab.entries.size
-                    val tabWidth = maxWidth / tabCount
+                    val tabWidth = 48.dp
                     val indicatorAlphaState = animateFloatAsState(
                         targetValue = if (isSearchActive) 0f else 1f,
                         animationSpec = tween(200),
                         label = "navIslandAlpha",
                     )
-                    Box(modifier = Modifier.fillMaxWidth()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .padding(3.dp),
+                    ) {
                         Box(
                             modifier = Modifier
-                                .matchParentSize()
-                                .graphicsLayer { alpha = indicatorAlphaState.value },
+                                .width(tabWidth * tabCount)
+                                .fillMaxHeight(),
                         ) {
-                            val liveAccentProvider = com.platter.music.ui.theme.LocalPlatterLiveAccentProvider.current
-                            val navPrimaryFallback = colorScheme.primary
                             Box(
                                 modifier = Modifier
-                                    .fillMaxHeight()
-                                    .width(tabWidth)
-                                    .graphicsLayer {
-                                        val livePage = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
-                                            .coerceIn(0f, (tabCount - 1).toFloat())
-                                        translationX = tabWidth.toPx() * livePage
-                                    }
-                                    .clip(CircleShape),
+                                    .matchParentSize()
+                                    .graphicsLayer { alpha = indicatorAlphaState.value },
                             ) {
-                                androidx.compose.foundation.Canvas(
-                                    modifier = Modifier.fillMaxHeight().width(tabWidth),
+                                val liveAccentProvider = com.platter.music.ui.theme.LocalPlatterLiveAccentProvider.current
+                                val navPrimaryFallback = colorScheme.primary
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .width(tabWidth)
+                                        .graphicsLayer {
+                                            val livePage = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                                                .coerceIn(0f, (tabCount - 1).toFloat())
+                                            translationX = tabWidth.toPx() * livePage
+                                        }
+                                        .clip(CircleShape),
                                 ) {
-                                    val accent = liveAccentProvider?.invoke()?.primary ?: navPrimaryFallback
-                                    drawRect(accent.copy(alpha = 0.90f))
+                                    androidx.compose.foundation.Canvas(
+                                        modifier = Modifier.fillMaxHeight().width(tabWidth),
+                                    ) {
+                                        val accent = liveAccentProvider?.invoke()?.primary ?: navPrimaryFallback
+                                        drawRect(accent.copy(alpha = 0.90f))
+                                    }
                                 }
                             }
-                        }
-                        Row(modifier = Modifier.fillMaxWidth()) {
-                            val tabLiveAccent = LocalPlatterLiveAccentProvider.current
-                            PlatterTab.entries.forEachIndexed { index, tab ->
-                                val isSelected = !isSearchActive && settledTabIdx == index
-                                val tabTitle = if (tab == PlatterTab.PLAYER) strings.tabPlayer else strings.tabCollection
-                                Row(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(CircleShape)
-                                        .clickable(enabled = navInteractive) { onSelectTab(index) }
-                                        .padding(vertical = 6.dp, horizontal = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center,
-                                ) {
-                                    LiveTintedIcon(
-                                        imageVector = tab.icon,
-                                        contentDescription = tabTitle,
-                                        tintProvider = {
-                                            val live = tabLiveAccent?.invoke()
-                                            if (isSelected) (live?.onPrimary ?: colorScheme.onPrimary) else (live?.onSurface ?: colorScheme.onSurface)
-                                        },
-                                        modifier = Modifier.size(15.dp),
-                                    )
-                                    Spacer(modifier = Modifier.width(5.dp))
-                                    LiveTintedText(
-                                        text = tabTitle,
-                                        style = LocalTextStyle.current.merge(
-                                            androidx.compose.ui.text.TextStyle(
-                                                fontSize = 12.sp,
-                                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                            ),
-                                        ),
-                                        colorProvider = {
-                                            val live = tabLiveAccent?.invoke()
-                                            if (isSelected) (live?.onPrimary ?: colorScheme.onPrimary) else (live?.onSurface ?: colorScheme.onSurface)
-                                        },
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                            Row(modifier = Modifier.fillMaxHeight()) {
+                                val tabLiveAccent = LocalPlatterLiveAccentProvider.current
+                                PlatterTab.entries.forEachIndexed { index, tab ->
+                                    val isSelected = !isSearchActive && settledTabIdx == index
+                                    val tabTitle = if (tab == PlatterTab.PLAYER) strings.tabPlayer else strings.tabCollection
+                                    Box(
+                                        modifier = Modifier
+                                            .width(tabWidth)
+                                            .fillMaxHeight()
+                                            .clip(CircleShape)
+                                            .clickable(enabled = navInteractive) { onSelectTab(index) },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        LiveTintedIcon(
+                                            imageVector = tab.icon,
+                                            contentDescription = tabTitle,
+                                            tintProvider = {
+                                                val live = tabLiveAccent?.invoke()
+                                                if (isSelected) (live?.onPrimary ?: colorScheme.onPrimary) else (live?.onSurface ?: colorScheme.onSurface)
+                                            },
+                                            modifier = Modifier.size(21.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -780,7 +778,7 @@ internal fun PortraitBottomNavIsland(
                                     else -> lerp(onVar, pri, 0.22f)
                                 }
                             },
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(19.dp),
                         )
                     }
                 }

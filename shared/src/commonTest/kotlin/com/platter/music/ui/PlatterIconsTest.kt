@@ -5,6 +5,7 @@ import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
@@ -51,7 +52,9 @@ import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.ui.unit.dp
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class PlatterIconsTest {
@@ -105,11 +108,16 @@ class PlatterIconsTest {
             Icons.AutoMirrored.Rounded.Login,
             Icons.AutoMirrored.Rounded.PlaylistAdd,
             Icons.AutoMirrored.Rounded.PlaylistPlay,
+            Icons.AutoMirrored.Rounded.Send,
             Icons.AutoMirrored.Rounded.VolumeDown,
             Icons.AutoMirrored.Rounded.VolumeOff,
             Icons.AutoMirrored.Rounded.VolumeUp,
         )
         for (icon in icons) {
+            assertEquals(24.dp, icon.defaultWidth, "Expected 24.dp defaultWidth for ${icon.name}")
+            assertEquals(24.dp, icon.defaultHeight, "Expected 24.dp defaultHeight for ${icon.name}")
+            assertEquals(24f, icon.viewportWidth, "Expected 24f viewportWidth for ${icon.name}")
+            assertEquals(24f, icon.viewportHeight, "Expected 24f viewportHeight for ${icon.name}")
             assertTrue(icon.root.size > 0, "Expected non-empty vector paths for ${icon.name}")
         }
     }

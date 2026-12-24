@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -39,6 +41,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ImageBitmapConfig
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TileMode
@@ -2233,23 +2236,27 @@ private fun DrawScope.drawPineIceBevelOutline(
     envPrimary: Color,
     envSecondary: Color,
 ) {
-    val sizeChanged = cache.outline == null || cache.lastW != size.width || cache.lastH != size.height || cache.lastDensity != density
+    val isDynamicShape = shape !is CornerBasedShape && shape !== RectangleShape && shape !== CircleShape
+    val sizeChanged = isDynamicShape || cache.outline == null || cache.lastW != size.width || cache.lastH != size.height || cache.lastDensity != density
     val outline = if (sizeChanged) {
-        shape.createOutline(size, layoutDirection, this).also {
-            cache.outline = it
+        val nextOutline = shape.createOutline(size, layoutDirection, this)
+        val outlineChanged = cache.outline != nextOutline || cache.lastW != size.width || cache.lastH != size.height || cache.lastDensity != density
+        if (outlineChanged) {
+            cache.outline = nextOutline
             cache.lastW = size.width
             cache.lastH = size.height
             cache.lastDensity = density
             cachedPath.reset()
-            if (it !is Outline.Rounded ||
-                it.roundRect.topLeftCornerRadius != it.roundRect.topRightCornerRadius ||
-                it.roundRect.topLeftCornerRadius != it.roundRect.bottomLeftCornerRadius ||
-                it.roundRect.topLeftCornerRadius != it.roundRect.bottomRightCornerRadius
+            if (nextOutline !is Outline.Rounded ||
+                nextOutline.roundRect.topLeftCornerRadius != nextOutline.roundRect.topRightCornerRadius ||
+                nextOutline.roundRect.topLeftCornerRadius != nextOutline.roundRect.bottomLeftCornerRadius ||
+                nextOutline.roundRect.topLeftCornerRadius != nextOutline.roundRect.bottomRightCornerRadius
             ) {
-                cachedPath.addOutline(it)
+                cachedPath.addOutline(nextOutline)
             }
             cache.stroke = Stroke(width = 0.75.dp.toPx())
         }
+        nextOutline
     } else {
         cache.outline!!
     }
@@ -2260,8 +2267,8 @@ private fun DrawScope.drawPineIceBevelOutline(
         val baseBottom = if (elementIsDark) Color(0xFF3E9AD4) else Color(0xFFBCE6FF)
         val adaptedTop = lerp(envPrimary, Color.White, if (elementIsDark) 0.42f else 0.12f)
         val adaptedBottom = lerp(envSecondary, Color(0xFFB8E2FF), if (elementIsDark) 0.25f else 0.35f)
-        val topColor = lerp(baseTop, adaptedTop, 0.62f).copy(alpha = if (elementIsDark) 0.30f else 0.28f)
-        val bottomColor = lerp(baseBottom, adaptedBottom, 0.62f).copy(alpha = if (elementIsDark) 0.16f else 0.24f)
+        val topColor = lerp(baseTop, adaptedTop, 0.62f).copy(alpha = if (elementIsDark) 0.20f else 0.20f)
+        val bottomColor = lerp(baseBottom, adaptedBottom, 0.62f).copy(alpha = if (elementIsDark) 0.12f else 0.16f)
         Brush.verticalGradient(0f to topColor, 0.65f to bottomColor, 1f to bottomColor).also {
             cache.brush = it
             cache.lastIsDark = elementIsDark

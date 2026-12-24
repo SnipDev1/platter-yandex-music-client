@@ -1,0 +1,127 @@
+package com.platter.music.ui
+
+import com.platter.music.domain.model.Crate
+import com.platter.music.domain.model.CrateType
+import com.platter.music.domain.model.Track
+import com.platter.music.ui.collection.distinctAlbumsById
+import com.platter.music.ui.player.extractAlbumArtistDisplay
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PlatterNavigationStateTest {
+    @Test
+    fun resolveIsSearchScreenVisible_requiresSearchOnBareCollectionWithNoOverlays() {
+        assertTrue(
+            resolveIsSearchScreenVisible(
+                showSearch = true,
+                isCollectionTabActive = true,
+                openedArtistId = null,
+                openedCrate = null,
+                activeAllAlbumsRequest = null,
+            ),
+        )
+        assertFalse(
+            resolveIsSearchScreenVisible(
+                showSearch = false,
+                isCollectionTabActive = true,
+                openedArtistId = null,
+                openedCrate = null,
+                activeAllAlbumsRequest = null,
+            ),
+        )
+        // Search -> Artist keeps showSearch=true for Back navigation while reporting false for switcher/backdrop/pager lock
+        assertFalse(
+            resolveIsSearchScreenVisible(
+                showSearch = true,
+                isCollectionTabActive = true,
+                openedArtistId = 12345L,
+                openedCrate = null,
+                activeAllAlbumsRequest = null,
+            ),
+        )
+        assertFalse(
+            resolveIsSearchScreenVisible(
+                showSearch = true,
+                isCollectionTabActive = true,
+                openedArtistId = null,
+                openedCrate = Crate(id = "alb_1", type = CrateType.ALBUM, title = "Album"),
+                activeAllAlbumsRequest = null,
+            ),
+        )
+        assertFalse(
+            resolveIsSearchScreenVisible(
+                showSearch = true,
+                isCollectionTabActive = true,
+                openedArtistId = null,
+                openedCrate = null,
+                activeAllAlbumsRequest = "all_albums",
+            ),
+        )
+        assertFalse(
+            resolveIsSearchScreenVisible(
+                showSearch = true,
+                isCollectionTabActive = false,
+                openedArtistId = null,
+                openedCrate = null,
+                activeAllAlbumsRequest = null,
+            ),
+        )
+    }
+
+    @Test
+    fun extractAlbumArtistDisplay_stripsYearFallsBackToTracksAndHandlesBlank() {
+        fun albumCrate(subtitle: String) = Crate(
+            id = "alb_1",
+            type = CrateType.ALBUM,
+            title = "Album Title",
+            subtitle = subtitle,
+        )
+
+        assertEquals(
+            "Daft Punk",
+            extractAlbumArtistDisplay(albumCrate("Daft Punk · 2013")),
+        )
+        assertEquals(
+            "Artist A, Artist B",
+            extractAlbumArtistDisplay(albumCrate("Artist A, Artist B · 2021")),
+        )
+        assertEquals(
+            "Fallback Artist",
+            extractAlbumArtistDisplay(
+                crate = albumCrate("2024"),
+                fallbackTracks = listOf(Track(id = "t1", title = "Song", artists = "  Fallback Artist  ")),
+            ),
+        )
+        assertEquals(
+            "Fallback Artist",
+            extractAlbumArtistDisplay(
+                crate = albumCrate("   "),
+                fallbackTracks = listOf(Track(id = "t1", title = "Song", artists = "Fallback Artist")),
+            ),
+        )
+        assertEquals(
+            "",
+            extractAlbumArtistDisplay(
+                crate = albumCrate("2024"),
+                fallbackTracks = listOf(Track(id = "t1", title = "Song", artists = "   ")),
+            ),
+        )
+        assertEquals("", extractAlbumArtistDisplay(albumCrate("")))
+    }
+
+    @Test
+    fun distinctAlbumsById_deduplicatesByIdPreservingFirstSeenOrder() {
+        val a1 = Crate(id = "alb_1", type = CrateType.ALBUM, title = "First")
+        val a2 = Crate(id = "alb_2", type = CrateType.ALBUM, title = "Second")
+        val a1Dup = Crate(id = "alb_1", type = CrateType.ALBUM, title = "Duplicate First")
+        val a3 = Crate(id = "alb_3", type = CrateType.ALBUM, title = "Third")
+        val a2Dup = Crate(id = "alb_2", type = CrateType.ALBUM, title = "Duplicate Second")
+
+        assertTrue(distinctAlbumsById(emptyList()).isEmpty())
+        val deduped = distinctAlbumsById(listOf(a1, a2, a1Dup, a3, a2Dup))
+        assertEquals(listOf("alb_1", "alb_2", "alb_3"), deduped.map { it.id })
+        assertEquals(listOf("First", "Second", "Third"), deduped.map { it.title })
+    }
+}

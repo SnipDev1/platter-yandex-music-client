@@ -210,9 +210,15 @@ fun main(args: Array<String>) {
     container.repository.onWarmCoverUrls = { urls ->
         val loader = SingletonImageLoader.get(PlatformContext.INSTANCE)
         for (url in urls) {
+            val targetSize = when {
+                url.endsWith("/200x200", ignoreCase = true) -> 200
+                url.endsWith("/300x300", ignoreCase = true) -> 300
+                else -> 600
+            }
             loader.enqueue(
                 ImageRequest.Builder(PlatformContext.INSTANCE)
                     .data(url)
+                    .size(targetSize)
                     .memoryCachePolicy(CachePolicy.ENABLED)
                     .diskCachePolicy(CachePolicy.ENABLED)
                     .build(),

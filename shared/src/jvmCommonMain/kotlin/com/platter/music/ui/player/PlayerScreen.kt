@@ -168,6 +168,7 @@ import com.platter.music.ui.components.LocalIsFckCensorTrack
 import com.platter.music.ui.components.LocalPopularTrackIds
 import com.platter.music.ui.components.OrbitalSpectrumHalo
 import com.platter.music.ui.components.VinylTrackCover
+import com.platter.music.ui.components.computeOrbitalTransitionAlpha
 import com.platter.music.ui.components.resolveDiscMedalStyle
 import com.platter.music.ui.holiday.HolidaySnowDepthSlot
 import com.platter.music.ui.theme.GlassCircleButton
@@ -553,6 +554,7 @@ fun PlayerScreen(
                 }
             },
     ) {
+        val viewportWidthPx = constraints.maxWidth.toFloat()
         val isLandscape = maxWidth > maxHeight && maxWidth >= 520.dp
         val compactLandscape = isLandscape && maxHeight < 430.dp
 
@@ -561,8 +563,8 @@ fun PlayerScreen(
                 modifier = Modifier.fillMaxSize(),
                 heartCount = if (isLandscape) 10 else 8,
                 intensity = 0.88f,
-                beatProvider = beatPulseProvider,
-                active = playerState.isPlaying && !showLyrics && !isMenuFlipping,
+                beatProvider = { if (playerState.isPlaying) beatPulseProvider() else 0f },
+                active = !showLyrics && !isMenuFlipping,
             )
         }
 
@@ -893,6 +895,7 @@ fun PlayerScreen(
                     swipeFractionState = swipeFractionState,
                     buttonSwipeTrigger = buttonSwipeTrigger,
                     holdSeekDirectionProvider = { holdSeekDirectionState.intValue },
+                    viewportWidthPx = viewportWidthPx,
                     modifier = Modifier
                         .weight(leftWeight)
                         .fillMaxHeight()
@@ -1067,6 +1070,7 @@ fun PlayerScreen(
                     swipeFractionState = swipeFractionState,
                     buttonSwipeTrigger = buttonSwipeTrigger,
                     holdSeekDirectionProvider = { holdSeekDirectionState.intValue },
+                    viewportWidthPx = viewportWidthPx,
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
@@ -1210,6 +1214,7 @@ private fun PlayerDeckStage(
     swipeFractionState: MutableFloatState? = null,
     buttonSwipeTrigger: Pair<Int, Int> = 0 to 0,
     holdSeekDirectionProvider: () -> Int = { 0 },
+    viewportWidthPx: Float = 0f,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -1243,6 +1248,12 @@ private fun PlayerDeckStage(
                 isPersonalTop = false,
             )
         }
+        val deckAnimationsActive = LocalPlatterAnimationsActive.current
+        val swapProgressState = remember { mutableFloatStateOf(1f) }
+        val deckSwipeFraction = swipeFractionState ?: remember { mutableFloatStateOf(0f) }
+        val hasPendingSwap = playerState.recordSwapEpoch > lastAnimatedSwapEpoch &&
+            playerState.recordSwapEpoch > 0 &&
+            deckAnimationsActive
         Box(
             modifier = Modifier
                 .size(deckSize)
@@ -1261,6 +1272,13 @@ private fun PlayerDeckStage(
                 coverWhiteness = playerState.coverWhiteness,
                 discDiameterFraction = 1f / 1.48f,
                 menuFlipProgressProvider = menuFlipProgressProvider,
+                transitionAlphaProvider = {
+                    val effectiveSwap = if (hasPendingSwap) 0f else swapProgressState.floatValue
+                    computeOrbitalTransitionAlpha(
+                        swipeFraction = deckSwipeFraction.floatValue,
+                        swapProgress = effectiveSwap,
+                    )
+                },
                 modifier = Modifier
                     .requiredSize(deckSize * 1.48f)
                     .graphicsLayer {
@@ -1374,7 +1392,6 @@ private fun PlayerDeckStage(
                 }
             }
 
-            val deckAnimationsActive = LocalPlatterAnimationsActive.current
             var lastWheelSeekAtMs by remember { mutableStateOf(0L) }
             var wheelAccumTargetMs by remember { mutableStateOf(0L) }
             Box(
@@ -1441,10 +1458,12 @@ private fun PlayerDeckStage(
                         onScrubVelocity = onScrubVelocity,
                         onCommitLiveSwipeNext = onCommitLiveSwipeNext,
                         onCommitLiveSwipePrev = onCommitLiveSwipePrev,
-                        swipeFractionState = swipeFractionState,
+                        swipeFractionState = deckSwipeFraction,
                         buttonSwipeTrigger = buttonSwipeTrigger,
                         holdSeekDirectionProvider = holdSeekDirectionProvider,
                         shadowAlphaProvider = { computeDiscFlipHaloAlpha(menuFlipProgressProvider()) },
+                        viewportWidthPx = viewportWidthPx,
+                        swapProgressState = swapProgressState,
                         onWheelSeekDeltaMs = if (uiActions.isDesktop && !controlsLocked && playerState.durationMs > 0L) {
                             { deltaMs ->
                                 val now = System.currentTimeMillis()
@@ -1457,7 +1476,7 @@ private fun PlayerDeckStage(
                         } else {
                             null
                         },
-                        trackKey = "${playerState.currentIndex}:${track?.id.orEmpty()}",
+                        trackKey = track?.id ?: track?.coverUrl(600),
                         hasNextTrack = !skipLocked && playerState.hasNextTrack,
                         hasPrevTrack = !skipLocked && playerState.hasPrevTrack,
                         controlsLocked = controlsLocked,

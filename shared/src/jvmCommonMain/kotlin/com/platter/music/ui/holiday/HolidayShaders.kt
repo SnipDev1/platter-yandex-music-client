@@ -57,7 +57,7 @@ half4 main(float2 fragCoord) {
     float edgeDist = max(centered.x, centered.y);
     float cornerDist = length(max(centered - 0.44, 0.0));
 
-    if (edgeDist < 0.52 && cornerDist <= 0.001) {
+    if (edgeDist < 0.72 && cornerDist <= 0.001) {
         return half4(0.0);
     }
 
@@ -67,15 +67,15 @@ half4 main(float2 fragCoord) {
     float n3 = snoise(p * 22.0 + float2(-2.3, 4.1 + t * 0.15)) * 0.5 + 0.5;
     float mist = clamp(n1 * 0.56 + n2 * 0.30 + n3 * 0.14, 0.0, 1.0);
 
-    float env = smoothstep(0.68, 1.06, edgeDist + (mist - 0.45) * 0.16) * 0.42
-              + smoothstep(0.14, 0.86, cornerDist + (mist - 0.45) * 0.18) * 0.58;
+    float env = smoothstep(0.80, 1.04, edgeDist + (mist - 0.45) * 0.14) * 0.42
+              + smoothstep(0.22, 0.86, cornerDist + (mist - 0.45) * 0.16) * 0.58;
 
     float topWarm = smoothstep(0.40, 0.0, uv.y) * u_warmMix;
     float3 crispWhite = mix(u_frostColor, float3(0.92, 0.96, 1.00), 0.62);
     float3 rgb = mix(u_frostColor, crispWhite, smoothstep(0.62, 0.95, mist) * 0.24);
     rgb = mix(rgb, u_warmTint, topWarm * 0.48 + (1.0 - n1) * 0.22);
 
-    float alpha = clamp(env * (0.16 + 0.18 * mist) * u_strength, 0.0, 0.30);
+    float alpha = clamp(env * (0.12 + 0.14 * mist) * u_strength, 0.0, 0.18);
     return half4(rgb * alpha, alpha);
 }
 """
@@ -120,8 +120,8 @@ half4 main(float2 fragCoord) {
     float insetDp = max(-dist, 0.0) / dens;
     float2 edgeDp = min(coordDp, resDp - coordDp);
     float cornerDistDp = length(max(edgeDp, float2(0.0)));
-    float cornerReachDp = mix(12.0, 78.0, panelFactor);
-    float maxEdgeDp = mix(12.0, 28.0, panelFactor);
+    float cornerReachDp = mix(7.5, 32.0, panelFactor);
+    float maxEdgeDp = mix(6.5, 11.0, panelFactor);
     if (insetDp > maxEdgeDp && cornerDistDp > cornerReachDp * 1.15) {
         return half4(0.0);
     }
@@ -134,25 +134,25 @@ half4 main(float2 fragCoord) {
     float vein = exp(-abs(nDetail + nFine * 0.42) * 5.8);
     float facet = clamp(abs(nMacro - 0.5) * 1.8 + vein * 0.65, 0.0, 1.0);
 
-    float topBias = 1.0 - smoothstep(0.0, min(resDp.y * 0.78, 36.0), coordDp.y);
+    float topBias = 1.0 - smoothstep(0.0, min(resDp.y * 0.72, 24.0), coordDp.y);
 
-    // Compact buttons: prominent translucent sculpted glacial crust + internal ice veins, zero white halo
-    float cBand = clamp(u_iceBandPx / dens, 5.6, 8.8);
-    float cReach = cBand * (0.76 + 0.44 * topBias);
-    float cBody = (1.0 - smoothstep(0.0, cReach, insetDp + (1.0 - facet) * 2.0)) * (0.64 + 0.36 * vein);
-    float cVeins = vein * (1.0 - smoothstep(0.0, cReach * 1.28, insetDp)) * 0.42;
+    // Compact buttons: subtle translucent glacial rim + crisp ice veins, zero white halo
+    float cBand = clamp(u_iceBandPx / dens, 3.8, 6.2);
+    float cReach = cBand * (0.76 + 0.38 * topBias);
+    float cBody = (1.0 - smoothstep(0.0, cReach, insetDp + (1.0 - facet) * 1.6)) * (0.64 + 0.36 * vein);
+    float cVeins = vein * (1.0 - smoothstep(0.0, cReach * 1.24, insetDp)) * 0.36;
     float cMask = clamp(cBody + cVeins, 0.0, 1.0);
 
-    // Translucent panels: frozen glacial ice-crust shelf along top & 4 corners with internal fracture veins
-    float cCorner = 1.0 - smoothstep(0.0, 78.0, cornerDistDp + (nMacro - 0.5) * 22.0);
-    float topShelf = (1.0 - smoothstep(0.0, 34.0, coordDp.y)) * (1.0 - smoothstep(0.0, 26.0, insetDp + (nMacro - 0.5) * 10.0));
-    float pRim = (1.0 - smoothstep(0.0, 12.0, insetDp + (1.0 - facet) * 4.5)) * (0.48 + 0.52 * vein);
-    float pIce = clamp(max(max(cCorner * 0.90, topShelf * 0.84) * (0.56 + 0.44 * facet), pRim * 0.72) + vein * cCorner * 0.36, 0.0, 1.0);
+    // Translucent panels: subtle frosted corner & edge rim without intruding into content
+    float cCorner = 1.0 - smoothstep(0.0, 32.0, cornerDistDp + (nMacro - 0.5) * 8.0);
+    float topShelf = (1.0 - smoothstep(0.0, 16.0, coordDp.y)) * (1.0 - smoothstep(0.0, 11.0, insetDp + (nMacro - 0.5) * 4.0));
+    float pRim = (1.0 - smoothstep(0.0, 11.0, insetDp + (1.0 - facet) * 2.5)) * (0.52 + 0.48 * vein);
+    float pIce = clamp(max(max(cCorner * 0.90, topShelf * 0.80) * (0.56 + 0.44 * facet), pRim * 0.74) + vein * cCorner * 0.30, 0.0, 1.0);
 
-    float crispEdge = (1.0 - smoothstep(0.0, 1.25, insetDp)) * (0.65 + 0.35 * facet);
+    float crispEdge = (1.0 - smoothstep(0.0, 1.15, insetDp)) * (0.65 + 0.35 * facet);
     float cov = mix(cMask, pIce, panelFactor);
-    float alpha = (cov * mix(0.42, 0.40, panelFactor) + crispEdge * mix(0.18, 0.14, panelFactor)) * u_frostStrength;
-    alpha = clamp(alpha, 0.0, mix(0.48, 0.46, panelFactor));
+    float alpha = (cov * mix(0.22, 0.20, panelFactor) + crispEdge * mix(0.10, 0.08, panelFactor)) * u_frostStrength;
+    alpha = clamp(alpha, 0.0, 0.26);
     if (alpha <= 0.004) return half4(0.0);
 
     float3 envPri = mix(u_envPrimary * 0.78, mix(u_envPrimary, float3(0.76, 0.90, 1.00), 0.22), u_isDark);
@@ -186,7 +186,7 @@ half4 main(float2 fragCoord) {
     float rSafe = max(u_radius, 1.0);
     float2 p = (fragCoord - u_center) / rSafe;
     float r = length(p);
-    if (r < 0.58 || r > 0.998) {
+    if (r < 0.76 || r > 0.998) {
         return half4(0.0);
     }
 
@@ -199,19 +199,19 @@ half4 main(float2 fragCoord) {
     float nEdge = nMacro * 0.55 + nDetail * 0.45;
     float grooveCatch = 0.72 + 0.28 * sin(r * 175.0);
 
-    // 1. Silky satin outer-groove frost patches rotating with the vinyl grooves
-    float outerSoft = smoothstep(0.58, 0.94, r) * (1.0 - smoothstep(0.968, 0.994, r));
-    float groovePatch = smoothstep(0.28, 0.78, nMacro * 0.65 + nDetail * 0.35);
-    float grooveAlpha = outerSoft * groovePatch * grooveCatch * mix(0.25, 0.22, u_isDark);
+    // 1. Subtle satin outer-groove frost patches rotating with the vinyl grooves
+    float outerSoft = smoothstep(0.76, 0.94, r) * (1.0 - smoothstep(0.968, 0.994, r));
+    float groovePatch = smoothstep(0.32, 0.78, nMacro * 0.65 + nDetail * 0.35);
+    float grooveAlpha = outerSoft * groovePatch * grooveCatch * mix(0.14, 0.12, u_isDark);
 
-    // 2. Organic satin frost along the vinyl disc's outer edges
-    float edgeRimBand = smoothstep(0.90, 0.972, r) * (1.0 - smoothstep(0.988, 0.997, r));
-    float edgeCrispCatch = smoothstep(0.962, 0.986, r) * (1.0 - smoothstep(0.991, 0.998, r));
+    // 2. Neat satin frost along the vinyl disc's outer rim
+    float edgeRimBand = smoothstep(0.93, 0.976, r) * (1.0 - smoothstep(0.985, 0.997, r));
+    float edgeCrispCatch = smoothstep(0.966, 0.986, r) * (1.0 - smoothstep(0.991, 0.998, r));
     float2 safeP = p / max(r, 0.001);
     float2 tiltLight = normalize(float2(-0.55 + u_lightTilt.x, -0.65 + u_lightTilt.y));
     float tiltCatch = 0.70 + 0.30 * max(0.0, dot(safeP, tiltLight));
     float edgeMod = 0.45 + 0.55 * nEdge;
-    float edgeAlpha = (edgeRimBand * edgeMod * mix(0.30, 0.27, u_isDark) + edgeCrispCatch * tiltCatch * mix(0.22, 0.20, u_isDark));
+    float edgeAlpha = (edgeRimBand * edgeMod * mix(0.18, 0.16, u_isDark) + edgeCrispCatch * tiltCatch * mix(0.14, 0.12, u_isDark));
 
     float3 envBlend = mix(u_envPrimary, u_envSecondary, nEdge);
     float3 envAdapted = mix(envBlend * 0.82, mix(envBlend, float3(0.86, 0.95, 1.00), 0.24), u_isDark);
@@ -222,7 +222,7 @@ half4 main(float2 fragCoord) {
     float highlightMix = clamp(0.35 * nDetail + edgeCrispCatch * 0.65, 0.0, 1.0);
     float3 rgb = mix(iceCol, brightIce, highlightMix);
 
-    float maxEdgeA = mix(0.38, 0.34, u_isDark);
+    float maxEdgeA = mix(0.22, 0.20, u_isDark);
     float alpha = clamp(max(grooveAlpha, 0.0) + edgeAlpha, 0.0, maxEdgeA);
     return half4(rgb * alpha, alpha);
 }

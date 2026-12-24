@@ -647,7 +647,10 @@ class DesktopShadersTest {
                                 val scaledCenterA = (scaledBmp.getColor(110, 32) ushr 24) and 0xFF
                                 val scaledCornerA = (scaledBmp.getColor(4, 3) ushr 24) and 0xFF
                                 assertTrue("Scaled panel center must stay clear (scaledCenterA=$scaledCenterA)", scaledCenterA < 16)
-                                assertTrue("Scaled expanding corner must preserve corner frost (scaledCornerA=$scaledCornerA)", scaledCornerA > 12)
+                                assertTrue(
+                                    "Scaled expanding corner must preserve subtle R1.3 corner frost (scaledCornerA=$scaledCornerA)",
+                                    scaledCornerA >= 6 && scaledCornerA > scaledCenterA,
+                                )
                             } finally {
                                 scaledBmp.close()
                             }
@@ -658,6 +661,91 @@ class DesktopShadersTest {
                 }
             } finally {
                 bmp.close()
+            }
+        }
+    }
+
+    @Test
+    fun `light theme vinyl shaders render dark translucent obsidian glass`() {
+        val vinylEffect = DesktopShaderCache.vinylDiscEffect!!
+        val vinylRefractEffect = DesktopShaderCache.vinylDiscRefractEffect!!
+        val vAlb = DesktopVinylTextureCache.shader("textures/vinyl_albedo.png")!!
+        val vNorm = DesktopVinylTextureCache.shader("textures/vinyl_normal.png")!!
+        val rNorm = DesktopVinylTextureCache.shader("textures/ring_normal.png")!!
+
+        Surface.makeRasterN32Premul(96, 96).use { surface ->
+            val bitmap = Bitmap().apply { allocN32Pixels(96, 96) }
+            try {
+                // Direct fallback shader in light mode (uIsDark = 0f)
+                val vinylBuilder = RuntimeShaderBuilder(vinylEffect).apply {
+                    child("uVinylAlbedo", vAlb)
+                    child("uVinylNormal", vNorm)
+                    child("uRingAlbedo", vAlb)
+                    child("uRingNormal", rNorm)
+                    uniform("uCenter", 48f, 48f)
+                    uniform("uRadius", 40f)
+                    uniform("uTexSize", DesktopVinylTextureCache.TEX_SIZE)
+                    uniform("uAngleRad", 0.5f)
+                    uniform("uLightTilt", 0.1f, -0.05f)
+                    uniform("uRingMode", 0f)
+                    uniform("uIsDark", 0f)
+                    uniform("uEnvColor", 0.85f, 0.88f, 0.94f)
+                    uniform("uEnvSecondary", 0.78f, 0.84f, 0.92f)
+                    uniform("uWhiteRainbow", 0f)
+                }
+                val vinylShader = vinylBuilder.makeShader()
+                val vinylPaint = Paint().apply { shader = vinylShader }
+                surface.canvas.clear(0)
+                surface.canvas.drawRect(Rect.makeWH(96f, 96f), vinylPaint)
+                vinylPaint.close()
+                vinylShader.close()
+                vinylBuilder.close()
+                assertTrue(surface.readPixels(bitmap, 0, 0))
+                val directGroovePx = bitmap.getColor(48 + 28, 48)
+                val directA = (directGroovePx ushr 24) and 0xFF
+                val directLuma = (
+                    ((directGroovePx ushr 16) and 0xFF) * 0.299f +
+                        ((directGroovePx ushr 8) and 0xFF) * 0.587f +
+                        (directGroovePx and 0xFF) * 0.114f
+                    ) / 255f
+                assertTrue("Light-theme obsidian vinyl must be translucent ($directA)", directA in 90..235)
+                assertTrue("Light-theme obsidian vinyl must render dark, not milky white (luma=$directLuma)", directLuma < 0.45f)
+
+                // Refract shader in light mode over bright backdrop (uIsDark = 0f)
+                val refractBuilder = RuntimeShaderBuilder(vinylRefractEffect).apply {
+                    child("uVinylAlbedo", vAlb)
+                    child("uVinylNormal", vNorm)
+                    child("uRingAlbedo", vAlb)
+                    child("uRingNormal", rNorm)
+                    uniform("u_resolution", 96f, 96f)
+                    uniform("uCenter", 48f, 48f)
+                    uniform("uRadius", 40f)
+                    uniform("uTexSize", DesktopVinylTextureCache.TEX_SIZE)
+                    uniform("uAngleRad", 0.5f)
+                    uniform("uLightTilt", 0.1f, -0.05f)
+                    uniform("uRingMode", 0f)
+                    uniform("uIsDark", 0f)
+                    uniform("uEnvPrimary", 0.88f, 0.90f, 0.96f)
+                    uniform("uEnvSecondary", 0.82f, 0.86f, 0.94f)
+                    uniform("uWhiteRainbow", 0f)
+                }
+                val rfFilter = ImageFilter.makeRuntimeShader(refractBuilder, "u_bg", null)
+                val rfPaint = Paint().apply { imageFilter = rfFilter }
+                surface.canvas.clear(0xFFF2F5FA.toInt())
+                surface.canvas.drawRect(Rect.makeWH(96f, 96f), rfPaint)
+                rfPaint.close()
+                rfFilter.close()
+                refractBuilder.close()
+                assertTrue(surface.readPixels(bitmap, 0, 0))
+                val refractPx = bitmap.getColor(48 + 26, 48 + 20)
+                val refractLuma = (
+                    ((refractPx ushr 16) and 0xFF) * 0.299f +
+                        ((refractPx ushr 8) and 0xFF) * 0.587f +
+                        (refractPx and 0xFF) * 0.114f
+                    ) / 255f
+                assertTrue("Light-theme refract obsidian disc must stay dark over bright backdrop (luma=$refractLuma)", refractLuma < 0.45f)
+            } finally {
+                bitmap.close()
             }
         }
     }

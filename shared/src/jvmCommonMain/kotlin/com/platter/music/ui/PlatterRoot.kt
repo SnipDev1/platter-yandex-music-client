@@ -333,6 +333,18 @@ private inline fun <T> runUiCatching(block: () -> T): Result<T> = try {
     Result.failure(t)
 }
 
+internal fun resolveIsSearchScreenVisible(
+    showSearch: Boolean,
+    isCollectionTabActive: Boolean,
+    openedArtistId: Any?,
+    openedCrate: Any?,
+    activeAllAlbumsRequest: Any?,
+): Boolean = showSearch &&
+    isCollectionTabActive &&
+    openedArtistId == null &&
+    openedCrate == null &&
+    activeAllAlbumsRequest == null
+
 @Composable
 fun PlatterAppScreen(
     container: PlatterContainer,
@@ -1846,6 +1858,13 @@ fun PlatterRoot(
         !showRecap &&
         !showHolidayRecap &&
         activeRztTrack == null
+    val isSearchScreenVisible = resolveIsSearchScreenVisible(
+        showSearch = showSearch,
+        isCollectionTabActive = isCollectionTabActive,
+        openedArtistId = openedArtistId,
+        openedCrate = openedCrate,
+        activeAllAlbumsRequest = activeAllAlbumsRequest,
+    )
     val activeSheetCrate = openedCrate ?: if (showQueueSheet) playerState.activeCrate else null
     val showingQueueSheet = showQueueSheet && playerState.activeCrate != null
     val showFloatingMiniPlayer = isCollectionTabActive &&
@@ -1999,6 +2018,9 @@ fun PlatterRoot(
                     desktopShortcuts?.collect { action ->
                         when (action) {
                             DesktopShortcutAction.OPEN_SEARCH -> {
+                                openedCrate = null
+                                artistStack = emptyList()
+                                activeAllAlbumsRequest = null
                                 showSearch = true
                                 pagerState.animateScrollToPage(PlatterTab.COLLECTION.ordinal)
                             }
@@ -2082,9 +2104,9 @@ fun PlatterRoot(
                         draggedEnqueueTracks = emptyList()
                     }
                 }
-                val navNeedsContentBackdrop by remember(showSearch, pagerState) {
+                val navNeedsContentBackdrop by remember(isSearchScreenVisible, pagerState) {
                     derivedStateOf {
-                        showSearch || pagerState.currentPage != PlatterTab.PLAYER.ordinal
+                        isSearchScreenVisible || pagerState.currentPage != PlatterTab.PLAYER.ordinal
                     }
                 }
                 val needsContentBackdrop by remember(
@@ -2199,14 +2221,10 @@ fun PlatterRoot(
                     CompositionLocalProvider(
                         LocalPlatterAnimationsActive provides (parentAnimationsActive && isPageVisible),
                     ) {
-                        val shouldClipPage = page != PlatterTab.PLAYER.ordinal ||
-                            kotlin.math.abs(discSwipeFractionState.floatValue) > 0.001f
                         Box(
-                            modifier = if (shouldClipPage) {
-                                Modifier.fillMaxSize().clipToBounds()
-                            } else {
-                                Modifier.fillMaxSize()
-                            },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clipToBounds(),
                         ) {
                             when (PlatterTab.entries[page]) {
                             PlatterTab.PLAYER -> {
@@ -2270,6 +2288,9 @@ fun PlatterRoot(
                                         showListeningRoom = true
                                     },
                                     onOpenSearch = {
+                                        openedCrate = null
+                                        artistStack = emptyList()
+                                        activeAllAlbumsRequest = null
                                         showSearch = true
                                         scope.launch { pagerState.animateScrollToPage(PlatterTab.COLLECTION.ordinal) }
                                     },
@@ -2562,7 +2583,12 @@ fun PlatterRoot(
                                 onOpenAlbumById = ::openAlbumById,
                                 onOpenLocalDevice = ::openLocalDeviceCrate,
                                 onOpenSettings = { showSettings = true },
-                                onOpenSearch = { showSearch = true },
+                                onOpenSearch = {
+                                    openedCrate = null
+                                    artistStack = emptyList()
+                                    activeAllAlbumsRequest = null
+                                    showSearch = true
+                                },
                                 onOpenRecap = { openRecap() },
                                 onOpenArtist = ::openArtist,
                                 onPlayMyWave = {
@@ -2997,21 +3023,6 @@ fun PlatterRoot(
                                     )
                                 }
                             }
-                            activeAllAlbumsRequest?.let { req ->
-                                AllAlbumsSheet(
-                                    albums = req.albums,
-                                    likedAlbumIds = req.likedAlbumIds,
-                                    title = req.title,
-                                    audioEnergyProvider = energyProvider,
-                                    backEnabled = isCollectionTabActive,
-                                    onSelectAlbum = { album ->
-                                        activeAllAlbumsRequest = null
-                                        req.onSelectAlbum(album)
-                                    },
-                                    onDismiss = { activeAllAlbumsRequest = null },
-                                    modifier = Modifier.zIndex(30f),
-                                )
-                            }
                             }
                         }
                         }
@@ -3127,7 +3138,7 @@ fun PlatterRoot(
                         HorizontalPager(
                             state = pagerState,
                             beyondViewportPageCount = 1,
-                            userScrollEnabled = !showSearch,
+                            userScrollEnabled = !isSearchScreenVisible,
                             flingBehavior = PagerDefaults.flingBehavior(
                                 state = pagerState,
                                 snapAnimationSpec = mainPagerSnapSpec,
@@ -3212,7 +3223,7 @@ fun PlatterRoot(
                                 pagerState.isScrollInProgress ||
                                 showWaveTuner ||
                                 shareChatAttachment != null ||
-                                showSearch ||
+                                isSearchScreenVisible ||
                                 openedCrate != null ||
                                 kotlin.math.abs(discSwipeFractionState.floatValue) > 0.001f ||
                                 schemeBlendProgress.value < 0.999f -> 64L
@@ -3682,80 +3693,16 @@ fun PlatterRoot(
                 },
             ) {
                 if (isDesktopShell) {
-                    val handleSelectTab: (Int) -> Unit = { index ->
-                        if (index == PlatterTab.COLLECTION.ordinal && pagerState.currentPage == PlatterTab.COLLECTION.ordinal) {
-                            when {
-                                activeAllAlbumsRequest != null -> activeAllAlbumsRequest = null
-                                openedCrate != null -> openedCrate = null
-                                artistStack.isNotEmpty() -> popArtist()
-                                showSearch -> showSearch = false
-                            }
-                        } else {
-                            if (index != PlatterTab.PLAYER.ordinal) showQueueSheet = false
-                            scope.launch {
-                                pagerState.animateScrollToPage(
-                                    index,
-                                    animationSpec = spring(dampingRatio = 0.92f, stiffness = 230f),
-                                )
-                            }
-                        }
-                    }
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        mainPagerArea(
-                            Modifier
-                                .fillMaxSize()
-                                .padding(start = 58.dp),
-                        )
-                        if (desktopSidebarExpanded) {
-                            PlatformBackHandler(enabled = true) { desktopSidebarExpanded = false }
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .zIndex(14f)
-                                    .background(Color.Black.copy(alpha = if (deckColors.isDark) 0.24f else 0.10f))
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                        onClick = { desktopSidebarExpanded = false },
-                                    ),
-                            )
-                        }
-                        DesktopSidebar(
-                            expanded = desktopSidebarExpanded,
-                            selectedTabIndex = pagerState.currentPage,
-                            isSearchActive = showSearch && isCollectionTabActive,
-                            friendBadgeCount = friendsState.badgeCount,
-                            glassTint = navGlassTint,
-                            onToggleExpanded = { desktopSidebarExpanded = !desktopSidebarExpanded },
-                            onSelectTab = { idx ->
-                                desktopSidebarExpanded = false
-                                handleSelectTab(idx)
-                            },
-                            onOpenSearch = {
-                                desktopSidebarExpanded = false
-                                showSearch = true
-                                scope.launch { pagerState.animateScrollToPage(PlatterTab.COLLECTION.ordinal) }
-                            },
-                            onOpenSocial = {
-                                desktopSidebarExpanded = false
-                                socialHubInitialTab = if (roomState.isActive) 1 else 0
-                                socialInitialRoute = SocialDrawerRoute.Home
-                                showListeningRoom = true
-                            },
-                            onOpenSettings = {
-                                desktopSidebarExpanded = false
-                                showSettings = true
-                            },
-                            modifier = Modifier
-                                .align(Alignment.CenterStart)
-                                .zIndex(15f),
-                        )
-                    }
+                    mainPagerArea(
+                        Modifier
+                            .fillMaxSize()
+                            .padding(start = 58.dp),
+                    )
                 } else if (isLandscape) {
                     Row(modifier = Modifier.fillMaxSize()) {
                         LandscapeNavRail(
                             selectedTabIndex = pagerState.currentPage,
-                            isSearchActive = showSearch && isCollectionTabActive,
+                            isSearchActive = isSearchScreenVisible,
                             glassTint = navGlassTint,
                             showLyrics = showLyrics,
                             repeatMode = playerState.repeatMode,
@@ -3846,6 +3793,90 @@ fun PlatterRoot(
 
         }
 
+        if (isDesktopShell && !showSettings && !showRecap && !showHolidayRecap && activeRztTrack == null) {
+            val handleSelectTab: (Int) -> Unit = { index ->
+                if (index == PlatterTab.COLLECTION.ordinal && pagerState.currentPage == PlatterTab.COLLECTION.ordinal) {
+                    when {
+                        activeAllAlbumsRequest != null -> activeAllAlbumsRequest = null
+                        openedCrate != null -> openedCrate = null
+                        artistStack.isNotEmpty() -> popArtist()
+                        showSearch -> showSearch = false
+                    }
+                } else {
+                    if (index != PlatterTab.PLAYER.ordinal) showQueueSheet = false
+                    scope.launch {
+                        pagerState.animateScrollToPage(
+                            index,
+                            animationSpec = spring(dampingRatio = 0.92f, stiffness = 230f),
+                        )
+                    }
+                }
+            }
+            if (desktopSidebarExpanded) {
+                PlatformBackHandler(enabled = true) { desktopSidebarExpanded = false }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(14f)
+                        .background(Color.Black.copy(alpha = if (deckColors.isDark) 0.24f else 0.10f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { desktopSidebarExpanded = false },
+                        ),
+                )
+            }
+            DesktopSidebar(
+                expanded = desktopSidebarExpanded,
+                selectedTabIndex = pagerState.currentPage,
+                isSearchActive = isSearchScreenVisible,
+                friendBadgeCount = friendsState.badgeCount,
+                glassTint = navGlassTint,
+                onToggleExpanded = { desktopSidebarExpanded = !desktopSidebarExpanded },
+                onSelectTab = { idx ->
+                    desktopSidebarExpanded = false
+                    handleSelectTab(idx)
+                },
+                onOpenSearch = {
+                    desktopSidebarExpanded = false
+                    openedCrate = null
+                    artistStack = emptyList()
+                    activeAllAlbumsRequest = null
+                    showSearch = true
+                    scope.launch { pagerState.animateScrollToPage(PlatterTab.COLLECTION.ordinal) }
+                },
+                onOpenSocial = {
+                    desktopSidebarExpanded = false
+                    socialHubInitialTab = if (roomState.isActive) 1 else 0
+                    socialInitialRoute = SocialDrawerRoute.Home
+                    showListeningRoom = true
+                },
+                onOpenSettings = {
+                    desktopSidebarExpanded = false
+                    showSettings = true
+                },
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .zIndex(15f),
+            )
+        }
+
+        activeAllAlbumsRequest?.let { req ->
+            AllAlbumsSheet(
+                albums = req.albums,
+                likedAlbumIds = req.likedAlbumIds,
+                title = req.title,
+                audioEnergyProvider = energyProvider,
+                backEnabled = true,
+                onSelectAlbum = { album ->
+                    activeAllAlbumsRequest = null
+                    req.onSelectAlbum(album)
+                },
+                onDismiss = { activeAllAlbumsRequest = null },
+                modifier = Modifier.zIndex(32f),
+            )
+        }
+
         PlatterRecapOverlaysHost(
             showHolidayRecap = showHolidayRecap,
             showRecap = showRecap,
@@ -3914,7 +3945,7 @@ fun PlatterRoot(
                 showingQueueSheet = showingQueueSheet,
                 useLiveContentBackdrop = navNeedsContentBackdrop,
                 revealProvider = { 1f },
-                isSearchActive = showSearch,
+                isSearchActive = isSearchScreenVisible,
                 hasCurrentTrack = playerState.currentTrack != null,
                 showLyrics = showLyrics,
                 repeatMode = playerState.repeatMode,

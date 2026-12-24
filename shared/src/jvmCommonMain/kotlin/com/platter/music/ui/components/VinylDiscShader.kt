@@ -193,18 +193,31 @@ internal fun DrawScope.drawFallbackVinylDisc(
     val dstOffset = IntOffset(left, top)
     val dstSize = IntSize(diameter, diameter)
 
-    // Subtle crystal body depth tint picking up current environment accent
+    // Subtle body depth tint picking up current environment accent (smoked obsidian in light theme)
     drawCircle(
-        brush = Brush.radialGradient(
-            0.00f to Color.Transparent,
-            0.35f to Color.Transparent,
-            0.36f to envColor.copy(alpha = 0.14f),
-            0.88f to envSecondaryColor.copy(alpha = 0.08f),
-            0.97f to Color.Black.copy(alpha = 0.16f),
-            1.00f to Color.Transparent,
-            center = platterCenter,
-            radius = platterRadius,
-        ),
+        brush = if (isDark) {
+            Brush.radialGradient(
+                0.00f to Color.Transparent,
+                0.35f to Color.Transparent,
+                0.36f to envColor.copy(alpha = 0.14f),
+                0.88f to envSecondaryColor.copy(alpha = 0.08f),
+                0.97f to Color.Black.copy(alpha = 0.16f),
+                1.00f to Color.Transparent,
+                center = platterCenter,
+                radius = platterRadius,
+            )
+        } else {
+            Brush.radialGradient(
+                0.00f to Color.Transparent,
+                0.35f to Color.Transparent,
+                0.36f to Color(0xFF0A0D12).copy(alpha = 0.54f),
+                0.86f to Color(0xFF0A0D12).copy(alpha = 0.62f),
+                0.97f to Color.Black.copy(alpha = 0.68f),
+                1.00f to Color.Transparent,
+                center = platterCenter,
+                radius = platterRadius,
+            )
+        },
         radius = platterRadius,
         center = platterCenter,
     )
@@ -216,10 +229,14 @@ internal fun DrawScope.drawFallbackVinylDisc(
                 dstOffset = dstOffset,
                 dstSize = dstSize,
                 filterQuality = FilterQuality.High,
-                alpha = 0.72f,
+                alpha = if (isDark) 0.72f else 0.26f,
             )
         } else {
-            drawCircle(color = envColor.copy(alpha = 0.16f), radius = platterRadius, center = platterCenter)
+            drawCircle(
+                color = if (isDark) envColor.copy(alpha = 0.16f) else Color(0xFF0A0D12).copy(alpha = 0.52f),
+                radius = platterRadius,
+                center = platterCenter,
+            )
         }
     }
 
@@ -448,21 +465,32 @@ half4 main(float2 fragCoord) {
 
     float3 envWash = colEnv1 * (0.28 + 0.42 * max(0.0, dot(safeP, L2dir)))
         + colEnv2 * (0.24 + 0.38 * max(0.0, dot(safeP, L3dir)));
-    float3 clearTint = mix(envWash * mix(0.48, 0.58, uIsDark), vRgb * diff, clamp(vAlpha * 1.4, 0.15, 0.72));
+    float3 darkClearTint = mix(envWash * 0.58, vRgb * diff, clamp(vAlpha * 1.4, 0.15, 0.72));
+    float3 obsidianTint = float3(0.04, 0.05, 0.07) + envWash * 0.24;
+    float3 lightClearTint = mix(obsidianTint, vRgb * diff * 0.28, clamp(vAlpha * 0.9, 0.08, 0.32));
+    float3 clearTint = mix(lightClearTint, darkClearTint, uIsDark);
     float3 lightSum = colKey * (spec1 + anisoKey * 0.20 + rimKey * 0.18 + labelEdge * 0.18)
         + colEnv1 * (spec2 + anisoEnv1 * 0.24 + rimEnv1 * 0.22)
         + colEnv2 * (spec3 + anisoEnv2 * 0.20 + rimEnv2 * 0.18);
 
-    float3 vinylCol = mix(clearTint, envWash, clamp(rimFresnel * 0.48 + 0.14, 0.0, 0.68))
+    float3 darkVinylCol = mix(clearTint, envWash, clamp(rimFresnel * 0.48 + 0.14, 0.0, 0.68));
+    float3 lightVinylCol = mix(clearTint, obsidianTint + envWash * 0.16, clamp(rimFresnel * 0.42 + 0.12, 0.0, 0.54));
+    float3 vinylCol = mix(lightVinylCol, darkVinylCol, uIsDark)
         + lightSum * mix(0.84, 0.92, uIsDark);
     vinylCol *= (1.0 - darkEdge * mix(0.46, 0.32, uIsDark));
 
     float bodyMask = smoothstep(0.335, 0.350, r);
-    float vinylAlpha = clamp(
-        (mix(0.28, 0.14, uIsDark) + vAlpha * 0.42 + rimFresnel * 0.30 + (rimKey + rimEnv1 + rimEnv2) * 0.16 + labelEdge * 0.20 + (spec1 + spec2 + spec3 + anisoKey * 0.32) * 0.45) * bodyMask,
+    float darkVinylAlpha = clamp(
+        (0.14 + vAlpha * 0.42 + rimFresnel * 0.30 + (rimKey + rimEnv1 + rimEnv2) * 0.16 + labelEdge * 0.20 + (spec1 + spec2 + spec3 + anisoKey * 0.32) * 0.45) * bodyMask,
         0.0,
         0.88
     );
+    float lightVinylAlpha = clamp(
+        0.46 + vAlpha * 0.18 + rimFresnel * 0.20 + (rimKey + rimEnv1 + rimEnv2) * 0.12 + labelEdge * 0.16 + (spec1 + spec2 + spec3 + anisoKey * 0.32) * 0.28,
+        0.46,
+        0.84
+    ) * bodyMask;
+    float vinylAlpha = mix(lightVinylAlpha, darkVinylAlpha, uIsDark);
     if (uWhiteRainbow > 0.001) {
         float ang = atan(p.y, p.x);
         float phase = ang * 2.0 + r * 5.2 + uLightTilt.x * 2.4 - uLightTilt.y * 1.8;
@@ -717,16 +745,21 @@ half4 main(float2 fragCoord) {
     float labelEdge = smoothstep(grooveStart - 0.010, grooveStart + 0.006, r) * (1.0 - smoothstep(grooveStart + 0.006, grooveStart + 0.032, r))
         * (0.45 + 0.55 * max(0.0, dot(safeP, L1dir)));
 
-    // Frosted optical glass body over hardware-blurred [u_bg] + multi-source light reflections
-    float3 baseGlassNeutral = mix(float3(0.86, 0.90, 0.96), float3(0.97, 0.985, 1.0), uIsDark);
-    float3 glassTint = mix(baseGlassNeutral, mix(colEnv1, colEnv2, 0.5), mix(0.14, 0.08, uIsDark) * (0.4 + 0.6 * outerBand));
-    float3 crystalBase = blurredBg * glassTint;
-    float etchWeight = clamp(vAlpha * mix(0.28, 0.16, uIsDark), 0.06, 0.24);
-    float3 glassSurface = mix(crystalBase, vRgb * diff, etchWeight);
-    glassSurface *= (1.0 - darkEdge * mix(0.38, 0.30, uIsDark));
+    // Frosted optical glass body over hardware-blurred [u_bg] (smoked translucent obsidian in light theme)
+    float3 glassTint = mix(float3(0.97, 0.985, 1.0), mix(colEnv1, colEnv2, 0.5), 0.08 * (0.4 + 0.6 * outerBand));
+    float3 darkCrystalBase = blurredBg * glassTint;
+    float3 darkGlassSurface = mix(darkCrystalBase, vRgb * diff, clamp(vAlpha * 0.16, 0.06, 0.24));
+    darkGlassSurface *= (1.0 - darkEdge * 0.30);
 
-    float keyGain = mix(0.76, 0.82, uIsDark);
-    float envGain = mix(0.78, 0.88, uIsDark);
+    float3 obsidianBase = float3(0.05, 0.06, 0.08) + mix(colEnv1, colEnv2, 0.5) * 0.04 * (0.4 + 0.6 * outerBand);
+    float3 lightCrystalBase = mix(obsidianBase, blurredBg * float3(0.28, 0.31, 0.36), 0.52);
+    float3 lightGlassSurface = mix(lightCrystalBase, vRgb * diff * 0.24, clamp(vAlpha * 0.18, 0.04, 0.16));
+    lightGlassSurface *= (1.0 - darkEdge * 0.48);
+
+    float3 glassSurface = mix(lightGlassSurface, darkGlassSurface, uIsDark);
+
+    float keyGain = mix(0.78, 0.82, uIsDark);
+    float envGain = mix(0.74, 0.88, uIsDark);
     float3 glassCol = glassSurface
         + colKey * ((spec1 + anisoKey * 0.18 + rimKey * 0.18 + labelEdge * 0.18) * keyGain)
         + colEnv1 * ((spec2 + anisoEnv1 * 0.22 + rimEnv1 * 0.22) * envGain)

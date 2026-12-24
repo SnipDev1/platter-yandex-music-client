@@ -701,6 +701,7 @@ class PlaybackController(
         }
         syncServiceTrackState()
         extractCoverAccent(targetTrack.coverUrl(300))
+        warmImmediateNeighborCovers()
         fetchLyricsForTrack(targetTrack)
     }
 
@@ -2149,6 +2150,7 @@ class PlaybackController(
                     durationMs = 0L,
                 )
             }
+            syncNeighborPalettesIntoState()
             syncServiceTrackState()
             updateCracklePlayback()
             broadcastHostRoomUpdate(includeCrate = true, includeQueue = true, positionMs = 0L, isPlaying = false)
@@ -2176,6 +2178,8 @@ class PlaybackController(
                     currentIndex = res.newCurrentIndex,
                 )
             }
+            syncNeighborPalettesIntoState()
+            warmImmediateNeighborCovers()
             syncServiceTrackState()
             maybePrefetchWave(res.newCurrentIndex)
             syncUpcomingExoPlayerItem()
@@ -2235,6 +2239,8 @@ class PlaybackController(
         val updatedQueue = s.queue + normalized
         originalQueue = originalQueue.ifEmpty { s.queue } + normalized
         _state.update { cur -> cur.copy(queue = updatedQueue) }
+        syncNeighborPalettesIntoState()
+        warmImmediateNeighborCovers()
         syncServiceTrackState()
         maybePrefetchWave(s.currentIndex)
         syncUpcomingExoPlayerItem()
@@ -2269,6 +2275,8 @@ class PlaybackController(
         _state.update { cur ->
             cur.copy(queue = updatedQueue, currentIndex = newCurrentIndex)
         }
+        syncNeighborPalettesIntoState()
+        warmImmediateNeighborCovers()
         syncServiceTrackState()
         maybePrefetchWave(newCurrentIndex)
         syncUpcomingExoPlayerItem()
@@ -2314,6 +2322,8 @@ class PlaybackController(
             originalQueue.ifEmpty { s.queue } + track
         }
         _state.update { cur -> cur.copy(queue = updatedQueue, currentIndex = idx) }
+        syncNeighborPalettesIntoState()
+        warmImmediateNeighborCovers()
         syncServiceTrackState()
         maybePrefetchWave(idx)
         syncUpcomingExoPlayerItem()
@@ -2356,6 +2366,8 @@ class PlaybackController(
             return
         }
         _state.update { it.copy(repeatMode = mode) }
+        syncNeighborPalettesIntoState()
+        warmImmediateNeighborCovers()
         syncServiceTrackState()
         syncUpcomingExoPlayerItem()
         persistPlaybackSnapshot(pushRemote = true)
@@ -2394,7 +2406,9 @@ class PlaybackController(
                 currentIndex = transition.currentIndex,
             )
         }
+        syncNeighborPalettesIntoState()
         if (transition.queue.isNotEmpty() && transition.currentIndex in transition.queue.indices) {
+            warmImmediateNeighborCovers()
             syncServiceTrackState()
             maybePrefetchWave(transition.currentIndex)
             syncUpcomingExoPlayerItem()
@@ -2740,6 +2754,7 @@ class PlaybackController(
             )
             pendingAutoWave = pending
             cachePrefetchedSource(firstTrack, source)
+            repository.warmTrackCover(firstTrack)
             backend.setNextMediaItem(
                 mediaId = firstTrack.id,
                 url = source.url,
@@ -2753,7 +2768,9 @@ class PlaybackController(
             val wavePreload = pending.tracks.take(prefs.settings.value.autoPreloadTrackCount.coerceIn(1, 10))
             withContext(Dispatchers.IO) {
                 for (t in wavePreload) {
-                    repository.warmTrackCover(t)
+                    if (t.id != firstTrack.id) {
+                        repository.warmTrackCover(t)
+                    }
                     getOrExtractCoverPalette(t.coverUrl(300))
                 }
             }
@@ -2931,6 +2948,8 @@ class PlaybackController(
         }
         syncNeighborPalettesIntoState()
         syncServiceTrackState()
+        repository.warmTrackCover(nextTrack)
+        warmImmediateNeighborCovers()
         fetchLyricsForTrack(nextTrack)
         extractCoverAccent(nextTrack.coverUrl(300))
         maybePrefetchWave(finalIdx)
@@ -3080,6 +3099,7 @@ class PlaybackController(
         if (!deferMediaIpcForLiveSwipe) {
             syncServiceTrackState()
             repository.warmTrackCover(track)
+            warmImmediateNeighborCovers()
         }
 
         loadJob?.cancel()
@@ -3093,6 +3113,7 @@ class PlaybackController(
                 backend.resetTimeline(0L)
                 syncServiceTrackState()
                 repository.warmTrackCover(track)
+                warmImmediateNeighborCovers()
             }
             if (cachedCurPalette == null) {
                 launch {
@@ -3433,6 +3454,8 @@ class PlaybackController(
                 waveBatchId = prepared.batchId ?: cur.waveBatchId,
             )
         }
+        syncNeighborPalettesIntoState()
+        warmImmediateNeighborCovers()
         syncServiceTrackState()
         syncUpcomingExoPlayerItem()
         if (isRoomHost) {
@@ -3592,6 +3615,15 @@ class PlaybackController(
             }
         }
         return extracted
+    }
+
+    private fun warmImmediateNeighborCovers(state: PlayerState = _state.value) {
+        val nextTrack = state.nextTrackIndex()?.let { state.queue.getOrNull(it) }
+        val prevTrack = state.prevTrackIndex()?.let { state.queue.getOrNull(it) }
+        nextTrack?.let { repository.warmTrackCover(it) }
+        if (prevTrack != null && prevTrack.id != nextTrack?.id) {
+            repository.warmTrackCover(prevTrack)
+        }
     }
 
     private fun syncNeighborPalettesIntoState() {
@@ -4419,6 +4451,8 @@ class PlaybackController(
                             _state.update { it.copy(queue = spliced) }
                         }
                     }
+                    syncNeighborPalettesIntoState()
+                    warmImmediateNeighborCovers()
                     syncServiceTrackState()
                     maybePrefetchWave(_state.value.currentIndex)
                     syncUpcomingExoPlayerItem()
